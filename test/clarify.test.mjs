@@ -1,11 +1,10 @@
-// test/clarify.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildClarifyPrompt } from '../src/core/phases.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-useTempHome(after); // store writes -> isolated temp home, not real ~/.worca-cc
+useTempHome(after);
 
 function fakeCtx(dir) {
   return {
@@ -58,11 +57,11 @@ test('normalizeClarify: caps at 8 questions and 2–4 options, never pads', asyn
     { name: 'normalizeClarify allows 2–4 options and never pads', run: () => {
       const out = normalizeClarify({
         questions: [
-          { id: 'binary', question: 'A or B?', options: ['A', 'B'] },                 // 2 kept
-          { id: 'triple', question: 'Three?', options: ['x', 'y', 'z'] },             // 3 kept
-          { id: 'quad',   question: 'Four?',  options: ['1', '2', '3', '4'] },        // 4 kept
-          { id: 'over',   question: 'Five?',  options: ['1', '2', '3', '4', '5'] },   // capped to 4
-          { id: 'blanks', question: 'Blanks?', options: ['real', '', '  ', 'b'] },    // blanks dropped
+          { id: 'binary', question: 'A or B?', options: ['A', 'B'] },
+          { id: 'triple', question: 'Three?', options: ['x', 'y', 'z'] },
+          { id: 'quad',   question: 'Four?',  options: ['1', '2', '3', '4'] },
+          { id: 'over',   question: 'Five?',  options: ['1', '2', '3', '4', '5'] },
+          { id: 'blanks', question: 'Blanks?', options: ['real', '', '  ', 'b'] },
         ],
       });
       assert.deepEqual(out.questions[0].options, ['A', 'B']);
@@ -70,7 +69,7 @@ test('normalizeClarify: caps at 8 questions and 2–4 options, never pads', asyn
       assert.deepEqual(out.questions[2].options, ['1', '2', '3', '4']);
       assert.deepEqual(out.questions[3].options, ['1', '2', '3', '4']);
       assert.deepEqual(out.questions[4].options, ['real', 'b']);
-      assert.ok(out.questions.every((q) => q.allowFreeText === true)); // still forced true
+      assert.ok(out.questions.every((q) => q.allowFreeText === true));
     } },
   ]);
 });

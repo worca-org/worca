@@ -1,6 +1,3 @@
-// test/design-build-kinds.test.mjs — Design P7 Task 7: a pitch and a video round end to end on the engine and the mock.
-// A fresh drive stages the kit for board kinds (L7.12), plan frames carry no `estHeight` on decks and video and a
-// `duration` on video only (C-5), and the builder is told its slide or its scene's window.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
@@ -15,7 +12,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 useDesignEnv(after);
 
 test('a pitch builds: kit staged, plan frames carry no estHeight, dist on deck-stage', async () => {
-  // MOCK_SHELL_SLOTS: a board shell has no slots even then (L7.4), or the lint below reports `shell-slot-kind`.
   const d = newDesign({ kind: 'pitch' }); const { build, frames, calls } = newBuild(d, { brief: 'MOCK_SECTIONS=2 MOCK_SHELL_SLOTS' });
   assert.equal((await build.run()).status, 'done');
   assert.ok(existsSync(join(kitDir(d.id), 'deck-stage.js')));
@@ -24,7 +20,6 @@ test('a pitch builds: kit staged, plan frames carry no estHeight, dist on deck-s
   assert.equal('estHeight' in plan.sections[0], false);
   const html = readFileSync(join(distDir(d.id), 'index.html'), 'utf8');
   assert.ok(html.includes('<deck-stage width="1920" height="1080">'));
-  // The inlined deck-stage.js names that tag in its JSDoc too: the stage itself wraps the first slide.
   assert.match(html, /<deck-stage width="1920" height="1080">\s*<section data-section="hero" data-label="Hero">/);
   assert.match(calls[0].prompt, /^Kind: pitch$/m);
   assert.doesNotMatch(calls[0].systemPrompt, /hero-copy/);
@@ -52,7 +47,6 @@ test('web frames gain no duration; a stageKit failure is the round\'s error, not
   assert.deepEqual(await b.build.run(), { status: 'error', reason: 'engine-error' });
 });
 
-// Review M2: a Continue stages the kit too, or a round with no kit fails at its end on every paid Continue.
 test('a Continue stages the kit again: a stageKit that threw on run() leaves the round continuable, and it ends done', async () => {
   let fail = true; let staged = 0;
   const stageKit = async (o) => { staged += 1; if (fail) throw new Error('disk full'); return stageDesignKit(o); };
@@ -82,13 +76,11 @@ test('a change round on a video keeps durations and adds one', async () => {
   assert.equal((await build.run()).status, 'done');
   const last = framesOf(frames, 'design-plan').at(-1);
   assert.deepEqual(last.sections.map((s) => [s.id, s.duration]), [['hero', 4], ['extra', 4], ['features', 4]]);
-  // The touched scene's builder is told its window in the applied plan; the add's builder its own.
   const touched = calls.find((c) => /^Change: /.test(c.prompt)).prompt.split('\n');
   assert.ok(touched.includes('Scene 1 of 3: 0s to 4s of a 12s film.') && touched.includes('S.dur is 4.'));
   assert.ok(calls.some((c) => c.prompt.split('\n').includes('Scene 2 of 3: 4s to 8s of a 12s film.')));
 });
 
-/** A recorded stageLook around the real one, so a call stages the real fonts. */
 function recordedLook() {
   const calls = [];
   return { calls, stageLook: async (o) => { calls.push(o.workDir); return stageWorcaLook(o); } };
@@ -163,7 +155,6 @@ test('(h) a change round that switches the look to worca stages the fonts once t
   const d = newDesign({ kind: 'document' });
   await newBuild(d, { brief: 'MOCK_SECTIONS=2 MOCK_LOOK=brief' }).build.run();
   assert.equal(existsSync(worcaDir(d)), false);
-  // Which stage each call came in: the lead's change stage (no builder row yet), or the finish (the builders done).
   const order = [];
   let built = 0;
   const stageLook = async (o) => { order.push(built ? 'finish' : 'change'); return stageWorcaLook(o); };
@@ -185,8 +176,6 @@ test('(i) MOCK_BAD_PLAN with MOCK_BAD_BRAND: the one fix prompt lists both, and 
   assert.match(fix, /^- brand\.md has no "Look source:" line/m);
 });
 
-// Review M1: the fonts are staged once the lead row is `done`, so a staging throw after the round applied leaves a
-// Continue that builds the round's sections rather than re-running the applied round.
 test('a change round whose stageLook throws once: the Continue builds the added section and ends done', async () => {
   const d = newDesign({ kind: 'document' });
   await newBuild(d, { brief: 'MOCK_SECTIONS=2 MOCK_LOOK=brief' }).build.run();
@@ -199,7 +188,6 @@ test('a change round whose stageLook throws once: the Continue builds the added 
   assert.ok(readFileSync(join(distDir(d.id), 'index.html'), 'utf8').includes('data-section="extra"'));
 });
 
-// Review M2: `_finish`'s restage is best-effort; a throw there still assembles dist from the fonts staged after the plan.
 test('a stageLook that throws only before dist: the round still ends done with its dist', async () => {
   let n = 0;
   const stageLook = async (o) => { n += 1; if (n === 2) throw new Error('disk full'); return stageWorcaLook(o); };
@@ -210,7 +198,6 @@ test('a stageLook that throws only before dist: the round still ends done with i
   assert.ok(existsSync(join(distDir(d.id), 'assets', 'worca', 'poppins-latin-400-normal.woff2')));
 });
 
-/** A registered project folder, removed after the file. */
 async function aProject(name) {
   const dir = tmpDir('worca-design-doc-');
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -218,7 +205,6 @@ async function aProject(name) {
   return (await listProjects()).find((x) => x.name === name);
 }
 
-// Review M3: the gate's `project` rule on both sides, and no staging on a refused gate (invariant 2).
 test('MOCK_LOOK=project with a project picked: done on an engine that reads it, plan-invalid on one that cannot', async () => {
   const p = await aProject('docsite');
   const ok = newBuild(newDesign({ kind: 'document', projectKey: p.key }), { brief: 'MOCK_SECTIONS=1 MOCK_LOOK=project' });

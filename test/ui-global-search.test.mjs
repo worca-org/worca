@@ -1,11 +1,8 @@
-// test/ui-global-search.test.mjs — the top bar search model (ui/public/global-search.mjs): every
-// query word must match, the rank and its ties, the 5 / 6 caps, the empty query, the row meta
-// built from real fields only, and the ⌘K / Ctrl K chord and label.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { searchRows, shortcutLabel, isSearchCombo, RUN_LIMIT, OTHER_LIMIT, SETTINGS_LIMIT, ADDON_LIMIT, PLUGIN_LIMIT, chatRows, CHAT_LIMIT } from '../ui/public/global-search.mjs';
 
-const NOW = new Date(2026, 9, 9, 15, 0).getTime();            // Fri Oct 9 2026, 15:00 local
+const NOW = new Date(2026, 9, 9, 15, 0).getTime();
 const at = (d, h, m = 0) => new Date(2026, 9, d, h, m).toISOString();
 const live = (runId, extra = {}) => ({
   runId, pipelineId: '', title: runId, status: 'running', ask: null, pauseReason: '', unread: false,
@@ -35,7 +32,7 @@ test('every query word must match: across title, project and state word for runs
 
 test('rank: title prefix > a title word starts with the first query word > a match elsewhere — before the tie order', () => {
   const sources = {
-    live: [live('a', { title: 'Catalog sync', status: 'paused' })],     // needs you, but only a substring
+    live: [live('a', { title: 'Catalog sync', status: 'paused' })],
     history: [hist('b', { title: 'Fix login page' }), hist('c', { title: 'Login page polish', mtime: at(1, 9) })],
     projects: [{ key: 'k1', name: 'blog' }, { key: 'k2', name: 'logbook' }, { key: 'k3', name: 'web-login' }],
   };
@@ -156,7 +153,6 @@ test('other rows carry only real fields: project, workspace count, built-in work
       { id: 't7', scheduleId: null, title: 'shop chained missed', status: 'missed', runAt: '9999-12-31T00:00:00.000Z', after: { kind: 'run', id: 'y' } },
     ],
   };
-  // One kind per call: together they are more rows than the cap.
   const rowsOf = (key, q = 'shop') => run({ [key]: sources[key] }, q).other;
   const all = ['projects', 'workspaces', 'workflows', 'schedules', 'tickets'].flatMap((key) => rowsOf(key)).concat(rowsOf('tickets', 'scheduled run'));
   const by = Object.fromEntries(all.map((r) => [r.id, r]));
@@ -209,7 +205,6 @@ test('labels: "hotfix", "label:hot" and "label:hotfix" offer "Runs tagged hotfix
   assert.deepEqual(run(src, '').other, [], 'an empty query lists runs only');
 });
 
-// ── Settings and Add-ons groups (settings-index.mjs) ─────────────────────────
 const UNLOCKED = { level: 'expert', flags: { runLabels: true } };
 const setRows = (q, over = {}) => run({ ...UNLOCKED, ...over }, q);
 
@@ -257,7 +252,6 @@ test('Add-ons rows are the settings inside the three pages, never Settings rows;
     assert.ok(!r.settings.some((x) => x.href === href), `${q} is not a Settings row`);
   }
   assert.ok(!setRows('connectors').addons.some((x) => x.href === '#connectors' && x.title === 'Connectors'), 'no bare page row any more');
-  // "providers" is no page title any more: the provider rows' own alt word finds them, the first ADDON_LIMIT in catalogue order.
   const pv = setRows('providers').addons;
   assert.deepEqual(pv.map((x) => [x.id, x.meta]), ['copilot', 'openai', 'openrouter', 'anthropic', 'speech']
     .map((k) => [`addon:providers/${k}`, 'Models · Providers']));
@@ -276,8 +270,6 @@ test('dynamic Add-ons rows: a plugin with settings, an MCP server, your own mode
 });
 
 test('R-po-18/A-5: every name match is listed before an alternative-word-only match; a tab before its settings', () => {
-  // "run": the Presets tab holds it only in an alternative word ("run presets"). It ranks after every name match
-  // (the cards found through their tab's name, Runs, come after the titles), so the five rows have no room for it.
   assert.deepEqual(setRows('run').settings.map((x) => x.title),
     ['Runs', 'Smart run naming', 'Sync before run', 'Scheduled runs', 'Budget & cost limits']);
   assert.deepEqual(setRows('mode').settings.map((x) => x.title), ['Interface mode', 'Away mode', 'Engine & models', 'Appearance'],
@@ -327,7 +319,6 @@ test('group limits: Settings ≤ SETTINGS_LIMIT (5), Add-ons ≤ ADDON_LIMIT (5)
   assert.equal(run({ catalog }, 'pack').plugins.length, PLUGIN_LIMIT);
 });
 
-// ── Plugins group (installed and available marketplace plugins) ─────────────
 const MKT = 'acme-0001';
 const PSRC = {
   plugins: [{ name: 'jira', description: 'Jira task source', enabled: true, hasSettings: true },

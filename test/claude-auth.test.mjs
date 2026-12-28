@@ -1,6 +1,3 @@
-// test/claude-auth.test.mjs
-// src/core/claude-auth.mjs#failedBecauseSignedOut — probe and routing are injected,
-// so nothing here spawns a claude binary.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { failedBecauseSignedOut, claudeChatSignedOut } from '../src/core/claude-auth.mjs';

@@ -1,11 +1,9 @@
-// test/ui-no-project-run-page.test.mjs — P3: a run without a project in History and on the run page.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { go, settle, ROW, DETAIL, ok, click, secOf, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
-// The Runs list's View (Group by Project) is read when app.js loads, so it is the file's.
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch(), local: { 'worca-cc.runs.view': JSON.stringify({ show: 'all', groupBy: 'project', person: '' }) } });
 const bootApp = runPageOn(app);
 const boot = detailOn(app).page;
@@ -35,7 +33,6 @@ test('a saved run without a project opens Details on Artifacts, at Simple level,
   assert.ok(keys.includes('artifacts'));
   for (const k of ['diff', 'actions', 'changes']) assert.equal(keys.includes(k), false, k);
   assert.equal(doc.querySelector('#hist-detail .hd-tab.active').dataset.sec, 'artifacts');
-  // Run page restyle 09 (C4): the header state line carries the kind chip and names no project folder.
   assert.equal(doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-chips .kind-chip.kind-none').textContent, 'No project');
   assert.doesNotMatch(doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-facts').textContent, /work/);
   assert.equal(doc.querySelector('#hist-detail .rd-route .rd-route-copy'), null, 'no project, no git chrome: no branch to copy');
@@ -44,7 +41,6 @@ test('a saved run without a project opens Details on Artifacts, at Simple level,
   assert.equal(after.onclick, null);
 });
 
-/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
 const stateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
   return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 test('a finished run without a project: its Overview never says it did not complete; Archive says its files go', async () => {
@@ -88,14 +84,13 @@ test('the Runs list groups it under No project with the No project chip', async 
   const ctx = await boot({ fetchHandler: (u) => arms(u) || ok({}) });
   go(ctx.window, 'history');
   await settle(ctx.window, 6);
-  const head = ctx.window.document.querySelector(`.runs-sec[data-section="project:${NP_KEY}"] .runs-sec-head`);   // View › Group by Project
+  const head = ctx.window.document.querySelector(`.runs-sec[data-section="project:${NP_KEY}"] .runs-sec-head`);
   assert.equal(head.querySelector('.runs-sec-title').textContent, 'No project');
   assert.equal(head.querySelector('.kind-chip.kind-none').textContent, 'No project');
 });
 
 test('a live run without a project: Artifacts first; its saved data reads the reserved key', async () => {
   const seen = [];
-  // No History row yet: a finished run that has one opens as History (#history/<key>/<id>), never on the run page.
   const ctx = await bootApp({ fetchHandler: (u) => { seen.push(u); return u.endsWith('/api/history') ? ok({ pipelines: [], ghAvailable: false }) : (arms(u) || ok({})); } });
   ctx.window.document.documentElement.dataset.level = 'simple';
   helloRun(ctx, { runId: 'r-np', pipelineId: 'abcd1234', workMode: 'none', projectDir: NP_DIR, status: 'done' });
@@ -142,7 +137,7 @@ test('a resume ticket of a run without a project says No project in Schedules, n
     if (u.endsWith('/api/schedules')) return ok({ schedules: [], tickets: [ticket], chains: [], counts: { scheduled: 1 } });
     return arms(u) || ok({});
   } });
-  globalThis.DOMParser = ctx.window.DOMParser;   // the rows' icons parse SVG through it (schedules-view.mjs svgIcon)
+  globalThis.DOMParser = ctx.window.DOMParser;
   go(ctx.window, 'schedules');
   await settle(ctx.window, 6);
   const doc = ctx.window.document;
@@ -155,7 +150,6 @@ test('a resume ticket of a run without a project says No project in Schedules, n
   assert.doesNotMatch(row().textContent, /\bwork\b/);
 });
 
-// Workflow tests Task 12 (G6, board 25): the saved run page's ⋯ keeps a finished no-project run of a saved workflow as a test example.
 const WF_DETAIL = { ...NP_DETAIL, state: { ...NP_DETAIL.state, status: 'done', stepper: { template: { id: 'wf_b', name: 'Product brief writer' } } } };
 const PAST = { pipelineId: 'abcd1234', workflowId: 'wf_b', workflowName: 'Product brief writer', title: 'Q3 Hiring Deck', request: 'Make the deck.',
   files: [], qa: [], use: 4, useLabel: 'v4', testable: true, reason: null, reasonText: null };
@@ -178,8 +172,6 @@ async function moreItems({ flags, detail = WF_DETAIL }) {
 test('G6: More › Use as test example, last before the run scope, opens "Use this run as a test example" for this run', async () => {
   const { ctx, doc, reads, items } = await moreItems({ flags: 'workflowTests' });
   const texts = items.map((b) => b.textContent.trim());
-  // Merge with dev's Rerun (#1519): Rerun comes first, then this item. Run page restyle 09 (C5): the run-scope group
-  // follows after a separator; a wide page lists no tool.
   const at = texts.indexOf('Use as test example');
   assert.ok(at >= 0, texts.join(' | '));
   assert.equal(texts[at + 1], 'Report this run', 'board 25: the real items stay, the run scope next');
@@ -199,12 +191,10 @@ test('G6: no Use as test example with the flag off, or for a built-in workflow',
   assert.equal(off.items.some((b) => b.textContent.trim() === 'Use as test example'), false, 'flag off');
   const auto = await moreItems({ flags: 'workflowTests', detail: { ...WF_DETAIL, state: { ...WF_DETAIL.state, stepper: { template: { id: 'wf_default', name: 'Default' } } } } });
   assert.equal(auto.items.some((b) => b.textContent.trim() === 'Use as test example'), false, 'a built-in workflow has no tests');
-  // An Auto run that matched no saved workflow keeps template.id 'wf_auto' (auto/proposal.mjs): the server would only refuse it.
   const auto2 = await moreItems({ flags: 'workflowTests', detail: { ...WF_DETAIL, state: { ...WF_DETAIL.state, stepper: { template: { id: 'wf_auto', name: 'Auto' } } } } });
   assert.equal(auto2.items.some((b) => b.textContent.trim() === 'Use as test example'), false, 'an Auto run of no saved workflow');
 });
 
-// Workflow tests 3a Task 13 (D65, board 38): a single-project git run is offered too; a Folder or a workspace run is not.
 const GIT_DETAIL = { ...DETAIL, state: { ...DETAIL.state, status: 'done', workMode: 'git', stepper: { template: { id: 'wf_b', name: 'Fix a bug from a ticket' } } } };
 const PAST_PROJ = { pipelineId: ROW.id, workflowId: 'wf_b', workflowName: 'Fix a bug from a ticket', title: ROW.title, request: 'Fix it.', files: [], qa: [],
   use: 4, useLabel: 'v4', testable: true, reason: null, reasonText: null,
@@ -212,7 +202,7 @@ const PAST_PROJ = { pipelineId: ROW.id, workflowId: 'wf_b', workflowName: 'Fix a
 async function gitMoreItems({ row = ROW, detail = GIT_DETAIL } = {}) {
   const reads = [];
   const ctx = await boot({ fetchHandler: (u) => {
-    if (u.endsWith('/diff') || u.endsWith('/log')) return { ok: false, status: 404, json: async () => ({ error: 'none' }) };
+    if (u.endsWith('/diff') || u.split('?')[0].endsWith('/log')) return { ok: false, status: 404, json: async () => ({ error: 'none' }) };
     if (u.endsWith(`/api/history/${row.projectKey}/${row.id}`)) return ok(detail);
     if (u.endsWith('/api/history')) return ok({ pipelines: [row], ghAvailable: false });
     if (u.includes(`/api/workflow-tests/past-run/${row.id}`)) { reads.push(u); return ok(PAST_PROJ); }
@@ -235,8 +225,8 @@ test('G6 (3a, D65): a finished single-project git run offers Use as test example
   await settle(ctx.window, 6);
   assert.equal(reads.length, 1);
   assert.equal(doc.querySelector('#mk-dialog .wft-fr-intro').textContent, 'Worca keeps the request and where the run started, so every new version of Fix a bug from a ticket can be tried on exactly the same thing.');
-  // U-T14 (F26): a start point reads "{branch} · {date}"; the commit id is for developers only.
-  assert.match(doc.querySelector('#mk-dialog .wft-startbox').textContent, /^Where it startsStarts from where this run started: feat\/log-ux · Aug 17/);
+  const day = new Date('2026-08-17T20:54:42Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  assert.match(doc.querySelector('#mk-dialog .wft-startbox').textContent, new RegExp(`^Where it startsStarts from where this run started: feat/log-ux · ${day}`));
   assert.doesNotMatch(doc.querySelector('#mk-dialog .wft-startbox').textContent, /abc1234/);
   assert.equal(doc.querySelector('#wft-fr-setup').value, 'npm ci');
   [...doc.querySelectorAll('#mk-dialog button')].find((b) => b.textContent === 'Cancel').click();

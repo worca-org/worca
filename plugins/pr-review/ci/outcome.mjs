@@ -1,13 +1,9 @@
-// plugins/pr-review/ci/outcome.mjs — what a headless review run left behind, as a small file the
-// Post job treats as untrusted, and the check the Post job reports from it. Pure; no I/O.
-
 export const OUTCOME_VERSION = 1;
 const MAX_OUTCOME_BYTES = 1024;
 const OUTCOMES = ['verdict', 'none', 'stopped'];
 const REASONS = [null, 'paused', 'failed'];
 const KEYS = ['version', 'outcome', 'reason', 'runExit'];
 
-/** The run's outcome from its exit code, its pipeline directory (null when the log named none) and its verdicts. */
 export function outcomeOfRun({ exitCode, pipelineDir, verdicts }) {
   const valid = Number.isInteger(exitCode) && exitCode >= 0 && exitCode <= 255;
   const runExit = valid ? exitCode : 255;
@@ -18,7 +14,6 @@ export function outcomeOfRun({ exitCode, pipelineDir, verdicts }) {
   return (verdicts?.length ?? 0) > 0 ? make('verdict', null) : make('none', null);
 }
 
-/** The last `Pipeline directory: <path>` line of the run's log, or null. */
 export function pipelineDirOf(logText) {
   const lines = String(logText ?? '').split(/\r?\n/);
   let found = null;
@@ -29,7 +24,6 @@ export function pipelineDirOf(logText) {
   return found;
 }
 
-/** Outcome file text (untrusted) → { ok: true, outcome } | { ok: false, error }. */
 export function parseOutcomeText(text) {
   const raw = String(text ?? '');
   if (Buffer.byteLength(raw, 'utf8') > MAX_OUTCOME_BYTES) return { ok: false, error: 'the outcome file is larger than 1024 bytes' };
@@ -47,10 +41,6 @@ export function parseOutcomeText(text) {
 
 const POSTED = 'The review is posted on the pull request.';
 
-/**
- * The check the Post job reports. `outcome` is the parsed outcome, `{ invalid: error }`, or null/undefined
- * (no file); `post` is `{ exit, json }` of `worca pr post --json`. No verdict text goes into the check.
- */
 export function checkFor({ fork, outcome, post, verdictField }) {
   const res = (conclusion, title, summary) => ({ conclusion, title, summary });
   if (fork) return res('neutral', 'Not reviewed: pull requests from forks are not reviewed', 'Pull requests from forks are not reviewed.');

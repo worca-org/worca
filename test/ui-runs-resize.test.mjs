@@ -1,4 +1,3 @@
-// test/ui-runs-resize.test.mjs — QA 2: the Runs list's resize handle (ui/public/runs-resize.mjs).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -90,7 +89,7 @@ test('a cancelled pointer ends the drag: no listener left behind', () => {
 });
 
 test('with no stored width, keys start from the list\'s rendered width, not a width measured while hidden', () => {
-  const { win, shell, handle } = setup({ shellWidth: 0 });      // mounted while the Runs view was hidden
+  const { win, shell, handle } = setup({ shellWidth: 0 });
   const pane = shell.querySelector('.runs-list-pane');
   pane.getBoundingClientRect = () => ({ width: 300, height: 600, top: 0, left: 0, right: 300, bottom: 600 });
   handle.dispatchEvent(new win.FocusEvent('focus'));

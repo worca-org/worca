@@ -1,7 +1,3 @@
-// test/ui-chat-widget-pieces.test.mjs — the four pictures a chat-written widget row can carry (chat flow plan C20, D21):
-// cells, ring, changes and clock, each drawn as the card's figure (the square cards of the redesign, 2026-12-09). jsdom,
-// `paintPiece` alone and through `paintWidget`; the clock's own tick on mocked timers. The view is built by hand in
-// widgetView's shape (src/shared/chat-widgets/view.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -27,7 +23,6 @@ test('pieces: cells, the count of the done ones written large over one cell per 
   const box = el.querySelector(':scope > span.chat-cells');
   assert.ok(box, 'the run card\'s cells (C12)');
   assert.deepEqual([...el.children].map((n) => n.className), ['chat-piece-figure', 'chat-cells'], 'the count, then the cells under it');
-  // The count is the cells' own name written large: the cells carry the name, so the count is not read twice.
   const figure = el.firstElementChild;
   assert.equal(figure.tagName, 'SPAN');
   assert.equal(figure.getAttribute('aria-hidden'), 'true');
@@ -50,7 +45,6 @@ test('pieces: cells, the count of the done ones written large over one cell per 
   paintPiece(doc, el, { kind: 'cells', cells: ['wait', 'wait', 'wait'] });
   assert.equal(box.getAttribute('aria-label'), '0 of 3 done');
   assert.equal(figure.textContent, '0/3', 'nothing done reads 0, the total still said');
-  // Working and failed cells are not done: the large count says the done ones alone, the name says the rest.
   paintPiece(doc, el, { kind: 'cells', cells: ['work', 'failed', 'done'] });
   assert.equal(figure.textContent, '1/3');
   assert.equal(box.getAttribute('aria-label'), '1 of 3 done, 1 working, 1 failed');
@@ -80,7 +74,6 @@ test('pieces: the ring is a 168px inline svg named "6 of 8" with "6/8" inside, i
   assert.deepEqual(['x', 'y', 'text-anchor', 'dominant-baseline'].map((a) => text.getAttribute(a)), ['84', '84', 'middle', 'central'],
     'the count in the ring\'s middle');
   assert.equal(text.getAttribute('data-fit'), 'l');
-  // Repainted in place; nothing round in CSS (no class has to pass the round rule).
   paintPiece(doc, el, { kind: 'ring', done: 0, total: 12 });
   assert.equal(el.querySelector('svg'), svg, 'the same svg');
   assert.equal(svg.getAttribute('aria-label'), '0 of 12');
@@ -89,8 +82,6 @@ test('pieces: the ring is a 168px inline svg named "6 of 8" with "6/8" inside, i
   paintPiece(doc, el, { kind: 'ring', done: 12, total: 12 });
   assert.equal(arc.getAttribute('stroke-dasharray'), `${circ.toFixed(2)} ${circ.toFixed(2)}`);
   assert.equal(arc.getAttribute('visibility'), 'visible');
-  // The count's size steps down with its length: up to 5 characters the largest, up to 7 the middle one, then the
-  // small one, held to the ring's inner width.
   const fit = (done, total) => {
     paintPiece(doc, el, { kind: 'ring', done, total });
     return [text.textContent, text.getAttribute('data-fit'), text.getAttribute('textLength'), text.getAttribute('lengthAdjust')];
@@ -136,7 +127,6 @@ test('pieces: changes, +added over −removed, a two-part bar under them, then t
   assert.deepEqual([add.hidden, del.hidden, bar.hasAttribute('data-empty')], [false, false, false]);
 });
 
-// Chat widgets fixes C5: the run card's change line writes its numbers as this picture does, from the same two exports.
 test('pieces: MINUS is the minus sign (U+2212) and grouped writes a number with commas, as the changes picture uses them', () => {
   assert.equal(MINUS, '\u2212');
   assert.equal(grouped(1204), '1,204');
@@ -178,7 +168,6 @@ test('pieces: the clock says its size: the largest up to five characters, one st
   assert.deepEqual(fitOf({ kind: 'clock', since: iso(AT - (38 * 60_000 + 12_000)) }), ['38:12', 'l'], 'five characters: the card\'s largest type');
   assert.deepEqual(fitOf({ kind: 'clock', since: iso(AT - 72 * 60_000) }), ['1h 12m', 'm'], 'six: one step down, so it stays on one line');
   assert.deepEqual(fitOf({ kind: 'clock', until: iso(AT + 134 * 60_000) }), ['2h 14m', 'm']);
-  // The size follows the words as the clock ticks: 59:59 is five characters, an hour and ten minutes is six.
   const el = host(doc);
   paintPiece(doc, el, { kind: 'clock', since: iso(AT - (59 * 60_000 + 59_000)) });
   const time = el.querySelector('.chat-piece-clock');
@@ -213,8 +202,6 @@ test('pieces: the clock ticks once a second while shown, and stops when it goes'
   t.mock.timers.tick(5000);
   assert.equal(left.textContent, '0:00', 'until stops at 0:00');
 
-  // A hidden page or card does not tick (the Chat page is hidden with the .hidden class, a folded card's rows with
-  // the hidden attribute); shown again, the next tick catches up.
   doc.body.classList.add('hidden');
   const before = time.textContent;
   t.mock.timers.tick(2000);
@@ -223,7 +210,6 @@ test('pieces: the clock ticks once a second while shown, and stops when it goes'
   t.mock.timers.tick(1000);
   assert.equal(time.textContent, '3:34');
 
-  // A clock that becomes another piece, or goes, stops ticking; with none left the timer ends.
   paintPiece(doc, down, null);
   assert.equal(down.children.length, 0, 'no piece: the host is empty');
   el.remove();
@@ -235,6 +221,18 @@ test('pieces: the clock ticks once a second while shown, and stops when it goes'
   t.mock.timers.tick(1000);
   assert.ok(again.querySelector('svg.chat-piece-ring'), 'the ring took its place');
   assert.equal(again.querySelector('.chat-piece-clock'), null);
+});
+
+test('pieces: the clock ticks where a timer is a plain number, as in a browser', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: AT });
+  const ticks = t.mock.method(globalThis, 'setInterval', () => 7);
+  const doc = fresh();
+  const el = host(doc);
+  paintPiece(doc, el, { kind: 'clock', since: iso(AT - 200_000) });
+  t.mock.timers.setTime(AT + 1000);
+  ticks.mock.calls[0].arguments[0]();
+  assert.equal(el.querySelector('.chat-piece-clock').textContent, '3:21');
+  paintPiece(doc, el, null);
 });
 
 test('pieces: an unknown or missing piece paints nothing; a new kind replaces the old one', () => {
@@ -250,8 +248,6 @@ test('pieces: an unknown or missing piece paints nothing; a new kind replaces th
   paintPiece(doc, el, undefined);
   assert.equal(el.children.length, 0);
 });
-
-// ---- through paintWidget: the piece is the row's first part ----
 
 const rowOf = (piece, extra = {}) => ({ mark: null, text: 'Tasks', end: '', child: false, opens: null, piece, ...extra });
 const view = (rows) => ({ id: 'pics', title: 'Pictures', sub: '', folded: false, hero: null, rows, more: 0, moreOpens: null, buttons: [] });
@@ -275,10 +271,8 @@ test('pieces in a card: the cells come before their label and value; the row say
   assert.equal(cells.querySelector('.chat-widget-end').textContent, '1 of 2');
   assert.equal(plain.hasAttribute('data-piece'), false);
   assert.equal(plain.querySelector('.chat-widget-piece'), null, 'a row without a piece has no piece box');
-  // The picture is the card's figure: the card draws no count of its own over it.
   assert.equal(el.hasAttribute('data-hero'), false);
   assert.equal(el.querySelector(':scope > .chat-widget-segs').hidden, true, 'a piece row: no segments shown');
-  // An unmarked picture row says so, and its mark box holds nothing: the stylesheet starts its label at the card's edge.
   assert.equal(cells.dataset.mark, 'none');
   assert.equal(cells.querySelector(':scope > .chat-widget-mark').childNodes.length, 0);
 });
@@ -306,8 +300,6 @@ test('pieces in a card: each picture\'s parts stand in the row\'s piece box, bef
   for (const n of [...el.querySelectorAll('.chat-widget-piece')]) paintPiece(doc, n, null);
 });
 
-// ---- the pieces' look (ui/public/chat/chat-widgets.css; tokens only is test/ui-chat-widgets-css.test.mjs's) ----
-
 const RULES = cssRules(readFileSync('ui/public/chat/chat-widgets.css', 'utf8'));
 const body = (sel) => {
   const r = RULES.find((x) => x.sel === sel && x.media === '');
@@ -315,7 +307,6 @@ const body = (sel) => {
   return r.body;
 };
 const ROOT = readFileSync('ui/public/shell/self-hosted.css', 'utf8');
-/** A root token's value (ui/public/shell/self-hosted.css). */
 const token = (name) => {
   const m = ROOT.match(new RegExp(`(?:^|[;{\\s])${name}:([^;]+);`));
   assert.ok(m, `${name} is a root token`);
@@ -323,7 +314,6 @@ const token = (name) => {
 };
 
 test('pieces: the look is the square card\'s: the picture is the card\'s figure, above the row\'s own line, in the large type, in tokens', () => {
-  // The piece's box right over the row's line: a card is as tall as what it holds, so no row takes room that is left.
   const row = body('.chat-widget-row[data-piece]');
   assert.match(row, /(?:^|;)display:grid;/);
   assert.match(row, /grid-template-areas:"piece piece piece" "mark text end";/, 'the piece above the row\'s line');
@@ -338,7 +328,6 @@ test('pieces: the look is the square card\'s: the picture is the card\'s figure,
     'with no mark the label starts at the card\'s edge');
   assert.equal(RULES.some((r) => r.sel.includes(':only-child')), false, 'the only row is as tall as it is: nothing fills the card');
   assert.match(body('.chat-widget-piece'), /(?:^|;)flex-direction:column;/);
-  // The ring is no longer beside its label: it is centred over it, as every picture is over its line.
   assert.equal(RULES.some((r) => r.sel.includes('[data-piece="ring"]')), false, 'no rule of its own for a ring row');
   assert.match(body('.chat-piece-ring'), /(?:^|;)align-self:center;/);
   assert.match(body('.chat-piece-ring circle'), /stroke-width:9;/);
@@ -346,15 +335,12 @@ test('pieces: the look is the square card\'s: the picture is the card\'s figure,
   assert.match(body('.chat-piece-ring .trk'), /^stroke:var\(--line-2\);?$/, 'the accent on --line-2');
   assert.match(body('.chat-piece-ring .arc'), /stroke:var\(--cwg-accent\);/);
   assert.match(body('.chat-piece-ring .arc'), /stroke-linecap:round;/);
-  // The ring's count: 32px, then 22 and 18 as it grows (widget-pieces.mjs writes data-fit).
   assert.match(body('.chat-piece-ring text'), /font-size:var\(--fs-hero\);/);
   assert.match(body('.chat-piece-ring text'), /fill:var\(--ink\);/);
   assert.match(body('.chat-piece-ring text'), /font-weight:600;/);
   assert.match(body('.chat-piece-ring text[data-fit="m"]'), /^font-size:var\(--fs-page\);?$/);
   assert.match(body('.chat-piece-ring text[data-fit="s"]'), /^font-size:var\(--fs-subpage\);?$/);
   assert.deepEqual(['--fs-hero', '--fs-page', '--fs-subpage'].map(token), ['32px', '22px', '18px']);
-  // The cells' count is in the figure's type; the cells under it are 36px high with the 8px corner. The card's own
-  // figure is gone (its count is in the head), so the pieces' rules stand alone.
   const num = body('.chat-piece-num');
   assert.match(num, /font-size:var\(--fs-figure\);/);
   assert.match(num, /font-weight:600;/);
@@ -367,7 +353,6 @@ test('pieces: the look is the square card\'s: the picture is the card\'s figure,
   assert.deepEqual(['--fs-figure', '--fs-stat'].map(token), ['44px', '22px']);
   assert.match(body('.chat-widget-piece > .chat-cells > .chat-cell'), /(?:^|;)height:36px;/);
   assert.match(body('.chat-widget-piece > .chat-cells > .chat-cell'), /border-radius:var\(--r-md\);/);
-  // Changes: added over removed, 32px each; removed in the accent's ink; a 16px bar of ink and accent; the files small.
   const nums = body('.chat-piece-nums');
   assert.match(nums, /(?:^|;)flex-direction:column;/, 'each number on its own line');
   assert.match(nums, /font-size:var\(--fs-hero\);/);
@@ -382,7 +367,6 @@ test('pieces: the look is the square card\'s: the picture is the card\'s figure,
   assert.match(body('.chat-piece-bar[data-empty]'), /background:var\(--line-2\);/, 'nothing changed: the track');
   assert.match(body('.chat-piece-files'), /font-size:var\(--fs-caption\);/, '11px');
   assert.match(body('.chat-piece-files'), /color:var\(--cwg-ink-3\);/);
-  // The clock is the card's largest type; longer words take the figure's.
   const clock = body('.chat-piece-clock');
   assert.match(clock, /font-size:var\(--fs-clock\);/);
   assert.match(clock, /line-height:68px;/);
@@ -392,8 +376,6 @@ test('pieces: the look is the square card\'s: the picture is the card\'s figure,
   assert.match(clock, /color:var\(--ink\);/);
   assert.match(body('.chat-piece-clock[data-fit="m"]'), /font-size:var\(--fs-figure\);/);
   assert.equal(token('--fs-clock'), '64px');
-  // One accent on the grey scale: no piece is green, amber or red. Nothing is a circle in CSS (the ring is an svg);
-  // the only pills are the bar's.
   const pieces = RULES.filter((r) => /chat-piece/.test(r.sel));
   assert.equal(pieces.some((r) => /var\(--(?:green|red|amber|peach|violet)/.test(r.body)), false, 'no signal colour');
   assert.equal(pieces.some((r) => /border-radius:50%/.test(r.body)), false, 'nothing round');

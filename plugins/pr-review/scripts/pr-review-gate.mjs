@@ -1,6 +1,3 @@
-// plugins/pr-review/scripts/pr-review-gate.mjs — the `prReviewGate` script: diff the PR against its
-// base, load the criteria from the BASE branch only, run the checks before any model, and say
-// whether to review or skip. Every output is written on both paths; the verdict picks which fire.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, sep } from 'node:path';
@@ -20,9 +17,6 @@ function noBase(got) {
   return new Error(`prReviewGate: no base to diff against: set the gate's "base" param or start the run from a PR review rule (got "${got || 'nothing'}")`);
 }
 
-/** The base ref: the param, else the LAST "Review this pull request." line of the task text
- *  (earlier lines are the PR's own title and body: untrusted). `exec({ ref })` says whether the
- *  ref names a commit; it is the only side effect. */
 export function resolveBase({ param, taskText, exec }) {
   let ref = typeof param === 'string' ? param.trim() : '';
   if (!ref) {
@@ -36,10 +30,6 @@ export function resolveBase({ param, taskText, exec }) {
 
 const EVIDENCE_LINE = /^Browser evidence folder: `([^`]+)`$/;
 
-/** The folder the browser evidence is read from: the param, else the `Browser evidence folder:` line CI writes after
- *  the task's review sentence (ci/review-task.mjs; the pull request's own text is quoted above it); '' when neither
- *  names one. It must be an absolute folder that neither is nor lies in the checkout, by its text and by where it
- *  really is: the checkout is the pull request's. */
 export function resolveEvidenceDir({ param, taskText, top }) {
   let dir = typeof param === 'string' ? param.trim() : '';
   if (!dir) {
@@ -68,7 +58,6 @@ function readTask(inputs) {
   try { return readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
-// The -U3 diff, cut at a file boundary when it is larger than maxBytes.
 function boundDiff(u3, maxBytes, paths) {
   if (Buffer.byteLength(u3) <= maxBytes) return { text: u3, cut: null };
   const sections = u3.split(/^(?=diff --git )/m).filter(Boolean);
@@ -90,14 +79,12 @@ function skipped(reason) {
   return { summary: `Skipped: ${reason}`, verdict: { summary: reason, issues: [{ severity: 'major', title: 'Review skipped', detail: reason, location: '' }] } };
 }
 
-// A link's path and target are the pull request's own text: one plain line each, cut short.
 const plain = (s) => JSON.stringify(String(s).replace(/[^\x20-\x7e]/g, '?').replaceAll('`', "'").slice(0, 120));
 
 export default async function ({ inputs, outputs, params, ctx, log }) {
   requireConfined(ctx, 'prReviewGate');
   const top = runGit(ctx.cwd, ['rev-parse', '--show-toplevel']);
   if (top.status !== 0) {
-    // Every output is written on both paths, so a later step never reads a missing file.
     writeFileSync(outputs.diff.path, `# Pull request diff\n\n${NOT_A_CHECKOUT}\n`, 'utf8');
     writeFileSync(outputs.scan.path, `${JSON.stringify({ version: 1, base: null, head: null }, null, 2)}\n`, 'utf8');
     skipFiles(outputs, NOT_A_CHECKOUT, '', '');
@@ -124,10 +111,6 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     cwd: ctx.cwd, base, criteriaDir: params.criteriaDir, exec: git,
   });
   for (const w of warnings) log('warn', w);
-  // Links that leave the checkout. One the pull request adds or changes is never a reason to skip: the review is held
-  // on it by the next step (scripts/pr-review-hold.mjs), which starts no reviewer, and assemble posts it as the review.
-  // One the base branch already has is recorded and the review goes on: a reviewer's read through it is refused by the
-  // run's read scope, and its search does not follow links.
   const links = linksOut({ top: top.stdout.trim(), exec: git, changed: paths });
   scan.linksOut = links;
   const held = linkIssues(links).length;

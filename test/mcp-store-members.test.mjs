@@ -1,11 +1,13 @@
-// test/mcp-store-members.test.mjs — MCP memberships (design §4.2–§4.5): values and secrets write semantics,
-// the $env MCP_* rule, URL-safe secrets, the `pending` marker order, Team state, deleteMember, recordTest,
-// testFingerprint.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { freshHomes, plain, put, disk, recordWrites } from './helpers/mcp-store-fixtures.mjs';
-import { readMcpStore, createSet, putMember, deleteMember, recordTest, testFingerprint } from '../src/core/mcp/store.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { join } from 'node:path';
+import { freshHomes, plain, put, disk, recordWrites, file as storeFile, vaultOn, vaultOf } from './helpers/mcp-store-fixtures.mjs';
+import { readMcpStore, createSet, putMember, deleteMember, recordTest, testFingerprint, mcpDir } from '../src/core/mcp/store.mjs';
 import { validateMcpDefinition } from '../src/core/mcp/definitions.mjs';
+import { isVaultRef } from '../src/core/secrets/refs.mjs';
+import { vaultForHome } from '../src/core/secrets/settings-vault.mjs';
 
 freshHomes(after);
 const S = 'plugin:acme-tools/sentry';
@@ -84,14 +86,14 @@ test('deleteMember: sets, then secrets, then tests', async () => {
   assert.deepEqual(writes[1].json.sets, {});
   assert.deepEqual(writes[2].json.tests, {});
   await assert.rejects(deleteMember('billing', S), status(404));
-  await assert.rejects(deleteMember('nope', S), status(404)); // a stale Settings tab: 404, never a TypeError
+  await assert.rejects(deleteMember('nope', S), status(404));
 });
 
 test('recordTest writes only its own entry, re-read under the lock: a Test finishing after an edit keeps the edit', async () => {
   await createSet('Billing');
   await putMember('billing', S, { values: { org: 'before' } }, { def });
   const result = { at: '2026-09-29T10:00:00.000Z', ok: true, tools: ['search_issues'], error: null, fingerprint: 'abc' };
-  await putMember('billing', S, { values: { org: 'after' } }, { def }); // the edit lands while the Test runs
+  await putMember('billing', S, { values: { org: 'after' } }, { def });
   const writes = await recordWrites(async () => assert.equal(await recordTest('billing', S, result), true));
   assert.deepEqual(writes.map((w) => w.file), ['tests']);
   assert.equal(disk('sets').sets.billing.members[0].values.org, 'after');
@@ -118,15 +120,10 @@ test('a member marked pending by an interrupted write stays pending until its ne
   assert.deepEqual(disk('sets').sets.billing.members[0], { server: S, enabled: true, values: { org: 'a' } });
 });
 
-// ── vault on (file-backed OS-store fake): secrets are vault references, bound to SERVERID/FIELDKEY ──────────
-const { readFileSync: vaultRead } = await import('node:fs');
-const { isVaultRef } = await import('../src/core/secrets/refs.mjs');
-const { file: storeFile, vaultOn, vaultOf } = await import('./helpers/mcp-store-fixtures.mjs');
-
 test('vault on: a secret is stored as a vault reference, $env verbatim, the echo keeps the reference, a re-save leaves one entry', () => vaultOn(async () => {
   await createSet('Billing');
   await putMember('billing', S, { values: { org: 'acme' }, secrets: { token: 'tok-vault-0001', key: { $env: 'MCP_SENTRY_KEY' } } }, { def });
-  const text = vaultRead(storeFile('secrets'), 'utf8');
+  const text = readFileSync(storeFile('secrets'), 'utf8');
   assert.ok(!text.includes('tok-vault-0001'));
   const sec = disk('secrets').sets.billing[S];
   assert.ok(isVaultRef(sec.token.value), sec.token.value);
@@ -145,6 +142,25 @@ test('vault on: a secret is stored as a vault reference, $env verbatim, the echo
   assert.equal(await vaultOf().resolve(next, { store: 'mcp', field: `${S}/token` }), 'tok-vault-0002');
   await putMember('billing', S, { secrets: { token: null } }, { def });
   assert.equal((await vaultOf().list()).length, 0, 'a cleared secret leaves no entry');
+}));
+
+test('vault on: another write that comes in while a new secret is sealed does not remove its vault entry', () => vaultOn(async () => {
+  await createSet('Billing');
+  await putMember('billing', S, { secrets: { key: 'key-vault-0001' } }, { def });
+  const outside = AsyncLocalStorage.snapshot();
+  const vault = await vaultForHome();
+  const real = vault.transaction;
+  let other = null;
+  vault.transaction = async (fn) => {
+    const r = await real(fn);
+    other ??= outside(() => createSet('Shop'));
+    if (!existsSync(join(mcpDir(), '.lock'))) await other;
+    return r;
+  };
+  try { await putMember('billing', S, { secrets: { token: 'tok-vault-0003' } }, { def }); } finally { vault.transaction = real; }
+  await other;
+  const saved = disk('secrets').sets.billing[S].token.value;
+  assert.equal(await vaultOf().resolve(saved, { store: 'mcp', field: `${S}/token` }), 'tok-vault-0003');
 }));
 
 test('vault on: an MCP write inside a vault transaction is refused lock-order before it waits', () => vaultOn(async () => {

@@ -1,7 +1,3 @@
-// test/design-preview-inline.test.mjs - Design P8 Task 8: the server-side `inline` default (L8.17, L8.18). Behind an
-// identity proxy (Cloudflare Access, an issuer, or WORCA_INSECURE_NO_IDENTITY_CHECK) the sandboxed preview frame may
-// get no cookies for its subresources, so the doc embeds its CSS, fonts and images. WORCA_DESIGN_PREVIEW_INLINE `1` or
-// `0` wins; any other value means "use the rule".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { designPreviewInline } from '../src/core/design/preview-gate.mjs';

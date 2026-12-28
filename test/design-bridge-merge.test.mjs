@@ -66,7 +66,6 @@ test("M5: applying one section does not recount the others", () => {
   let calls = 0;
   const b = bootBridge({ html: '<!doctype html><html><head></head><body><section data-section="price"><p>p</p></section><div data-worca-slot="hero"></div></body></html>', before(win) {
     const all = win.Element.prototype.querySelectorAll;
-    // The count is a query of every element under the root ('*').
     win.Element.prototype.querySelectorAll = function (s) { if (this.getAttribute('data-section') === 'price' && s === '*') calls++; return all.call(this, s); };
   } });
   b.send('hello', { mode: 'build', kind: 'web', canvas: { w: 1440 } });
@@ -148,19 +147,16 @@ test('plan removes only what left an earlier plan; a first plan removes nothing'
 });
 test('plan removal reads every dropped section\'s place once, under the plan it leaves, before removing any', () => {
   const shell = (tail) => `<!doctype html><html><head></head><body><main data-section="price"><div data-worca-slot="hero"></div></main>${tail}</body></html>`;
-  // Dropping both: hero's slot goes, and price's place is still its own slot, never the wrapper hero's removal frees.
   const b = bootBridge({ html: shell('<div data-worca-slot="price"></div>') });
   b.send('plan', { sections: [{ id: 'hero' }, { id: 'price' }] });
   b.send('plan', { sections: [] });
   assert.deepEqual([b.of('err'), b.doc.body.innerHTML], [[], '<main data-section="price"></main>']);
-  // Dropping hero only: under the plan that leaves, the wrapper is no root, so hero's slot in it is hero's place.
   const c = bootBridge({ html: shell('') });
   c.send('plan', { sections: [{ id: 'hero' }, { id: 'price' }] });
   c.send('plan', { sections: [{ id: 'price' }] });
   assert.deepEqual([c.of('err'), c.doc.body.innerHTML], [[], '<main data-section="price"></main><div data-worca-slot="price"></div>']);
 });
 test('after a plan only planned ids are guarded, and an empty plan guards none: a wrapper around an unplanned slot is a root', () => {
-  // Text arrived for hero before the first plan, and an empty plan: either way price's rev merges into the wrapper.
   const text = (b) => b.send('section', { id: 'hero', rev: 1, html: 'just text', final: false });
   for (const [shape, first, sections] of [['text first', text, [{ id: 'price' }]], ['empty plan', () => {}, []]]) {
     const b = bootBridge({ html: '<!doctype html><html><head></head><body><main data-section="price"><div data-worca-slot="hero"></div></main></body></html>' });
@@ -205,7 +201,7 @@ test('strip: handlers and script URLs are removed, and the rest of the element s
   const b = bootBridge({ html: SLOTS });
   const html = `<section onclick="x()">
     <img id="i" src="a.png" onerror="x()" ONLOAD="x()"><a id="a" class="c" href="javascript:x()">a</a>
-    <a id="t" href=" JaVa&#9;ScRiPt:x()">b</a><a id="v" href="vbscript:x()">c</a><a id="ok" href="#top">d</a>
+    <a id="t" href=" JaVa&#9;ScRiPt:x()">b</a><a id="v" href="vbscript:x()">c</a><a id="n" href="&#1;javascript:x()">n</a><a id="ok" href="#top">d</a>
     <svg><a id="s" xlink:href="javascript:x()"><text>e</text></a></svg>
     <form id="f" action="javascript:x()"><button id="fb" formaction="javascript:x()">f</button></form>
     <details id="d" ontoggle="x()"></details></section>`;
@@ -214,7 +210,7 @@ test('strip: handlers and script URLs are removed, and the rest of the element s
   assert.equal(b.doc.querySelector('[data-section="hero"]').hasAttribute('onclick'), false);
   assert.deepEqual([...$('i').attributes].map((x) => x.name), ['id', 'src']);
   assert.deepEqual([...$('a').attributes].map((x) => x.name), ['id', 'class']);
-  for (const id of ['t', 'v']) assert.equal($(id).hasAttribute('href'), false);
+  for (const id of ['t', 'v', 'n']) assert.equal($(id).hasAttribute('href'), false);
   assert.equal($('ok').getAttribute('href'), '#top');
   assert.equal($('s').hasAttribute('xlink:href'), false);
   assert.equal($('f').hasAttribute('action'), false);
@@ -244,9 +240,6 @@ test('a section whose markup clobbers document methods breaks no later section, 
   const html = b.doc.documentElement;
   html.setAttribute('data-scroll', '0,777,0,0');
   const names = ['createElement', 'createElementNS', 'querySelector', 'querySelectorAll', 'createRange', 'head', 'body', 'documentElement'];
-  // jsdom's own selector engine walks elements with document.createTreeWalker(node, SHOW_CONTAINER), so markup
-  // that clobbers it would break jsdom, not just the bridge. Modelled instead: a walk over text or comments, or
-  // with a filter (the bridge's tail and marker walks), fails as it would on an img.
   const { SHOW_TEXT, SHOW_COMMENT } = b.win.NodeFilter;
   Object.defineProperty(b.doc, 'createTreeWalker', { configurable: true, value(node, show, filter) {
     if (filter !== undefined || show & (SHOW_TEXT | SHOW_COMMENT)) throw new TypeError('document.createTreeWalker is not a function');
@@ -256,7 +249,7 @@ test('a section whose markup clobbers document methods breaks no later section, 
   assert.equal(b.doc.createElement.localName, 'img', 'named properties override built-ins on Document');
   b.send('section', { id: 'price', rev: 1, html: '<section><p>B</p></section>', final: true });
   b.send('css', { file: 'global', rev: 1, text: 'p{color:red}', final: true });
-  // A new root tag: morphdom would make the new root with document.createElement.
+  const p = b.win.Document.prototype.querySelector.call(b.doc, '[data-section="price"] p');
   b.send('section', { id: 'price', rev: 2, html: '<div><p>B2</p></div>', final: true });
   b.send('plan', { sections: [{ id: 'hero' }, { id: 'price' }, { id: 'faq' }] });
   b.send('hello', { mode: 'build', kind: 'web' });
@@ -265,6 +258,7 @@ test('a section whose markup clobbers document methods breaks no later section, 
   assert.deepEqual(b.of('applied').map((a) => [a.id, a.rev]), [['hero', 1], ['price', 1], ['price', 2], ['hero', 0], ['price', 0]]);
   const q = (s) => b.win.Document.prototype.querySelector.call(b.doc, s);
   assert.equal(q('[data-section="price"]').outerHTML, '<div data-section="price"><p>B2</p></div>');
+  assert.equal(q('[data-section="price"] p'), p, 'a new root tag still keeps what the section holds');
   assert.equal(q('style[data-worca-css="global"]').parentNode.localName, 'head');
   assert.equal(q('[data-worca-slot="faq"]').previousElementSibling, q('[data-section="price"]'), 'body is the container: after its neighbour');
   const rects = b.of('rects').at(-1);
@@ -285,22 +279,17 @@ test('form controls that override form members break no hello, rects, css, plan 
   assert.deepEqual(b.of('applied').map((a) => [a.id, a.added, a.rect, a.tail.tag, a.overflow]),
     [['a', 5, [0, 10, 100, 50], 'b', true], ['f', 2, [0, 0, 0, 0], 'input', false]]);
   b.clock.frame();
-  // a slot inside a form is no nested section, and a form slot is a slot
   assert.deepEqual(b.of('rects').at(-1).sections.map((s) => [s.id, s.rect]),
     [['a', [0, 10, 100, 50]], ['f', [0, 0, 0, 0]], ['w', [0, 0, 0, 0]], ['v', [0, 0, 0, 0]], ['b', [0, 0, 0, 0]]]);
   assert.ok(b.observed.has(q('form')), 'the form root is watched');
-  // tokens goes before every other style, here one inside the form
   b.send('css', { file: 'tokens', rev: 1, text: ':root{--a:1}', final: true });
   assert.equal(q('style[data-worca-css="tokens"]').nextElementSibling, q('style[data-worca-css="zz"]'));
-  // the second plan removes f, a form, and puts n after a, a form
   const ALL = [{ id: 'w' }, { id: 'v' }, { id: 'b' }];
   b.send('plan', { sections: [{ id: 'a' }, { id: 'f' }, ...ALL] });
   b.send('plan', { sections: [{ id: 'a' }, { id: 'n' }, ...ALL] });
   assert.deepEqual([...b.doc.body.children].map((e) => attr(e, 'data-section') ?? attr(e, 'data-worca-slot') ?? e.id), ['a', 'n', 'wrap', 'v', 'b']);
-  // a form slot is replaced where it stands
   b.send('section', { id: 'v', rev: 1, html: '<section>V</section>', final: true });
   assert.equal(q('[data-section="v"]').outerHTML, '<section data-section="v">V</section>');
-  // b's root is a form, kept as its root; once it leaves the doc, the next apply goes to b's new slot
   b.send('section', { id: 'b', rev: 1, html: '<form><input name="m"><p>B</p></form>', final: true });
   const fb = overrideByControl(q('[data-section="b"]'));
   const slot = b.doc.createElement('div');
@@ -308,12 +297,10 @@ test('form controls that override form members break no hello, rects, css, plan 
   b.win.Element.prototype.replaceWith.call(fb, slot);
   b.send('section', { id: 'b', rev: 2, html: '<section>B2</section>', final: true });
   assert.equal(q('[data-section="b"]').outerHTML, '<section data-section="b">B2</section>');
-  // a new root tag: a's children move to the new root in their order, the same nodes
   const kept = q('[data-section="a"] input');
   b.send('section', { id: 'a', rev: 1, html: '<div><div><input name="m"></div><b>A</b></div>', final: true });
   assert.equal(q('[data-section="a"]').outerHTML, '<div data-section="a"><div><input name="m"></div><b>A</b></div>');
   assert.equal(q('[data-section="a"] input'), kept);
-  // morphdom asks the bridge whether a nested form is unchanged
   b.send('section', { id: 'n', rev: 1, html: '<section><form><input name="isEqualNode"><p>1</p></form></section>', final: true });
   overrideByControl(q('[data-section="n"] form'), ['isEqualNode']);
   b.send('section', { id: 'n', rev: 2, html: '<section><form><input name="isEqualNode"><p>2</p></form></section>', final: true });
@@ -321,7 +308,6 @@ test('form controls that override form members break no hello, rects, css, plan 
   assert.deepEqual(b.of('err'), []);
 });
 test('a form a live apply makes: controls named after its members change nothing the bridge strips, marks or settles', () => {
-  // The form is made by the apply's own parse, so the override is modelled on HTMLFormElement.prototype.
   const NAMES = ['attributes', 'setAttribute', 'getBoundingClientRect', 'parentNode'];
   const b = bootBridge({ html: SLOT_HERO, animate: true, before: (win) => overrideOnFormPrototype(win, NAMES) });
   b.send('section', { id: 'hero', rev: 1, final: true,
@@ -333,7 +319,6 @@ test('a form a live apply makes: controls named after its members change nothing
   const a = b.of('applied')[0];
   assert.deepEqual([a.rect, a.marks.map((m) => [m.tag, m.rect])], [[1, 2, 3, 4], [['form', [1, 2, 3, 4]], ...NAMES.map(() => ['input', [0, 0, 0, 0]])]]);
   assert.deepEqual(b.animated.map((x) => x.el), [form], 'the form is the one top-most element the apply added');
-  // the same root tag again: merged into the form where it stands
   const n = bootBridge({ html: SLOT_HERO, before: (win) => overrideOnFormPrototype(win, ['namespaceURI']) });
   n.send('section', { id: 'hero', rev: 1, final: true, html: '<form><input name="namespaceURI"><p>1</p></form>' });
   const root = n.win.Document.prototype.querySelector.call(n.doc, 'form');
@@ -342,13 +327,11 @@ test('a form a live apply makes: controls named after its members change nothing
   assert.deepEqual([n.win.Document.prototype.querySelector.call(n.doc, 'form'), root.textContent, n.of('err')], [root, '2', []]);
 });
 test('morphdom reading a control that overrides a form member leaves no section stuck: a new root tag, then each corrected rev', () => {
-  // morphdom compares node names before it merges a root: with `<input name="nodeName">` it throws there.
   const b = bootBridge({ html: FINISHED_HERO, before: (win) => overrideOnFormPrototype(win, ['nodeName']) });
   const q = (s) => b.win.Document.prototype.querySelector.call(b.doc, s);
   b.send('section', { id: 'hero', rev: 1, final: true, html: '<form><input name="nodeName"><p>1</p></form>' });
   assert.equal(q('[data-section="hero"]').outerHTML, '<form data-section="hero"><input name="nodeName"><p>1</p></form>');
   assert.equal(q('form').nodeName.localName, 'input', 'the override is in place');
-  // the live form now holds the control, and the correction drops it
   b.send('section', { id: 'hero', rev: 2, final: true, html: '<form><p>2</p></form>' });
   const root = q('[data-section="hero"]');
   assert.equal(root.outerHTML, '<form data-section="hero"><p>2</p></form>');
@@ -365,17 +348,13 @@ test('morphdom writing through a live form whose controls override removeChild o
   const q = (s) => b.win.Document.prototype.querySelector.call(b.doc, s);
   b.send('section', { id: 'hero', rev: 1, final: true, html: '<form><input name="removeChild"><p>1</p></form>' });
   assert.equal(q('form').removeChild.localName, 'input', 'the override is in place');
-  // morphdom removes the control with form.removeChild
   b.send('section', { id: 'hero', rev: 2, final: true, html: '<form><p>2</p></form>' });
   assert.equal(q('[data-section="hero"]').outerHTML, '<form data-section="hero"><p>2</p></form>');
   b.send('section', { id: 'hero', rev: 3, final: true, html: '<form><input name="appendChild"><p>3</p></form>' });
-  // morphdom adds a child with form.appendChild
   b.send('section', { id: 'hero', rev: 4, final: true, html: '<form><input name="appendChild"><p>4</p><p>more</p></form>' });
   assert.equal(q('[data-section="hero"]').outerHTML, '<form data-section="hero"><input name="appendChild"><p>4</p><p>more</p></form>');
   b.send('section', { id: 'hero', rev: 5, final: true, html: '<form><p>5</p></form>' });
   assert.equal(q('[data-section="hero"]').outerHTML, '<form data-section="hero"><p>5</p></form>');
-  // A keyed control is removed last, after morphdom has moved the new `b` out of the parsed markup: the section is
-  // parsed again, never rebuilt from what morphdom left of it.
   b.send('section', { id: 'hero', rev: 6, final: true, html: '<form><input id="k" name="removeChild"><p>6</p></form>' });
   b.send('section', { id: 'hero', rev: 7, final: true, html: '<form><p>7</p><b>new</b></form>' });
   assert.equal(q('[data-section="hero"]').outerHTML, '<form data-section="hero"><p>7</p><b>new</b></form>');
@@ -404,11 +383,7 @@ test('a merge that throws after moving parsed nodes still puts the whole section
   assert.deepEqual([q('[data-section="hero"]').outerHTML, b.of('err'), b.of('applied').map((a) => [a.rev, a.added])],
     ['<section data-section="hero"><h1>d</h1></section>', [], [[1, 3], [2, 0]]]);
 });
-/**
- * A form's named properties include every control whose form owner it is, a `form=` control placed elsewhere too, as
- * form.elements does: modelled for `names` on HTMLFormElement.prototype (jsdom has none), counting the overridden reads
- * in `reads.n`, so an endless walk shows as a count rather than a hang. Pass it as `bootBridge`'s `before`.
- */
+const READS_UNTIL_AN_ENDLESS_WALK_IS_CUT = 10_000;
 function byFormOwner(names, reads) {
   return (win) => {
     const elements = Object.getOwnPropertyDescriptor(win.HTMLFormElement.prototype, 'elements').get;
@@ -416,7 +391,7 @@ function byFormOwner(names, reads) {
       const desc = Object.getOwnPropertyDescriptor(win.Element.prototype, name) ?? Object.getOwnPropertyDescriptor(win.Node.prototype, name);
       Object.defineProperty(win.HTMLFormElement.prototype, name, { configurable: true, get() {
         const control = elements.call(this).namedItem(name);
-        if (control && ++reads.n <= 10000) return control;
+        if (control && ++reads.n <= READS_UNTIL_AN_ENDLESS_WALK_IS_CUT) return control;
         return desc.get ? desc.get.call(this) : desc.value;
       } });
     }
@@ -430,18 +405,15 @@ test('strip: no element keeps a form attribute, so a control joins only its ance
   const put = (rev, html) => b.send('section', { id: 'hero', rev, final: true, html });
   put(1, '<section><input form="f" name="nextSibling"><form id="f"></form><p>1</p></section>');
   assert.deepEqual([hero(), q('form').nextSibling], ['<section data-section="hero"><input name="nextSibling"><form id="f"></form><p>1</p></section>', q('p')]);
-  // an edit that joins a control to a form in the same section: the form and its control would name each other
   put(2, '<section><input id="k2" name="a"><form id="g"></form><p>2</p></section>');
   put(3, '<section><input id="k2" form="g" name="nextSibling"><form id="g"></form><p>3</p></section>');
   assert.equal(hero(), '<section data-section="hero"><input id="k2" name="nextSibling"><form id="g"></form><p>3</p></section>');
-  // the same rev again and again: never one more copy
   put(4, '<section><div><input name="firstChild"></div><form id="f"><p>OLD</p></form></section>');
   for (const rev of [5, 6, 7]) put(rev, '<section><div><input form="f" name="firstChild"></div><form id="f"><input name="z"><p>NEW</p></form></section>');
   assert.equal(hero(), '<section data-section="hero"><div><input name="firstChild"></div><form id="f"><input name="z"><p>NEW</p></form></section>');
   assert.deepEqual([reads.n, b.of('err')], [0, []]);
 });
 test('the doc is checked before a merge: a form root, or a form in the root, whose controls override what morphdom reads goes in whole', () => {
-  // Only the live form holds the control: the parse of the next rev is clean.
   const b = bootBridge({ html: SLOT_HERO, before: (win) => overrideOnFormPrototype(win, ['firstChild']) });
   const q = (s) => b.win.Document.prototype.querySelector.call(b.doc, s);
   const put = (rev, html) => b.send('section', { id: 'hero', rev, final: true, html });
@@ -453,7 +425,6 @@ test('the doc is checked before a merge: a form root, or a form in the root, who
   put(4, '<section><form><p>4</p></form></section>');
   assert.equal(q('[data-section="hero"]').outerHTML, '<section data-section="hero"><form><p>4</p></form></section>');
   assert.deepEqual(b.of('err'), []);
-  // A new root tag: morphdom merges into a new root, never into the form, so the form root is merged in place.
   const c = bootBridge({ html: SLOT_HERO, before: (win) => overrideOnFormPrototype(win, ['firstChild']) });
   const cq = (s) => c.win.Document.prototype.querySelector.call(c.doc, s);
   c.send('section', { id: 'hero', rev: 1, final: true, html: '<form><p>1</p><input name="firstChild"></form>' });
@@ -484,7 +455,6 @@ test('a shell body or wrapper carrying data-section is no section root: the slot
   assert.equal(b.doc.body.innerHTML,
     '<header>H</header><main><section data-section="hero"><h1>b</h1></section><section data-section="price"><p>price 2</p></section></main>');
   assert.deepEqual(b.of('rects').at(-1).sections.map((s) => s.id), ['hero', 'price']);
-  // A wrapper around finished sections holds another planned section's root: the plan gives price a slot of its own.
   const w = bootBridge({ html: '<!doctype html><html><head></head><body><main data-section="price"><section data-section="hero"><h1>a</h1></section></main></body></html>' });
   w.send('hello', { mode: 'build', kind: 'web' });
   w.send('plan', { sections: [{ id: 'hero' }, { id: 'price' }] });
@@ -494,8 +464,6 @@ test('a shell body or wrapper carrying data-section is no section root: the slot
   assert.deepEqual(w.of('err'), []);
   assert.equal(w.doc.body.innerHTML, '<main data-section="price"><section data-section="hero"><h1>b</h1></section></main><section data-section="price"><p>price</p></section>');
   assert.deepEqual(w.of('rects').at(-1).sections.map((s) => s.id), ['hero', 'price']);
-  // The same wrapper with another marked element before hero's root: it still holds hero's every node, so price's
-  // rev never wipes hero.
   const v = bootBridge({ html: '<!doctype html><html><head></head><body><main data-section="price"><div data-section="intro"></div><section data-section="hero"><h1>a</h1></section></main></body></html>' });
   v.send('plan', { sections: [{ id: 'hero' }, { id: 'price' }] });
   v.send('section', { id: 'price', rev: 1, html: '<section><p>price</p></section>', final: true });
@@ -531,7 +499,6 @@ test("the doc's own html, head and body are never a section's root", () => {
   }
 });
 test('before the first plan, an element holding another section\'s slot is no root either', () => {
-  // A slot whose id is no section id stands for no section: `cta` stays a root.
   const b = bootBridge({ html: '<!doctype html><html><head></head><body><main data-section="price"><div data-worca-slot="hero"></div></main><div data-worca-slot="price"></div>'
     + '<section data-section="cta"><div data-worca-slot="Not An Id"></div></section></body></html>' });
   b.send('hello', { mode: 'build', kind: 'web' });
@@ -569,7 +536,6 @@ test('a footer linking to other planned sections with data-section stays a root,
     [['hero', [0, 0, 1000, 400]], ['price', [0, 400, 1000, 400]], ['footer', [0, 800, 1000, 100]]]);
 });
 test('after a reload, a section whose markup names another planned section is merged in place, and that section keeps its own root', () => {
-  // Each section's markup at a rev; the served doc holds them at rev 0, as a reload of a finished build does.
   const shapes = {
     'a nav linking to price': {
       nav: (r) => `<nav data-section="nav" data-r="0,0,1000,50"><a href="#price" data-section="price" data-r="500,10,60,20">Pricing ${r}</a></nav>`,
@@ -615,7 +581,6 @@ test('a wrapper is still no root once the section it held leaves the plan: rects
 });
 test("a wrapper around another section's slot or applied root stays no root, once a link elsewhere names that section and once the plan omits it", () => {
   const html = { hero: '<section><h1>a</h1></section>', nav: '<nav><a href="#hero" data-section="hero">Hero</a></nav>', price: '<section><p>price</p></section>' };
-  // hero first: its applied root is in the wrapper; hero last: its slot still is.
   for (const order of [['hero', 'nav', 'price'], ['nav', 'price', 'hero']]) {
     const b = bootBridge({ html: '<!doctype html><html><head></head><body><div data-worca-slot="nav"></div><main data-section="price"><div data-worca-slot="hero"></div></main></body></html>' });
     b.send('plan', { sections: [{ id: 'nav' }, { id: 'hero' }, { id: 'price' }] });
@@ -623,7 +588,6 @@ test("a wrapper around another section's slot or applied root stays no root, onc
     assert.deepEqual([b.of('err'), b.doc.body.innerHTML], [[], '<nav data-section="nav"><a href="#hero" data-section="hero">Hero</a></nav>'
       + '<section data-section="price"><p>price</p></section><main data-section="price"><section data-section="hero"><h1>a</h1></section></main>'], order.join());
   }
-  // Applied before the first plan, which omits it (a first plan removes nothing).
   const c = bootBridge({ html: '<!doctype html><html><head></head><body><main data-section="price"><div data-worca-slot="x"></div></main><div data-worca-slot="price"></div></body></html>' });
   c.send('section', { id: 'x', rev: 1, html: '<section>x</section>', final: true });
   c.send('plan', { sections: [{ id: 'price' }] });
@@ -634,11 +598,9 @@ test("a wrapper around another section's slot or applied root stays no root, onc
 test("a shell band carrying data-section around a section is no root, though another section's link names that section", () => {
   const body = (hero, footer, tail = '') => `<header>H</header><div data-section="band" data-r="0,50,1000,400">${hero}</div>${footer}${tail}`;
   const hero = (r) => `<section data-section="hero" data-r="0,50,1000,400"><h1>Hi ${r}</h1></section>`;
-  // The link sits in a part of the footer.
   const footer = (r) => `<footer data-section="footer" data-r="0,900,1000,100"><nav data-section="footer-nav"><a href="#hero" data-section="hero" data-r="10,910,40,20">Top ${r}</a></nav></footer>`;
   const ids = [['hero', 0, 50, 1000, 400], ['footer', 0, 900, 1000, 100]];
   const slot = '<div data-worca-slot="price" data-r="0,1000,1000,10"></div>';
-  // After a reload, both finished; live, the footer landing first; and a shell body that names a planned section.
   for (const [shape, open, served, order, tail, rects] of [
     ['reload', '<body>', body(hero(0), footer(0)), ['hero', 'footer'], '', ids],
     ['live', '<body>', body('<div data-worca-slot="hero"></div>', '<div data-worca-slot="footer"></div>'), ['footer', 'hero'], '', ids],
@@ -660,7 +622,6 @@ test('a root comes before a slot wherever the slot stands, and only every node o
   b.clock.frame();
   assert.deepEqual([b.of('err'), b.doc.body.innerHTML, b.of('rects').at(-1).sections],
     [[], '<div data-worca-slot="hero"></div><section data-section="hero" data-r="0,9,9,9"><h1>b</h1></section>', [{ id: 'hero', rect: [0, 9, 9, 9] }]]);
-  // Hero has two slots and the wrapper holds one: a merge into it leaves hero a slot, so it is price's root.
   const c = bootBridge({ html: '<!doctype html><html><head></head><body><div data-worca-slot="hero"></div><main data-section="price"><div data-worca-slot="hero"></div></main></body></html>' });
   c.send('plan', { sections: [{ id: 'hero' }, { id: 'price' }] });
   c.send('section', { id: 'price', rev: 1, html: '<main><p>price</p></main>', final: true });
@@ -684,11 +645,24 @@ test('a form whose controls override its attributes or firstChild is put in whol
   b.send('section', { id: 'hero', rev: 2, final: true, html: markup('b', 'New') });
   assert.equal(q('[data-section="hero"]').outerHTML, '<form class="b" data-section="hero"><h1>New</h1><input name="firstChild"><input name="attributes"></form>');
   assert.deepEqual(b.of('err'), []);
-  // only the parse holds the control: morphdom would read the new form's attributes through it
   const c = bootBridge({ html: SLOT_HERO, before: (win) => overrideOnFormPrototype(win, ['attributes']) });
   c.send('section', { id: 'hero', rev: 1, final: true, html: '<section><form class="a"><p>1</p></form></section>' });
   c.send('section', { id: 'hero', rev: 2, final: true, html: '<section><form class="b"><input name="attributes"><p>2</p></form></section>' });
   assert.deepEqual([c.win.Document.prototype.querySelector.call(c.doc, 'form').outerHTML, c.of('err')], ['<form class="b"><input name="attributes"><p>2</p></form>', []]);
+});
+test('a control named like any member morphdom reads leaves no old text, in its form or after it', () => {
+  const NAMES = ['nodeName', 'nodeType', 'attributes', 'firstChild', 'nextSibling', 'parentNode', 'actualize', 'isSameNode', 'getAttribute',
+    'getAttributeNS', 'hasAttribute', 'hasAttributeNS', 'setAttribute', 'setAttributeNS', 'removeAttribute', 'removeAttributeNS', 'appendChild',
+    'insertBefore', 'removeChild', 'replaceChild'];
+  const b = bootBridge({ html: SLOT_HERO, before: (win) => overrideOnFormPrototype(win, NAMES) });
+  NAMES.forEach((name, i) => {
+    const control = `<input name="${name}">`;
+    const next = `<form id="f" class="b">${control}2<p id="k">2</p></form><p>2</p></section>`;
+    b.send('section', { id: 'hero', rev: 2 * i + 1, final: true, html: `<section><form id="f" class="a"><p id="k">1</p>${control}</form><p>1</p></section>` });
+    b.send('section', { id: 'hero', rev: 2 * i + 2, final: true, html: `<section>${next}` });
+    assert.equal(b.win.Document.prototype.querySelector.call(b.doc, '[data-section="hero"]').outerHTML, `<section data-section="hero">${next}`, name);
+  });
+  assert.deepEqual(b.of('err'), []);
 });
 test('forms whose controls are named id are merged in place by their real id attribute, never duplicated', () => {
   const b = bootBridge({ html: SLOT_HERO, before: (win) => overrideOnFormPrototype(win, ['id']) });

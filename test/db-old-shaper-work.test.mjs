@@ -1,6 +1,3 @@
-// Plan 08, C6 (08-4): `oldShaperWork(db)` counts the old Shaper work still open, read only. C7 (08-5):
-// `closeOldShaperWork(db)` closes it once, records it and says so. The seed (test/helpers/old-shaper-seed.mjs) is plan 08's
-// Review focus 2: every row that is counted, beside rows that only look old.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,8 +5,10 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getDb, OLD_SHAPER_IDS, oldShaperWork, closeOldShaperWork, removeClosedFeatureFiles, migrate, SCHEMA_VERSION, _resetForTests } from '../src/core/db.mjs';
+import { getDb, migrate, SCHEMA_VERSION, _resetForTests } from '../src/core/db.mjs';
+import { OLD_SHAPER_IDS, oldShaperWork, closeOldShaperWork, removeClosedFeatureFiles } from '../src/core/migrations/old-shaper.mjs';
 import { reconcileStaleRunning } from '../src/core/artifacts.mjs';
+import { importClosure } from '../tools/import-graph.mjs';
 import { seedOldShaperWork, addOldShaperSchema, SEED_NOW, SEEDED, dumpTables, stagedDir } from './helpers/old-shaper-seed.mjs';
 
 useTempHome(after);
@@ -19,6 +18,12 @@ const NOW = SEED_NOW;
 test('OLD_SHAPER_IDS holds the seven old ids, frozen', () => {
   assert.deepEqual([...OLD_SHAPER_IDS], ['wf_shape', 'wf_shape_ux', 'wf_shape_req', 'wf_shape_ux_req', 'wf_shape_slice_req', 'wf_shape_ux_slice_req', 'wf_shape_verify']);
   assert.ok(Object.isFrozen(OLD_SHAPER_IDS));
+});
+
+test('the step works on the database it is given: it never loads db.mjs, which would open the one of this home', () => {
+  const { modules } = importClosure('src/core/migrations/old-shaper.mjs');
+  assert.ok(modules.includes('src/core/home.mjs'), 'the closure was walked');
+  assert.equal(modules.includes('src/core/db.mjs'), false);
 });
 
 test('oldShaperWork counts each kind', () => {
@@ -52,11 +57,11 @@ test('a promised release whose run already has a version, or has no pull request
   slice.run('f_nopr', 2, 'Two', 'r_slice2');
   slice.run('f_nopr', 3, 'Three', null);
   db.prepare("INSERT INTO pipelines (id, project_key, status, phase) VALUES ('r_slice4', 'app-00000001', 'paused', 'plan')").run();
-  slice.run('f_nopr', 4, 'Four', 'r_slice4');   // the highest slice has no pull request yet: never its run
+  slice.run('f_nopr', 4, 'Four', 'r_slice4');
   const feat = db.prepare(`INSERT INTO shape_features (id, title, project_dir, origin_pipeline_id, outline, workflow_id, status, ship_mode,
     release_version, release_at, created_at, updated_at) VALUES (?, ?, '/p/app', 'r_done', '{}', 'wf_shape', 'active', ?, ?, ?, ?, ?)`);
-  feat.run('f_released', 'Released', 'one', '0.9.0', NOW, NOW, NOW);   // already released
-  feat.run('f_noship', 'No ship', null, '0.8.0', null, NOW, NOW);      // a version with no ship mode promises nothing
+  feat.run('f_released', 'Released', 'one', '0.9.0', NOW, NOW, NOW);
+  feat.run('f_noship', 'No ship', null, '0.8.0', null, NOW, NOW);
   const w = oldShaperWork(db);
   assert.deepEqual(w.releases, [{ featureId: 'f_nopr', version: '2.0.0', runId: 'r_slice2' }, { featureId: 'f_release', version: '1.4.0', runId: null },
     { featureId: 'f_slices', version: '2.1.0', runId: 'r_sl2' }]);
@@ -96,10 +101,15 @@ test('a schema without the tables gives zeros; a feature table without the ship 
   assert.equal(w.total, 2);
 });
 
-// ---- 08-5 (C7): the step closes the old work, once, and says so --------------------------------------------------
+test('old work that SQLite cannot hand over counts as none: the upgrade of the database goes on', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE pipelines (id, status TEXT, shape_stats TEXT); INSERT INTO pipelines VALUES (9007199254740993, 'paused', '{}')");
+  assert.throws(() => db.prepare('SELECT id FROM pipelines').all(), { code: 'ERR_OUT_OF_RANGE' });
+  assert.deepEqual(oldShaperWork(db).runs, []);
+});
+
 const homes = [];
 after(() => { _resetForTests(); for (const h of homes) rmSync(h, { recursive: true, force: true }); });
-/** A database of its own: every 08-5 row starts from the seed alone. */
 function freshDb() {
   const home = mkdtempSync(join(tmpdir(), 'worca-cc-osw-'));
   homes.push(home);
@@ -175,7 +185,7 @@ test('a shaped schedule paused BEFORE the step gets wf_shape too, uncounted: the
   seedOldShaperWork(db);
   const add = db.prepare('INSERT INTO schedules (id, title, project_key, request, rule, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)');
   add.run('s_paused', 'Paused shape', 'app-00000001', JSON.stringify({ prompt: 'x', shape: { perspectives: ['product'] } }), '{}', 'paused', NOW, NOW);
-  add.run('s_failing', 'Failing shape', 'app-00000001', JSON.stringify({ shape: {} }), '{}', 'paused', NOW, NOW);   // paused by its failures
+  add.run('s_failing', 'Failing shape', 'app-00000001', JSON.stringify({ shape: {} }), '{}', 'paused', NOW, NOW);
   add.run('s_ended2', 'Ended shape 2', 'app-00000001', JSON.stringify({ shape: {} }), '{}', 'ended', NOW, NOW);
   add.run('s_named', 'Named', 'app-00000001', JSON.stringify({ shape: {}, workflowId: 'wf_default' }), '{}', 'paused', NOW, NOW);
   assert.deepEqual(oldShaperWork(db).schedules.map((s) => s.id), ['s_old'], 'a paused schedule is not counted');
@@ -273,7 +283,8 @@ test('removeClosedFeatureFiles never follows a record that names another folder'
   const db = freshDb();
   seedOldShaperWork(db);
   const rec = closeOldShaperWork(db);
-  const forged = { ...rec, features: [{ id: '../t_shape', was: 'active', files: stagedDir('t_shape') }, { id: 'f_open', was: 'active', files: stagedDir('t_shape') }] };
+  const forged = { ...rec, features: [{ id: '../t_shape', was: 'active', files: stagedDir('t_shape') }, { id: 'f_open', was: 'active', files: stagedDir('t_shape') },
+    { id: 'x/../t_shape', was: 'active', files: stagedDir('t_shape') }] };
   db.prepare("UPDATE store_meta SET data = ? WHERE key = 'old-shaper-closed'").run(JSON.stringify(forged));
   assert.equal(removeClosedFeatureFiles(db), 0);
   assert.ok(existsSync(stagedDir('t_shape')));
@@ -295,7 +306,6 @@ test('a promised release alone is moved', () => {
   assert.equal(closeOldShaperWork(db), null);
 });
 
-// A fresh database has no shape_ table since 08-12a: the step still resets the preset (its feature write is skipped).
 test('a preset alone is reset and recorded', () => {
   const db = freshDb();
   db.prepare("INSERT INTO run_presets (id, name, setup, created_at, updated_at) VALUES ('rp_000000000009', 'Old', ?, ?, ?)")
@@ -310,7 +320,7 @@ test('a preset alone is reset and recorded', () => {
 
 test('a release that cannot be moved, alone: null, nothing written', () => {
   const db = freshDb();
-  addOldShaperSchema(db);   // a home from before 08-12a: a fresh one has no shape_ table
+  addOldShaperSchema(db);
   db.prepare(`INSERT INTO shape_features (id, title, project_dir, origin_pipeline_id, outline, workflow_id, status, ship_mode, release_version,
     created_at, updated_at) VALUES ('f_nopr', 'Exports', '/p/app', 'r_x', '{}', 'wf_shape', 'active', 'one', '2.0.0', ?, ?)`).run(SEED_NOW, SEED_NOW);
   assert.deepEqual(oldShaperWork(db).releases, [{ featureId: 'f_nopr', version: '2.0.0', runId: null }]);

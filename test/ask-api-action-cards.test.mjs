@@ -1,5 +1,3 @@
-// test/ask-api-action-cards.test.mjs — worca Chat P2 Task 6: the receipt's Revert, the stop card and the pull-request
-// card through POST /api/ask/threads/:id/cards/:cardId, over the real settings file, store and runs Map.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -9,6 +7,8 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { stopAndSettle } from './helpers/stop-and-settle.mjs';
+import { runChangesCheck } from '../src/core/run-changes.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -22,7 +22,7 @@ let n = 0;
 const nextCardId = () => `card_${String(++n).padStart(8, '0')}`;
 
 before(async () => {
-  osHome = tmpDir('worca-cc-actcards-os-');   // settings.json lives under the OS home
+  osHome = tmpDir('worca-cc-actcards-os-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = osHome; process.env.USERPROFILE = osHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -37,14 +37,13 @@ before(async () => {
 });
 
 after(async () => {
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   if (srv) await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   closeDbForTests();
   await rm(osHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
 
-/** A thread whose one assistant message holds `block` (a card the host minted, or a hand-built one). */
 function seed(block) {
   const thread = store.createThread();
   const id = nextCardId();
@@ -53,11 +52,10 @@ function seed(block) {
 }
 const cardPost = (s, body) => post(`/api/ask/threads/${s.threadId}/cards/${s.cardId}`, body);
 const host = () => mod._testing.askChatActions;
-/** A runs-Map entry (test/ask-track-run.test.mjs makeEntry) whose orchestrator records the stop. */
 function liveEntry(over) {
   const orch = Object.assign(new EventEmitter(), { stop(by) { this.stoppedBy = by; } });
   const e = { id: 'uuid-stop', orch, projectDir: project.path, title: 'Fix login', status: 'running', startedAt: new Date().toISOString(), events: [], pendingQuestion: null, kind: 'run', ...over };
-  mod.runs.set(e.id, e);
+  mod._testing.ctx.runs.set(e.id, e);
   return e;
 }
 
@@ -128,9 +126,9 @@ test('run-stop card: Stop pipeline stops in-process as the clicker; an interrupt
       assert.equal(r.status, 200, await r.clone().text());
       assert.equal((await r.json()).block.state, 'applied');
       assert.equal(e.orch.stoppedBy, 'local');
-      assert.equal(mod.runs.get('uuid-stop-1').status, 'stopped');
+      assert.equal(mod._testing.ctx.runs.get('uuid-stop-1').status, 'stopped');
       assert.equal((await cardPost(s, { state: 'applied' })).status, 409, 'once');
-      mod.runs.delete('uuid-stop-1');
+      mod._testing.ctx.runs.delete('uuid-stop-1');
     } },
     { name: 'interrupted', run: async () => {
       const { id } = await seedPipeline(project.path, { title: 'Old', status: 'interrupted' });
@@ -140,7 +138,7 @@ test('run-stop card: Stop pipeline stops in-process as the clicker; an interrupt
       assert.equal(j.block.state, 'failed');
       assert.match(j.block.error, /interrupted run can't be stopped/);
       assert.equal(e.orch.stoppedBy, undefined);
-      mod.runs.delete('uuid-stop-2');
+      mod._testing.ctx.runs.delete('uuid-stop-2');
     } },
     { name: 'decline', run: async () => {
       const s = seed({ state: 'proposed', card: { type: 'run-stop', runId: null, pipelineId: 'aaaa0009', title: 'x', branch: '', status: 'running' } });
@@ -177,7 +175,7 @@ test('run-stop card: the stop is recorded as the clicker (actorOf), not as the s
     assert.equal(e.orch.stoppedBy, 'ada');
   } finally {
     if (prev === undefined) delete process.env.WORCA_IDENTITY_NAME; else process.env.WORCA_IDENTITY_NAME = prev;
-    mod.runs.delete('uuid-stop-3');
+    mod._testing.ctx.runs.delete('uuid-stop-3');
   }
 });
 
@@ -387,13 +385,26 @@ test('a changes card with a featureId can only be dismissed; a plain run\'s chan
   const d = await cardPost(s, { state: 'dismissed' });
   assert.equal(d.status, 200, await d.clone().text());
   assert.equal((await d.json()).block.state, 'dismissed');
-  // A landing in a feature's plan is a feature card too, whatever its featureId says (the closed line reads it the same way).
   const nextPlan = seed({ state: 'proposed', card: { type: 'changes', text: 'x', landing: { kind: 'next-plan', title: "Changes to Charts · into Run 3's plan", target: {} }, featureId: null, pipelineId: 'aaaa0001' } });
   assert.equal((await cardPost(nextPlan, { verb: 'start' })).status, 400);
   assert.equal((await (await cardPost(nextPlan, { state: 'dismissed' })).json()).block.state, 'dismissed');
   const plain = seed({ state: 'proposed', card: { type: 'changes', text: 'smaller legend', landing, run: { prompt: 'smaller legend' }, featureId: null, pipelineId: 'aaaa0001' } });
   assert.equal((await cardPost(plain, { state: 'dismissed' })).status, 400, 'a plain run\'s changes card answers its own verbs');
   assert.equal((await (await cardPost(plain, { verb: 'not-now' })).json()).block.state, 'declined');
+});
+
+test('a Changes card: a second Start click while the first is starting its run is refused — one run, not two', async (t) => {
+  const landing = { kind: 'follow-up', title: 'Changes to Invites · from main', start: 'Start', target: {} };
+  const s = seed({ state: 'proposed', card: { type: 'changes', text: 'smaller legend', landing, run: { prompt: 'smaller legend', projectDir: project.path }, featureId: null, pipelineId: 'aaaa0001' } });
+  let second = null;
+  const starts = t.mock.method(mod._testing.ctx, 'startRunAs', async () => {
+    if (!second) { second = cardPost(s, { verb: 'start' }); await second; }
+    return { status: 409, body: { error: 'not now' } };
+  });
+  await cardPost(s, { verb: 'start' });
+  const r = await second;
+  assert.deepEqual([r.status, (await r.json()).error], [409, 'card is being applied']);
+  assert.equal(starts.mock.callCount(), 1);
 });
 
 test('one turn\'s set_away_now and change_setting both land: the Away switch shares the settings write queue (refine cycle 2)', async () => {
@@ -409,7 +420,6 @@ test('one turn\'s set_away_now and change_setting both land: the Away switch sha
       assert.equal(b.ok, true, JSON.stringify(b));
       assert.equal((await get('/api/settings')).theme, 'dark', `theme kept (round ${i})`);
       assert.equal(nightModeToggle(), 'on', `Away switch kept (round ${i})`);
-      // An away-now Revert racing a chat change keeps both too.
       const s = seed({ state: 'applied', card: b.receipt });
       const [rv, c] = await Promise.all([cardPost(s, { state: 'reverted' }), h.apply({ kind: 'setting', id: 'theme', scope: 'user', value: 'light' }, { actor: 'local' })]);
       assert.equal(rv.status, 200, await rv.clone().text());
@@ -435,16 +445,15 @@ test('stop apply / decline and pull-request "Not now" start no event turn (lead 
     assert.equal((await cardPost(b, { state: 'declined' })).status, 200);
     assert.equal((await cardPost(c, { state: 'declined' })).status, 200);
     for (const s of [a, b, c]) assert.equal(mod._testing.askJobs.has(s.threadId), false, s.cardId);
-  } finally { mod.runs.delete('uuid-stop-q'); }
+  } finally { mod._testing.ctx.runs.delete('uuid-stop-q'); }
 });
 
 test('a real turn is wired through askChatTurnDeps(the TURN\'s reader): a shared sign-in\'s chat actions and Away switch are that person\'s, a thread owner\'s when no one is signed in on the request (refine cycle 3 mutation killer)', async () => {
   const { holdMockTurn } = await import('./helpers/ask-hold.mjs');
   const prev = process.env.WORCA_IDENTITY_HEADER;
-  process.env.WORCA_IDENTITY_HEADER = 'x-test-user';         // a per-person sign-in (identity.mjs 'header')
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const h = host(); const { apply, awaySwitch } = h;
-  /** Start a held mock turn on `thread` with `headers`, call its two chat deps, return what the host saw. */
   async function depsSeen(thread, headers) {
     const seen = [];
     h.apply = async (req, o) => { seen.push(['apply', req.kind, o]); return { ok: false, notice: 'x' }; };
@@ -465,7 +474,7 @@ test('a real turn is wired through askChatTurnDeps(the TURN\'s reader): a shared
     } finally {
       await fetch(`${base}/api/ask/threads/${thread.id}/stop`, { method: 'POST', headers: { ...JSONH, ...headers }, body: '{}' });
       hold.dispose();
-      for (let i = 0; i < 500 && mod._testing.askJobs.get(thread.id)?.status === 'running'; i++) await new Promise((res) => setTimeout(res, 10));   // settled (its grace entry stays)
+      for (let i = 0; i < 500 && mod._testing.askJobs.get(thread.id)?.status === 'running'; i++) await new Promise((res) => setTimeout(res, 10));
     }
   }
   try {
@@ -487,7 +496,7 @@ test('per-person Away on a shared sign-in: in an ownerless (legacy) thread every
   const prev = { pp: process.env.WORCA_AWAY_PER_PERSON, hdr: process.env.WORCA_IDENTITY_HEADER };
   process.env.WORCA_AWAY_PER_PERSON = '1';
   process.env.WORCA_IDENTITY_HEADER = 'X-Worca-User';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const { nightModeToggleFor } = await import('../src/core/settings.mjs');
   const h = host();
   const as = (who, s) => fetch(`${base}/api/ask/threads/${s.threadId}/cards/${s.cardId}`, { method: 'POST', headers: { ...JSONH, 'X-Worca-User': who }, body: JSON.stringify({ state: 'reverted' }) });
@@ -512,7 +521,7 @@ test('per-person Away on a shared sign-in: in an ownerless (legacy) thread every
 
 test('receipt Revert brings back the Settings page\'s "No cap" tick (a stored null), never an unset cap a team default fills', async () => {
   const { readSettings } = await import('../src/core/settings.mjs');
-  assert.equal((await post('/api/settings', { askMaxBudgetUsd: null })).status, 200);   // Settings › Chat: No cap ticked
+  assert.equal((await post('/api/settings', { askMaxBudgetUsd: null })).status, 200);
   assert.equal(readSettings().askMaxBudgetUsd, null);
   const minted = await host().apply({ kind: 'setting', id: 'askMaxBudgetUsd', scope: 'user', value: 5 }, { actor: 'local' });
   assert.equal(minted.ok, true, JSON.stringify(minted));
@@ -546,4 +555,69 @@ test('pull-request card of a mixed workspace run counts only its Git members: a 
   const w = await host().apply({ kind: 'pull-request', runId: ws.id }, { actor: 'local' });
   assert.equal(w.ok, true, JSON.stringify(w));
   assert.deepEqual([w.block.card.branch, w.block.card.filesChanged, w.block.card.additions, w.block.card.deletions], ['worca/ws-mixed', 2, 20, 0]);
+});
+
+test('pull-request card of a workspace run that lost a checkout: the work it still shows for that project is on no branch, so it is not counted', async () => {
+  const { writeFile } = await import('node:fs/promises');
+  const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
+  const WK = 'wks-cards-00000003'; const LK = 'lost-0000000e';
+  const members = [{ projectKey: project.key, projectDir: project.path, projectName: 'actcards' }, { projectKey: LK, projectDir: '/nowhere/lost', projectName: 'lost' }];
+  const feat = { source: 'main', feature: 'worca/ws-lost', branchKept: true };
+  const ws = await seedWorkspacePipeline(project.path, WK, { title: 'Lost one', status: 'stopped', workspaceName: 'Team', projects: members,
+    projectKeys: members.map((m) => m.projectKey), branches: { [project.key]: feat, [LK]: feat }, branch: {} }, members);
+  const sum = (n, add) => ({ filesNew: n, filesChanged: 0, filesDeleted: 0, linesAdded: add, linesRemoved: 0 });
+  await writeFile(join(ws.dir, 'results.json'), JSON.stringify({ summary: sum(5, 50), perProject: { [LK]: { summary: sum(3, 30), carriedOver: true }, [project.key]: { summary: sum(2, 20) } } }));
+  const w = await host().apply({ kind: 'pull-request', runId: ws.id }, { actor: 'local' });
+  assert.equal(w.ok, true, JSON.stringify(w));
+  assert.deepEqual([w.block.card.filesChanged, w.block.card.additions, w.block.card.deletions], [2, 20, 0]);
+});
+
+async function recordWakesInsteadOfStartingTurns() {
+  const { _testing: wake } = await import('../ui/server/run-events.mjs');
+  const { start } = wake;
+  const woke = [];
+  wake.start = async (o) => { woke.push({ threadId: o.threadId, notice: o.synthetic?.notice }); return { ok: true, assistantMessageId: null, job: null }; };
+  return { woke, restore: () => { wake.start = start; } };
+}
+
+test('a started Changes card links its run to the chat, for both landing kinds (#1949)', async () => {
+  const round = { kind: 'round', title: 'Changes to Invites · on feat/x', start: 'Start round 2', target: { roundOf: 'aaaa0001', round: 2, sourceBranch: 'feat/x', pr: null } };
+  const followUp = { kind: 'follow-up', title: 'Changes to Invites · from main', start: 'Start', target: {} };
+  const { woke, restore } = await recordWakesInsteadOfStartingTurns();
+  const startedRuns = [];
+  try {
+    for (const landing of [followUp, round]) {
+      const s = seed({ state: 'proposed', card: { type: 'changes', text: 'smaller legend', landing, run: { prompt: 'smaller legend', title: 'Smaller legend', projectDir: project.path, mock: true }, featureId: null, pipelineId: 'aaaa0001' } });
+      const r = await cardPost(s, { verb: 'start' });
+      assert.equal(r.status, 200, `${landing.kind}: ${await r.clone().text()}`);
+      const { block } = await r.json();
+      if (block?.card?.result?.runId) startedRuns.push(block.card.result.runId);
+      assert.equal(block.state, 'applied');
+      const link = store.listRunLinks(s.threadId).find((l) => l.runId === block.card.result.runId);
+      assert.ok(link, `${landing.kind}: the new run is in the thread's links`);
+      const line = store.findCard(s.threadId, link.cardId)?.block;
+      assert.equal(line?.card?.type, 'progress', `${landing.kind}: the link's card is the run line`);
+      assert.deepEqual(line.card.changes, { cardId: s.cardId, kind: landing.kind });
+      assert.equal(link.origin, 'card');
+      assert.ok(mod._testing.ctx.askFollowers.get(s.threadId)?.size, `${landing.kind}: a follower is attached`);
+      let pid = null;
+      for (let i = 0; i < 100 && !pid; i++) {
+        pid = store.listRunLinks(s.threadId).find((l) => l.runId === link.runId)?.pipelineId || null;
+        if (!pid) await new Promise((res) => setTimeout(res, 50));
+      }
+      assert.ok(pid, `${landing.kind}: the link gets the run's pipeline id`);
+      const check = runChangesCheck({ pipelineId: pid, request: 'x' }, store.listRunLinks(s.threadId), { findPipelineRowById: () => null });
+      assert.doesNotMatch(check.error || '', /does not follow/, `${landing.kind}: the chat follows the new run`);
+      mod._testing.ctx.liveRunEntry(link.runId).orch.emit('error', { message: 'boom' });
+      const failedWake = () => woke.some((w) => w.threadId === s.threadId && / failed$/.test(w.notice || ''));
+      for (let i = 0; i < 200 && !failedWake(); i++) await new Promise((res) => setTimeout(res, 25));
+      assert.ok(failedWake(), `${landing.kind}: the failure wakes the chat, through the seam`);
+      assert.equal(store.findCard(s.threadId, s.cardId).block.state, 'applied', `${landing.kind}: the card stays applied when the run fails`);
+      assert.equal(store.findCard(s.threadId, link.cardId).block.state, 'failed', `${landing.kind}: the run line fails with its run`);
+    }
+  } finally {
+    for (const set of mod._testing.ctx.askFollowers.values()) for (const f of [...set]) if (startedRuns.includes(f.runId)) f.detach();
+    await stopAndSettle(mod._testing.ctx.runs, (e) => startedRuns.includes(e.id));
+    restore();
+  }
 });

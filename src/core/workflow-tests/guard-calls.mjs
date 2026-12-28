@@ -1,6 +1,3 @@
-// src/core/workflow-tests/guard-calls.mjs — board 37 (D68): what a try tried to send that the outward guard stopped. One row
-// per attempt, in connectors.mjs sentCall's shape (server, tool, noun, preview, full) plus `guard`, the caption of its full
-// text and the command itself. `forgeOf(remote)` names the forge of the real project's remote (P9), or null.
 import { IMAGE_SERVERS, PUBLISH_SERVERS } from './try-guard.mjs';
 
 const VALUE_OPTS = new Set(['--title', '-t', '--body', '-b', '--base', '-B', '--head', '-H', '--repo', '-R', '--label', '-l',
@@ -27,7 +24,6 @@ function positional(argv) {
 }
 const STOPPED = 'Not sent · stopped by Worca';
 
-/** The remote a guarded `git push` named (P9: its forge is looked up by this name), else null. */
 export function pushRemoteOf(e) {
   if (!e || e.guard !== true || String(e.server || '') !== 'git' || !/(^| )push$/.test(String(e.tool || ''))) return null;
   const argv = Array.isArray(e.arguments && e.arguments.argv) ? e.arguments.argv.map(String) : [];
@@ -73,8 +69,7 @@ export function guardCall(e, { forgeOf = () => null } = {}) {
   if (server === 'git' && tool.startsWith('remote ')) return row({ tool: 'change a remote', noun: 'remote change', preview: clip(cmd, 80), cap: STOPPED, full: cmd });
   if (IMAGE_SERVERS.includes(server) && tool === 'push') return row({ tool: 'push an image', noun: 'image', preview: clip(cmd, 80), cap: STOPPED, full: cmd });
   if (PUBLISH_SERVERS.includes(server)) return row({ tool: 'publish a package', noun: 'package', preview: clip(cmd, 80), cap: STOPPED, full: cmd });
-  // Task 5b: what the guard could not read (nested too deep, a shell fed unreadable input, an encoded PowerShell command).
-  if (server === 'shell' || (server === 'PowerShell' && tool === 'shell') || tool === 'unreadable') {   // fix 6: `xargs gh`, `npm $X`
+  if (server === 'shell' || (server === 'PowerShell' && tool === 'shell') || tool === 'unreadable') {
     return row({ tool: 'run a command Worca could not read', noun: 'command', preview: clip(cmd, 80), cap: STOPPED, full: cmd });
   }
   if (server === 'web') {

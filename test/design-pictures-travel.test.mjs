@@ -1,7 +1,3 @@
-// test/design-pictures-travel.test.mjs — Design pictures (P2 Task B8, SPEC D10a): where a made picture travels. A
-// version and dist/ carry `work/assets/made/`; the desk's `work/.pictures/` asks and done files and its dot temps never
-// enter either, nor do the kept copies in `<design>/made/` (outside work/); lint and classifyRef refuse a dot segment.
-// "Back to before this" puts the version's file back in work/ and leaves the picture rows and the kept copies alone.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -46,7 +42,7 @@ test('a version and dist carry assets/made and never .pictures; a restore leaves
   assert.equal(existsSync(join(distDir(d.id), 'assets/made/.x.tmp')) || existsSync(join(distDir(d.id), '.pictures')), false, 'on disk: listDistFiles hides dot names');
   assert.equal(lintDesign({ workDir: designWorkDir(d.id), plan }).findings.some((f) => /a\.png/.test(f.message ?? '')), false);
   assert.equal(classifyRef('.pictures/a.done.json').type, 'escaped');
-  savePicture({ designId: d.id, name: 'a', ext: 'png', bytes: png(16, 16) });   // a remake after the version
+  savePicture({ designId: d.id, name: 'a', ext: 'png', bytes: png(16, 16) });
   await restoreVersion({ designId: d.id, n: 1 });
   assert.deepEqual(readFileSync(join(madeDir(d.id), 'a.png')), png(8, 8), 'the version\'s file is back');
   assert.equal(listPictures(d.id).length, 2);

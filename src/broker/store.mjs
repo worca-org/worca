@@ -1,8 +1,3 @@
-// src/broker/store.mjs
-// The broker's own SQLite database (plans/credential-broker-design.html §6.5):
-// sealed credentials, spawn tokens (hashes only) and usage rows. node:sqlite,
-// synchronous, loaded lazily like src/core/db.mjs. A path of ':memory:' keeps
-// everything in memory (single mode without a data dir, and tests).
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -44,13 +39,6 @@ export function openStore(path = ':memory:') {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
-  // Columns added after the first release, on existing databases too:
-  //   credentials.kind   'api-key' | 'subscription' | 'github' (shown without decrypting)
-  //   tokens.isolated    the spawn runs under its person's own agent user (a subscription
-  //                      is only ever used by such a spawn in multi mode)
-  //   usage.plan         'subscription' for calls on a Claude plan, 'copilot' for Copilot (no per-call price)
-  //   credentials.upstream the origin the key was saved for: a slot that later points
-  //                      elsewhere (a plugin upgrade) never sends it there
   const cols = (t) => new Set(db.prepare(`PRAGMA table_info(${t})`).all().map((r) => r.name));
   if (!cols('credentials').has('kind')) db.exec('ALTER TABLE credentials ADD COLUMN kind TEXT');
   if (!cols('tokens').has('isolated')) db.exec('ALTER TABLE tokens ADD COLUMN isolated INTEGER NOT NULL DEFAULT 0');
@@ -60,9 +48,8 @@ export function openStore(path = ':memory:') {
 
   const s = {
     db,
-    close() { try { db.close(); } catch { /* already closed */ } },
+    close() { try { db.close(); } catch {} },
 
-    // ── credentials ──
     putCredential({ billTo, slot, sealed, suffix, kind = null, upstream = null, verifiedAt = null, now = Date.now() }) {
       q(`INSERT INTO credentials (bill_to, slot, ciphertext, iv, tag, key_id, suffix, kind, upstream, created_at, updated_at, verified_at, verify_error)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
@@ -99,11 +86,10 @@ export function openStore(path = ':memory:') {
         .run(dailyUsd, monthlyUsd, billTo, slot).changes;
     },
 
-    // ── plugin slots (registered by worca, kept across broker restarts) ──
     getPluginSlots() {
       const out = [];
       for (const r of q('SELECT spec FROM plugin_slots ORDER BY id').all()) {
-        try { out.push(JSON.parse(r.spec)); } catch { /* a corrupt row is skipped */ }
+        try { out.push(JSON.parse(r.spec)); } catch {}
       }
       return out;
     },
@@ -117,7 +103,6 @@ export function openStore(path = ':memory:') {
       } catch (err) { db.exec('ROLLBACK'); throw err; }
     },
 
-    // ── tokens ──
     insertToken(row) {
       q(`INSERT INTO tokens (hash, spawn_id, run_id, thread_id, kind, bill_to, slots, issuer, created_at, expires_at, budget_usd, isolated)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -147,11 +132,9 @@ export function openStore(path = ':memory:') {
       q('UPDATE tokens SET spent_usd = spent_usd + ? WHERE hash = ?').run(usd, hash);
     },
     deleteExpiredTokens(now = Date.now()) {
-      // Keep revoked/expired rows for a day so a late request still gets "expired or revoked".
       return q('DELETE FROM tokens WHERE expires_at < ?').run(iso(now - 86_400_000)).changes;
     },
 
-    // ── usage ──
     insertUsage(u) {
       q(`INSERT INTO usage (at, bill_to, slot, spawn_id, run_id, model, status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, usd, ms, plan)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -174,7 +157,6 @@ export function openStore(path = ':memory:') {
           cache_write_tokens AS cacheWriteTokens, usd, ms
         FROM usage ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ${lim}`).all(...args);
     },
-    /** Spend and volume per person and slot in [since, until): the Stats "By person" card. */
     summarizeUsage({ since = null, until = null } = {}) {
       const where = []; const args = [];
       if (since) { where.push('at >= ?'); args.push(since); }

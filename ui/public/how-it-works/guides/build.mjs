@@ -1,6 +1,3 @@
-// "How it works" copy for the build areas: Workflows, Requirements, Marketplace, Connectors, Models
-// (Providers is one of its tabs). Static data only: no imports, no state, no DOM. area-guides.mjs freezes and serves it.
-
 export const BUILD_GUIDES = {
   workflows: {
     title: 'How Workflows work',

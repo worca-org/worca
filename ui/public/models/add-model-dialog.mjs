@@ -1,48 +1,26 @@
-// ui/public/models/add-model-dialog.mjs — Add model (models-menu P5, DESIGN ADD-1…ADD-4): step 1 "Where it runs" (three
-// radio cards, the provider select with its state, the harness tiles) and step 2's list screen (the toolbar, the
-// message, the mount the import sheet goes into, the blocked box and the foot). Pure DOM: `doc` is injected, nothing is
-// fetched. Each screen is a section.card without .dlg: app.js lays it out (layoutDialog), mounts it in the model editor
-// modal and handles its buttons by class; step 1 wires only its own cards, select and tiles.
+import { button, h as el } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { ENDPOINT_PRESETS, OPENROUTER_PRESET, infoTip, wheresFor } from '../bridge-view.mjs';
 import { providerState } from './provider-state.mjs';
 import { renderHarnessTiles } from './harness-tiles.mjs';
 import { markedSelect, markTile } from './brand-marks.mjs';
+import { PROVIDER_LABELS } from '../../../src/shared/connections.mjs';
 
 export const ADD_PROVIDERS = Object.freeze(['copilot', 'openrouter', 'openai', 'anthropic']);
-export const ADD_PROVIDER_LABELS = Object.freeze({ copilot: 'GitHub Copilot', openrouter: 'OpenRouter', openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible' });
-/** The providers a harness runs on. Codex speaks only OpenAI's API: OpenRouter and OpenAI-compatible, both of which the
- *  model form stores as `openai` (bridge-view's applyConnectionModeIn offers Codex nothing else). Claude Code, and a
- *  harness wheresFor gives no provider card, keep all four. */
+export const ADD_PROVIDER_LABELS = Object.freeze({ ...PROVIDER_LABELS, openrouter: 'OpenRouter' });
 const CODEX_PROVIDERS = Object.freeze(ADD_PROVIDERS.filter((p) => p === 'openrouter' || p === 'openai'));
 const providersFor = (engine) => (engine === 'codex' ? CODEX_PROVIDERS : ADD_PROVIDERS);
 
-/** Step 1's cards, in the order they show (ADD-2). */
 const WHERE_CARDS = Object.freeze([
   Object.freeze({ where: 'provider', icon: 'cloud', title: 'A provider', text: ADD_PROVIDERS.map((p) => ADD_PROVIDER_LABELS[p]).join(', ') }),
   Object.freeze({ where: 'signin', icon: 'key', title: 'A sign-in', text: 'A CLI you are signed in to, such as Claude Code' }),
   Object.freeze({ where: 'env', icon: 'terminal', title: 'A custom endpoint', text: 'Set by env vars. Claude Code only' }),
 ]);
 const WHERES = Object.freeze(WHERE_CARDS.map((c) => c.where));
-/** The OpenAI-compatible list's hosted presets (ENDPOINT_PRESETS), as their buttons read. */
 const PRESET_LABELS = Object.freeze({ gemini: 'Gemini', qwen: 'Qwen' });
 
 let fieldSeq = 0;
 
-const el = (doc, tag, cls, text) => {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-};
-
-const button = (doc, cls, text) => {
-  const b = el(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
-};
-
-/** ol.mdl-steps: "1 Where it runs", "2 The model", the current one marked (ADD-1). */
 function stepNames(doc, current) {
   const ol = el(doc, 'ol', 'mdl-steps');
   ol.setAttribute('aria-label', 'Steps');
@@ -54,26 +32,23 @@ function stepNames(doc, current) {
   return ol;
 }
 
-/** div.mdl-add-head: the title ("Add model" unless given), the step names (unless `steps` is false) and Close. */
 function headOf(doc, step, { steps = true, title = '' } = {}) {
   const head = el(doc, 'div', 'mdl-add-head');
   head.appendChild(el(doc, 'h3', 'mv-editor-title', title || 'Add model'));
   if (steps) head.appendChild(stepNames(doc, step));
-  const close = button(doc, 'btn btn-quiet btn-sm btn-icon mdl-close');
+  const close = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mdl-close' });
   close.setAttribute('aria-label', 'Close');
   close.appendChild(icon(doc, 'x', 16));
   head.appendChild(close);
   return head;
 }
 
-/** section.card.mdl-add[data-step]: the screen root. */
 function screenOf(doc, step) {
   const root = el(doc, 'section', 'card mdl-add');
   root.dataset.step = String(step);
   return root;
 }
 
-/** select.mdl-add-provider over `offered` (ADD_PROVIDERS' order), `provider` picked, else the first offered. */
 function providerSelect(doc, provider, offered = ADD_PROVIDERS) {
   const sel = el(doc, 'select', 'select mdl-add-provider');
   for (const p of offered) {
@@ -85,8 +60,6 @@ function providerSelect(doc, provider, offered = ADD_PROVIDERS) {
   return sel;
 }
 
-/** Step 1's provider part: the "Provider" select (with the picked provider's mark, ADD-2) and, with the providers
- *  known, its state word beside it. */
 function providerPart(doc, root, provider, providers, offered) {
   const field = el(doc, 'div', 'mv-field mdl-add-pfield');
   const sel = providerSelect(doc, provider, offered);
@@ -110,8 +83,6 @@ function providerPart(doc, root, provider, providers, offered) {
   return field;
 }
 
-/** Step 1's sign-in part: the harness tiles, the pick kept on the root while the part is away (a locked `engine` is
- *  never the pick: the tiles press the first unlocked harness, and the root keeps that one). */
 function harnessPart(doc, root, { engines, engine, locks }) {
   const field = el(doc, 'div', 'mv-field mdl-add-hfield');
   const tiles = renderHarnessTiles(doc, { engines, picked: engine, locks, label: 'Harness' });
@@ -127,9 +98,8 @@ function harnessPart(doc, root, { engines, engine, locks }) {
   return field;
 }
 
-/** button.mdl-opt[role=radio]: the kind's icon, the title and what it covers. */
 function whereCard(doc, card, { checked, disabled, text = card.text }) {
-  const b = button(doc, 'mdl-opt');
+  const b = button(doc, null, { cls: 'mdl-opt' });
   b.setAttribute('role', 'radio');
   b.dataset.where = card.where;
   b.setAttribute('aria-checked', String(checked));
@@ -141,25 +111,6 @@ function whereCard(doc, card, { checked, disabled, text = card.text }) {
   return b;
 }
 
-/** state = { where: 'signin'|'provider'|'env', provider: 'copilot', engine: 'claude' } (the defaults).
- *  → section.card.mdl-add[data-step="1"]: head (h3.mv-editor-title "Add model"; ol.mdl-steps with li "1 Where it
- *    runs" [aria-current=step] and li "2 The model"; button.mdl-close); div[role=radiogroup][aria-label="Where it
- *    runs"] with three button.mdl-opt[role=radio][aria-checked][data-where] (span.mdl-opt-kind icon, span.mdl-opt-t,
- *    span.mdl-opt-d):
- *      provider "A provider" / "GitHub Copilot, OpenRouter, OpenAI-compatible, Anthropic-compatible"
- *      signin   "A sign-in"  / "A CLI you are signed in to, such as Claude Code"
- *      env      "A custom endpoint" / "Set by env vars. Claude Code only"
- *    provider: label "Provider" + select.mdl-add-provider (ADD_PROVIDER_LABELS) + span.mdl-st.<tone>
- *      (providerState(providers, p, { hasModels: true }); nothing when providers is null);
- *    signin: renderHarnessTiles(doc, { engines, picked: state.engine, locks, label: 'Harness' });
- *    foot: "Cancel" .mv-cancel, "Next" .mdl-next.btn-primary.
- *  fixedEngine (L26 "Change where it runs" on a saved model, whose harness stays): no tiles; a card whose where is
- *    not in wheresFor(fixedEngine) (Task 3) is disabled; "Next" reads "Continue"; no step names; `title` is the waiting
- *    form's own ("Edit <name>"), as the head still belongs to that edit (FRM-1). On Codex the provider
- *    card and its select offer only OpenRouter and OpenAI-compatible (a state.provider outside them falls back to
- *    OpenRouter, the first).
- *  The module wires its own clicks: a card moves aria-checked and shows its part; the select repaints the state.
- *  The cards are one tab stop (the checked one); the arrow keys move the pick across the enabled ones. */
 export function renderAddStep1(state, { doc = globalThis.document, providers = null, engines = null, locks = [], fixedEngine = '', title = '' } = {}) {
   const s = state || {};
   const allowed = fixedEngine ? wheresFor(fixedEngine) : WHERES;
@@ -185,7 +136,6 @@ export function renderAddStep1(state, { doc = globalThis.document, providers = n
   }));
   group.append(...cards);
 
-  // Each part is built once and kept while another card shows, so a pick made in it survives a round trip.
   const parts = {
     provider: providerPart(doc, root, provider, providers, offered),
     signin: fixedEngine ? null : harnessPart(doc, root, { engines, engine, locks }),
@@ -223,13 +173,11 @@ export function renderAddStep1(state, { doc = globalThis.document, providers = n
   root.appendChild(main);
 
   const foot = el(doc, 'div', 'mdl-add-foot mv-editor-btns');
-  foot.append(button(doc, 'btn mv-cancel', 'Cancel'), button(doc, 'btn btn-primary mdl-next', fixedEngine ? 'Continue' : 'Next'));
+  foot.append(button(doc, 'Cancel', { cls: 'btn mv-cancel' }), button(doc, fixedEngine ? 'Continue' : 'Next', { variant: 'primary', cls: 'mdl-next' }));
   root.appendChild(foot);
   return root;
 }
 
-/** → { where, provider, engine } from a step 1 screen: what shows, else what the screen kept while its part was away
- *  (with fixedEngine there are no tiles, and the screen keeps that engine). */
 export function collectAddStep1(root) {
   const d = (root && root.dataset) || {};
   const card = root && root.querySelector('.mdl-opt[aria-checked="true"]');
@@ -242,14 +190,12 @@ export function collectAddStep1(root) {
   };
 }
 
-/** A runtime id: the element also carries it as a class, because app.js reaches step 2's ids by class (ui-id-consistency). */
 function withId(node, id) {
   node.id = id;
   node.classList.add(id);
   return node;
 }
 
-/** A text input of step 2's OpenAI-compatible row. */
 function textInput(doc, id, placeholder, value = '') {
   const input = withId(el(doc, 'input', 'input'), id);
   input.type = 'text';
@@ -258,7 +204,6 @@ function textInput(doc, id, placeholder, value = '') {
   return input;
 }
 
-/** div.mv-field: label.mv-field-label[for] with an ⓘ tip beside it (L18: the rule sentence is the tip), then `body`. */
 function tippedLabelField(doc, cls, labelText, forId, tip, body) {
   const field = el(doc, 'div', `mv-field ${cls}`);
   const row = el(doc, 'div', 'label-row');
@@ -269,15 +214,14 @@ function tippedLabelField(doc, cls, labelText, forId, tip, body) {
   return field;
 }
 
-/** Step 2's OpenAI-compatible row: Base URL with "List models" and the presets, then the optional key. */
 function endpointRow(doc, baseUrl) {
   const box = el(doc, 'div', 'mdl-add-src');
   const base = textInput(doc, 'mimp-base', 'http://127.0.0.1:11434/v1', baseUrl);
   const line = el(doc, 'span', 'mimp-base-row');
-  line.append(base, withId(button(doc, 'btn', 'List models'), 'mimp-list'));
+  line.append(base, withId(button(doc, 'List models', { cls: 'btn' }), 'mimp-list'));
   const presets = el(doc, 'span', 'mimp-presets');
   for (const name of Object.keys(ENDPOINT_PRESETS)) {
-    const b = button(doc, 'btn btn-sm btn-quiet mimp-preset', PRESET_LABELS[name] || name);
+    const b = button(doc, PRESET_LABELS[name] || name, { size: 'sm', variant: 'quiet', cls: 'mimp-preset' });
     b.dataset.preset = name;
     presets.appendChild(b);
   }
@@ -295,21 +239,6 @@ function endpointRow(doc, baseUrl) {
   return box;
 }
 
-/** state = { provider, engine: '', baseUrl: '' }. Each element below with an id also carries the same name as a class
- *  (.mimp-base …): app.js looks them up by class (test/ui-id-consistency).
- *  With `engine === 'opencode'` the provider select is replaced by a static source label (span.mdl-add-source: the
- *  harness's mark + "OpenCode") — an OpenCode model names its own provider in its id, so there is no provider to pick.
- *  → section.card.mdl-add[data-step="2"]: head (steps, "2 The model" current; .mdl-close);
- *    toolbar: select.mdl-add-provider (else span.mdl-add-source),
- *      input#mimp-filter.input[type=search][data-dirty-ignore]
- *      [aria-label="Filter the listed models"][placeholder="Filter by model, id or vendor"] (always shown),
- *      button.btn.btn-quiet.mdl-manual "Enter an id instead";
- *    openai only: input#mimp-base (placeholder "http://127.0.0.1:11434/v1", value state.baseUrl or
- *      providers.openai.baseUrl), button#mimp-list "List models", button.mimp-preset[data-preset=gemini|qwen]
- *      "Gemini", "Qwen", input#mimp-key (label "API key (optional)", placeholder "${GEMINI_API_KEY}");
- *    p#mimp-msg[aria-live=polite]; div#mimp-body (app.js mounts the sheet here); p.hint.mdl-add-shown[hidden]
- *      ("N of M shown", paintAddList); div.mdl-add-blocked[hidden] (span.mdl-st + button.mdl-add-fix);
- *    foot: span.mdl-add-note, "Back" .mv-back, button#mimp-go.btn-primary "Add models" (disabled). */
 export function renderAddStep2(state, { doc = globalThis.document, providers = null } = {}) {
   const s = state || {};
   const provider = ADD_PROVIDERS.includes(s.provider) ? s.provider : ADD_PROVIDERS[0];
@@ -330,11 +259,11 @@ export function renderAddStep2(state, { doc = globalThis.document, providers = n
     const tag = el(doc, 'span', 'mdl-add-source');
     tag.setAttribute('aria-hidden', 'true');
     tag.append(markTile(doc, { kind: 'harness', key: engine, size: 'sm' }), el(doc, 'span', 'mdl-add-source-t', engine === 'gemini' ? 'Antigravity (AGY)' : 'OpenCode'));
-    bar.append(tag, filter, button(doc, 'btn btn-quiet mdl-manual', 'Enter an id instead'));
+    bar.append(tag, filter, button(doc, 'Enter an id instead', { variant: 'quiet', cls: 'mdl-manual' }));
   } else {
     const sel = providerSelect(doc, provider);
     sel.setAttribute('aria-label', 'Provider');
-    bar.append(markedSelect(doc, sel, 'provider'), filter, button(doc, 'btn btn-quiet mdl-manual', 'Enter an id instead'));
+    bar.append(markedSelect(doc, sel, 'provider'), filter, button(doc, 'Enter an id instead', { variant: 'quiet', cls: 'mdl-manual' }));
   }
   main.appendChild(bar);
   if (!engine && provider === 'openai') main.appendChild(endpointRow(doc, s.baseUrl || providers?.openai?.baseUrl || ''));
@@ -347,27 +276,18 @@ export function renderAddStep2(state, { doc = globalThis.document, providers = n
   main.appendChild(shown);
   const blocked = el(doc, 'div', 'mdl-add-blocked');
   blocked.hidden = true;
-  blocked.append(el(doc, 'span', 'mdl-st'), button(doc, 'btn btn-sm mdl-add-fix'));
+  blocked.append(el(doc, 'span', 'mdl-st'), button(doc, null, { size: 'sm', cls: 'mdl-add-fix' }));
   main.appendChild(blocked);
   root.appendChild(main);
 
   const foot = el(doc, 'div', 'mdl-add-foot mv-editor-btns');
-  const go = withId(button(doc, 'btn btn-primary', 'Add models'), 'mimp-go');
+  const go = withId(button(doc, 'Add models', { variant: 'primary' }), 'mimp-go');
   go.disabled = true;
-  foot.append(el(doc, 'span', 'mdl-add-note', ''), button(doc, 'btn mv-back', 'Back'), go);
+  foot.append(el(doc, 'span', 'mdl-add-note', ''), button(doc, 'Back', { cls: 'btn mv-back' }), go);
   root.appendChild(foot);
   return root;
 }
 
-/** What step 2 does before any request, from s = providerState(providers, row, { hasModels: true }):
- *  copilot: s.tone 'ok' (connected, or the broker's green state; there is no `copilot.brokered`) →
- *    { kind: 'list', source: 'copilot' }, else { kind: 'blocked', text: s.text, fix: s.fix || 'Sign in', row: 'copilot' };
- *  openrouter: s.tone 'ok' → { kind: 'list', source: 'endpoint', baseUrl: OPENROUTER_PRESET.baseUrl, auto: true },
- *    else { kind: 'blocked', text: s.text, fix: s.fix || 'Set key', row: 'openrouter' };
- *  openai: { kind: 'list', source: 'endpoint', baseUrl: baseUrl || providers.openai.baseUrl || '', auto: !!thatUrl };
- *  anthropic: { kind: 'nolist', text: 'No list to pick from' }.
- *  With `engine === 'opencode'` the source is the engines' own list whatever the provider select says: `opencode models`
- *  needs no provider state to read, and the models it lists name their own providers. */
 export function addStep2Plan(provider, providers, { baseUrl = '', engine = '' } = {}) {
   if (engine === 'opencode') return { kind: 'list', source: 'opencode' };
   if (engine === 'gemini') return { kind: 'list', source: 'gemini' };
@@ -387,9 +307,6 @@ export function addStep2Plan(provider, providers, { baseUrl = '', engine = '' } 
   return { kind: 'nolist', text: 'No list to pick from' };
 }
 
-/** ADD-3, from the list in #mimp-body: p.mdl-add-shown "N of M shown" (rows the filter leaves, of every row; hidden with
- *  no list), and the head box .mvi-all over the rows shown that can be ticked: checked when all are, indeterminate
- *  (mixed) when some are, clear when none or none can be. */
 export function paintAddList(root) {
   const line = root && root.querySelector('.mdl-add-shown');
   const sheet = root && root.querySelector('.mimp-body .mvi');
@@ -407,7 +324,6 @@ export function paintAddList(root) {
   all.indeterminate = ticked > 0 && ticked < boxes.length;
 }
 
-/** Foot: note "N selected" ('' for 0); #mimp-go "Add N models" / "Add 1 model" / "Add models" (disabled at 0). */
 export function paintAddSelection(root, n) {
   const count = Math.max(0, Math.floor(Number(n)) || 0);
   const note = root && root.querySelector('.mdl-add-note');

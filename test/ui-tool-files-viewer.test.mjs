@@ -1,5 +1,3 @@
-// test/ui-tool-files-viewer.test.mjs — the Files tab's file view is the shared viewer (artifacts/stage.mjs): one row
-// per kind, the raw route's URL shape, markdown Preview / Source remembered per tab, and the Office fallback.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -11,11 +9,10 @@ const P = { type: 'project', id: 'app-0000aaaa' };
 const SEG = encodeURIComponent('scope=project&projectKey=app-0000aaaa');
 const MD = { marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default };
 const realLoad = async () => MD;
-await import('../ui/public/c4/c4-view.mjs');   // cached, so ensureC4Viewer settles in microtasks
+await import('../ui/public/c4/c4-view.mjs');
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const hljsLoader = { forLanguage: async (lang) => ({ highlight: (t) => t.split('\n').map((l) => (l ? `<span class="hljs-keyword">${esc(l)}</span>` : '')).join('\n'), lang }) };
 
-/** file: the /api/tools/file answer; heads: url → HEAD status (default 200). */
 function harness({ file, heads = {} }) {
   const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>', { url: 'http://localhost:4317/' });
   const doc = dom.window.document;
@@ -46,12 +43,10 @@ async function openFile(h, path, extraState = {}) {
   await settle(h);
   return { kind, tab, stage: h.host.querySelector('.tool-file-stage') };
 }
-/** mount no longer waits for the preview (a slow Office conversion must not hold the panel's focus): wait until the
- *  stage has left "Loading…". */
 async function settle(h) {
   for (let i = 0; i < 400; i++) {
     const s = h.host.querySelector('.tool-file-stage');
-    if (s && s.textContent !== 'Loading…') { await tick(1); return; }   // a sync render leaves Loading… before paint settles
+    if (s && s.textContent !== 'Loading…') { await tick(1); return; }
     await tick(1);
   }
   throw new Error('the file view never left Loading…');
@@ -83,7 +78,6 @@ test('markdown: rendered and sanitised by default; Source shows highlighted sour
   assert.equal(s2.querySelector('pre').textContent, '# Title\n\n<img src=x onerror="alert(1)">\n\n**bold**');
   assert.ok(s2.querySelectorAll('span.hljs-keyword').length > 0);
   assert.equal(h.doc.activeElement, h.host.querySelectorAll('.tool-file-mode button')[1], 'focus stays on the toggle');
-  // Another file in the same tab keeps Source; a fresh tab starts on Preview.
   const again = await openFile(harness({ file: textFile('b.md', '# B') }), 'b.md', { mdView: 'source' });
   assert.ok(again.stage.classList.contains('kind-code'));
   assert.equal(h.calls.filter(([m, u]) => m === 'GET' && u.startsWith('/api/tools/file?')).length, 1, 'the toggle re-renders the text it holds: no refetch');
@@ -141,7 +135,7 @@ test('raw kinds come from the raw route after a HEAD: image, svg, pdf, audio, vi
 
 test('LikeC4 sources open the C4 viewer', async () => {
   const h = harness({ file: textFile('model.c4', 'specification {}') });
-  h.win.dagre = {};                         // else ensureC4Viewer injects /c4/dagre.min.js, whose load jsdom never fires
+  h.win.dagre = {};
   if (!h.win.customElements.get('worca-c4')) h.win.customElements.define('worca-c4', class extends h.win.HTMLElement { load() {} });
   const { stage } = await openFile(h, 'model.c4');
   assert.ok(stage.classList.contains('kind-c4'));
@@ -162,7 +156,6 @@ test('office: the PDF when the server converts; "Install LibreOffice" + Download
   assert.equal((await openFile(big, 'huge.png')).stage.querySelector('.tool-file-info .tool-note').textContent, 'Too large to preview');
 });
 
-// ── in the real app (app.js + index.html): the Files kind gets the app's preview deps ─────────────────────────────────
 async function bootFilesTab(file, { arms: extraArms = null, hooks = null, jsdom = null } = {}) {
   const { bootChat, ok } = await import('./helpers/chat-panel-boot.mjs');
   const tools = { v: 1, tabs: [{ id: 'tab_f1', kind: 'files', scope: P, state: { file: file.path }, at: 1 }], active: { [`${P.id}|`]: 'tab_f1' }, prefs: { width: 460 }, open: [`project:${P.id}`] };
@@ -214,7 +207,6 @@ test('T-R5 in the real app: an .odt with no converter shows the simplified previ
   assert.deepEqual(vendor.calls, ['/vendor/jszip/jszip.min.js']);
 });
 
-// ── chat links (issue 1064 final slice): lines, run roots, chat copies ───────────────────────────────────────────
 const TEN = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
 test('a line marks the code view; past the end marks the last line; a range gets a band', async () => {
   const h = harness({ file: textFile('src/x.js', TEN) });
@@ -234,7 +226,6 @@ test('a markdown file with a line opens in Source; a run root rides on the file 
   const h = harness({ file: textFile('a.md', '# A\n\nb\n') });
   await openFile(h, 'a.md', { line: 2 });
   assert.ok(h.host.querySelector('[data-mode="source"][aria-pressed="true"]'));
-  // Preview chosen, then a line link: rendered markdown has no line map, so nothing is marked (never a fenced block's <pre>)
   const hp = harness({ file: textFile('a.md', '# A\n\n```js\nconst x = 1;\n```\n\npara\n') });
   const pv = await openFile(hp, 'a.md', { line: 7, mdView: 'preview' });
   assert.ok(hp.host.querySelector('[data-mode="preview"][aria-pressed="true"]'));
@@ -279,6 +270,5 @@ test('markLine: the band paints under the text (its own stacking context on the 
   assert.equal(host.querySelector('pre').style.isolation, 'isolate');
   const css = readStyleCss();
   assert.match(css, /\.tool-line-band\{[^}]*z-index:-1;/);
-  // the marked <pre> is positioned, so it would paint over the sticky file head once the stage scrolls (live walk, step 6)
   assert.match(css, /\.tool-file-head\{[^}]*position:sticky;[^}]*z-index:1;/);
 });

@@ -1,19 +1,11 @@
-// ui/public/ask/widgets-display.mjs
-// The DISPLAY half of the ask widget catalog v1 (ask-forms design §6.1). These
-// widgets add nothing to the answer and are skipped by gate 3. Every agent string
-// reaches the DOM through textContent; markdown is the one exception and it goes
-// through ctx.markdown — the app's existing marked + DOMPurify pipeline, injected
-// by the host — never through innerHTML.
 import { resolvePath } from '../../../src/shared/forms/paths.mjs';
 import { h, icon, ICON_INFO, fmtBytes, extOf, toneOf, own, fileRefAt, fileRefOfBind, noFileTile, servable } from './dom.mjs';
 import { cellFor, colsOf, galleryPicker } from './widgets-input.mjs';
 
-/** The value an item's `bind` points at, or undefined. */
 function bound(item, ctx) {
   return item.bind ? resolvePath(item.bind, { data: ctx.data }) : undefined;
 }
 
-/** A display widget's optional caption row, drawn like a field label. */
 function labelled(ctx, item, body) {
   if (!item.label) return body;
   const wrap = h(ctx.doc, 'div', 'af-fld af-display');
@@ -21,7 +13,6 @@ function labelled(ctx, item, body) {
   return wrap;
 }
 
-/** The "Open" affordance a servable file widget carries (and the PDF fallback, W14). */
 function openLink(ctx, entry) {
   const a = h(ctx.doc, 'a', 'af-open', 'Open');
   a.setAttribute('href', ctx.fileUrl(entry.index));
@@ -30,21 +21,14 @@ function openLink(ctx, entry) {
   return a;
 }
 
-/**
- * W5 — the ONE text seam. The widget never fetches: it asks the host for the
- * file's text and paints on resolve, unless the form was disposed meanwhile.
- * `fill(text)` is the widget's own inline painter, so a file-bound widget and an
- * inline one draw identically.
- */
 function fillFromFile(ctx, entry, fill) {
   if (!ctx.loadText) return;
   ctx.loadText(entry.index).then((text) => {
     if (ctx.isDisposed()) return;
     fill(String(text == null ? '' : text));
-  }).catch(() => { /* a missing preview is not a failed answer */ });
+  }).catch(() => {});
 }
 
-/** Minimal RFC-4180 CSV -> rows of objects, for a `table` bound to a .csv file. */
 function csvRows(text) {
   const lines = String(text).split(/\r?\n/).filter((l) => l !== '');
   if (!lines.length) return { head: [], rows: [] };
@@ -78,14 +62,14 @@ function markdownWidget(item, ctx) {
   const entry = ref && servable(ctx, ref.entry) ? ref.entry : null;
   if (ref && !entry) return labelled(ctx, item, noFileTile(ctx, ref.rel));
   const box = h(ctx.doc, 'div', 'af-md');
-  if (!entry) {                                  // inline markdown, the common case
+  if (!entry) {
     ctx.trackMarkdown(box, String(bound(item, ctx) ?? ''));
     return labelled(ctx, item, box);
   }
   const host = h(ctx.doc, 'div', 'af-md-host');
   const bar = h(ctx.doc, 'div', 'af-file-bar');
   bar.append(h(ctx.doc, 'span', 'af-file-name', entry.name), openLink(ctx, entry));
-  host.append(bar, box);                          // the body stays empty until the text lands
+  host.append(bar, box);
   fillFromFile(ctx, entry, (text) => ctx.trackMarkdown(box, text));
   return labelled(ctx, item, host);
 }
@@ -195,10 +179,6 @@ function jsonNode(ctx, key, v) {
   return leaf;
 }
 
-/**
- * The shared code / diff chrome: a bar, then one `.af-ln` span per source line.
- * `diff: true` classes +/- / @@ lines and counts them into the bar.
- */
 export function textBox(ctx, text, { name = '', lang = '', diff = false } = {}) {
   const src = String(text == null ? '' : text);
   const wrap = h(ctx.doc, 'div', 'af-code');
@@ -222,11 +202,11 @@ export function textBox(ctx, text, { name = '', lang = '', diff = false } = {}) 
       code.appendChild(h(ctx.doc, 'span', cls, l));
     });
   } else {
-    code.textContent = src;                       // byte-exact, so hljs can round-trip it
+    code.textContent = src;
   }
   pre.appendChild(code);
   wrap.append(bar, pre);
-  if (!diff && lang && ctx.highlight) { try { void ctx.highlight(wrap); } catch { /* cosmetic */ } }
+  if (!diff && lang && ctx.highlight) { try { void ctx.highlight(wrap); } catch {} }
   return wrap;
 }
 
@@ -236,11 +216,9 @@ function fileListWidget(item, ctx) {
   const noteKey = item.noteKey || 'note';
   const ul = h(ctx.doc, 'ul', 'af-files');
   for (const r of Array.isArray(rows) ? rows : []) {
-    // X16: a row widget reads its own declared `fileKey` — no fileRefs lookup needed.
     const rel = own(r, fileKey);
     const entry = ctx.fileFor(rel);
     const li = ctx.doc.createElement('li');
-    // X14: no snapshot -> the row IS the .af-nofile tile (badge + name, no size).
     if (!entry) li.className = 'af-nofile';
     li.appendChild(h(ctx.doc, 'span', 'af-file-badge', extOf(entry ? entry.name : rel)));
     li.appendChild(h(ctx.doc, 'span', 'af-file-name', String(rel == null ? '' : rel)));
@@ -253,11 +231,11 @@ function fileListWidget(item, ctx) {
 }
 
 function imageWidget(item, ctx) {
-  const ref = fileRefOfBind(item, ctx);                  // X16: declared as type:'file'?
+  const ref = fileRefOfBind(item, ctx);
   const entry = ref && servable(ctx, ref.entry) ? ref.entry : null;
-  if (!entry) return labelled(ctx, item, noFileTile(ctx, ref ? ref.rel : item.bind));   // X14
+  if (!entry) return labelled(ctx, item, noFileTile(ctx, ref ? ref.rel : item.bind));
   const fig = h(ctx.doc, 'figure', 'af-img');
-  const img = ctx.doc.createElement('img');                      // SVG included
+  const img = ctx.doc.createElement('img');
   img.setAttribute('src', ctx.fileUrl(entry.index));
   img.setAttribute('alt', String(item.caption || (entry && entry.name) || ''));
   img.setAttribute('loading', 'lazy');
@@ -270,13 +248,12 @@ function imageWidget(item, ctx) {
 }
 
 function compareWidget(item, ctx) {
-  const beforeRef = fileRefAt(item.before, ctx);         // X16: by DECLARED path
+  const beforeRef = fileRefAt(item.before, ctx);
   const afterRef = fileRefAt(item.after, ctx);
   const before = beforeRef && beforeRef.entry;
   const after = afterRef && afterRef.entry;
   const beforeLabel = String(item.beforeLabel || 'Before');
   const afterLabel = String(item.afterLabel || 'After');
-  // X14: either half missing makes the swipe meaningless — one tile per side.
   if (!servable(ctx, before) || !servable(ctx, after)) {
     const box = h(ctx.doc, 'div', 'af-cmp');
     box.append(noFileTile(ctx, beforeRef ? beforeRef.rel : item.before),
@@ -316,31 +293,23 @@ function compareWidget(item, ctx) {
 }
 
 function mediaWidget(item, ctx) {
-  const ref = fileRefOfBind(item, ctx);                  // X16
+  const ref = fileRefOfBind(item, ctx);
   const entry = ref && servable(ctx, ref.entry) ? ref.entry : null;
-  if (!entry) return labelled(ctx, item, noFileTile(ctx, ref ? ref.rel : item.bind));   // X14
+  if (!entry) return labelled(ctx, item, noFileTile(ctx, ref ? ref.rel : item.bind));
   const audio = String(entry.mime || '').startsWith('audio/');
   const el = ctx.doc.createElement(audio ? 'audio' : 'video');
   el.className = 'af-media';
   el.setAttribute('controls', '');
-  el.setAttribute('preload', 'metadata');           // never autoplay
+  el.setAttribute('preload', 'metadata');
   el.setAttribute('src', ctx.fileUrl(entry.index));
   el.setAttribute('aria-label', entry.name);
   return labelled(ctx, item, el);
 }
 
-/**
- * W14 — the browser's own PDF viewer in a host-owned frame. The frame carries NO
- * `sandbox` attribute on purpose: Chromium refuses to run its PDF plugin inside a
- * sandboxed frame, and the bytes are type-verified server side (%PDF- sniff,
- * allowlist, nosniff, Content-Disposition: inline) on a loopback-guarded route.
- * The "Open" link is permanent, so a browser that will not embed a PDF still has
- * a way through. To fall back to link-only: drop the `frame` from the append.
- */
 function pdfWidget(item, ctx) {
-  const ref = fileRefOfBind(item, ctx);                  // X16
+  const ref = fileRefOfBind(item, ctx);
   const entry = ref && servable(ctx, ref.entry) ? ref.entry : null;
-  if (!entry) return labelled(ctx, item, noFileTile(ctx, ref ? ref.rel : item.bind, 'PDF'));   // X14: no frame
+  if (!entry) return labelled(ctx, item, noFileTile(ctx, ref ? ref.rel : item.bind, 'PDF'));
   const box = h(ctx.doc, 'div', 'af-pdf');
   const bar = h(ctx.doc, 'div', 'af-pdf-bar');
   bar.append(h(ctx.doc, 'span', 'af-file-badge', 'PDF'),
@@ -366,7 +335,7 @@ export const DISPLAY_WIDGETS_TABLE = Object.freeze({
   diff: diffWidget,
   'file-list': fileListWidget,
   image: imageWidget,
-  gallery: galleryPicker,       // the SAME function; `item.field` makes it an input
+  gallery: galleryPicker,
   compare: compareWidget,
   media: mediaWidget,
   pdf: pdfWidget,

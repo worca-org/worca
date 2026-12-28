@@ -1,6 +1,3 @@
-// Marketplace and Providers: each list is ONE card holding divided rows (docs/design-system.md › Cards versus divided
-// rows), the .card primitive with no values of its own; the rows keep their divider and are never boxes. The Models
-// page's Jobs tab draws page cards, not flat Settings cards, so no view-scoped override is needed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -51,7 +48,6 @@ test('the Models Jobs tab draws page cards, full width, not flat Settings cards'
   const page = new JSDOM(readIndexHtml()).window.document;
   assert.ok(page.getElementById('jobs-root').closest('[data-view="models"] #models-tab-jobs'), 'the tab draws into #jobs-root');
   assert.equal(page.getElementById('engine-settings-card'), null, 'the old Engines card is gone');
-  // jobs-view.mjs builds each job card: a page .card, never .settings-card (the 760px Settings-pane card).
   const view = read('ui/public/models/jobs-view.mjs');
   assert.match(view, /make\(doc, 'section', 'card drows mdl-job-card'\)/);
   assert.doesNotMatch(view, /settings-card/);

@@ -1,5 +1,3 @@
-// test/shape-vocabulary-scan.test.mjs — D21, D29: no user-visible "Shape it first" / "Plan it with me" / "while shaping" in the files this
-// feature ships. Comments are stripped first (internal ids and comments may keep the old name).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -8,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OLD = /Shape it first|Plan it with me|while shaping/i;
-const REFUSED = /\bRun anyway\b/;   // D32: a button names its outcome (case-sensitive: prose "to run anyway" is no label)
+const REFUSED = /\bRun anyway\b/;
 const bad = (l) => OLD.test(l) || REFUSED.test(l);
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'coverage', 'vendor']);
 function walk(dir, out = []) {
@@ -20,7 +18,6 @@ function walk(dir, out = []) {
   }
   return out;
 }
-/** Block comments, then whole-line and trailing `// ` comments (a URL's `://` has no space before it). */
 const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '')
   .split('\n').map((l) => (/^\s*\/\//.test(l) ? '' : l.replace(/\s\/\/\s.*$/, ''))).join('\n');
 

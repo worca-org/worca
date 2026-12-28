@@ -1,5 +1,3 @@
-// test/settings-isolation-probe.test.mjs
-// The spawn arguments today, and the pure parts of tools/settings-isolation-probe.mjs. No real claude call is made.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

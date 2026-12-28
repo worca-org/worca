@@ -1,4 +1,3 @@
-// test/auto-recipes-offline.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -7,7 +6,7 @@ import { assembleShape, normalizeShape } from '../src/shared/graph/assemble.mjs'
 import { runGraphOffline } from './helpers/graph-run.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
-import { QUIESCENCE_WARNING } from '../src/core/graph/scheduler.mjs';
+import { QUIESCENCE_WARNING } from '../src/core/graph/dataflow.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -40,12 +39,11 @@ test('mockShapeFor is deterministic and picks by cheap heuristics', () => {
   assert.equal(plan.size, 'large');              assert.deepEqual(plan.signals, ['plan', 'large']);
   assert.equal(small.size, 'small');             assert.deepEqual(small.signals, ['plan', 'trivial']);
   assert.notEqual(mockShapeFor('demo task'), mockShapeFor('demo task'), 'a fresh object every call');
-  for (const s of [trivial, prompt, noHuman, web, plan, small]) normalizeShape(s);   // all canonical
+  for (const s of [trivial, prompt, noHuman, web, plan, small]) normalizeShape(s);
 });
 
 test('RECIPE_GUIDE names every task kind, rung, modifier and agent key; RECIPE_SHAPES all normalize', () => {
   for (const k of ['prompt', 'plan-partial', 'plan-complete-detailed', 'plan-complete-small', 'web', 'large', 'risky', 'trivial']) assert.ok(RECIPE_GUIDE.includes(k), k);
-  // Substring checks alone are vacuous: pin the SHAPE of the guide too — the five rungs and the three modifiers as line prefixes.
   for (const line of ['- trivial', '- small', '- needs a plan', '- big plan', '- given plan, large', '- web / UI feature', '- large task', '- risky or large plan']) assert.ok(RECIPE_GUIDE.includes(`\n${line}`), line);
   for (const key of ['clarify', 'planner', 'refiner', 'implementer', 'reviewer', 'decomposer', 'planReviewer', 'manualTestsChecklist', 'manualWebUiTesting']) assert.ok(RECIPE_GUIDE.includes(key), key);
   assert.ok(RECIPE_GUIDE.includes('a stage after a parallel group waits for the whole group'), 'the group rule is taught');
@@ -83,10 +81,6 @@ test('every recipe shape assembles and runs offline to the End card, with and wi
   const shapes = [...RECIPE_SHAPES.map((r) => ({ id: r.id, shape: r.shape })),
     { id: 'mock:trivial', shape: mockShapeFor('demo task') },
     { id: 'mock:web', shape: mockShapeFor('Add a settings page with a toggle button in the React UI so users can switch themes in the browser.') },
-    // The LOOP_INTO_GROUP hazard shape: without the rule the web-UI review would loop
-    // into the implementer (a group member it does not read) and the run would quiesce
-    // with End unreached; with it the review loops to the planner and every member
-    // re-fires on the fresh plan.
     { id: 'group-member-loop', shape: { stages: [S2('planner'), { parallel: [S2('implementer'), S2('manualTestsChecklist')] }, S2('manualWebUiTesting')] } }];
   for (const { id, shape } of shapes) {
     for (const humanInLoop of [true, false]) {

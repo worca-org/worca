@@ -1,5 +1,3 @@
-// test/skills-registry-catalog.test.mjs — the skill catalog (skills registry design §3.3): plugin skills (installed,
-// linked, disabled), library skills, invalid ones listed and flagged, sorted by id, read-only, cheap to call again.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { mkdtempSync, writeFileSync, rmSync, realpathSync, existsSync, chmodSync } from 'node:fs';
@@ -98,7 +96,6 @@ test('a read never writes', () => {
   assert.equal(existsSync(skillsDir()), false);
 });
 
-/** Run `fn` and return every path under `roots` it read with readFileSync. */
 function readsUnder(roots, fn) {
   const seen = [];
   const orig = fs.readFileSync;

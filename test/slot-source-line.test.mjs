@@ -1,10 +1,6 @@
-// test/slot-source-line.test.mjs — cascading settings §7: at run start a node model that came from its
-// engine's step slot is named with where it was set, so a model the engine rejects is traceable.
-// Isolates HOME: settings.json lives under $HOME/.worca-cc, never the developer's.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';

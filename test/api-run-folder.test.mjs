@@ -1,5 +1,3 @@
-// test/api-run-folder.test.mjs — starts from a copy of test/api-run-auto.test.mjs's boot preamble (WORCA_MOCK=1, the
-// in-process server, `runs` from the module, its `api(method, path, body)` helper). Then:
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -9,7 +7,6 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { setHumanInLoop } from '../src/core/config.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { gitState, _testing as gitTesting } from '../src/core/git-available.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -20,7 +17,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { useSandboxHome } from './helpers/source-branch-current.mjs';
 
 useTempHome(after);
-useSandboxHome(after);   // settings.json (the chat's reply to runs) resolves under HOME
+useSandboxHome(after);
 let homeDir, srv, base, prevHome, runs, T;
 before(async () => {
   homeDir = tmpDir('worca-cc-runauto-');
@@ -28,8 +25,8 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
-  runs = mod.runs;
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
+  runs = mod._testing.ctx.runs;
   T = mod._testing;
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -57,6 +54,7 @@ const api = async (method, path, body) => {
 const dirs = []; after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const plain = (files) => { const d = tmpDir('worca-runfolder-'); dirs.push(d);
   for (const [rel, text] of Object.entries(files)) writeFileSync(join(d, rel), text); return d; };
+const untilTheGitOfAddingAProjectEnds = (dir) => Promise.all([discoverProject(dir), discoverPolicy(dir)]).catch(() => {});
 const stopRun = async (runId) => { await api('POST', '/api/stop', { runId }); await runs.get(runId).launch; };
 
 test('a registered Folder project starts a folder run; branch fields are ignored; projectDir stays the real folder', async () => {
@@ -161,10 +159,9 @@ test('a Folder project run cannot continue from the previous run\'s branch', asy
 test('P5: a workspace with a registered Folder member (nested in a repository) starts; that member runs on a copy', async () => {
   const a = templateRepo('ws-a', { branch: 'main', user: true, files: { 'a.txt': 'a\n' } });
   const outer = templateRepo('ws-b', { branch: 'main', user: true, files: { 'b.txt': 'b\n' } });
-  dirs.push(a, outer);                                                   // templateRepo copies are the caller's to remove
+  dirs.push(a, outer);
   const inner = join(outer, 'inner'); mkdirSync(inner); writeFileSync(join(inner, 'n.txt'), 'n\n');
   const now = new Date().toISOString();
-  // 'ws-inner': the S52 row above already registered a project named 'inner' (idx_projects_name is UNIQUE, NOCASE)
   getDb().prepare("INSERT INTO projects (key, name, path, created_at, vcs) VALUES ('inner-00000001', 'ws-inner', ?, ?, 'none')").run(inner, now);
   getDb().prepare("INSERT INTO workspaces (id, name, description, created_at, updated_at) VALUES ('wks-mixed-0000000a', 'mixed', '', ?, ?)").run(now, now);
   const m = getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, ?)');
@@ -183,7 +180,6 @@ test('a chained ticket after a run on a copy is refused when it fires (Shape-it-
     { ok: false, error: "a Folder project run cannot start from the previous run's branch", transient: false });
 });
 
-// v5 row: a git-spawn census of the start path. POSIX: a logging `git` first on PATH execs the real one.
 test('POSIX: a registered Folder project\'s start runs no git in its folder (sync asked, the members1 gate)', { skip: process.platform === 'win32' }, async () => {
   const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const shim = tmpDir('worca-runfolder-gitlog-'); dirs.push(shim);
@@ -191,8 +187,7 @@ test('POSIX: a registered Folder project\'s start runs no git in its folder (syn
   writeFileSync(join(shim, 'git'), `#!/bin/sh\nprintf '%s\\t%s\\n' "$PWD" "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
   const dir = plain({ 'g.txt': 'g\n' });
   await api('POST', '/api/projects', { name: 'census', path: dir });
-  // The add's own background team discoveries (not the start path) settle before the census begins.
-  await Promise.all([discoverProject(dir), discoverPolicy(dir)]).catch(() => {});
+  await untilTheGitOfAddingAProjectEnds(dir);
   const rp = (p) => { try { return realpathSync(p); } catch { return p; } };
   let copy = null;
   const prevPath = process.env.PATH; process.env.PATH = `${shim}:${prevPath}`;
@@ -204,13 +199,12 @@ test('POSIX: a registered Folder project\'s start runs no git in its folder (syn
   } finally { process.env.PATH = prevPath; }
   const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => l.split('\t')) : [];
   const mine = (cwd) => { const c = rp(cwd); return c === rp(dir) || c === copy || c.startsWith(copy + '/'); };
-  // canonicalProjectRoot's read-only probe (P0-gated) is the one call allowed there
   assert.deepEqual(calls.filter(([cwd, args]) => mine(cwd) && args !== 'rev-parse --git-common-dir'), [], 'no git in the folder or its copy');
 });
 
 test('run-created names the mode of a folder run (P1b S1)', async () => {
   const { WebSocket } = await import('ws');
-  const mod = await import('../ui/server.mjs');                   // the WebSocket endpoint lives on the module's own server
+  const mod = await import('../ui/server.mjs');
   if (!mod.server.listening) await new Promise((r) => mod.server.listen(0, '127.0.0.1', r));
   const ws = new WebSocket(`ws://127.0.0.1:${mod.server.address().port}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const got = []; ws.on('message', (d) => got.push(JSON.parse(String(d))));
@@ -249,7 +243,6 @@ test('#693: a git-mode run in a sub-folder of a repository is refused before any
   assert.equal(r.body.repoRoot, realpathSync(outer));
   assert.equal(r.body.error, `${inner} is inside the git repository at ${realpathSync(outer)}. Worca runs only on the top folder of a git repository. Add ${realpathSync(outer)} as a project and run there.`);
   assert.equal(existsSync(join(inner, '.git')), false);
-  // A path that does not exist yet inside the repository: refused, and NOT created (the mkdir comes after).
   const later = join(outer, 'later');
   const r2 = await api('POST', '/api/run', { projectDir: later, prompt: 'x', mock: true });
   assert.deepEqual([r2.status, r2.body.code], [400, 'NESTED_IN_REPO']);
@@ -263,7 +256,7 @@ test('#693: a worca-made nested repository: the unknown-branch 400 says how to f
   const g = (a) => spawnSync('git', a, { cwd: inner });
   g(['init', '-q', '-b', 'master']); g(['config', 'user.email', 'orchestrator@local']); g(['config', 'user.name', 'orchestrator']);
   g(['add', '-A']); g(['commit', '-qm', 'orchestrator: initial checkpoint']);
-  spawnSync('git', ['branch', 'feature-x'], { cwd: outer });         // the user's branch lives only in the outer repo
+  spawnSync('git', ['branch', 'feature-x'], { cwd: outer });
   const r = await api('POST', '/api/run', { projectDir: inner, prompt: 'x', mock: true, sourceBranch: 'feature-x' });
   assert.equal(r.status, 400, JSON.stringify(r.body));
   assert.match(r.body.error, /^unknown or invalid sourceBranch: feature-x .*An older Worca created it\..*then add /s);
@@ -273,10 +266,9 @@ test('#693: a worca-made nested repository: the unknown-branch 400 says how to f
 test('#693: a workspace with an unregistered (git-mode) member nested in a repository is refused at start', async () => {
   const a = templateRepo('ws693-a', { branch: 'main', user: true, files: { 'a.txt': 'a\n' } });
   const outer = templateRepo('ws693-b', { branch: 'main', user: true, files: { 'b.txt': 'b\n' } });
-  dirs.push(a, outer);                                                   // templateRepo copies are the caller's to remove
+  dirs.push(a, outer);
   const inner = join(outer, 'svc'); mkdirSync(inner); writeFileSync(join(inner, 'n.txt'), 'n\n');
   const now = new Date().toISOString();
-  // Seeded directly, as P5 does: createWorkspace now refuses this member (§4.6). No projects row → git mode.
   getDb().prepare("INSERT INTO workspaces (id, name, description, created_at, updated_at) VALUES ('wks-nested-00000693', 'nested693', '', ?, ?)").run(now, now);
   const m = getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, ?)');
   m.run('wks-nested-00000693', a, 0); m.run('wks-nested-00000693', inner, 1);

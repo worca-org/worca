@@ -1,5 +1,3 @@
-// test/plan-concern.test.mjs — the role reviewer's requirement-concerns block (src/shared/review/plan-concern.mjs). The
-// implementer's plan concern and its feedback sections left with the old Shaper (plan 08, 08-12a).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as planConcern from '../src/shared/review/plan-concern.mjs';

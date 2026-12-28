@@ -1,6 +1,3 @@
-// test/workflow-test-cut-short.test.mjs — board 59 B (approved 2026-11-21): a check cut short. A person's Stop: "Not checked: you stopped
-// the check" ('stopped', asked again later); the test's own cost cap: 'cap' ("Not checked: this test reached its cost limit", fix round 3
-// review Minor 1); any other failure stays 'failed' ("the check did not run"); criteria never reached read "Not checked yet". Fakes only.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -30,8 +27,6 @@ function seedTry(ex) {
   return { run, t: store.readTry(t.id) };
 }
 const cellOf = (j) => criterionResult({ id: 'k_x', text: 'x' }, j, null).value;
-/** A judge whose call is cut short: the stop (`ctrl.abort()`) lands while the call is out, and the call comes back as an aborted call
- *  does (judge.mjs: { error: 'failed' }). */
 const cutJudge = (ctrl) => createCriteriaJudge({ subjectOf: async () => TEXT, contextOf: () => '', book: () => {}, budget: () => ({ blocked: false }),
   judgeCriterion: async () => { if (ctrl) ctrl.abort(); return { met: null, reason: null, proof: null, proofFound: false, error: 'failed', detail: 'stopped', costUsd: 0, ms: 1 }; },
   judgePair: async () => { if (ctrl) ctrl.abort(); return { winner: null, reason: null, swapped: null, error: 'failed', costUsd: 0, ms: 1 }; } });
@@ -94,7 +89,6 @@ test("B: after a person's Stop, the criteria the stop never reached read \"Not c
   assert.deepEqual(js.map((j) => [j.met, j.error, cellOf(j)]), [[null, 'pending', 'Not checked yet'], [null, 'pending', 'Not checked yet']]);
   assert.deepEqual(ex.criteria.map((c) => reasonOfCriterion([t.id])(c.text)), ['unchecked', 'unchecked']);
   assert.equal(cs.needsJudging(t.id, js[0].fp, MODEL), true);
-  // Any other stop keeps its code: the cap first, then 'failed'.
   const other = seedTry(ex);
   judge.leaveUnchecked(other.run, { stopReason: 'worca' });
   assert.deepEqual(cs.tryJudgements([other.t.id]).map((j) => j.error), ['failed', 'failed']);

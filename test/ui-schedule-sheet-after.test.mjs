@@ -1,14 +1,9 @@
-// test/ui-schedule-sheet-after.test.mjs
-// The schedule sheet's kind switch (run chains), in ticket mode (the only mode it has: a one-off's
-// Change time / Change… / Reschedule and Resume at). At a time shows the date, the time and the
-// missed policy; After a run shows only the candidates select, the policy switch and the sentence.
-// Candidates come from the host; the result is the wire shape; the empty and loading states disable
-// OK; a stored pick that is no longer a candidate is kept.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { checkRows } from './helpers/rows.mjs';
+import { discardChanges, discardPrompt, pressEscape } from './helpers/popups.mjs';
 
 const sheetPath = fileURLToPath(new URL('../ui/public/schedule-sheet.mjs', import.meta.url));
 const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
@@ -100,14 +95,13 @@ test('nothing to wait for: the error line says so and OK is disabled; no candida
 });
 
 test('while the candidates are still loading OK is disabled, no error line is shown, and the list is requested once', async () => {
-  // A never-settling loader: state.cands stays null, so the OK gate's second term holds.
   let calls = 0;
   const { doc, done, mod } = await open({ mode: 'ticket', candidates: () => { calls++; return new Promise(() => {}); } });
   doc.querySelector('button[data-kind="after"]').click();
   await tick(2);
   assert.equal(doc.querySelector('.sched-ok').disabled, true, 'nothing can be confirmed before the list lands');
   assert.equal(doc.querySelector('.sched-err').textContent, '', 'loading is not an error');
-  doc.getElementById('sched-after-any').click();   // repaints while the request is in flight
+  doc.getElementById('sched-after-any').click();
   doc.getElementById('sched-after-any').click();
   await tick(2);
   assert.equal(calls, 1, 'repaints never fire a second request');
@@ -115,7 +109,6 @@ test('while the candidates are still loading OK is disabled, no error line is sh
 });
 
 test('Change… on an after-ticket opens on the After side and can switch to a time; without candidates it is today\'s Change time sheet', async () => {
-  // Each row opens its own sheet.
   await checkRows([
     { name: 'Change… on an after-ticket opens on the After side and can switch to a time', run: async () => {
       const { doc, done } = await open({ mode: 'ticket', candidates: CANDS, initial: { after: { kind: 'pipeline', id: 'p1', title: 'Refactor' }, afterPolicy: 'done' } });
@@ -138,6 +131,18 @@ test('Change… on an after-ticket opens on the After side and can switch to a t
       mod.closeScheduleSheet(); await done;
     } },
   ]);
+});
+
+test('"Start even if it fails or is stopped" is a change: Escape asks once it is flipped, and not once it is flipped back', async () => {
+  for (const flips of [1, 2]) {
+    const { doc, window, done } = await open({ candidates: CANDS, initial: { after: { kind: 'pipeline', id: 'p1', title: 'Refactor' }, afterPolicy: 'any' } });
+    for (let i = 0; i < flips; i += 1) doc.getElementById('sched-after-any').dispatchEvent(new window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    assert.equal(doc.getElementById('sched-after-any').getAttribute('aria-checked'), String(flips === 2));
+    pressEscape(window);
+    assert.equal(!!discardPrompt(doc), flips === 1);
+    if (flips === 1) discardChanges(doc);
+    assert.equal(await done, null);
+  }
 });
 
 test('Change… on a ticket waiting for a FINISHED pipeline keeps that predecessor', async () => {
@@ -166,4 +171,15 @@ test('a caller that still passes a mode gets the ticket sheet: no presets, no re
     const out = await done;
     assert.ok(out.scheduledFor && !out.repeat, 'a time, never a repeat');
   } })));
+});
+
+test('a look at After a run and back changes nothing: Escape closes without a question, with the list of runs loaded', async () => {
+  const { doc, window, done } = await open({ mode: 'ticket', candidates: CANDS });
+  doc.querySelector('button[data-kind="after"]').click();
+  await tick(2);
+  assert.equal(doc.getElementById('sched-after').value, 'pipeline:p1', 'the list came');
+  doc.querySelector('button[data-kind="time"]').click();
+  pressEscape(window);
+  assert.equal(discardPrompt(doc), null);
+  assert.equal(await done, null);
 });

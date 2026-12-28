@@ -1,5 +1,3 @@
-// test/ask-panel-commands.test.mjs — Ask agent mode in the Chat page (#574; worca Chat R5: always on): the command card
-// (hydration over GET …/commands/:blockId, live ask-command frames, Stop) and the absence of any Agent switch.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
@@ -20,7 +18,6 @@ function setup({ blocks = [], enabled = true, threadOver = {}, stored = true, vi
     const method = ((opts || {}).method || 'GET').toUpperCase();
     if (url === '/api/ask/commands/status') return { ok: true, status: 200, json: async () => ({ enabled }) };
     if (url.startsWith(`/api/ask/threads/${TID}/commands/`)) {
-      // Any block of the thread (#911: several command cards): `view` for its own block, else a passed one.
       const bid = decodeURIComponent(url.slice(`/api/ask/threads/${TID}/commands/`.length));
       const mine = view && (!view.blockId || view.blockId === bid) ? view : null;
       return { ok: true, status: 200, json: async () => { if (gate) await gate; return mine || { blockId: bid, status: 'done', exitCode: 0, tail: 'PASS all', command: 'npm test' }; } };
@@ -105,11 +102,11 @@ test('shared terminal: a command Ask starts never shows the terminal on its own;
   const shows = [];
   const { ctx } = setup({ blocks: [CMD], deps: { showTerminal: (...a) => shows.push(a) } });
   const live = { blockId: 't-0000000002:1', sessionId: 't-0000000002', seq: 1, status: 'running', exitCode: null, tail: '' };
-  ctx.panel.pushServerFrame({ type: 'ask-command', threadId: TID, command: live });          // the sheet is closed
+  ctx.panel.pushServerFrame({ type: 'ask-command', threadId: TID, command: live });
   ctx.panel.open();
   await settle(ctx);
   const next = { ...live, blockId: 't-0000000002:2', seq: 2 };
-  ctx.panel.pushServerFrame({ type: 'ask-command', threadId: TID, command: next });            // a command starting in the open chat
+  ctx.panel.pushServerFrame({ type: 'ask-command', threadId: TID, command: next });
   ctx.panel.pushServerFrame({ type: 'ask-command', threadId: TID, command: { ...next, tail: 'more' } });
   ctx.panel.pushServerFrame({ type: 'ask-command', threadId: TID, command: { ...live, blockId: 't-0000000002:3', seq: 3, status: 'done', exitCode: 0 } });
   ctx.flush();
@@ -126,7 +123,6 @@ test('opening a command\'s output while the transcript is pinned to its end keep
   const t = ctx.doc.querySelector('.ask-transcript');
   const toggle = ctx.doc.querySelector('.ask-card.ask-cmd .ask-cmd-toggle');
   const out = ctx.doc.querySelector('.ask-card.ask-cmd .ask-cmd-out');
-  // 1000px in a 200px scrollport, the toggle 50px below the top at the end; the open output adds 192px below it.
   Object.defineProperty(t, 'scrollHeight', { get: () => 1000 + (out.hidden ? 0 : 192), configurable: true });
   Object.defineProperty(t, 'clientHeight', { value: 200, configurable: true });
   toggle.getBoundingClientRect = () => ({ top: 850 - t.scrollTop, bottom: 868 - t.scrollTop, left: 0, right: 120, width: 120, height: 18 });
@@ -162,10 +158,10 @@ test('a command card\'s output: folded by default, the toggle shows it, and the 
   ctx.flush();
   assert.equal(out().hidden, false, 'a live frame keeps it open');
   assert.match(out().textContent, /compiling/);
-  ctx.panel.open({ threadId: null });                     // a new chat disposes every card…
+  ctx.panel.open({ threadId: null });
   await settle(ctx);
   assert.equal(ctx.doc.querySelector('.ask-card.ask-cmd'), null);
-  ctx.panel.open({ threadId: TID });                      // …and coming back builds this one again
+  ctx.panel.open({ threadId: TID });
   await settle(ctx);
   assert.notEqual(ctx.doc.querySelector('.ask-card.ask-cmd'), el, 'a rebuilt card');
   assert.equal(toggle().getAttribute('aria-expanded'), 'true');
@@ -195,8 +191,6 @@ test('command cards sit in the answer where they ran (textAt), not all below it;
   assert.deepEqual(order, ['First I run the tests.', 'card:npm test', 'Then the linter.', 'card:npm run lint', 'All green.', 'card:git status']);
   ctx.panel.destroy();
 });
-
-// Command summaries (#911): the one-line rows, their groups and their open state in the panel.
 
 const cmdBlock = (n, textAt, summary, over = {}) => ({ ...CMD, id: `card_0000000${n}`, textAt,
   card: { ...CMD.card, blockId: `t-0000000001:${n}`, seq: n, command: `cmd ${n}`, summary }, ...over });
@@ -282,7 +276,7 @@ test('summaries switch off (dep) or flag off: today\'s full card, no grouping', 
 
 test('flag off, switch on (default dep): the first render is today\'s full card, no grouping', async () => {
   const blocks = [cmdBlock(1, 0, 'Syncing'), cmdBlock(2, 0, 'Installing')];
-  const { ctx } = setup({ blocks });                       // no summariseCommands dep: the default () => true
+  const { ctx } = setup({ blocks });
   applyFlags({ commandSummaries: false }, ctx.doc);
   ctx.panel.open();
   await settle(ctx);
@@ -392,7 +386,6 @@ test('a running summary row\'s 1 s ticker is cleared when a mode change rebuilds
   const blocks = [cmdBlock(1, 0, 'Running the tests')];
   const { ctx } = setup({ blocks, view: { blockId: 't-0000000001:1', status: 'running', exitCode: null, durationMs: null,
     startedAt: new Date(Date.now() - 2000).toISOString(), tail: '' } });
-  // Only the card ticks through the window's timers (the panel's own use bare setInterval); record 1000 ms ones.
   const realSet = ctx.window.setInterval.bind(ctx.window), realClear = ctx.window.clearInterval.bind(ctx.window);
   const ticks = []; const cleared = [];
   ctx.window.setInterval = (fn, ms, ...a) => { if (ms !== 1000) return realSet(fn, ms, ...a); ticks.push(9000 + ticks.length); return ticks.at(-1); };
@@ -441,7 +434,6 @@ test('a closed failed row stays closed after a rebuild (the choice is kept per b
   const before = row();
   row().querySelector('.ask-cmd-row-btn').click();
   row().querySelector('.ask-cmd-row-btn').click();
-  // Force a REAL rebuild: flag off (full card), then on again (a new summary row built from st.commandsRowOpen).
   applyFlags({ commandSummaries: false }, ctx.doc);
   ctx.panel.refreshCommandCards();
   ctx.flush();
@@ -501,7 +493,6 @@ test('the stored block carries the generated summary: a rebuild (mode off, then 
   applyFlags({ commandSummaries: true }, ctx.doc);
   ctx.panel.open();
   await settle(ctx);
-  // flipCard's own frame (ask-message after the turn) upserts the merged block, then the repaint frame follows.
   const patched = cmdBlock(1, 0, 'Running the tests');
   ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: { id: MID, threadId: TID, seq: 2, role: 'assistant', text: 'ok', status: 'done', createdAt: 't', blocks: [patched] } });
   ctx.panel.pushServerFrame({ type: 'ask-command-summary', threadId: TID, blockId: BID, summary: 'Running the tests' });
@@ -514,7 +505,6 @@ test('the stored block carries the generated summary: a rebuild (mode off, then 
   ctx.panel.destroy();
 });
 
-// The no-model proof (0 calls, 0 writes, 0 frames) is in test/ask-command-summary.test.mjs; this pins the panel side.
 test('with no ask-command-summary frame (what no ready model sends), the row keeps the raw command (#911 slice 2)', async () => {
   const { ctx } = setup({ blocks: [cmdBlock(1, 0, null)] });
   applyFlags({ commandSummaries: true }, ctx.doc);
@@ -549,7 +539,6 @@ test('summaries on: the next command of a stack only adds its row; the earlier r
   await settle(ctx);
   mo.takeRecords();
   mo.disconnect();
-  // Only the new row may move (built loose, then placed in the box).
   assert.deepEqual(moved.filter((c) => /ask-cmd|:[12]$/.test(c)), [], 'no earlier row or group box was taken out and put back');
   assert.equal(ctx.doc.querySelector('.ask-cmd-group'), box);
   assert.equal(box.querySelectorAll('.ask-cmd.is-sum').length, 3);

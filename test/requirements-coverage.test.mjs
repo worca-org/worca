@@ -1,12 +1,9 @@
-// The diff coverage provider (`checklist: 'coverage'`): the Requirements role checks the bound R-ids, every other role
-// keeps the generic diff brief. Pure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   COVERAGE_ROLE, REQUIREMENTS_COVERAGE_CHECKLIST as P, uncoveredTitle,
 } from '../src/shared/review/requirements-coverage.mjs';
 import { genericRoleBrief } from '../src/shared/graph/role-review-step.mjs';
-import { criterionIds } from '../src/shared/review/coverage.mjs';
 
 const REQ = '# Requirements\n\n- **R-po-1** People see the chart\n- **R-ux-1** It reads well\n- **R-ops-1** It rolls back\n';
 

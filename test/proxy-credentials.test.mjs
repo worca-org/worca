@@ -1,5 +1,3 @@
-// test/proxy-credentials.test.mjs — the saved corporate-proxy login (src/core/proxy-credentials.mjs)
-// and the writeJsonAtomic hooks it relies on (src/core/json-atomic.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, readFileSync, readdirSync, statSync, chmodSync, symlinkSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -10,10 +8,12 @@ import { writeJsonAtomic } from '../src/core/json-atomic.mjs';
 import { ntHash } from '../src/core/ntlm.mjs';
 import { EGRESS_PROXY_VAR } from '../src/core/egress-policy.mjs';
 import {
-  saveProxyLogin, readProxyLogin, clearProxyLogin, markLoginRejected, watchProxyLogin, redactProxyLine,
+  saveProxyLogin, saveProxyLoginPlain, readProxyLogin, clearProxyLogin, markLoginRejected, watchProxyLogin, redactProxyLine, swapProxyLoginLiteral, restoreProxyLoginRef,
   proxyState, stateLine, STATE_TEXT, upstreamEnv, loginView, parseAccount, ownerAclArgs, windowsAccount,
   proxyLoginFile, ProxyLoginError, PROXY_LOGIN_FILE,
 } from '../src/core/proxy-credentials.mjs';
+import { newVaultRef } from '../src/core/secrets/refs.mjs';
+import { clearSettingsVaultReader, installSettingsVaultReader } from '../src/core/secrets/settings-resolver.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = process.platform !== 'win32';
@@ -33,7 +33,6 @@ async function until(cond, ms = 1000) {
   }
 }
 
-/** Collect everything console.* and process.stderr.write print while `fn` runs. */
 async function captureOutput(fn) {
   const seen = [];
   const saved = { log: console.log, warn: console.warn, error: console.error, info: console.info, write: process.stderr.write };
@@ -45,8 +44,6 @@ async function captureOutput(fn) {
   }
   return seen.join('\n');
 }
-
-// ── writeJsonAtomic hooks ──
 
 test('writeJsonAtomic: a throwing beforeRename or prepareTmp leaves no tmp and no target', (t) => {
   const dir = tempHome(t);
@@ -66,8 +63,6 @@ test('writeJsonAtomic: with or without hooks the bytes are the same', (t) => {
   assert.equal(readFileSync(join(dir, 'a.json'), 'utf8'), '{\n  "a": 1,\n  "b": [\n    2\n  ]\n}\n');
   assert.equal(readFileSync(join(dir, 'b.json'), 'utf8'), readFileSync(join(dir, 'a.json'), 'utf8'));
 });
-
-// ── save / read ──
 
 test('saveProxyLogin stores domain, user and the NT hash, never the password', async (t) => {
   const home = tempHome(t);
@@ -181,8 +176,6 @@ test('real icacls: the saved file lists one ACE, for the current user', { skip: 
   assert.ok(aces[0].toLowerCase().includes(windowsAccount().toLowerCase()), out);
 });
 
-// ── clear / mark rejected / watch ──
-
 test('clearProxyLogin deletes the file and reports whether one was there', async (t) => {
   const home = tempHome(t);
   assert.equal(await clearProxyLogin({ home }), false);
@@ -205,8 +198,6 @@ test('markLoginRejected only marks the login it was given, checked again before 
   assert.equal(markLoginRejected(b.id, { home }), false, 'already marked');
   if (POSIX) assert.equal(statSync(join(home, PROXY_LOGIN_FILE)).mode & 0o777, 0o600);
 
-  // A new login lands between the first read and the rename: the second read sees it. saveProxyLogin is async, so
-  // the login that lands inside this sync write is written as `worca proxy login` writes it, in one go.
   const c = await saveProxyLogin({ domain: 'ACME', user: 'jdoe', password: 'three' }, { home });
   const fresh = { v: 1, id: 'f0f1f2f3f4f5f6f7', domain: 'ACME', user: 'jdoe', ntHash: ntHash('four').toString('hex'),
     savedAt: new Date().toISOString(), rejected: null };
@@ -217,6 +208,23 @@ test('markLoginRejected only marks the login it was given, checked again before 
   assert.equal(now.id, fresh.id);
   assert.equal(now.rejected, null);
   assert.deepEqual(readdirSync(home), [PROXY_LOGIN_FILE], 'no tmp file left');
+});
+
+test('a login saved while the one before it is moved into the vault or back out stays as it was saved', (t) => {
+  const home = tempHome(t);
+  const file = join(home, PROXY_LOGIN_FILE);
+  const [id, value, ref] = ['a1b2c3d4e5f60718', ntHash('one').toString('hex'), newVaultRef()];
+  const old = { v: 1, id, domain: 'ACME', user: 'jdoe', ntHash: value, savedAt: '2026-10-20T08:00:00.000Z', rejected: null };
+  const fresh = { ...old, id: 'f0f1f2f3f4f5f6f7', ntHash: ntHash('two').toString('hex') };
+  const io = { platform: 'win32', env: {}, exec: () => writeJsonAtomic(file, fresh, { mode: 0o600 }) };
+  for (const [way, ntHashBefore, move] of [
+    ['into the vault', value, () => swapProxyLoginLiteral({ home, id, value, ref }, io)],
+    ['back out', ref, () => restoreProxyLoginRef({ home, id, ref, value }, io)],
+  ]) {
+    writeJsonAtomic(file, { ...old, ntHash: ntHashBefore }, { mode: 0o600 });
+    assert.equal(move(), false, way);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), fresh, way);
+  }
 });
 
 test('watchProxyLogin fires on a new save and on a marker for the same id', async (t) => {
@@ -233,20 +241,43 @@ test('watchProxyLogin fires on a new save and on a marker for the same id', asyn
 });
 
 test('watchProxyLogin sees a save made right after it starts, even with the thread pool busy', async (t) => {
-  // fs.watchFile took its baseline from a first stat queued on the pool, so a save made before
-  // that stat ran became the baseline and was never reported (the Linux CI failure).
   const home = tempHome(t);
   const jobs = Array.from({ length: Number(process.env.UV_THREADPOOL_SIZE) || 4 },
     () => new Promise((r) => pbkdf2('x', 'y', 200000, 32, 'sha512', r)));
   let calls = 0;
   const stop = watchProxyLogin(() => { calls += 1; }, { home, intervalMs: 20 });
   t.after(stop);
-  await saveProxyLogin({ user: 'jdoe', password: 'x' }, { home });
+  saveProxyLoginPlain({ user: 'jdoe', password: 'x' }, { home, env: {} });
   await Promise.all(jobs);
   await until(() => calls >= 1);
 });
 
-// ── redaction / status / env ──
+test('watchProxyLogin reports a login again once the vault opens, also when its file did not change', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const home = tempHome(t);
+  await saveProxyLogin({ user: 'jdoe', password: 'x' }, { home });
+  clearSettingsVaultReader();
+  t.after(() => clearSettingsVaultReader());
+  let calls = 0;
+  t.after(watchProxyLogin(() => { calls += 1; }, { home, intervalMs: 50 }));
+  t.mock.timers.tick(50);
+  assert.equal(calls, 0, 'nothing changed yet');
+  installSettingsVaultReader({ file: join(home, 'vault'), read: () => null });
+  t.mock.timers.tick(50);
+  assert.equal(calls, 1);
+});
+
+test('watchProxyLogin goes on after a listener that throws, and reports the next save', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const home = tempHome(t);
+  let calls = 0;
+  t.after(watchProxyLogin(() => { calls += 1; throw new Error('the listener broke'); }, { home, intervalMs: 50 }));
+  for (const password of ['one', 'two']) {
+    await saveProxyLogin({ user: 'jdoe', password }, { home });
+    t.mock.timers.tick(50);
+  }
+  assert.equal(calls, 2);
+});
 
 test('redactProxyLine masks credential-shaped text', () => {
   const ntlm = redactProxyLine('Proxy-Authorization: NTLM TlRMTVNTUAADAAAAGAAYAEgAAAA');
@@ -313,13 +344,12 @@ test('save, read and mark print neither the password nor the hash', async (t) =>
   assert.ok(!seen.includes(ntHash(PW).toString('hex')));
 });
 
-// ── vault on: the NT hash is a vault reference (owner login.ntHash), resolved on read ──────────────────────
 test('vault on: the saved login holds a vault reference; read, mark, re-save and clear keep one entry at most', async (t) => {
   const { fakeVault } = await import('./helpers/vault-on.mjs');
   const { isVaultRef, VAULT_MESSAGES } = await import('../src/core/secrets/refs.mjs');
   const { clearSettingsVaultReader } = await import('../src/core/secrets/settings-resolver.mjs');
   const home = tempHome(t);
-  const { vaultOn, vaultOf } = fakeVault(home);   // the fake's state file goes with the temp home
+  const { vaultOn, vaultOf } = fakeVault(home);
   const entries = async () => (await vaultOf(home).list()).filter((e) => e.store === 'proxy' && !e.droppedAt).length;
   await vaultOn(async () => {
     const v = await saveProxyLogin({ domain: 'ACME', user: 'jdoe', password: PW }, { home });
@@ -339,7 +369,6 @@ test('vault on: the saved login holds a vault reference; read, mark, re-save and
     assert.ok(!locked.error.includes('worca:vault:'));
     assert.equal(await clearProxyLogin({ home }), true);
     assert.equal(await entries(), 0);
-    // The login deleted for good has no later release: the next start's prime settles its entry once past the grace.
     const { settleDroppedOnPrime, LOCKLESS_GRACE_MS } = await import('../src/core/secrets/store-vault.mjs');
     assert.equal((await vaultOf(home).list()).filter((e) => e.store === 'proxy').length, 2, 'both logins\' entries are marked');
     const r = await settleDroppedOnPrime({ home, now: () => Date.now() + LOCKLESS_GRACE_MS });
@@ -356,7 +385,7 @@ test('vault on: a save and a clear release the entry of a login file that fails 
   const entries = async () => (await vaultOf(home).list()).filter((e) => e.store === 'proxy' && !e.droppedAt).length;
   await vaultOn(async () => {
     await saveProxyLogin({ domain: 'ACME', user: 'jdoe', password: PW }, { home });
-    chmodSync(join(home, PROXY_LOGIN_FILE), 0o644);   // unusable as a credential, still the record of its entry
+    chmodSync(join(home, PROXY_LOGIN_FILE), 0o644);
     await saveProxyLogin({ domain: 'ACME', user: 'jdoe', password: 'next' }, { home });
     assert.equal(await entries(), 1, 'the replaced login\'s entry was released');
     chmodSync(join(home, PROXY_LOGIN_FILE), 0o644);

@@ -1,6 +1,3 @@
-// `#` search popover for a composer textarea. Typing `#query` lists matching Requirements features; Enter attaches
-// the highlighted one. While open it claims ArrowUp/Down, Enter, Tab and Esc through handleKey(), so Enter can
-// never send a message or start a run. It reads through the injected `searchFn` and writes to the injected store.
 import { MAX_ATTACHED } from './store.mjs';
 import { findHashToken, stripToken } from './hash-token.mjs';
 
@@ -23,12 +20,6 @@ function h(doc, tag, attrs = {}, ...kids) {
   return node;
 }
 
-/**
- * `getScope()` returns `{scopeType, scopeKey}` or null. `searchFn({scopeType, scopeKey, q, exclude})` resolves
- * `{features}`. `position(textarea, caret)` returns `{top, left}` (numbers, px) for the popover. `onProjectCycle()`
- * is the host's scope-guarded project switch.
- * @returns {{handleKey(e): boolean, onInput(): void, close(): void}}
- */
 export function attachHashSearch({
   textarea, getScope, store, searchFn, onProjectCycle, position, doc = globalThis.document,
 }) {
@@ -37,7 +28,7 @@ export function attachHashSearch({
   let sel = 0;
   let note = '';
   let limitHit = false;
-  let seq = 0;            // search generation: only the latest response paints
+  let seq = 0;
 
   const isOpen = () => popup !== null;
   const scope = () => (typeof getScope === 'function' ? getScope() : null) || null;
@@ -149,7 +140,7 @@ export function attachHashSearch({
 
   function handleKey(e) {
     if (!isOpen()) return false;
-    if (!tokenNow()) { close(); return false; }   // the caret left the `#` token without an input event: the keys are the page's again
+    if (!tokenNow()) { close(); return false; }
     switch (e.key) {
       case 'ArrowDown': e.preventDefault(); move(1); return true;
       case 'ArrowUp': e.preventDefault(); move(-1); return true;

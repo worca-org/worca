@@ -1,4 +1,3 @@
-// test/folder-apply.test.mjs — the server in-process + real mock folder runs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -8,20 +7,24 @@ import { createHash } from 'node:crypto';
 import { join, basename, sep } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { ENGINES } from './helpers/engines.mjs';
-import { seedPipeline } from './helpers/db-seed.mjs';
+import { seedPipeline, seedPipelineRow } from './helpers/db-seed.mjs';
+import { NO_PROJECT_KEY } from '../src/shared/no-project.mjs';
 import { addProject, worcaHome, displayPath } from '../src/core/projects.mjs';
-import { getDb } from '../src/core/db.mjs';
+import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { readPipelineStateById } from '../src/core/artifacts.mjs';
 import { folderMemberTarget } from '../src/core/folder-apply.mjs';
 import { withFlipper } from './helpers/folder-flipper.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
+import { checkRows } from './helpers/rows.mjs';
 
 useTempHome(after);
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-let srv, base;
+let srv, base, runs;
 before(async () => {
-  const { app } = await import('../ui/server.mjs');               // imported, not run as main: binds no port of its own
+  const { app, _testing } = await import('../ui/server.mjs');
+  ({ runs } = _testing.ctx);
   srv = appServer(app); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
@@ -31,8 +34,6 @@ const api = async (method, path, body) => {
   return { status: r.status, body: await r.json().catch(() => null) };
 };
 const okVerifier = async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' });
-// Every producer node runs it, so it is idempotent: the copy ends with notes.txt 'hello world\n', new.txt 'new\n',
-// old.txt and docs/ deleted.
 const defaultEdit = (c) => {
   writeFileSync(join(c, 'notes.txt'), 'hello world\n'); writeFileSync(join(c, 'new.txt'), 'new\n');
   rmSync(join(c, 'old.txt'), { force: true }); rmSync(join(c, 'docs'), { recursive: true, force: true });
@@ -63,6 +64,15 @@ test('Changes lists the copy; apply-plan skips a file changed in the folder sinc
   assert.match(await p.text(), /^diff --git a\/docs\/a\.md b\/docs\/a\.md\ndeleted file mode 100644\n--- a\/docs\/a\.md\n\+\+\+ \/dev\/null\n/);
 });
 
+test('Changes says when the patch is cut: the page tells the person that a file\'s diff may be missing', async () => {
+  const { id, pdir } = await finished();
+  const file = join(pdir, 'changes.json');
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(saved.patchTruncated, false, 'the run writes the flag');
+  writeFileSync(file, JSON.stringify({ ...saved, patchTruncated: true }));
+  assert.deepEqual((await api('GET', `/api/runs/${id}/changes`)).body, { state: 'pending', files: ALL, counts: { added: 1, modified: 1, deleted: 2 }, patchTruncated: true });
+});
+
 test('Apply writes added and updated files, deletes removed ones, keeps the folder\'s own edit, saves the skipped version, releases the copy; a second Apply is refused', async () => {
   const { dir, id, pdir } = await finished();
   writeFileSync(join(dir, 'notes.txt'), 'mine\n');
@@ -81,6 +91,19 @@ test('Apply writes added and updated files, deletes removed ones, keeps the fold
   const again = await api('POST', `/api/runs/${id}/apply`);
   assert.deepEqual([again.status, again.body.code, again.body.state], [409, 'CHANGES_SETTLED', 'applied']);
   assert.equal(readFileSync(join(dir, 'new.txt'), 'utf8'), 'user edit\n', 'a second apply writes nothing');
+});
+
+test('Apply takes the files of the run\'s copy when the Worca home is typed in another spelling', RESPELLED, async () => {
+  const { typed } = respelledTmpDir('worca-fapply-typed-');
+  try {
+    for (const { how, path } of typed) await withEnv({ WORCA_HOME: path }, async () => {
+      _resetForTests();
+      const { dir, id } = await finished();
+      const r = await api('POST', `/api/runs/${id}/apply`);
+      assert.deepEqual([r.status, r.body], [200, { applied: 4, skipped: [] }], how);
+      assert.deepEqual([readFileSync(join(dir, 'new.txt'), 'utf8'), readFileSync(join(dir, 'notes.txt'), 'utf8'), existsSync(join(dir, 'old.txt'))], ['new\n', 'hello world\n', false], how);
+    });
+  } finally { _resetForTests(); }
 });
 
 test('Apply re-scans the copy: a file made in the copy after the run (its terminal opens there) is applied, never lost with the copy', async () => {
@@ -131,11 +154,24 @@ test('refusals: a git run, a paused folder run, a foreign memberKey; folderMembe
   assert.deepEqual([t.realDir, t.copyDir, t.files.changes], [dir, copy, join(pdir, 'changes.json')]);
 });
 
+test('Apply and Discard of a done run wait for its teardown: 409 until the run has settled, and the copy stays', async () => {
+  const { id, copy } = await finished();
+  runs.set('r-teardown', { id: 'r-teardown', pipelineId: id, kind: 'run', status: 'done', settled: false });
+  try {
+    for (const verb of ['apply', 'discard']) {
+      const r = await api('POST', `/api/runs/${id}/${verb}`);
+      assert.deepEqual([r.status, r.body.code, existsSync(copy)], [409, 'RUN_NOT_FINISHED', true], verb);
+    }
+    runs.get('r-teardown').settled = true;
+    assert.equal((await api('POST', `/api/runs/${id}/apply`)).status, 200);
+  } finally { runs.delete('r-teardown'); }
+});
+
 test('payloads: History rows, the detail state, the chat card and the terminal carry the folder facts; a git row carries none', async () => {
   const { id, copy } = await finished();
   const plain = tmpDir('worca-fapply-git-'); dirs.push(plain);
   const git = await seedPipeline(plain, { status: 'done', branch: { source: 'main', feature: 'worca-cc/y' } });
-  const rows = (await api('GET', '/api/history')).body.pipelines;        // as test/history-api.test.mjs reads it (j.pipelines)
+  const rows = (await api('GET', '/api/history')).body.pipelines;
   const mine = rows.find((r) => r.id === id); const theirs = rows.find((r) => r.id === git.id);
   assert.deepEqual([mine.workMode, mine.changes], ['folder', { state: 'pending', counts: { added: 1, modified: 1, deleted: 2 } }]);
   assert.equal('workMode' in theirs, false);
@@ -155,7 +191,6 @@ test('case-insensitive volumes: a rename that changes only case applies (delete 
   assert.ok(readdirSync(dir).includes('NOTES.txt') && !readdirSync(dir).includes('notes.txt'));
 });
 
-// v4 rows. APFS folds Unicode normalization as well as case: a case-fold of the names cannot see this rename.
 test('normalization-insensitive volumes: a rename to the other Unicode spelling, with an edit, applies', { skip: process.platform !== 'darwin' }, async () => {
   const NFC = 'caf\u00e9.txt'; const NFD = 'cafe\u0301.txt';
   const { dir, id } = await finished(async (c) => { if (readdirSync(c).includes(NFC)) { renameSync(join(c, NFC), join(c, NFD)); writeFileSync(join(c, NFD), 'edited\n'); } }, { [NFC]: 'hello\n' });
@@ -190,7 +225,6 @@ test('displayTarget is home-relative (S22) when the folder sits under the home',
   assert.deepEqual([body.target, body.displayTarget], [dir, process.platform === 'win32' ? dir : `~/${basename(dir)}`]);
 });
 
-// v5 rows: a type change in the copy — the conflict is the apply's own delete, so it is decided after step 4.
 test('a file the run turned into a folder of the same name applies; when the user edited that file meanwhile both are skipped', async () => {
   const toDir = (c) => { if (statSync(join(c, 'x')).isFile()) { rmSync(join(c, 'x')); mkdirSync(join(c, 'x')); writeFileSync(join(c, 'x', 'y'), 'y\n'); } };
   const a = await finished(toDir, { x: 'x\n' });
@@ -224,7 +258,6 @@ test('a folder the run turned into a file of the same name applies; a user file 
   assert.equal(readFileSync(join(c.dir, 'docs', 'a.md'), 'utf8'), 'mine\n');
 });
 
-// v5 rows: per-path read errors are per-file outcomes (POSIX; root reads everything).
 const noChmod = process.platform === 'win32' || process.getuid?.() === 0;
 test('POSIX: a file the user made unreadable in the folder is changed-in-folder, never a 500; the other files apply', { skip: noChmod }, async () => {
   const locked = [];
@@ -236,10 +269,10 @@ test('POSIX: a file the user made unreadable in the folder is changed-in-folder,
     assert.deepEqual([plan.status, plan.body.skipped], [200, both]);
     assert.deepEqual(await api('POST', `/api/runs/${a.id}/apply`), { status: 200, body: { applied: 2, skipped: both } });
     assert.deepEqual([readFileSync(join(a.dir, 'new.txt'), 'utf8'), existsSync(join(a.dir, 'docs')), readFileSync(join(a.pdir, 'skipped', 'notes.txt'), 'utf8')], ['new\n', false, 'hello world\n']);
-    const b = await finished();                                     // an unreadable folder: its file is not "already gone"
+    const b = await finished();
     chmodSync(join(b.dir, 'docs'), 0o000); locked.push(join(b.dir, 'docs'));
     assert.deepEqual((await api('POST', `/api/runs/${b.id}/apply`)).body, { applied: 3, skipped: [{ path: 'docs/a.md', reason: 'changed-in-folder' }] });
-  } finally { for (const p of locked) { try { chmodSync(p, 0o755); } catch { /* released with the copy */ } } }
+  } finally { for (const p of locked) { try { chmodSync(p, 0o755); } catch {} } }
 });
 
 test('POSIX: a file the agent made unreadable in the copy is failed (not saved), never a 500 after the deletes ran; a modified one is still listed', { skip: noChmod }, async () => {
@@ -256,12 +289,9 @@ test('POSIX: a file the agent made unreadable in the copy is failed (not saved),
     const s = await api('POST', `/api/runs/${b.id}/apply`);
     assert.deepEqual([s.status, s.body.applied, s.body.skipped.map((x) => [x.path, x.reason])], [200, 3, [['notes.txt', 'failed']]]);
     assert.equal(readFileSync(join(b.dir, 'notes.txt'), 'utf8'), 'hello\n');
-  } finally { for (const p of locked) { try { chmodSync(p, 0o644); } catch { /* released with the copy */ } } }
+  } finally { for (const p of locked) { try { chmodSync(p, 0o644); } catch {} } }
 });
 
-// v5 row: A-m6 pinned without a production hook. The temp file of one target is created with `open` from
-// node:fs/promises (folder-copy.mjs copyHandle); a builtin's ESM bindings follow its CommonJS object after
-// syncBuiltinESMExports(), so the hook runs right before that temp file is created, inside Apply.
 const fspCjs = createRequire(import.meta.url)('node:fs/promises');
 async function withTempCopyHook(hook, fn) {
   const orig = fspCjs.open;
@@ -275,7 +305,7 @@ test('A-m6: right before its rename a target is re-hashed, and its folder re-che
     () => api('POST', `/api/runs/${a.id}/apply`));
   assert.deepEqual(r.body, { applied: 3, skipped: [{ path: 'notes.txt', reason: 'changed-in-folder' }] });
   assert.deepEqual([readFileSync(join(a.dir, 'notes.txt'), 'utf8'), readFileSync(join(a.pdir, 'skipped', 'notes.txt'), 'utf8')], ['mine\n', 'hello world\n']);
-  if (process.platform === 'win32') return;                       // a junction swap needs its own row
+  if (process.platform === 'win32') return;
   const b = await finished((c) => { mkdirSync(join(c, 'sub'), { recursive: true }); writeFileSync(join(c, 'sub', 'n.txt'), 'n\n'); });
   const outside = tmpDir('worca-fapply-out-'); dirs.push(outside);
   const s = await withTempCopyHook(async (tmp) => { if (tmp.includes('.n.txt.')) { rmSync(join(b.dir, 'sub'), { recursive: true }); symlinkSync(outside, join(b.dir, 'sub')); } },
@@ -284,7 +314,6 @@ test('A-m6: right before its rename a target is re-hashed, and its folder re-che
   assert.deepEqual(readdirSync(outside), [], 'nothing written through the link');
 });
 
-// v5 rows: wiring no row pinned before.
 test('Archive (DELETE /api/runs/:id) waits for the run lock and names its actor; an archived run answers 404 on every folder route', async () => {
   const { id, dir } = await finished();
   const { withRunLock } = await import('../src/core/checkout.mjs');
@@ -293,8 +322,8 @@ test('Archive (DELETE /api/runs/:id) waits for the run lock and names its actor;
   const prev = process.env.WORCA_IDENTITY_NAME; process.env.WORCA_IDENTITY_NAME = 'ada@example.com';
   let del;
   try {
-    await withRunLock(id, async () => {                              // an Apply holding the lock
-      del = api('DELETE', `/api/runs/${id}?projectKey=${key}`);
+    await withRunLock(id, async () => {
+      del = api('DELETE', `/api/runs/${id}?projectKey=${key}&unapplied=1`);
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(archivedAt(), null, 'the archive waits for the lock');
     });
@@ -331,7 +360,7 @@ test('a forged manifest key climbing out of the folder refuses the whole manifes
   const f = await finished();
   const out = tmpDir('worca-fapply-out-'); dirs.push(out);
   writeFileSync(join(out, 'outside.txt'), 'precious\n');
-  const key = `../${basename(out)}/outside.txt`;                  // listed `deleted`: the copy has no such file
+  const key = `../${basename(out)}/outside.txt`;
   const st = statSync(join(out, 'outside.txt'));
   const mfPath = join(f.pdir, 'folder-manifest.json');
   const mf = JSON.parse(readFileSync(mfPath, 'utf8'));
@@ -344,7 +373,6 @@ test('a forged manifest key climbing out of the folder refuses the whole manifes
   assert.deepEqual([readFileSync(join(f.dir, 'notes.txt'), 'utf8'), existsSync(join(f.dir, 'old.txt')), existsSync(join(f.dir, 'new.txt'))], ['hello\n', true, false]);
 });
 
-// Every regular file under `dir` (links never followed) whose text holds `needle`.
 const filesHolding = (dir, needle) => readdirSync(dir, { recursive: true }).map((r) => join(dir, String(r)))
   .filter((p) => lstatSync(p).isFile() && readFileSync(p, 'utf8').includes(needle));
 
@@ -375,17 +403,16 @@ test('POSIX: a link the agent plants at changes.json is never read: Changes, app
   assert.deepEqual([readFileSync(join(f.dir, 'notes.txt'), 'utf8'), existsSync(join(f.dir, 'new.txt'))], ['hello\n', false]);
 });
 
-// Hosted isolation: the pipeline dir is writable by the agent's uid; the server saves skipped files there under its own.
 test('POSIX: a link planted at or under skipped/ in the pipeline dir is never followed: the outside dir stays, the skipped version is saved inside the pipeline dir', { skip: process.platform === 'win32' }, async () => {
   const addSub = (c) => { defaultEdit(c); mkdirSync(join(c, 'sub'), { recursive: true }); writeFileSync(join(c, 'sub', 'n.txt'), 'run\n'); };
   for (const at of ['skipped', 'skipped/sub']) {
     const a = await finished(addSub);
     const out = tmpDir('worca-fapply-out-'); dirs.push(out);
-    const victim = at === 'skipped' ? join(out, 'sub', 'n.txt') : join(out, 'n.txt');   // where the link leads the save
+    const victim = at === 'skipped' ? join(out, 'sub', 'n.txt') : join(out, 'n.txt');
     mkdirSync(victim, { recursive: true }); writeFileSync(join(victim, 'precious.txt'), 'keep\n');
     if (at === 'skipped/sub') mkdirSync(join(a.pdir, 'skipped'));
     symlinkSync(out, join(a.pdir, ...at.split('/')));
-    mkdirSync(join(a.dir, 'sub')); writeFileSync(join(a.dir, 'sub', 'n.txt'), 'mine\n');   // the add is changed in the folder
+    mkdirSync(join(a.dir, 'sub')); writeFileSync(join(a.dir, 'sub', 'n.txt'), 'mine\n');
     const r = await api('POST', `/api/runs/${a.id}/apply`);
     assert.deepEqual([r.status, r.body.skipped], [200, [{ path: 'sub/n.txt', reason: 'changed-in-folder' }]], at);
     assert.equal(readFileSync(join(victim, 'precious.txt'), 'utf8'), 'keep\n', at);
@@ -439,8 +466,6 @@ test('case-insensitive volumes: a folder renamed only in case applies with its n
   assert.deepEqual([readdirSync(dir).filter((n) => n.toLowerCase() === 'docs'), readFileSync(join(dir, 'Docs', 'a.md'), 'utf8')], [['Docs'], '# A\n']);
 });
 
-// v5 rows: the dev + ino exception off macOS (a case-only rename with an edit), the prune after a delete whose file
-// was already gone, and an agent-made link by either spelling of the copy path.
 test('case-insensitive volumes: a rename that changes only case, with an edit, applies (dev + ino)', { skip: process.platform === 'linux' }, async () => {
   const { dir, id } = await finished(async (c) => { if (!readdirSync(c).includes('NOTES.txt')) { renameSync(join(c, 'notes.txt'), join(c, 'NOTES.txt')); writeFileSync(join(c, 'NOTES.txt'), 'edited\n'); } });
   assert.deepEqual((await api('GET', `/api/runs/${id}/apply-plan`)).body.skipped, []);
@@ -460,16 +485,13 @@ test('a folder the run deleted goes even when the user already deleted its last 
 test('POSIX: an agent-made absolute link into the copy, by either spelling of its path, points into the folder', { skip: process.platform === 'win32' }, async () => {
   const { dir, id } = await finished(async (c) => {
     defaultEdit(c);
-    if (!readdirSync(c).includes('real-link')) symlinkSync(join(realpathSync(c), 'new.txt'), join(c, 'real-link'));   // macOS: /private/var/…
+    if (!readdirSync(c).includes('real-link')) symlinkSync(join(realpathSync(c), 'new.txt'), join(c, 'real-link'));
     if (!readdirSync(c).includes('plain-link')) symlinkSync(join(c, 'new.txt'), join(c, 'plain-link'));
   });
   await api('POST', `/api/runs/${id}/apply`);
   assert.deepEqual([readlinkSync(join(dir, 'real-link')), readlinkSync(join(dir, 'plain-link'))], [join(dir, 'new.txt'), join(dir, 'new.txt')]);
 });
 
-// v5 rows (cycle 4, lane M): a folder the run turned into a file whose only file the user already deleted, and step 5's
-// ancestor re-check (a delete step 4 could not run leaves the old link standing; without the re-check the run's new file
-// was written through it, into another folder of the project).
 test('a folder the run turned into a file applies when the user already deleted its only file; an empty folder the user made in it keeps the folder', async () => {
   const toFile = (c) => { if (statSync(join(c, 'docs')).isDirectory()) { rmSync(join(c, 'docs'), { recursive: true }); writeFileSync(join(c, 'docs'), 'D\n'); } };
   const a = await finished(toFile);
@@ -478,7 +500,7 @@ test('a folder the run turned into a file applies when the user already deleted 
   assert.deepEqual((await api('POST', `/api/runs/${a.id}/apply`)).body, { applied: 2, skipped: [] });
   assert.equal(readFileSync(join(a.dir, 'docs'), 'utf8'), 'D\n');
   const b = await finished(toFile);
-  mkdirSync(join(b.dir, 'docs', 'empty'));                          // an empty folder the user made: step 4 keeps docs/
+  mkdirSync(join(b.dir, 'docs', 'empty'));
   assert.deepEqual((await api('GET', `/api/runs/${b.id}/apply-plan`)).body.skipped, [{ path: 'docs', reason: 'changed-in-folder' }]);
 });
 
@@ -494,7 +516,7 @@ test('POSIX: a link the run turned into a folder, whose delete fails, is never w
   orch = ENGINES[0].create({ projectDir: dir, workMode: 'folder', prompt: 'demo', auto: true, claude: { mock: true },
     runners: { producer: async () => { toDir(orch.runCwd); return { status: 'ok' }; }, verifier: okVerifier } });
   assert.equal((await orch.run()).status, 'done');
-  chmodSync(join(dir, 'sub'), 0o555);                               // step 4's unlink of sub/data fails (EACCES)
+  chmodSync(join(dir, 'sub'), 0o555);
   try {
     const r = await api('POST', `/api/runs/${orch.state.id}/apply`);
     assert.deepEqual(r.body.skipped.map((s) => [s.path, s.reason]), [['sub/data', 'failed'], ['sub/data/f.txt', 'changed-in-folder']]);
@@ -503,7 +525,6 @@ test('POSIX: a link the run turned into a folder, whose delete fails, is never w
   } finally { chmodSync(join(dir, 'sub'), 0o755); }
 });
 
-// v6: an unreadable FOLDER in the copy is not "deleted" (its subtree was skipped by the walk).
 test('POSIX: a folder the agent made unreadable in the copy deletes nothing in the folder; its files are failed', { skip: noChmod }, async () => {
   const locked = [];
   try {
@@ -513,10 +534,9 @@ test('POSIX: a folder the agent made unreadable in the copy deletes nothing in t
     const r = await api('POST', `/api/runs/${a.id}/apply`);
     assert.deepEqual([r.status, r.body.applied, r.body.skipped.map((s) => [s.path, s.reason])], [200, 1, [['docs/a.md', 'failed']]]);
     assert.equal(readFileSync(join(a.dir, 'docs', 'a.md'), 'utf8'), '# A\n', "the user's file stays");
-  } finally { for (const p of locked) { try { chmodSync(p, 0o755); } catch { /* released with the copy */ } } }
+  } finally { for (const p of locked) { try { chmodSync(p, 0o755); } catch {} } }
 });
 
-// v6: a skipped file whose copy is unreadable is failed (not saved) — never a 500 after the deletes ran.
 test('POSIX: a copy file the agent made unreadable and the user changed in the folder is failed, never a 500', { skip: noChmod }, async () => {
   const locked = [];
   const lockAfter = (p) => (c) => { if (locked.length) return; defaultEdit(c); chmodSync(join(c, p), 0o000); locked.push(join(c, p)); };
@@ -526,10 +546,9 @@ test('POSIX: a copy file the agent made unreadable and the user changed in the f
     const r = await api('POST', `/api/runs/${a.id}/apply`);
     assert.deepEqual([r.status, r.body.applied, r.body.skipped?.map((s) => [s.path, s.reason])], [200, 3, [['notes.txt', 'failed']]]);
     assert.deepEqual([readFileSync(join(a.dir, 'notes.txt'), 'utf8'), existsSync(join(a.pdir, 'skipped', 'notes.txt'))], ['mine\n', false]);
-  } finally { for (const p of locked) { try { chmodSync(p, 0o644); } catch { /* released with the copy */ } } }
+  } finally { for (const p of locked) { try { chmodSync(p, 0o644); } catch {} } }
 });
 
-// v6: a type change combined with a case change: the ancestor / the emptied folder is the delete's own entry (dev + ino).
 test('case-insensitive volumes: a file turned into a folder, and a folder into a file, of another case, apply', { skip: process.platform === 'linux' }, async () => {
   const a = await finished((c) => { if (readdirSync(c).includes('Data')) { rmSync(join(c, 'Data')); mkdirSync(join(c, 'data')); writeFileSync(join(c, 'data', 'f.txt'), 'f\n'); } }, { Data: 'D\n' });
   assert.deepEqual((await api('GET', `/api/runs/${a.id}/apply-plan`)).body.skipped, [], 'the plan predicts the apply');
@@ -541,7 +560,6 @@ test('case-insensitive volumes: a file turned into a folder, and a folder into a
   assert.deepEqual([readdirSync(b.dir).includes('Docs'), readFileSync(join(b.dir, 'Docs'), 'utf8')], [true, 'D\n']);
 });
 
-// v6: on POSIX a backslash is part of a name.
 test('POSIX: a file name holding a backslash applies (it is a name, not a path)', { skip: process.platform === 'win32' }, async () => {
   const a = await finished((c) => { writeFileSync(join(c, 'a\\b.txt'), 'bs\n'); });
   const plan = await api('GET', `/api/runs/${a.id}/apply-plan`);
@@ -550,8 +568,6 @@ test('POSIX: a file name holding a backslash applies (it is a name, not a path)'
   assert.equal(readFileSync(join(a.dir, 'a\\b.txt'), 'utf8'), 'bs\n');
 });
 
-// v7: a FIFO at a deleted path, a 240-byte name, a folder renamed in case and made unreadable, Archive and the run's
-// terminals (Task 8), the replace-before-save retry, the link branch's A-m6 check.
 test('POSIX: a FIFO the user put at a path the run deleted never hangs apply-plan or Apply (nor the run lock)', { skip: process.platform === 'win32' }, async () => {
   const { execFileSync } = await import('node:child_process');
   const { openSync, closeSync, constants: fsc } = await import('node:fs');
@@ -580,26 +596,115 @@ test('case-insensitive volumes: a folder the agent renamed in case and made unre
     const r = await api('POST', `/api/runs/${a.id}/apply`);
     assert.deepEqual([r.status, r.body.applied, r.body.skipped.map((s) => [s.path, s.reason])], [200, 0, [['docs/a.md', 'failed']]]);
     assert.equal(readFileSync(join(a.dir, 'docs', 'a.md'), 'utf8'), '# A\n', "the user's file stays");
-  } finally { for (const p of locked) { try { chmodSync(p, 0o755); } catch { /* released with the copy */ } } }
+  } finally { for (const p of locked) { try { chmodSync(p, 0o755); } catch {} } }
 });
 
-test('Archive of a pending folder run closes the run\'s terminals first, as Discard does (its copy goes with the run root)', async () => {
+test('Archive of a pending folder run closes the run\'s terminals first, as Discard does (its copy goes with the run root); bulk Archive and Delete do too', async () => {
   const { _testing: T } = await import('../ui/server.mjs');
   const orig = T.terminals.closeWhere;
-  const { id, dir, copy } = await finished();
-  const seen = [];
-  T.terminals.closeWhere = function (pred, ...rest) {
-    if (pred({ runId: id, member: null })) seen.push(existsSync(copy));
-    return orig.call(this, pred, ...rest);
+  for (const [name, ask] of [
+    ['the run\'s own Archive', ({ id, dir }) => api('DELETE', `/api/runs/${id}?projectDir=${encodeURIComponent(dir)}&unapplied=1`)],
+    ['bulk Archive', ({ id }) => api('POST', '/api/runs/bulk', { action: 'archive', targets: [{ pipelineId: id }], unapplied: [id] })],
+    ['bulk Delete', ({ id }) => api('POST', '/api/runs/bulk', { action: 'delete', targets: [{ pipelineId: id }], unapplied: [id] })],
+  ]) {
+    const { id, dir, copy } = await finished();
+    const seen = [];
+    T.terminals.closeWhere = function (pred, ...rest) {
+      if (pred({ runId: id, member: null })) seen.push(existsSync(copy));
+      return orig.call(this, pred, ...rest);
+    };
+    try { assert.equal((await ask({ id, dir })).status, 200, name); } finally { T.terminals.closeWhere = orig; }
+    assert.deepEqual(seen, [true], `${name}: closed while the copy still existed`);
+    assert.equal(existsSync(copy), false, name);
+  }
+});
+
+test('Archive and Delete leave a run alone whose changes were not applied, unless the person was asked about them', async () => {
+  const { _testing: T } = await import('../ui/server.mjs');
+  const orig = T.terminals.closeWhere;
+  const words = 'it holds changes that were not applied';
+  const bulk = (action) => async ({ id }, more = {}) => {
+    const { status, body } = await api('POST', '/api/runs/bulk', { action, targets: [{ pipelineId: id }], ...more });
+    assert.equal(status, 200);
+    return body;
   };
-  try { assert.equal((await api('DELETE', `/api/runs/${id}?projectDir=${encodeURIComponent(dir)}`)).status, 200); } finally { T.terminals.closeWhere = orig; }
-  assert.deepEqual(seen, [true], 'closed while the copy still existed');
-  assert.equal(existsSync(copy), false);
+  await checkRows([
+    ['bulk Archive', bulk('archive')], ['bulk Delete', bulk('delete')],
+    ['bulk Archive of the group it is in', async ({ id }, more = {}) => (await api('POST', '/api/runs/bulk', { action: 'archive', groups: [{ kind: 'chain', id: 'g', members: [{ pipelineId: id }] }], ...more })).body],
+  ].map(([name, ask]) => ({ name, run: async () => {
+    const run = await finished(); const other = await finished();
+    const closed = [];
+    T.terminals.closeWhere = function (pred, ...rest) { closed.push(pred({ runId: run.id, member: null })); return orig.call(this, pred, ...rest); };
+    try {
+      for (const more of [{}, { unapplied: [other.id] }, { uncommitted: [run.id] }]) {
+        const out = await ask(run, more);
+        assert.deepEqual([out.done, out.skipped.map((s) => [s.id, s.reason])], [[], [[run.id, words]]]);
+      }
+    } finally { T.terminals.closeWhere = orig; }
+    assert.deepEqual([existsSync(run.copy), closed], [true, []], 'its copy stays, and no terminal closes');
+    assert.equal(getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get(run.id).archived_at, null);
+    assert.deepEqual((await ask(run, { unapplied: [run.id] })).done.map((d) => d.id), [run.id]);
+    assert.equal(existsSync(run.copy), false);
+  } })).concat([{ name: 'the run\'s own Archive', run: async () => {
+    const { id, dir, copy } = await finished();
+    const path = `/api/runs/${id}?projectDir=${encodeURIComponent(dir)}`;
+    assert.deepEqual(await api('DELETE', path), { status: 409, body: { error: 'The run holds changes that were not applied to your folder. Archive deletes them for good.', code: 'UNAPPLIED_CHANGES', lost: ['unapplied'] } });
+    assert.equal((await api('DELETE', `${path}&uncommitted=1`)).status, 409, 'a yes to something else');
+    assert.ok(existsSync(copy));
+    assert.equal((await api('DELETE', `${path}&unapplied=1`)).status, 200);
+  } }, { name: 'files of a run without a project that are nowhere else', run: async () => {
+    const id = 'cafe0001'; const work = join(worcaHome(), 'runs', id, 'work');
+    seedPipelineRow({ id, projectKey: NO_PROJECT_KEY, title: 'notes', baseName: 'notes', datePrefix: '01-01-26', branch: { workMode: 'none' } });
+    mkdirSync(work, { recursive: true }); writeFileSync(join(work, 'report.md'), 'x\n');
+    assert.deepEqual(await api('DELETE', `/api/runs/${id}?projectKey=${NO_PROJECT_KEY}`),
+      { status: 409, body: { error: 'The files of this run are only in its own folder. Archive deletes them for good.', code: 'UNAPPLIED_CHANGES', lost: ['unapplied'] } });
+    for (const action of ['archive', 'delete']) assert.deepEqual((await bulk(action)({ id })).skipped.map((s) => [s.id, s.reason]), [[id, 'its files are only in the run\'s own folder']]);
+    assert.ok(existsSync(join(work, 'report.md')));
+    assert.equal((await api('DELETE', `/api/runs/${id}?projectKey=${NO_PROJECT_KEY}&unapplied=1`)).status, 200);
+    assert.equal(existsSync(work), false);
+  } }, { name: 'a run that ends while its Archive is at work', run: async () => {
+    const { withRunLock } = await import('../src/core/checkout.mjs');
+    const { id, dir, copy } = await finished();
+    const status = (s) => getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(s, id);
+    status('running');
+    let asked; let ended;
+    await withRunLock(id, async () => {
+      asked = api('DELETE', `/api/runs/${id}?projectDir=${encodeURIComponent(dir)}`);
+      await new Promise((r) => setTimeout(r, 300));
+      ended = withRunLock(id, async () => status('done'));
+    });
+    await ended;
+    const { status: code, body } = await asked;
+    assert.deepEqual([code, body.code, existsSync(copy)], [409, 'UNAPPLIED_CHANGES', true]);
+  } }, { name: 'a run that was applied has nothing to lose', run: async () => {
+    const run = await finished();
+    assert.equal((await api('POST', `/api/runs/${run.id}/apply`)).status, 200);
+    assert.deepEqual((await bulk('archive')(run)).done.map((d) => d.id), [run.id]);
+  } }, { name: 'the ids are a list of names', run: async () => {
+    for (const kind of ['unapplied', 'uncommitted']) for (const ids of ['p1', [1], {}]) assert.equal((await api('POST', '/api/runs/bulk', { action: 'archive', targets: [], [kind]: ids })).status, 400, `${kind} ${JSON.stringify(ids)}`);
+  } }]));
+});
+
+test('bulk Archive and Delete wait for an Apply that is still writing: every file reaches the folder', async () => {
+  const { id: archived, dir, ...a } = await finished((c) => { for (const n of [1, 2, 3, 4]) writeFileSync(join(c, `n${n}.txt`), `${n}\n`); });
+  const b = await finished((c) => { for (const n of [1, 2, 3, 4]) writeFileSync(join(c, `n${n}.txt`), `${n}\n`); });
+  for (const [action, run] of [['archive', { id: archived, dir, ...a }], ['delete', b]]) {
+    let bulk;
+    const applied = await withTempCopyHook(async (tmp) => {
+      if (!tmp.includes('.n2.txt.') || !tmp.startsWith(run.dir)) return;
+      bulk = api('POST', '/api/runs/bulk', { action, targets: [{ pipelineId: run.id }] });
+      await Promise.race([bulk, new Promise((r) => setTimeout(r, 400))]);
+    }, () => api('POST', `/api/runs/${run.id}/apply`));
+    assert.deepEqual([applied.status, applied.body], [200, { applied: 4, skipped: [] }], action);
+    assert.deepEqual([1, 2, 3, 4].map((n) => existsSync(join(run.dir, `n${n}.txt`))), [true, true, true, true], action);
+    assert.deepEqual((await bulk).body.done.map((d) => d.id), [run.id], action);
+    assert.equal(existsSync(run.copy), false, action);
+  }
 });
 
 test('POSIX: a retry after a save under skipped/ failed is safe: what the first attempt saved there is replaced', { skip: process.platform === 'win32' }, async () => {
   const a = await finished((c) => { defaultEdit(c); if (!readdirSync(c).includes('lnk')) symlinkSync('notes.txt', join(c, 'lnk')); writeFileSync(join(c, 'z.txt'), 'z\n'); });
-  writeFileSync(join(a.dir, 'lnk'), 'mine\n'); writeFileSync(join(a.dir, 'z.txt'), 'theirs\n');   // both adds: changed in the folder
+  writeFileSync(join(a.dir, 'lnk'), 'mine\n'); writeFileSync(join(a.dir, 'z.txt'), 'theirs\n');
   let first = true;
   const orig = fspCjs.open;
   fspCjs.open = async (p, ...rest) => { if (first && String(p).endsWith(join('skipped', 'z.txt'))) { first = false; throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); } return orig(p, ...rest); };
@@ -621,7 +726,6 @@ test('POSIX: A-m6 in the link branch: a file the user made at an added link\'s p
   assert.deepEqual([readFileSync(join(a.dir, 'lnk'), 'utf8'), readlinkSync(join(a.pdir, 'skipped', 'lnk'))], ['mine\n', 'new.txt']);
 });
 
-// v8: Archive closes nothing when archivePipeline refuses the row as active.
 test('Archive of a folder run still running (in another process) is refused and leaves its terminals open', async () => {
   const { _testing: T } = await import('../ui/server.mjs');
   const dir = tmpDir('worca-fapply-'); dirs.push(dir); writeFileSync(join(dir, 'a.txt'), 'a\n');
@@ -641,14 +745,11 @@ test('Archive of a folder run still running (in another process) is refused and 
   assert.equal((await done).status, 'done');
 });
 
-// Hosted isolation: `runs/` is group-writable, so an agent (or a process it left behind) can rename the copy, or the
-// `repos/` above it, and link a server-only folder in its place after the run.
 const canaryDir = (over = {}) => {
   const d = tmpDir('worca-fapply-canary-'); dirs.push(d);
   for (const n of ['notes.txt', 'new.txt', 'secret.txt']) writeFileSync(join(d, n), over[n] ?? 'CANARY\n');
   return d;
 };
-// Runs `hook(path)` before every call of fs/promises' `name` (the modules' named imports follow syncBuiltinESMExports).
 async function withFspHook(name, hook, fn) {
   const orig = fspCjs[name];
   fspCjs[name] = async (...a) => { await hook(String(a[0])); return orig(...a); };
@@ -657,6 +758,14 @@ async function withFspHook(name, hook, fn) {
 }
 const snapDir = (d) => readdirSync(d, { recursive: true }).map(String).sort()
   .map((r) => [r, lstatSync(join(d, r)).isFile() ? readFileSync(join(d, r), 'utf8') : null]);
+test('a file that the person edits while Apply deletes another one stays, and is listed as changed in the folder', async () => {
+  const { dir, id } = await finished();
+  const r = await withFspHook('unlink', async (p) => { if (p.endsWith(join('docs', 'a.md'))) writeFileSync(join(dir, 'old.txt'), 'mine\n'); },
+    () => api('POST', `/api/runs/${id}/apply`));
+  assert.deepEqual(r.body, { applied: 3, skipped: [{ path: 'old.txt', reason: 'changed-in-folder' }] });
+  assert.equal(readFileSync(join(dir, 'old.txt'), 'utf8'), 'mine\n');
+});
+
 test('POSIX: a copy (or repos/) swapped for a link after the run answers 409 COPY_MISSING on apply-plan and Apply: the folder gains no file, the link target is untouched', { skip: process.platform === 'win32' }, async () => {
   const gone = { status: 409, body: { error: "The run's copy is gone.", code: 'COPY_MISSING' } };
   for (const shape of ['copy', 'repos']) {
@@ -675,7 +784,6 @@ test('POSIX: a copy (or repos/) swapped for a link after the run answers 409 COP
 
 test('POSIX: a copy swapped for a link while Apply writes is never read: no byte of the link target reaches the folder or skipped/', { skip: process.platform === 'win32' }, async () => {
   const f = await finished();
-  // the link target's notes.txt equals the folder's: read through the link, the update would pass as already in place
   const canary = canaryDir({ 'notes.txt': 'hello\n' }); const before = snapDir(canary);
   let swapped = false;
   const r = await withTempCopyHook(async () => {
@@ -722,9 +830,6 @@ test('POSIX: a folder inside the copy swapped for a link while Apply writes is n
   assert.deepEqual(snapDir(canary), before, 'the link target is untouched');
 });
 
-// M2 (hosted isolation): a process the agent left behind swaps a changed FILE of the copy (never its folder) for a link
-// to a server-only file between Apply's checks of it and its copy. Each case is a run whose copy changes one file; the
-// swap runs at that file's `mkdir(<its folder>)` in step 5, after its lstat and its hash. Temp files are read before removal.
 const TMP_RE = /\.worca-[0-9a-f]{8}\.tmp$/;
 test('POSIX: a copy file swapped for a link (or rewritten) inside Apply\'s write window is skipped: no byte of the link target reaches the folder, a temp file or skipped/', { skip: process.platform === 'win32' }, async () => {
   const cases = [
@@ -758,7 +863,7 @@ test('POSIX: a copy file swapped for a link (or rewritten) inside Apply\'s write
 
 test('POSIX: a copy file swapped for a link while its skipped version is saved is never copied through the link', { skip: process.platform === 'win32' }, async () => {
   const f = await finished();
-  writeFileSync(join(f.dir, 'new.txt'), 'theirs\n');                // the add is skipped: changed in the folder
+  writeFileSync(join(f.dir, 'new.txt'), 'theirs\n');
   const canary = canaryDir(); const before = snapDir(canary);
   let swapped = false;
   const r = await withFspHook('rm', async (p) => {
@@ -774,16 +879,14 @@ test('POSIX: a copy file swapped for a link while its skipped version is saved i
   assert.deepEqual(snapDir(canary), before, 'the link target is untouched');
 });
 
-// M3 (hosted isolation): a FOLDER of the copy swapped for a link exactly while Apply lstats and opens a file under it
-// (helpers/folder-flipper.mjs): every realpath check sees the real folder, so only each handle's real path tells.
 test('POSIX, M3: a copy folder that is a link exactly while Apply lstats and opens a file under it: no byte of the link target reaches the folder, skipped/ or changes.patch, and every other file applies and saves as before', { skip: process.platform === 'win32' }, async () => {
   const f = await finished((c) => {
     defaultEdit(c); mkdirSync(join(c, 'sub'), { recursive: true });
     writeFileSync(join(c, 'sub', 'x.txt'), 'run x\n'); writeFileSync(join(c, 'sub', 'y.txt'), 'run y\n'); writeFileSync(join(c, 'sub', 'z.txt'), 'run z\n');
   });
-  writeFileSync(join(f.dir, 'notes.txt'), 'mine\n');                 // skipped: its save reads the copy as before
-  mkdirSync(join(f.dir, 'sub')); writeFileSync(join(f.dir, 'sub', 'x.txt'), 'user x\n');   // skipped: its save meets the link
-  writeFileSync(join(f.dir, 'sub', 'z.txt'), 'same\n');              // read through the link, z.txt would pass as already in place
+  writeFileSync(join(f.dir, 'notes.txt'), 'mine\n');
+  mkdirSync(join(f.dir, 'sub')); writeFileSync(join(f.dir, 'sub', 'x.txt'), 'user x\n');
+  writeFileSync(join(f.dir, 'sub', 'z.txt'), 'same\n');
   const canary = tmpDir('worca-fapply-canary-'); dirs.push(canary);
   for (const n of ['x.txt', 'y.txt']) writeFileSync(join(canary, n), 'CANARY\n');
   writeFileSync(join(canary, 'z.txt'), 'same\n');
@@ -804,9 +907,9 @@ test('POSIX, M3: a copy folder that is a link exactly while Apply lstats and ope
 
 test('POSIX, M3: a folder of the user\'s folder that is a link exactly while Apply reads a file under it (to a file equal to the run\'s start) never passes as unchanged: the user\'s edit stays, the run\'s version is saved', { skip: process.platform === 'win32' }, async () => {
   const f = await finished((c) => { writeFileSync(join(c, 'docs', 'a.md'), '# A run\n'); });
-  writeFileSync(join(f.dir, 'docs', 'a.md'), '# A user\n');          // the user's edit: changed in the folder since the run started
+  writeFileSync(join(f.dir, 'docs', 'a.md'), '# A user\n');
   const canary = tmpDir('worca-fapply-canary-'); dirs.push(canary);
-  writeFileSync(join(canary, 'a.md'), '# A\n');                      // the run's start: read through the link, the edit is hidden
+  writeFileSync(join(canary, 'a.md'), '# A\n');
   const before = snapDir(canary);
   const { result: r, flips } = await withFlipper({ folder: join(f.dir, 'docs'), target: canary, paths: [join(f.dir, 'docs', 'a.md')] },
     () => api('POST', `/api/runs/${f.id}/apply`));
@@ -814,4 +917,41 @@ test('POSIX, M3: a folder of the user\'s folder that is a link exactly while App
   assert.deepEqual([r.status, r.body], [200, { applied: 0, skipped: [{ path: 'docs/a.md', reason: 'changed-in-folder' }] }], JSON.stringify(r.body));
   assert.deepEqual([readFileSync(join(f.dir, 'docs', 'a.md'), 'utf8'), readFileSync(join(f.pdir, 'skipped', 'docs', 'a.md'), 'utf8')], ['# A user\n', '# A run\n']);
   assert.deepEqual(snapDir(canary), before, 'the link target is untouched');
+});
+
+test('a run archived while its folder was away: the folder comes back, the run is restored, and its changes can be applied or discarded', async () => {
+  const { runDirForRow, findPipelineRowById, runRootSweepLookups } = await import('../src/core/artifacts.mjs');
+  const { sweepRunRoots } = await import('../src/core/worktree.mjs');
+  const runs = join(worcaHome(), 'runs');
+  await checkRows([
+    ['Apply to folder', 'apply', { applied: 4, skipped: [] }, 'hello world\n'],
+    ['Discard', 'discard', null, 'hello\n'],
+  ].map(([name, route, answer, after]) => ({ name, run: async () => {
+    const { dir, id, copy } = await finished();
+    const archive = () => api('DELETE', `/api/runs/${id}?projectDir=${encodeURIComponent(dir)}`);
+    renameSync(runs, `${runs}-away`);
+    try {
+      assert.equal((await archive()).status, 200);
+      assert.equal((await archive()).body.alreadyArchived, true, 'nothing is left for a second Archive to do');
+    } finally { rmSync(runs, { recursive: true, force: true }); renameSync(`${runs}-away`, runs); }
+    const kept = await runDirForRow(findPipelineRowById(id));
+    assert.ok(['changes.json', 'folder-manifest.json'].every((f) => existsSync(join(kept, f))), 'what Apply needs outlives the archive');
+    const swept = await sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
+    assert.ok(swept.warnings.some((w) => w.includes(copy) && w.endsWith('restore the run, then apply or discard its changes')), JSON.stringify(swept.warnings));
+    assert.equal((await api('POST', '/api/runs/bulk', { action: 'restore', targets: [{ pipelineId: id }] })).body.done.length, 1);
+    assert.deepEqual((await api('GET', `/api/runs/${id}/changes`)).body, { state: 'pending', files: ALL, counts: { added: 1, modified: 1, deleted: 2 } });
+    const r = await api('POST', `/api/runs/${id}/${route}`);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    if (answer) assert.deepEqual(r.body, answer);
+    assert.deepEqual([readFileSync(join(dir, 'notes.txt'), 'utf8'), existsSync(copy)], [after, false]);
+  } })));
+});
+
+test('bulk Restore of a run whose archive was cut short is never refused for the Folder copy it still has', async () => {
+  const { claimForArchive } = await import('../src/core/runs/run-ownership.mjs');
+  const { id, copy } = await finished();
+  assert.ok(claimForArchive(id));
+  const { body } = await api('POST', '/api/runs/bulk', { action: 'restore', targets: [{ pipelineId: id }] });
+  assert.deepEqual([body.done.map((d) => d.id), body.skipped, existsSync(copy)], [[id], [], true]);
+  assert.equal((await api('POST', `/api/runs/${id}/apply`)).status, 200, 'and its changes can still be applied');
 });

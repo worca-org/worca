@@ -1,6 +1,3 @@
-// test/network-proxy-text.test.mjs
-// The Network proxy card's status sentences live in src/shared/network-proxy-text.mjs so setup apply's
-// proxy-swap row says exactly what the card says (A20). The card and proxy-host.mjs re-export them unchanged.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as shared from '../src/shared/network-proxy-text.mjs';

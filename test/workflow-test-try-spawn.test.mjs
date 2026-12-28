@@ -1,10 +1,6 @@
-// test/workflow-test-try-spawn.test.mjs — workflow tests 3b: the Pretend-try pieces of a Claude spawn, out of
-// engines/claude.mjs (file split): the try's settings payload parts, the settings canary and the carry a Pretend spawn reads.
-// The spawn-level behaviour (the payload, the argv, the canary verdict through runClaudeProcess) stays covered by
-// workflow-test-plugins-off.test.mjs and workflow-test-try-guard.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { tryPayloadParts, addTryHooks, carriesFileSettings, settingsFilePlan, settingsCanary, STAGING_PREFIX, TRY_STAGING_PREFIX, stagingPrefixFor } from '../src/core/workflow-tests/try-spawn.mjs';
@@ -109,6 +105,18 @@ test('settingsCanary: a started session without the marker: one verdict, written
   assert.equal(existsSync(join(d2, SETTINGS_IGNORED_FILE)), false);
   ok.remove();
   assert.equal(existsSync(ok.path), false, 'the marker removed');
+});
+
+test('settingsCanary: a run folder that is gone, or a folder at the marker\'s path, throws nothing when the spawn ends', () => {
+  const d = tmp();
+  const said = [];
+  const c = settingsCanary({ pluginsOff: true, tryGuard: { logFile: join(d, 'connector-calls.ndjson') }, onEvent: (e) => said.push(e.text) });
+  mkdirSync(c.path);
+  c.remove();
+  c.saw({ type: 'system', subtype: 'init' });
+  rmSync(d, { recursive: true });
+  c.verdict();
+  assert.deepEqual(said, [`${CARRY_WARNING_PREFIX}${SETTINGS_IGNORED_TEXT}`], 'the warning is still said');
 });
 
 test('pretendTryCarry: nothing read outside a Pretend try; there, the spawn\'s own facts', () => {

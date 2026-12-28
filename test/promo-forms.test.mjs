@@ -1,9 +1,3 @@
-// test/promo-forms.test.mjs
-// The Promo video workflow's two clarifier forms (promoSetup → promo-setup, promoVoice →
-// promo-voice), held to the contract every other lane reads: the setup values and their
-// defaults, the `when` rules that hide the mascot and audio fields, the masked ElevenLabs key
-// (never shown, never stored), the attached-image gallery, the voice picker with one preview
-// player per voice, and the MOCK_ASK_FORM lines that make a mock run raise the real forms.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
@@ -11,7 +5,7 @@ import { join } from 'node:path';
 import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from '../src/core/agent-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { runClarifierExecution } from '../src/core/graph/executor.mjs';
-import { prepareFormAsk, redactSecrets } from '../src/core/ask-forms.mjs';
+import { prepareFormAsk, splitSecretAnswers } from '../src/core/ask-forms.mjs';
 import { validateFormDef } from '../src/shared/forms/form-def.mjs';
 import { autoAnswer, collectAnswer, checkAskData } from '../src/shared/forms/answer.mjs';
 import { resolveAnswerSchema } from '../src/shared/forms/schema.mjs';
@@ -27,12 +21,8 @@ const NARRATED = 'Narrated (ElevenLabs)';
 const SILENT = 'Silent video';
 const ENVKEY = 'env-SECRET-promo-123456';
 
-/** The defaults every other lane relies on (plan "Setup values"). voiceGender and music are
- *  `when`-hidden on a silent run, so an unattended answer does not carry them. */
-const SETUP_DEFAULTS = {
-  tone: 'Playful', length: '60 s', pace: 'Lively', mascots: true,
-  mascotSource: 'Design one for me', mascotAmount: 40, audio: SILENT,
-};
+const SETUP_DEFAULTS = { tone: 'Playful', length: '60 s', pace: 'Lively', brand: 'Creative freedom', audio: SILENT };
+const MASCOT = REGISTRY.promoBrand?.ask?.forms?.['promo-mascot'];
 
 const dirs = [];
 after(async () => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 }))));
@@ -54,7 +44,6 @@ const withEnv = async (vars, fn) => {
   }
 };
 
-/** gate 3 against a form's data, exactly as the engine runs it. */
 const collect = (def, data, values) => collectAnswer(def, resolveAnswerSchema(def.answer, data), values);
 const item = (def, field) => {
   const out = [];
@@ -62,13 +51,11 @@ const item = (def, field) => {
   return out[0];
 };
 
-/** The agent's prompt body (frontmatter stripped) — what production stamps on node.agentPrompt. */
 async function agentBody(key) {
   const text = await readFile(join(DEFAULT_AGENTS_DIR, REGISTRY[key].agentFile), 'utf8');
   return text.replace(/^---\s*\n[\s\S]*?\n---\s*\n/, '');
 }
 
-/** A clarifier ctx through the REAL executor in mock mode, driven by the real sidecar + body. */
 async function clarifierCtx(key, { askImpl, pipelineDir }) {
   const dir = pipelineDir || await scratch('worca-promo-clarify-');
   const meta = REGISTRY[key];
@@ -85,7 +72,6 @@ async function clarifierCtx(key, { askImpl, pipelineDir }) {
   };
 }
 
-/** One transparent 1×1 PNG and a byte run the ask-files sniffer reads as MPEG audio (ID3v2). */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const MP3 = Buffer.concat([Buffer.from('ID3', 'latin1'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), Buffer.alloc(256)]);
 
@@ -97,8 +83,8 @@ test('promo-setup: gate 1, the unattended answer is the defaults, and silent hid
       assert.equal(REGISTRY.promoSetup.outputs[0].filename, 'promo-setup.json');
       assert.equal(REGISTRY.promoSetup.outputs[0].artifactKind, 'promo-setup');
     } },
-    { name: 'the unattended answer is Playful · 60 s · Lively · mascots on at 40 · silent, no key', run: () => {
-      for (const data of [SETUP.example, { images: [] }, {}]) {
+    { name: 'the unattended answer is Playful · 60 s · Lively · silent, no key', run: () => {
+      for (const data of [SETUP.example, {}]) {
         assert.equal(checkAskData(SETUP, data).ok, true, JSON.stringify(checkAskData(SETUP, data).errors));
         const auto = autoAnswer(SETUP, data);
         assert.deepEqual(auto, SETUP_DEFAULTS);
@@ -111,40 +97,25 @@ test('promo-setup: gate 1, the unattended answer is the defaults, and silent hid
       assert.deepEqual(p.tone.enum, ['Playful', 'Professional', 'Bold', 'Calm']);
       assert.deepEqual(p.length.enum, ['30 s', '60 s', '90 s', '2.5 min']);
       assert.deepEqual(p.pace.enum, ['Relaxed', 'Lively', 'Fast']);
-      assert.deepEqual(p.mascotSource.enum, ['Design one for me', 'Use my attached image']);
       assert.deepEqual(p.audio.enum, [NARRATED, SILENT]);
       assert.deepEqual(p.voiceGender.enum, ['Female', 'Male', 'Either']);
       assert.equal(p.voiceGender.default, 'Either');
       assert.equal(p.music.default, true);
-      assert.equal(p.mascotAmount.type, 'integer');
-      assert.deepEqual([p.mascotAmount.minimum, p.mascotAmount.maximum, p.mascotAmount.default], [0, 100, 40]);
     } },
   ]);
 });
 
-test('promo-setup: `when` hides the mascot fields when mascots are off and the audio fields when silent', async () => {
+test('promo-setup: `when` hides the audio fields when silent', async () => {
   const everything = {
-    tone: 'Bold', length: '30 s', pace: 'Fast', mascots: true, mascotSource: 'Use my attached image',
-    mascotImage: 'extras/mascot.png', mascotAmount: 80, audio: NARRATED, apiKey: 'typed-key',
+    tone: 'Bold', length: '30 s', pace: 'Fast', audio: NARRATED, apiKey: 'typed-key',
     voiceGender: 'Male', music: false,
   };
   const data = SETUP.example;
   await checkRows([
-    { name: 'mascots on + narrated + attached image keeps every field', run: () => {
+    { name: 'narrated keeps every field', run: () => {
       const { values, errors } = collect(SETUP, data, everything);
       assert.deepEqual(errors, []);
       assert.deepEqual(values, everything);
-    } },
-    { name: 'mascots off drops mascotSource, mascotImage and mascotAmount', run: () => {
-      const { values, errors } = collect(SETUP, data, { ...everything, mascots: false });
-      assert.deepEqual(errors, []);
-      for (const k of ['mascotSource', 'mascotImage', 'mascotAmount']) assert.equal(k in values, false, k);
-      assert.equal(values.mascots, false);
-    } },
-    { name: 'a designed mascot drops the image pick', run: () => {
-      const { values } = collect(SETUP, data, { ...everything, mascotSource: 'Design one for me' });
-      assert.equal('mascotImage' in values, false);
-      assert.equal(values.mascotAmount, 80);
     } },
     { name: 'silent drops the key, the voice and the music (a stale key never survives)', run: () => {
       const { values, errors } = collect(SETUP, data, { ...everything, audio: SILENT });
@@ -153,14 +124,14 @@ test('promo-setup: `when` hides the mascot fields when mascots are off and the a
     } },
     { name: 'the visible fields follow the answers', run: () => {
       assert.deepEqual(visibleFields(SETUP.layout, SETUP_DEFAULTS).sort(),
-        ['audio', 'length', 'mascotAmount', 'mascotSource', 'mascots', 'pace', 'tone']);
-      assert.deepEqual(visibleFields(SETUP.layout, { ...SETUP_DEFAULTS, mascots: false, audio: NARRATED }).sort(),
-        ['apiKey', 'audio', 'length', 'mascots', 'music', 'pace', 'tone', 'voiceGender']);
+        ['audio', 'brand', 'length', 'pace', 'tone']);
+      assert.deepEqual(visibleFields(SETUP.layout, { ...SETUP_DEFAULTS, audio: NARRATED }).sort(),
+        ['apiKey', 'audio', 'brand', 'length', 'music', 'pace', 'tone', 'voiceGender']);
     } },
   ]);
 });
 
-test('promo-setup: the key is a masked secret from ELEVENLABS_API_KEY; the amount slider reads Cameo → Star of the show', async () => {
+test('promo-setup: the key is a masked secret from ELEVENLABS_API_KEY; the choice widgets are the spec’s', async () => {
   await checkRows([
     { name: 'the apiKey item is secret, mono, envDefault ELEVENLABS_API_KEY, only when narrated', run: () => {
       const key = item(SETUP, 'apiKey');
@@ -173,18 +144,10 @@ test('promo-setup: the key is a masked secret from ELEVENLABS_API_KEY; the amoun
       for (const k of ['default', 'defaultFrom', 'enum', 'enumFrom']) assert.equal(s[k], undefined, k);
       assert.equal((SETUP.answer.required || []).includes('apiKey'), false);
     } },
-    { name: 'the slider labels its ends', run: () => {
-      const slider = item(SETUP, 'mascotAmount');
-      assert.equal(slider.widget, 'slider');
-      assert.equal(slider.minLabel, 'Cameo');
-      assert.equal(slider.maxLabel, 'Star of the show');
-      assert.deepEqual(slider.when, { mascots: true });
-    } },
-    { name: 'the choice widgets are the spec’s: tone cards, length/pace/audio/voice segmented, two toggles', run: () => {
+    { name: 'the choice widgets are the spec’s: tone cards, length/pace/audio/voice segmented, a music toggle', run: () => {
       assert.equal(item(SETUP, 'tone').style, 'cards');
-      for (const f of ['length', 'pace', 'audio', 'voiceGender', 'mascotSource']) assert.equal(item(SETUP, f).style, 'segmented', f);
-      for (const f of ['mascots', 'music']) assert.equal(item(SETUP, f).widget, 'toggle', f);
-      assert.equal(item(SETUP, 'mascotImage').widget, 'gallery');
+      for (const f of ['length', 'pace', 'audio', 'voiceGender']) assert.equal(item(SETUP, f).style, 'segmented', f);
+      assert.equal(item(SETUP, 'music').widget, 'toggle');
     } },
   ]);
 });
@@ -209,8 +172,7 @@ test('promo-setup through the real clarifier (mock): the form is raised, an env 
     assert.equal(file.values.voiceGender, 'Female');
     assert.equal(ctx.runCtx.secretEnv.ELEVENLABS_API_KEY, ENVKEY, 'held in memory for the script children');
     assert.ok(!JSON.stringify(out.values).includes(ENVKEY));
-    // redactSecrets is the one place a typed key is swapped: typed wins, and is never stored
-    const typed = redactSecrets({ audio: NARRATED, apiKey: 'typed-key-999' }, { apiKey: { env: 'ELEVENLABS_API_KEY', value: ENVKEY } });
+    const typed = splitSecretAnswers({ audio: NARRATED, apiKey: 'typed-key-999' }, { apiKey: { env: 'ELEVENLABS_API_KEY', value: ENVKEY } });
     assert.equal(typed.values.apiKey, '[typed]');
   });
 });
@@ -220,8 +182,7 @@ test('promo-setup unattended through the real clarifier: the defaults land in pr
     const ctx = await clarifierCtx('promoSetup', { askImpl: undefined });
     await runClarifierExecution(ctx);
     const file = JSON.parse(await readFile(ctx.outputs.answers.path, 'utf8'));
-    assert.deepEqual({ form: file.form, version: file.version }, { form: 'promo-setup', version: 1 });
-    // redactSecrets stamps a secret field's marker even when nothing is held: '' = no key anywhere
+    assert.deepEqual({ form: file.form, version: file.version }, { form: 'promo-setup', version: 2 });
     const { apiKey, ...rest } = file.values;
     assert.equal(apiKey ?? '', '', 'no key: an empty marker (or none), never a value');
     assert.deepEqual(rest, SETUP_DEFAULTS);
@@ -229,29 +190,65 @@ test('promo-setup unattended through the real clarifier: the defaults land in pr
   });
 });
 
-test('promo-setup: attached images become a gallery the person can pick from', async () => {
+test('promo-mascot: the found images are a gallery; the film has no mascot unless the person picks one', async () => {
   const dir = await scratch();
+  const repo = await scratch('worca-promo-mascot-repo-');
+  await mkdir(join(repo, 'assets', 'brand'), { recursive: true });
+  await writeFile(join(repo, 'assets', 'brand', 'mascot.png'), PNG);
   await mkdir(join(dir, 'extras'), { recursive: true });
-  await writeFile(join(dir, 'extras', 'mascot.png'), PNG);
-  await writeFile(join(dir, 'extras', 'logo.png'), PNG);
+  await writeFile(join(dir, 'extras', 'sketch.png'), PNG);
+  const choices = [{ id: 'image', label: 'Use this image' }, { id: 'design', label: 'Design one for me' }, { id: 'none', label: 'No mascot' }];
   const data = {
-    images: [
-      { id: 'extras/mascot.png', file: 'extras/mascot.png', name: 'mascot.png' },
-      { id: 'extras/logo.png', file: 'extras/logo.png', name: 'logo.png' },
+    found: 'Two candidates.',
+    candidates: [
+      { id: 'm1', file: 'assets/brand/mascot.png', name: 'The mascot' },
+      { id: 'm2', file: 'extras/sketch.png', name: 'the attached sketch' },
     ],
-    defaultImage: 'extras/mascot.png',
+    choices,
+    defaultImage: 'm1',
   };
-  const r = await prepareFormAsk({ agentMeta: REGISTRY.promoSetup, payload: { form: 'promo-setup', data },
-    cwd: dir, pipelineDir: dir, askId: 'clarify-n_setup-1', env: {} });
-  assert.equal(r.ok, true, JSON.stringify(r.errors));
-  assert.deepEqual(r.ask.fileRefs.map((f) => f.path), ['data.images[0].file', 'data.images[1].file']);
-  assert.deepEqual(r.ask.files.map((f) => f.mime), ['image/png', 'image/png']);
-  assert.equal(r.ask.answerSchema.properties.mascotImage.default, 'extras/mascot.png', 'the first image is preselected');
-  const picked = collect(SETUP, data, { ...SETUP_DEFAULTS, mascotSource: 'Use my attached image', mascotImage: 'extras/logo.png' });
-  assert.deepEqual(picked.errors, []);
-  assert.equal(picked.values.mascotImage, 'extras/logo.png');
-  const bad = collect(SETUP, data, { ...SETUP_DEFAULTS, mascotSource: 'Use my attached image', mascotImage: 'extras/elsewhere.png' });
-  assert.ok(bad.errors.some((e) => e.path === 'mascotImage'), 'only an attached image can be picked');
+  await checkRows([
+    { name: 'promoBrand ships promo-mascot, gate 1 clean', run: () => {
+      assert.ok(MASCOT, 'promoBrand must declare the promo-mascot form');
+      assert.deepEqual(validateFormDef(MASCOT, { id: 'promo-mascot' }).errors, []);
+      assert.equal(checkAskData(MASCOT, MASCOT.example).ok, true, JSON.stringify(checkAskData(MASCOT, MASCOT.example).errors));
+    } },
+    { name: 'a repository file and an attachment are both shown, the first preselected', run: async () => {
+      const r = await prepareFormAsk({ agentMeta: REGISTRY.promoBrand, payload: { form: 'promo-mascot', data },
+        cwd: repo, pipelineDir: dir, askId: 'questions-n_brand-1', env: {} });
+      assert.equal(r.ok, true, JSON.stringify(r.errors));
+      assert.deepEqual(r.ask.fileRefs.map((f) => f.path), ['data.candidates[0].file', 'data.candidates[1].file']);
+      assert.deepEqual(r.ask.files.map((f) => f.mime), ['image/png', 'image/png']);
+      assert.equal(r.ask.answerSchema.properties.image.default, 'm1');
+    } },
+    { name: 'no answer is no mascot', run: () => {
+      assert.deepEqual(autoAnswer(MASCOT, data), { use: 'none' });
+      assert.deepEqual(collect(MASCOT, data, autoAnswer(MASCOT, data)).errors, []);
+    } },
+    { name: 'a picked image keeps the pick and the amount; only an offered image can be picked', run: () => {
+      const picked = collect(MASCOT, data, { use: 'image', image: 'm2', amount: 70 });
+      assert.deepEqual(picked.errors, []);
+      assert.deepEqual(picked.values, { use: 'image', image: 'm2', amount: 70 });
+      const bad = collect(MASCOT, data, { use: 'image', image: 'm9', amount: 70 });
+      assert.ok(bad.errors.some((e) => e.path === 'image'), JSON.stringify(bad.errors));
+    } },
+    { name: 'a designed mascot drops the image; none drops the image and the amount', run: () => {
+      assert.deepEqual(collect(MASCOT, data, { use: 'design', image: 'm1', amount: 30 }).values, { use: 'design', amount: 30 });
+      assert.deepEqual(collect(MASCOT, data, { use: 'none', image: 'm1', amount: 30 }).values, { use: 'none' });
+    } },
+    { name: 'with nothing found the person can only design one or have none', run: () => {
+      const empty = { found: 'Nothing found.', candidates: [], choices: choices.slice(1) };
+      assert.equal(checkAskData(MASCOT, empty).ok, true, JSON.stringify(checkAskData(MASCOT, empty).errors));
+      assert.ok(collect(MASCOT, empty, { use: 'image' }).errors.some((e) => e.path === 'use'));
+      assert.equal(checkAskData(MASCOT, { ...empty, choices: [{ id: 'other', label: 'x' }, ...empty.choices] }).ok, false);
+    } },
+    { name: 'the gallery shows only for a picked image, the amount for any mascot', run: () => {
+      assert.deepEqual(item(MASCOT, 'image').when, { use: 'image' });
+      assert.equal(item(MASCOT, 'image').widget, 'gallery');
+      assert.deepEqual(item(MASCOT, 'amount').when, { use: ['image', 'design'] });
+      assert.deepEqual([item(MASCOT, 'amount').minLabel, item(MASCOT, 'amount').maxLabel], ['Cameo', 'Star of the show']);
+    } },
+  ]);
 });
 
 const VOICES = [
@@ -271,7 +268,7 @@ test('promo-voice: the unattended pick is the first voice; no voices cannot be a
       assert.deepEqual(REGISTRY.promoVoice.inputs.map((p) => [p.id, p.type, p.as, p.required]), [['voices', 'json', 'file', true]]);
     } },
     { name: 'two voices: auto picks the first id, with or without defaultVoice', run: () => {
-      for (const data of [{ voices: VOICES, defaultVoice: 'voice-a1' }, { voices: VOICES }, { voices: VOICES.map(({ preview, ...v }) => v) }]) { // eslint-disable-line no-unused-vars
+      for (const data of [{ voices: VOICES, defaultVoice: 'voice-a1' }, { voices: VOICES }, { voices: VOICES.map(({ preview, ...v }) => v) }]) {
         assert.equal(checkAskData(VOICE, data).ok, true, JSON.stringify(checkAskData(VOICE, data).errors));
         assert.deepEqual(autoAnswer(VOICE, data), { voiceId: 'voice-a1' });
       }
@@ -321,4 +318,41 @@ test('promo-voice through the real clarifier (mock) raises the real form; unatte
   assert.equal(file.form, 'promo-voice');
   assert.equal(typeof file.values.voiceId, 'string');
   assert.equal(file.values.voiceId, seen[0].autoValues.voiceId);
+});
+
+test('the brand guide fields show only for "My brand guide or reference"; nothing is approved by default', () => {
+  const vis = (values) => visibleFields(SETUP.layout, values);
+  assert.ok(!vis({ ...SETUP_DEFAULTS }).includes('brandReference'));
+  assert.ok(vis({ ...SETUP_DEFAULTS, brand: 'My brand guide or reference' }).includes('brandReference'));
+  assert.ok(vis({ ...SETUP_DEFAULTS, brand: 'My brand guide or reference' }).includes('brandNotes'));
+  assert.equal('mascots' in autoAnswer(SETUP, {}), false);
+});
+
+test('promo-setup: a guide attached on New run or named in the request is the default reference, unattended and Away too', async () => {
+  const dir = await scratch();
+  const data = { defaultBrand: 'My brand guide or reference', defaultReference: 'extras/brand-guide.pdf\nhttps://acme.example/brand' };
+  const r = await prepareFormAsk({ agentMeta: REGISTRY.promoSetup, payload: { form: 'promo-setup', data }, cwd: dir, pipelineDir: dir, askId: 'clarify-n_setup-1', env: {} });
+  assert.equal(r.ok, true, JSON.stringify(r.errors));
+  assert.equal(r.ask.answerSchema.properties.brand.default, 'My brand guide or reference', 'the form opens on the guide');
+  const auto = autoAnswer(SETUP, data);
+  assert.equal(auto.brand, 'My brand guide or reference');
+  assert.equal(auto.brandReference, 'extras/brand-guide.pdf\nhttps://acme.example/brand');
+  const none = autoAnswer(SETUP, {});
+  assert.deepEqual([none.brand, none.brandReference], ['Creative freedom', undefined]);
+  assert.equal(checkAskData(SETUP, { defaultBrand: 'Creative freedom' }).ok, false, 'defaultBrand only ever names the guide');
+});
+
+test('promo-setup asks nothing about the mascot: the brand step asks once Worca has looked', () => {
+  const fields = [...Object.keys(SETUP.answer.properties), ...visibleFields(SETUP.layout, { ...SETUP_DEFAULTS, audio: NARRATED })];
+  assert.deepEqual(fields.filter((f) => /mascot/i.test(f)), []);
+  assert.doesNotMatch(JSON.stringify(SETUP.data), /image/i);
+  for (const f of ['brand', 'brandReference', 'brandNotes', 'music']) assert.doesNotMatch(JSON.stringify(item(SETUP, f)), /\u2014/, f);
+});
+
+test('normalizeSetup: the brand answer maps, and the setup carries no mascot fields', async () => {
+  const { normalizeSetup, DEFAULT_SETUP } = await import('../scripts/promo-common.mjs');
+  assert.deepEqual([DEFAULT_SETUP.brand, DEFAULT_SETUP.brandReference, DEFAULT_SETUP.brandNotes], ['freedom', '', '']);
+  assert.deepEqual(Object.keys(normalizeSetup({ mascots: true, mascotSource: 'Design one for me' })).filter((k) => /mascot/i.test(k)), []);
+  assert.equal(normalizeSetup({ brand: 'My brand guide or reference' }).brand, 'guide');
+  assert.equal(normalizeSetup({ brand: 'Creative freedom' }).brand, 'freedom');
 });

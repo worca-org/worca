@@ -1,4 +1,3 @@
-// test/policy-night-fields.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fieldMeta, validateValue } from '../src/core/policy/registry.mjs';

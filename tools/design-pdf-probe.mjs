@@ -1,14 +1,6 @@
 #!/usr/bin/env node
-// tools/design-pdf-probe.mjs
-// Design P6 Task 1 (L6.1, M14): does worca's deck kit, run under the render CSP's nonce from a `file://` URL, still
-// inject its `@page` rule, so the printed page count equals the slide count? It prints a three-section
-// `<deck-stage width="1920" height="1080">` doc through `staticDoc` (a random nonce, `assets/deck-kit/deck-stage.js`
-// as the kit) with `pdfArgs`, counts the PDF's pages and prints `{ pages, slides }`. Run it by hand, never inside
-// `npm test`: it starts a real Chrome.
-//
-//   node tools/design-pdf-probe.mjs            # 0 pages match, 2 no Chrome, 3 pages differ
-//
-// `WORCA_CHROME` picks the browser (`none` means no Chrome); `CHROME_NO_SANDBOX=1` runs it without its sandbox.
+// Usage: node tools/design-pdf-probe.mjs starts a real Chrome (WORCA_CHROME
+// picks it); exit 0 pages match, 2 no Chrome, 3 they differ
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,7 +11,6 @@ import { designChrome, RENDER_TIMEOUTS, runChrome, staticDoc } from '../src/core
 
 const KIT = fileURLToPath(new URL('../assets/deck-kit/deck-stage.js', import.meta.url));
 const SLIDES = 3;
-/** One page object per page; `/Type /Pages` is the page tree (scripts/deck-pdf.py's rule). */
 const PAGE = /\/Type\s*\/Page[^s]/g;
 
 const sections = Array.from({ length: SLIDES }, (_, i) => `<section><h1>Slide ${i + 1}</h1></section>`).join('');

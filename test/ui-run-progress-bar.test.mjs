@@ -1,5 +1,3 @@
-// test/ui-run-progress-bar.test.mjs — the shared run progress bar painter (ui/public/run-progress-bar.mjs):
-// idempotent painters over a host element, so the fill node survives repaints and its width glides.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -10,7 +8,6 @@ import { readStyleCss } from '../src/core/read-style-css.mjs';
 const { window } = new JSDOM('<!doctype html><body></body>');
 const doc = window.document;
 
-// jsdom's CSS parser serialises "50.00%" as "50%"; compare the number, which is what the browser paints.
 const pct = (n) => Number.parseFloat(n.style.width);
 
 const stage = (id, label, state, agents = []) => ({ id, label, state, agents });
@@ -99,7 +96,6 @@ test('paintProgressBar', async () => {
   ]);
 });
 
-// The neutral four-section bar and the continuous group bar.
 const fourStage = (extra = {}) => staged({ fill: [1, 1, 0.4, 0], fraction: 0.6, ...extra });
 
 test('paintProgressBar: four neutral sections', async () => {
@@ -161,8 +157,6 @@ test('paintChainBar', async () => {
   ]);
 });
 
-// Layout guards (no layout engine in jsdom): the bars must not share a flex row with the Live view switch,
-// which squeezed them to ~128px so the four stage labels overlapped.
 const css = readStyleCss();
 const rule = (sel) => (css.match(new RegExp(`^${sel.replace(/[.>]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'm')) || [])[1] || '';
 
@@ -173,7 +167,6 @@ test('neutral bar CSS: ink steps 40/60/80/100%, --line-2 upcoming, no tone colou
   assert.match(rule('.run-prog-sec'), /background:var\(--line-2\)/);
   assert.doesNotMatch(css, /data-tone="(?:amber|green|red)"\][^{]*\.run-prog-fill/);
   assert.match(rule('.run-chain-track > .run-prog-fill'), /background:var\(--ink-2\)/);
-  // A list row draws no bar at all: its status ring says how far the run is (test/ui-runs-list-ring.test.mjs).
   assert.doesNotMatch(css, /\.runs-row-prog/);
   assert.match(css, /prefers-reduced-motion: reduce\)\{[^@]*\.run-prog\[data-pulse="on"\] \.run-prog-sec\.is-current > \.run-prog-fill::after\{animation:none;\}/);
 });
@@ -195,9 +188,7 @@ test('run progress layout CSS', async () => {
       assert.match(top, /column-gap:0/);
       assert.match(css, /^\.rd-sheet-head > \.run-status > \*\{grid-column:1 \/ -1;\}/m, 'the bar and the other rows span the card');
       assert.match(rule('.rd-sheet-head > .run-status > .run-status-head'), /grid-column:1;/, 'the status text ends where the switch begins');
-      // Scoped to the card head (run and group page): the shared block's own rule lays out no subgrid for the chat card.
       assert.doesNotMatch(rule('.run-status'), /subgrid/);
-      // The buttons centre on the state word at their real height: 40px on touch screens, not a fixed 32px.
       assert.match(css, /@media \(pointer:coarse\)\{\.rd-sheet-head\{--rd-btn-h:40px;\}\}/);
       assert.match(rule('.rd-sheet-head > .rd-head-acts'), /var\(--rd-word-line\) - var\(--rd-btn-h\)/);
     } },
@@ -220,7 +211,6 @@ test('stage labels line up with their segments: the marks row shares the track\'
   assert.match(rule('.run-prog.is-compact .run-prog-marks'), /display:none/);
 });
 
-// 08-7b: a held run's still bar left with the old Shaper; no paint marks a bar still, whatever it is given.
 test('paintProgressBar: no bar gets a data-still attribute (dev\'s markup)', () => {
   for (const opts of [undefined, {}, { pulse: true }, { still: false }, { still: true }]) {
     const host = doc.createElement('div');

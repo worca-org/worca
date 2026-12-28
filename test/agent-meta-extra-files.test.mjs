@@ -23,11 +23,6 @@ test('extraFiles: traversal, absolute paths, nested wildcards and void ports are
   assert.match(bad([{ kind: 'k', glob: 'a/*' }], 'void')[0], /void/);
 });
 
-// `[A-Za-z0-9_.-]+` accepts a BARE DOT as the directory segment, and the `..`
-// check does not catch it — so `./deck.html` validated. _indexExtraFiles then
-// keys its prune on the prefix "./", which matches no stored row (a top-level
-// file is stored under its bare name), and every top-level file is re-attributed
-// on every sweep. Sidecars are agent-written, so the validator says no.
 test('extraFiles: a "./" directory segment is rejected, a real dotted dir is not', () => {
   const bad = (glob) => validateMetaV2(base([{ id: 'o', type: 'md', filename: 'a.md',
     extraFiles: [{ kind: 'k', glob }] }])).errors;

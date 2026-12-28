@@ -1,4 +1,3 @@
-// test/ui-workflow-versions-view.test.mjs — the Versions page (canvas board 7, Part 1 columns).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -73,7 +72,6 @@ test('no versions yet: an explanation and Save version, no table', () => {
   assert.equal(root.querySelectorAll('.wfv-vt-row').length, 0);
 });
 
-// U-T7 (F14, D7): the Draft row compares with the LATEST version, so it is right straight after Save version.
 test('the Draft row says "Same as v{n}" when the draft is the latest version and that one is in use', () => {
   const { root } = boot({ ...overview(), draft: { changed: false, changes: [], partsChanged: [] }, sinceLatest: { versionNo: 4, changed: false, changes: [] } });
   assert.equal(root.querySelector('.wfv-vt-draft .wfv-vt-main .hint').textContent, 'Same as v4');
@@ -83,7 +81,6 @@ test('the Draft row says which version new runs use when the latest is not in us
   const o = { ...overview(), liveVersionNo: 3, draft: { changed: true, changes: ['x'], partsChanged: [] }, sinceLatest: { versionNo: 4, changed: false, changes: [] } };
   const { root } = boot(o);
   assert.equal(root.querySelector('.wfv-vt-draft .wfv-vt-main .hint').textContent, 'Same as v4 · new runs use v3');
-  // The Save version button stays: a click explains.
   assert.ok([...root.querySelectorAll('.wfv-vt-draft button')].some((b) => b.textContent === 'Save version' && !b.disabled));
 });
 

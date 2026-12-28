@@ -1,8 +1,3 @@
-// test/script-bench-dir-cwd.test.mjs
-// The bench cwd arm the CLI alone unlocks (spec §6): `worca script test --cwd
-// <dir>` runs in an arbitrary folder, and the SERVER never passes allowDirCwd,
-// so a browser can never point a bench run at one. P1c's deps.onLine is used
-// here as-is (the CLI's only line channel) and is NOT changed by this task.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
@@ -19,7 +14,6 @@ const scratch = [];
 const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
 
-/** A node script that prints one line and reports the cwd it ran in. */
 function writeCwdScript(key) {
   const dir = userScriptsDir();
   mkdirSync(dir, { recursive: true });
@@ -37,7 +31,6 @@ function writeCwdScript(key) {
 }
 
 test('resolveBenchCwd: scratch, a dir with allowDirCwd, and every refusal', async () => {
-  // The scratch arm CREATES its folder (the landed _cwd did), so name one that is not there yet.
   const dirs = { cwd: join(tmp('worca-cc-bench-scratch-'), 'cwd') };
   assert.deepEqual(await resolveBenchCwd(undefined, { dirs }), { cwd: dirs.cwd, checkpointRef: null });
   assert.ok(existsSync(dirs.cwd), 'scratch is created on demand');
@@ -47,7 +40,6 @@ test('resolveBenchCwd: scratch, a dir with allowDirCwd, and every refusal', asyn
   const got = await resolveBenchCwd({ kind: 'dir', dir: real }, { dirs, allowDirCwd: true });
   assert.equal(got.cwd, real);
   assert.equal(got.checkpointRef, null, 'a folder that is no git checkout has no checkpoint');
-  // The landed project arm keeps its three sentences.
   const projects = async () => [{ key: 'p1', path: real, exists: true }, { key: 'gone', path: join(real, 'nope'), exists: false }];
   assert.equal((await resolveBenchCwd({ kind: 'project', projectKey: 'p1' }, { dirs, projects })).cwd, real);
   await assert.rejects(() => resolveBenchCwd({ kind: 'project' }, { dirs, projects }),

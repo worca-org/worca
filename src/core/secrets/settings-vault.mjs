@@ -1,8 +1,3 @@
-// src/core/secrets/settings-vault.mjs — the settings store's glue to the Worca vault: the async prime that loads the
-// master key off the sync path, the primed store that calls the OS store at most until it holds a key, and the seal
-// that turns a setter's secret values into vault references before its sync read-modify-write. Loaded only through
-// dynamic import() from vault-in-use paths (src/core/settings.mjs, ui/server.mjs, ui/routes/settings/secrets.mjs), so a
-// process with the vault off never loads it, vault.mjs or the OS store.
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { modelEnvRef } from '../model-env.mjs';
@@ -13,12 +8,6 @@ import { VAULT_MESSAGES, VaultError, isVaultRef, refId, vaultActionLine } from '
 import { clearSettingsVaultReader, installSettingsVaultReader, onSettingsVaultStale, settingsSecretRefs } from './settings-resolver.mjs';
 import { createVault, readVaultEntriesSync, vaultFile } from './vault.mjs';
 
-/**
- * A save the vault refused. `code` is VAULT_UNREACHABLE (the vault could not be used) or VAULT_REF_REFUSED (a
- * reference that is not the field's own). `reason` is the VaultError code (or `io`). `subject` names what was not
- * saved ("The key", "The secret", "The login"). The message holds no value, reference or path: only VAULT_MESSAGES
- * text and a fixed action.
- */
 export class SettingsVaultError extends Error {
   constructor(reason, { code = 'VAULT_UNREACHABLE', subject = 'The key' } = {}) {
     const text = VAULT_MESSAGES[reason] ?? 'the Worca vault refused the operation';
@@ -30,13 +19,6 @@ export class SettingsVaultError extends Error {
   }
 }
 
-/**
- * The primed store over `real`: its getKey asks the real store until one answer is a key, then keeps a private copy
- * and returns a fresh Buffer on every call (callers zero what they get). A getKey whose last argument says `fresh`
- * zeroes the held copy first and asks the real store (an item another process deleted is then seen as missing);
- * setKey passes through; deleteKey passes through,
- * then zeroes the held copy and calls `onDelete` (the home's state resets).
- */
 function primedStore(real, onDelete = () => {}) {
   let held = null;
   return {
@@ -53,8 +35,6 @@ function primedStore(real, onDelete = () => {}) {
       return key;
     },
     setKey: (...args) => real.setKey(...args),
-    // The item goes: the held copy is zeroed and the home's cached prime and vault are dropped, so no stale key copy
-    // outlives the item.
     async deleteKey(...args) {
       const r = await real.deleteKey(...args);
       if (held) held.fill(0);
@@ -65,12 +45,10 @@ function primedStore(real, onDelete = () => {}) {
   };
 }
 
-// One state per Worca home: its primed store, its vault, the last prime result and the prime in flight.
 const homes = new Map();
-let current = null;   // the home whose reader is installed, and whose stale hook re-primes
+let current = null;
 let reprimeQueued = false;
 
-/** Tests: forget every home's store selection, so a process that switches its fake store selects again. */
 export function _resetSettingsVaultForTests() { homes.clear(); current = null; }
 
 function stateFor({ home, env } = {}) {
@@ -127,11 +105,6 @@ async function runPrime(s) {
   }
 }
 
-/**
- * Load the master key for `home` (default the Worca home) with one getKey through the primed store, and install the
- * sync reader when there is one. Single-flight; never rejects. A `ready` prime is kept: later calls make no store call.
- * @returns {Promise<{ state: 'ready'|'no-key'|'locked'|'unavailable' }>}
- */
 export function primeSettingsVault(opts = {}) {
   const s = stateFor(opts);
   current = s;
@@ -140,12 +113,6 @@ export function primeSettingsVault(opts = {}) {
   return s.inflight;
 }
 
-/**
- * The store the Settings status probe asks, after `home`'s prime settles. Its first getKey after a ready prime is the
- * primed store's (a fresh copy of the held key: the start's prime and probe make one store call, and the probe can
- * never zero the key the settings vault holds); every later getKey asks the real store, so a store locked since
- * still shows as locked.
- */
 export async function settingsVaultStore(opts = {}) {
   const s = stateFor(opts);
   await primeSettingsVault({ home: s.home, env: s.env });
@@ -162,27 +129,17 @@ export async function settingsVaultStore(opts = {}) {
   };
 }
 
-/** The backend `home`'s prime selected, `{ kind, label }` (the no-store label when none was): for the secrets notice. */
 export function settingsVaultBackend(opts = {}) {
   const st = stateFor(opts).store;
   return st ? { kind: st.kind, label: st.label ?? BACKEND_LABELS[st.kind] ?? BACKEND_LABELS.none } : { kind: 'none', label: BACKEND_LABELS.none };
 }
 
-/**
- * The primed store of `home` after its prime settled (the unavailable store when none could be selected). Export
- * deletes the key item through it, so the held copy and the home's cached prime and vault go with the item.
- */
 export async function primedVaultStore(opts = {}) {
   const s = stateFor(opts);
   await primeSettingsVault({ home: s.home, env: s.env });
   return s.store ?? unavailableOsStore();
 }
 
-/**
- * The migration's preflight (D6): one time-limited `probe` on the real OS store `home`'s prime selected (never the key
- * item). Called after the prime settled; it never primes again (a `no-key` prime would ask the store once more).
- * Rejects with the VaultError callStore maps the failure to (`reason` the probe code).
- */
 export async function probeSettingsVaultStore(opts = {}) {
   const s = stateFor(opts);
   await s.inflight;
@@ -190,12 +147,6 @@ export async function probeSettingsVaultStore(opts = {}) {
   await callStore(s.store.real, 'probe', [], { timeoutMs: s.timeoutMs });
 }
 
-/**
- * The migration's master-key read-back (D8): after `home`'s prime settled, ONE fresh getKey on the real store (never the
- * primed copy, never cached), compared with the key the primed store holds. True when they are equal; false when they
- * differ or no key is held or read. A store failure rejects with its VaultError (store-locked or store-unavailable).
- * @returns {Promise<boolean>}
- */
 export async function readBackSettingsVaultKey(opts = {}) {
   const s = stateFor(opts);
   await primeSettingsVault({ home: s.home, env: s.env });
@@ -208,31 +159,16 @@ export async function readBackSettingsVaultKey(opts = {}) {
   }
 }
 
-/**
- * Whether settings.json's references belong to Worca home `home`: they resolve in the home a start without WORCA_HOME
- * uses (the movable root's, settings.root, else the HOME base). Any other home (a WORCA_HOME sandbox, a second install)
- * leaves settings.json alone: migration counts its literals as left, saves stay plain, and export restores only the
- * references its own vault holds.
- */
 export function ownsSettingsHome(home) {
   return canonicalHomePath(home) === settingsHomeUnder(getWorcaRoot());
 }
 
 const settingsHomeUnder = (root) => canonicalHomePath(join(resolve(root || defaultRoot()), '.worca-cc'));
 
-/** Whether changing the Worca root from `from` to `to` ('' is the default) changes which home owns settings.json. */
 export function movesSettingsHome(from, to) {
   return settingsHomeUnder(from) !== settingsHomeUnder(to);
 }
 
-/**
- * Whether leaving root `from` for `to` would strand settings keys. The key of the folder that owns settings.json now is
- * read here (only when the change moves ownership, that folder has a vault file and settings.json holds a reference);
- * `strands(settings)` is then SYNC, for the caller to run on a fresh read right before its write: 'held' (that vault
- * holds one of the references), 'unknown' (it cannot be opened) or null (nothing is left behind: setting the root back
- * from a folder that does not hold the keys is allowed). `done()` zeroes the key.
- * @returns {Promise<{ strands: (settings: object) => 'held'|'unknown'|null, done: () => void }>}
- */
 export async function rootChangeCheck(from, to, { env = process.env } = {}) {
   const home = join(resolve(from || defaultRoot()), '.worca-cc');
   const file = vaultFile(home);
@@ -254,42 +190,22 @@ export async function rootChangeCheck(from, to, { env = process.env } = {}) {
   return { strands, done: () => { key?.fill(0); } };
 }
 
-/** Whether nothing is vaulted yet for `home`: no vault file, and no secret field of `settings` holds a reference. */
 export function nothingVaulted(home, settings) {
   return !existsSync(vaultFile(home)) && settingsSecretRefs(settings).length === 0;
 }
 
-/**
- * The re-check inside a setter's sync section after a plain fallback: a vault or a reference that appeared since
- * (another writer vaulted first) refuses the plain write.
- * @throws {SettingsVaultError}
- */
 export function assertNothingVaulted(settings, reason = 'store-unavailable', { home } = {}) {
   if (!nothingVaulted(stateFor({ home }).home, settings)) throw new SettingsVaultError(reason);
 }
 
 const REFERENCE_KEEPING = new Set(['unknown-ref', 'cross-owner']);
 
-/**
- * The primed vault of `home` (default the Worca home), or null when no store could be selected.
- * @returns {Promise<object|null>}
- */
 export async function vaultForHome({ home, env } = {}) {
   const s = stateFor({ home, env });
   await primeSettingsVault({ home: s.home, env: s.env });
   return s.vault;
 }
 
-/**
- * Seal one owner store's string leaves. `items` = `[{ field, value, current, allowRef, vaulted }]`: `field` the owner
- * field of a vaulted item, `current` the field's stored value, `allowRef` the server copy marker. Every reference must
- * be the field's stored value (a masked echo) or carry the copy marker on a vaulted field; others are refused
- * (VAULT_REF_REFUSED). Vaulted items other than clears, an unchanged value and (with `envRefs`) `${VAR}` go into the
- * vault in one transaction, each into a FRESH entry (diff-on-write releases the reference it replaces). When the vault refuses with a code in `fallbackCodes` (null: every code) and `nothingVaulted()`
- * says nothing is vaulted yet, the values pass through to the config file (`plainFallback`); otherwise SettingsVaultError
- * VAULT_UNREACHABLE.
- * @returns {Promise<{ values: any[], plainFallback: boolean, reason?: string }>}
- */
 export async function sealOwnerSecrets(store, items, { nothingVaulted: none, fallbackCodes = null, subject,
   envRefs = false, inFile = false, home, env } = {}) {
   const trimmed = (v) => (typeof v === 'string' ? v.trim() : v);
@@ -299,7 +215,6 @@ export async function sealOwnerSecrets(store, items, { nothingVaulted: none, fal
     if (!isVaultRef(v) || v === it.current) continue;
     if (!(it.allowRef && it.vaulted)) throw refused('cross-owner');
   }
-  // An echoed own reference is stored as the field holds it (trimmed), so the write's diff never drops it.
   const echo = (it) => isVaultRef(trimmed(it.value)) && trimmed(it.value) === it.current;
   const values = items.map((it) => (echo(it) ? it.current : it.value));
   const work = [];
@@ -309,7 +224,6 @@ export async function sealOwnerSecrets(store, items, { nothingVaulted: none, fal
     work.push(i);
   });
   if (!work.length) return { values, plainFallback: false };
-  // `inFile`: the typed values stay in the config file. A copy of a reference would need the other home's vault.
   if (inFile) {
     if (work.some((i) => isVaultRef(trimmed(items[i].value)))) throw refused('cross-owner');
     return { values, plainFallback: false };
@@ -343,14 +257,6 @@ export async function sealOwnerSecrets(store, items, { nothingVaulted: none, fal
   return { values, plainFallback: false, sealed: true };
 }
 
-/**
- * Seal a settings setter's string leaves (sealOwnerSecrets for store `settings`): `${VAR}` stays as typed, a changed
- * value gets a fresh entry (never an in-place update: no concurrent release can be holding the new reference), and
- * every refusal code falls back to the config file while nothing is vaulted yet. From a Worca home that does not own
- * settings.json (ownsSettingsHome) nothing is vaulted: only the owning home's vault may be named in the shared file.
- * `sealed` is true when a value went into the vault of `home`: assertSealedHomeOwnsSettings guards its write.
- * @returns {Promise<{ values: any[], plainFallback: boolean, sealed?: boolean, home: string, reason?: string }>}
- */
 export async function sealSettingsSecrets(items, opts = {}) {
   const s = stateFor(opts);
   const r = await sealOwnerSecrets('settings', items, {
@@ -359,21 +265,10 @@ export async function sealSettingsSecrets(items, opts = {}) {
   return { ...r, home: s.home };
 }
 
-/**
- * The re-check inside a setter's sync section after a seal: the root may have changed while the key store and the
- * vault lock were awaited, and a reference into a folder that no longer owns settings.json would never be read.
- * @throws {SettingsVaultError}
- */
 export function assertSealedHomeOwnsSettings(home) {
   if (!ownsSettingsHome(home)) throw new SettingsVaultError('root-changed');
 }
 
-/**
- * Settle `home`'s prime within a bounded time: the prime raced against the home's store time limit plus 250 ms (the
- * OS store selection itself is not bounded). The timer wins as `{ state: 'locked' }`; the prime keeps running
- * (single-flight) and installs the reader whenever it lands. Never rejects.
- * @returns {Promise<{ state: string }>}
- */
 export function settleSettingsVaultPrime(opts = {}) {
   const s = stateFor(opts);
   let timer;

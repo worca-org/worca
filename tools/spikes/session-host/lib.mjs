@@ -1,9 +1,3 @@
-// tools/spikes/session-host/lib.mjs — the Phase 0 session-host spike runner (session-groups plan, Task 1).
-//
-// Owner-run spikes spawn real harness CLIs and spend money: a live run refuses to start without
-// WORCA_ALLOW_LIVE_CLAUDE=1. Agents run only `--dry`: every planned spawn prints as one `dry <label>: …` line and
-// nothing is spawned or written. child_process is used ONLY through its default import (`cp.spawn`,
-// `cp.execFileSync`), so test/spikes-session-host-lib.test.mjs can mock it and prove a --dry run spawns nothing.
 import cp from 'node:child_process';
 import { accessSync, constants as FS, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -13,39 +7,26 @@ import { fileURLToPath } from 'node:url';
 
 export const HAIKU = 'claude-haiku-4-5';
 export const SONNET = 'claude-sonnet-4-5';
-/** The Docker pin (docker/CLAUDE_CODE_VERSION), run through npx; S2, S3 and S9 run on it as well as the local CLI. */
 export const PINNED_BIN = 'npx -y @anthropic-ai/claude-code@2.1.294';
 export const CLIS = Object.freeze([{ label: 'local', bin: 'claude' }, { label: '2.1.294', bin: PINNED_BIN }]);
-/** What every worca host spawn carries (plan Global Constraints): no forked sub-agents, no background Agent calls. */
 export const HOST_SPAWN_ENV = Object.freeze({ CLAUDE_CODE_FORK_SUBAGENT: '0', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' });
-
-// ---- argv and spawning -----------------------------------------------------------------------------------------
 
 export function buildTurnArgv({ prompt, resume = null, agentsFile = null, extraArgs = [] }) {
   return ['-p', prompt, '--output-format', 'stream-json', '--verbose',
     ...(resume ? ['--resume', resume] : []), ...(agentsFile ? ['--agents', agentsFile] : []), ...extraArgs];
 }
 
-/** `'npx -y pkg@1'` → `{ file: 'npx', pre: ['-y', 'pkg@1'] }`. An array is `[file, ...pre]` (a path with spaces). */
 export function splitBin(bin) {
   const parts = Array.isArray(bin) ? bin : String(bin).trim().split(/\s+/);
   return { file: parts[0], pre: parts.slice(1) };
 }
 
-/**
- * The env a spike child gets: this process's env plus `extra`, without NODE_TEST_CONTEXT. node:test sets it inside a
- * test process, and a `node --test` that inherits it skips every file and exits 0 (tools/test.mjs drops it too).
- */
 export function childEnv(extra = {}) {
   const env = { ...process.env, ...extra };
   delete env.NODE_TEST_CONTEXT;
   return env;
 }
 
-/**
- * Spawn one JSONL-emitting CLI and collect its frames. Never throws or rejects: a missing binary, a non-zero exit
- * and an abort all resolve. Non-JSON stdout lines go to `stderr`. stdin is closed unless `input` is given.
- */
 export function runJsonl({ bin, argv, cwd, env = {}, input = null, signal = null, onFrame = null }) {
   const { file, pre } = splitBin(bin);
   return new Promise((resolve) => {
@@ -58,7 +39,7 @@ export function runJsonl({ bin, argv, cwd, env = {}, input = null, signal = null
       let frame;
       try { frame = JSON.parse(line); } catch { stderr += `${line}\n`; return; }
       frames.push(frame);
-      if (onFrame) { try { onFrame(frame); } catch { /* an observer never breaks the turn */ } }
+      if (onFrame) { try { onFrame(frame); } catch {} }
     };
     const finish = (code, sig) => {
       if (settled) return;
@@ -83,7 +64,6 @@ export function runJsonl({ bin, argv, cwd, env = {}, input = null, signal = null
   });
 }
 
-/** One `claude -p` stream-json turn (the host transport). `dry` returns the argv and spawns nothing. */
 export async function runTurn({ bin = 'claude', cwd, prompt, resume = null, agentsFile = null, extraArgs = [], env = {},
   dry = false, signal = null, onFrame = null }) {
   const argv = buildTurnArgv({ prompt, resume, agentsFile, extraArgs });
@@ -95,7 +75,6 @@ export async function runTurn({ bin = 'claude', cwd, prompt, resume = null, agen
   return { argv, ...run, sessionId: init?.session_id ?? result?.session_id ?? null, result };
 }
 
-/** stdout+stderr of a short, free CLI call (`--version`, `--help`); '' when it cannot run. Live runs only. */
 export function cliText(bin, args) {
   const { file, pre } = splitBin(bin);
   try {
@@ -103,7 +82,6 @@ export function cliText(bin, args) {
   } catch (err) { return `${err.stdout ?? ''}${err.stderr ?? ''}`; }
 }
 
-/** `<dir>/agents-<n>.json`; `n` defaults to the next free index. `dry` returns the path without writing. */
 export function writeAgentsFile(dir, defs, { n = null, dry = false } = {}) {
   const idx = n ?? 1 + (existsSync(dir) ? readdirSync(dir).filter((f) => /^agents-\d+\.json$/.test(f)).length : 0);
   const path = join(dir, `agents-${idx}.json`);
@@ -111,7 +89,6 @@ export function writeAgentsFile(dir, defs, { n = null, dry = false } = {}) {
   return path;
 }
 
-/** Deterministic ASCII filler of at least `bytes` bytes that ends with `marker` (S1: a real brief's size). */
 export function bigPrompt(bytes, marker) {
   const parts = [];
   let size = Buffer.byteLength(marker);
@@ -122,8 +99,6 @@ export function bigPrompt(bytes, marker) {
   }
   return parts.join('') + marker;
 }
-
-// ---- frame views -------------------------------------------------------------------------------------------------
 
 const blocksOf = (f) => (Array.isArray(f?.message?.content) ? f.message.content : []);
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
@@ -163,7 +138,6 @@ export function summarize(frames) {
   return { agentCalls, toolCalls, childFrames, parentIds: [...parents].sort(), toolResults, inits, cumulativeUsd, usage };
 }
 
-/** The tool_result for one tool_use id: `{ isError, text, meta }` (meta = the frame's tool_use_result) or null. */
 export function toolResult(frames, id) {
   for (const f of frames) {
     if (f.type !== 'user') continue;
@@ -177,16 +151,13 @@ export function toolResult(frames, id) {
   return null;
 }
 
-/** The host's own Agent calls (no parent), in order. */
 export const hostAgentCalls = (frames) => summarize(frames).agentCalls.filter((c) => c.parent === null);
 
-/** The host's Agent call for one sub-agent type, its result and the child's frames. */
 export function childCall(frames, type) {
   const call = hostAgentCalls(frames).find((c) => c.type === type) ?? null;
   return { call, result: call ? toolResult(frames, call.id) : null, frames: call ? frames.filter((f) => f.parent_tool_use_id === call.id) : [] };
 }
 
-/** Distinct assistant messages (stream-json may split one message over frames). `parent` undefined = all, null = the host. */
 export function assistantMessages(frames, parent) {
   const byId = new Map();
   for (const f of frames) {
@@ -212,25 +183,12 @@ export function median(xs) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-// Text-bearing keys (plan Task 1) plus path- and output-bearing keys: the S9 fixture is committed to the repo.
-// `output` is a hook_response's whole hook payload (worca's sub-agent hook is `cat`: transcript_path, cwd, the prompt
-// and the child's reply); a string `tool_use_result` is a tool error, which can print the cwd. `signature` is a thinking
-// block's encrypted signature (tools/ask-capture-fixtures.mjs blanks it too); `message` and `error` here are only string
-// values (plugin_errors[].message, an error frame's text), never a frame's message object.
 const STRIP_KEYS = new Set(['text', 'thinking', 'content', 'prompt', 'command', 'description', 'result', 'stdout',
   'stderr', 'cwd', 'path', 'file_path', 'filePath', 'pattern', 'old_string', 'new_string', 'output', 'tool_use_result',
   'transcript_path', 'scratchpad_dir', 'scratchpad_path', 'messaging_socket_path', 'output_file', 'summary', 'detail',
   'status_detail', 'task_description', 'signature', 'outputFile', 'needs_action', 'error', 'message', 'partial_json']);
-// Keys whose value is an object or array of paths (init.memory_paths, Glob's tool_use_result.filenames) or of the
-// owner's installed inventory (init's skills, slash commands, agents, plugins, MCP server names and mcp__<server>__
-// tool names): every string in it.
 const BLANK_KEYS = new Set(['memory_paths', 'filenames', 'skills', 'slash_commands', 'agents', 'plugins', 'mcp_servers', 'tools']);
 
-/**
- * [root, placeholder] pairs replaced inside every string strip() keeps, longest first (tools/ask-capture-fixtures.mjs
- * createSanitizer): the home dir, the tmpdir and the cwd, each also as its realpath (macOS: /var → /private/var) and in
- * the dashed form Claude names a project folder by (~/.claude/projects/-Users-…).
- */
 function stripRoots() {
   const real = (p) => { try { return realpathSync(p); } catch { return p; } };
   const pairs = [[homedir(), '/HOME'], [tmpdir(), '/TMP'], [real(tmpdir()), '/TMP'], [process.cwd(), '/REPO'],
@@ -242,10 +200,6 @@ function stripRoots() {
 const blank = (v) => (typeof v === 'string' ? 'x' : Array.isArray(v) ? v.map(blank)
   : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, blank(x)])) : v);
 
-/**
- * Replace, at any depth, every string value of STRIP_KEYS and every string under BLANK_KEYS with "x", and the home,
- * tmp and cwd roots in every other string with a placeholder. Ids, types, names, usage, model and cost survive.
- */
 export function strip(frame) {
   const roots = stripRoots();
   const walk = (v) => {
@@ -261,8 +215,6 @@ export function strip(frame) {
   return walk(frame);
 }
 
-// ---- API request facts and the recording proxy ------------------------------------------------------------------
-
 function textValues(v, out = []) {
   if (Array.isArray(v)) { for (const x of v) textValues(x, out); return out; }
   if (v && typeof v === 'object') {
@@ -273,7 +225,6 @@ function textValues(v, out = []) {
   return out;
 }
 
-/** Sizes and marker hits of one Messages API request body; never its text. */
 export function requestFacts(body, markers = []) {
   const blocks = typeof body?.system === 'string' ? [body.system]
     : Array.isArray(body?.system) ? body.system.filter((b) => b?.type === 'text').map((b) => b.text ?? '') : [];
@@ -290,14 +241,8 @@ export function requestFacts(body, markers = []) {
 const HOP_BY_HOP = new Set(['host', 'connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade',
   'content-length', 'accept-encoding']);
 
-/** The owner's own API base (a gateway, say) when set, else the first-party API. The spike's child gets the proxy. */
 export const defaultUpstream = (env = process.env) => (env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/+$/, '');
 
-/**
- * A loopback proxy the spike points ANTHROPIC_BASE_URL at. It forwards each request (method, body, auth and the
- * other end-to-end headers) and streams the reply back; per Messages request it records `requestFacts`, the
- * `thinking` setting's type/budget and the body's key names — sizes and names only, never text.
- */
 export async function recordingProxy({ upstream = defaultUpstream(), markers = [] } = {}) {
   const seen = [];
   const server = http.createServer(async (req, res) => {
@@ -305,7 +250,7 @@ export async function recordingProxy({ upstream = defaultUpstream(), markers = [
     for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks);
     let json = null;
-    try { json = body.length ? JSON.parse(body.toString('utf8')) : null; } catch { /* not JSON: forwarded, not recorded */ }
+    try { json = body.length ? JSON.parse(body.toString('utf8')) : null; } catch {}
     if (json && Array.isArray(json.messages)) {
       seen.push({ path: req.url.split('?')[0], ...requestFacts(json, markers),
         thinking: json.thinking ? { type: json.thinking.type ?? null, budgetTokens: json.thinking.budget_tokens ?? null } : null,
@@ -313,7 +258,7 @@ export async function recordingProxy({ upstream = defaultUpstream(), markers = [
     }
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(k)) headers[k] = v;
-    headers['accept-encoding'] = 'identity';          // fetch would decode gzip and the client would decode it again
+    headers['accept-encoding'] = 'identity';
     try {
       const up = await fetch(upstream + req.url, { method: req.method, headers, body: body.length ? body : undefined });
       const out = {};
@@ -334,34 +279,29 @@ export async function recordingProxy({ upstream = defaultUpstream(), markers = [
   };
 }
 
-// ---- verdicts, dry printing, the spike context ------------------------------------------------------------------
-
-/** One JSON verdict line. false ⇒ exit code 3; true never clears an earlier 3; null (skipped) leaves it alone. */
 export function verdict(spike, pass, facts, { log = console.log } = {}) {
   log(JSON.stringify({ spike, pass, facts }));
   if (pass === false) process.exitCode = 3;
   else if (pass === true && !process.exitCode) process.exitCode = 0;
 }
 
-const SAFE_ARG = /^[\w@%+=:,./<>-]+$/;               // printed bare (placeholders such as <session-1> included)
+const SAFE_ARG = /^[\w@%+=:,./<>-]+$/;
 export function shellArg(arg) {
   const s = String(arg);
   if (s.length > 2000 || s.includes('\n')) return `<${Buffer.byteLength(s)} bytes>`;
   return SAFE_ARG.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-/** `dry <label>: [ENV=v …] <bin> <args…>` — one line per planned spawn. */
 export function dryLine(label, { bin = 'claude', argv, env = {} }) {
   const envPart = Object.entries(env).map(([k, v]) => `${k}=${shellArg(v)}`);
   return `dry ${label}: ${[...envPart, Array.isArray(bin) ? bin.join(' ') : bin, ...argv.map(shellArg)].join(' ')}`;
 }
 
-/** The executable `name` on PATH (pure fs; no `which`), or null. */
 export function onPath(name, pathVar = process.env.PATH ?? '') {
   for (const dir of pathVar.split(delimiter)) {
     if (!dir) continue;
     const p = join(dir, name);
-    try { accessSync(p, FS.X_OK); return p; } catch { /* not here */ }
+    try { accessSync(p, FS.X_OK); return p; } catch {}
   }
   return null;
 }
@@ -372,10 +312,6 @@ export function assertLiveSpikeAllowed(env = process.env) {
     + 'Use --dry, or (owner only) re-run with WORCA_ALLOW_LIVE_CLAUDE=1.');
 }
 
-/**
- * Per-script state. `turn` runs (or, with --dry, prints) one claude turn; `run` does the same for any JSONL CLI
- * (S10). Live runs write each turn's frames to `<out>/frames-<n>.ndjson`; --dry writes nothing at all.
- */
 export function spikeContext(id, args = [], { log = console.log } = {}) {
   const dry = args.includes('--dry');
   if (!dry) assertLiveSpikeAllowed();
@@ -410,7 +346,6 @@ export function spikeContext(id, args = [], { log = console.log } = {}) {
   };
 }
 
-/** True when this module is the process entry point (realpath-safe; tools/requirements-replay.mjs idiom). */
 export function isMain(metaUrl) {
   try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(metaUrl)); } catch { return false; }
 }

@@ -1,4 +1,3 @@
-// test/wsmap-check-cli.test.mjs — the agents' self-check CLI (wsmap P1, spec D19).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

@@ -1,5 +1,3 @@
-// test/pinpoint-on-request.test.mjs — Pinpoint's `auto` option and openAtSelection() (the browser extension's
-// "Pinpoint on request": a selection shows nothing until the keyboard command, unless the user turned it back on).
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -11,7 +9,6 @@ const LINE = { left: 100, right: 220, width: 120, top: 300, bottom: 320, height:
 function page() {
   const dom = new JSDOM('<!doctype html><body><main><p id="p">The token bucket refills at ten requests per second.</p></main><div id="layer"></div></body>', { pretendToBeVisual: true });
   const { document: doc } = dom.window;
-  // jsdom lays nothing out (same stubs as pinpoint-ui.test.mjs): every box is the viewport, every range one line.
   dom.window.Element.prototype.getBoundingClientRect = () => RECT;
   dom.window.Range.prototype.getClientRects = () => [LINE];
   dom.window.Range.prototype.getBoundingClientRect = () => LINE;

@@ -1,14 +1,6 @@
-// test/bridge-openrouter-provider.test.mjs
-// OpenRouter as a provider of its own on the bridge (models menu P2): an OpenRouter entry (provider openai, its
-// effective base URL on openrouter.ai) takes its key, its concurrency cap and its routing defaults from the
-// `providers.openrouter` block. The key chain: the entry's own key, else the block's key (only over https), else the
-// OpenAI-compatible row's key while that row itself points at openrouter.ai (today's origin rule). OpenRouter calls
-// queue apart from other OpenAI-compatible calls; routing goes field by field (the model's value wins, the row fills
-// the rest; an OpenAI Responses call gets none). No request reaches the real openrouter.ai: `fetch` is injected.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { updateProvider, updateOpenRouter } from '../src/core/settings.mjs';
 import { openRouterKeyFor, openRouterRouting, upstreamSettings, providerReadiness } from '../src/core/bridge/registry.mjs';
 import { handleMessages, semaphore, _resetBridgeWarnings } from '../src/core/bridge/upstream.mjs';
@@ -31,7 +23,6 @@ async function withSandbox(fn) {
   }
 }
 
-/** Run `fn` with OPENROUTER_KEY unset (tools/test.mjs does not drop it), restoring it after. */
 async function withoutOpenRouterKey(fn) {
   const prev = process.env.OPENROUTER_KEY;
   delete process.env.OPENROUTER_KEY;
@@ -56,7 +47,6 @@ function sseResponse(chunks) {
 const okStream = () => sseResponse([{ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] }]);
 const BODY = { model: 'or-grok', max_tokens: 50, stream: true, messages: [{ role: 'user', content: 'hi' }] };
 
-/** A fetch whose every call waits until `open()`; calls made after it answer at once. */
 function heldFetch() {
   let open;
   const gate = new Promise((r) => { open = r; });
@@ -65,8 +55,6 @@ function heldFetch() {
   return { fetch, seen, open };
 }
 const tick = () => new Promise((r) => setImmediate(r));
-
-// ── the key chain (pure, plain cfg) ───────────────────────────────────────────
 
 test('openRouterKeyFor: the entry\'s key, else the block\'s (https only), else the OpenAI-compatible row\'s while it is on OpenRouter', async () => {
   await withoutOpenRouterKey(() => checkRows([
@@ -95,8 +83,6 @@ test('openRouterKeyFor: the entry\'s key, else the block\'s (https only), else t
   ]));
 });
 
-// ── routing, field by field (pure) ────────────────────────────────────────────
-
 test('openRouterRouting: the model\'s value wins, the row\'s default fills what is missing', async () => {
   const row = { openrouter: { order: ['anthropic', 'google'], sort: 'price', allowFallbacks: false } };
   await checkRows([
@@ -116,8 +102,6 @@ test('openRouterRouting: the model\'s value wins, the row\'s default fills what 
       { provider: { allow_fallbacks: false } }) },
   ]);
 });
-
-// ── with settings ─────────────────────────────────────────────────────────────
 
 test('upstreamSettings: an OpenRouter entry takes key and cap from the block and queues as openrouter; others as today', async () => {
   await withSandbox(async () => {
@@ -165,8 +149,6 @@ test('providerReadiness: an OpenRouter entry\'s key state, and why it is not rea
   ]));
 });
 
-// ── through handleMessages ────────────────────────────────────────────────────
-
 test('handleMessages: eight OpenRouter calls in flight do not delay another OpenAI-compatible endpoint, and the reverse', async () => {
   await withSandbox(async () => {
     _resetBridgeWarnings();
@@ -195,7 +177,7 @@ test('handleMessages: eight OpenRouter calls in flight do not delay another Open
         assert.deepEqual(held.seen.slice(8), [{ url: `${h.oneBase}/chat/completions`, authorization: h.oneAuth }], `${h.oneKey}: the probe's fetch ran`);
         assert.equal(semaphore.queued(h.oneKey), 0, `${h.oneKey}: nothing queued`);
       } finally {
-        held.open();   // drain even on a failed check, or the slots stay taken and later tests wait forever
+        held.open();
         await Promise.all(calls);
       }
       assert.equal(settled, true);

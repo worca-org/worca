@@ -1,7 +1,3 @@
-// test/policy-api.test.mjs
-// The team-policy routes (team-policy design §11) against a real bare origin: enable / follow,
-// scopes, the effective payload, notes, validate, publish (and a verbatim rejection), the
-// workspace policy home, and the run / resume gates' refusals.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -14,7 +10,7 @@ import { projectKey } from '../src/core/store.mjs';
 import { writeTeamPolicyPrefs } from '../src/core/config.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
 import { readPolicyState } from '../src/core/policy/state.mjs';
-import { POLICY_BRANCH, POLICY_FILE } from '../src/core/policy/sync.mjs';
+import { POLICY_BRANCH } from '../src/core/policy/sync.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32';
@@ -27,14 +23,14 @@ const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH,
 const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: JSONH, body: JSON.stringify(body ?? {}) });
 const patch = (p, body) => fetch(`${base}${p}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify(body) });
 
-useGitSandbox(before, after);   // FIRST: the server resolves settings under HOME
+useGitSandbox(before, after);
 before(async () => {
   mod = await import('../ui/server.mjs');
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
-after(async () => { if (srv) await new Promise((r) => srv.close(r)); mod?.runs.clear(); rmSync(root, { recursive: true, force: true }); });
+after(async () => { if (srv) await new Promise((r) => srv.close(r)); mod?._testing.ctx.runs.clear(); rmSync(root, { recursive: true, force: true }); });
 
 let gwBare, gw, bl, gwKey, blKey, wsId;
 
@@ -105,7 +101,6 @@ test('publish → rows show the fold with local settings; a hand-posted bad doc 
 
   const notes = await (await get(`/api/policy/notes?scope=project:${gwKey}&guardrailsId=permissive&models=claude-opus-4-8`)).json();
   assert.deepEqual(notes.notes.map((n) => n.code), ['guardrails:permissive<normal', 'model:claude-opus-4-8', 'plugin-missing:acme-jira']);
-  // No guardrailsId: the notes use the install default a start runs on (Normal here), not Permissive (V21).
   const byDefault = await (await get(`/api/policy/notes?scope=project:${gwKey}`)).json();
   assert.deepEqual(byDefault.notes.map((n) => n.code), ['plugin-missing:acme-jira']);
   await post('/api/settings', { pipelineCostLimitUsd: '' });
@@ -146,15 +141,15 @@ test('workspace: PATCH policyProject, scope payload uses workspaceRuns, route al
 });
 
 test('publish against a protected branch: 409 PUSH_REJECTED with stderr and the rights hint', { skip }, async () => {
-  rejectAllPushes(gwBare, 'GH006: Protected branch update failed');
+  rejectAllPushes(gwBare, 'GH006: Protected branch update failed for https://bot:q0pw@git.example.test/o/r');
   const r = await put('/api/policy', { scope: `project:${gwKey}`, doc: { schema: 1, fields: { 'worca.minVersion': { kind: 'soft', value: '1.4.0' } } } });
   assert.equal(r.status, 409);
   const j = await r.json();
   assert.equal(j.code, 'PUSH_REJECTED'); assert.match(j.stderr, /GH006/); assert.match(j.hint, /push rights/);
+  assert.match(j.stderr, /for https:\/\/\*\*\*@git\.example\.test/, 'a login the remote quotes is hidden');
 });
 
 test('run and resume gates: 403 with needsPolicyAck / needsPolicyOverride, 400 reason_required, then through', { skip }, async () => {
-  // Cache a policy with a tiny total cap that requires a reason (no git: the resolver reads the cache).
   writeTeamPolicyPrefs(projectKey(gw), { doc: { schema: 1, fields: { 'cost.totalLimitUsd': { kind: 'soft', value: 1, requireReason: true }, 'cost.pipelineLimitUsd': { kind: 'soft', value: 1 } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } }, acks: {} });
   const { id: spent } = await seedPipeline(gw, { title: 'spent', status: 'done' });
   recordCostDelta({ pipelineId: spent, amountUsd: 1.5, tsMs: Date.now() });
@@ -164,18 +159,15 @@ test('run and resume gates: 403 with needsPolicyAck / needsPolicyOverride, 400 r
   assert.equal(j.code, 'team_total'); assert.equal(j.needsPolicyAck, true); assert.equal(j.policy.home, 'gateway'); assert.equal(j.policy.requireReason, true);
   r = await post('/api/run', { projectDir: gw, prompt: 'x', mock: true, pastTeamCap: true });
   assert.equal(r.status, 400); assert.equal((await r.json()).code, 'reason_required');
-  // Resume: the total ack + the pipeline override, both recorded.
   const liveWt = tmpDir('worca-policy-api-wt-');
   const { id: paused } = await seedPipeline(gw, { title: 'paused', status: 'paused', totalCostUsd: 3,
     branch: { source: 'main', feature: 'f', worktreeDir: liveWt, reusedExisting: false }, resumePoint: graphResumePoint({ pipelineDir: gw }) });
   r = await post('/api/resume', { pipelineId: paused });
   assert.equal(r.status, 403); j = await r.json(); assert.equal(j.code, 'team_total');
   r = await post('/api/resume', { pipelineId: paused, pastTeamCap: true, policyReason: 'agreed with Mara', mock: true });
-  // The total ack is recorded; the pipeline cap is overridden in the same request. The resume itself may
-  // proceed (mock) — only the gate outcome is asserted here.
   assert.notEqual(r.status, 403, await r.clone().text());
   const st = readPolicyState(paused);
   assert.deepEqual(st.overrides, ['pipeline']); assert.equal(st.reason, 'agreed with Mara');
-  for (const e of [...mod.runs.values()]) { try { await e.orch?.stop?.(); } catch { /* best-effort */ } }
+  for (const e of [...mod._testing.ctx.runs.values()]) { try { await e.orch?.stop?.(); } catch {} }
   rmSync(liveWt, { recursive: true, force: true });
 });

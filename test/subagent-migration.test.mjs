@@ -1,12 +1,3 @@
-// test/subagent-migration.test.mjs
-// Layer A (DB) — forward incremental migrations that add the sub-agent tables
-// and columns. Each row seeds a REAL on-disk DB stamped at an old user_version
-// (1, 2, 5, 6, 7), opens it through the production getDb() — a file-backed climb
-// of the WHOLE ladder from mid-way, the only such climbs from a pre-v10 stamp —
-// and asserts its step ran: the table/column exists, user_version is now
-// SCHEMA_VERSION, and pre-existing tables/rows survived. One fresh home and
-// _resetForTests() per row; never :memory: and never a shared home.
-// The v1 row is the first incremental (v1->vN) migration in the codebase.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -34,10 +25,6 @@ after(async () => {
   await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true })));
 });
 
-// The exact v1 pipelines DDL (the only table sub_agents FKs to) + the v1
-// pipeline_steps DDL (the v5 ladder step ALTERs it, so a faithful pre-v2 seed
-// must carry it). Seeding these + user_version=1 reproduces a real pre-v2
-// install for the upgrade path.
 const V1_PIPELINES = `
   CREATE TABLE pipelines (
     id TEXT PRIMARY KEY, project_key TEXT NOT NULL, workspace_key TEXT,
@@ -79,9 +66,6 @@ const V2_SUB_AGENTS = `
   CREATE INDEX idx_sub_agents_pipeline ON sub_agents (pipeline_id);
   CREATE INDEX idx_sub_agents_step ON sub_agents (pipeline_id, step_key);
 `;
-// Minimal v5 seed: pipelines + sub_agents(+ui_phase) + pipeline_steps(+session_id), stamped user_version=5.
-// (Only sub_agents and pipeline_steps are touched by the v5->v6 migration, so the minimal
-//  seed is sufficient — migrate() runs ONLY `if (current < 6)` from a v5-stamped DB.)
 const V5_SEED = `
 CREATE TABLE pipelines (id TEXT PRIMARY KEY, project_key TEXT);
 CREATE TABLE sub_agents (pipeline_id TEXT, id TEXT, ui_phase TEXT, PRIMARY KEY (pipeline_id,id));
@@ -90,11 +74,6 @@ CREATE TABLE workflows (id TEXT PRIMARY KEY, name TEXT, steps TEXT, feedbacks TE
 CREATE TABLE config_workflow_nodes (project_key TEXT, workflow_id TEXT, node_id TEXT, model TEXT, effort TEXT, fan_out INTEGER, PRIMARY KEY (project_key,workflow_id,node_id));
 INSERT INTO pipelines (id, project_key) VALUES ('p1','proj');
 `;
-// Minimal v6 seed: pipelines + sub_agents(+skills) + pipeline_steps(+skills),
-// stamped user_version=6. migrate() runs the v7 step (subagent_type on sub_agents)
-// AND the v8 step (graphify_count on BOTH agent tables) from this v6-stamped DB, so
-// the seed must carry pipeline_steps too — a real v6 DB has it (from v1, +skills at
-// v6). Both tables carry their full v6 columns so the later ALTERs are the only delta.
 const V6_SEED = `
 CREATE TABLE pipelines (id TEXT PRIMARY KEY, project_key TEXT);
 CREATE TABLE sub_agents (pipeline_id TEXT, id TEXT, skills TEXT, PRIMARY KEY (pipeline_id,id));
@@ -103,9 +82,6 @@ CREATE TABLE workflows (id TEXT PRIMARY KEY, name TEXT, steps TEXT, feedbacks TE
 CREATE TABLE config_workflow_nodes (project_key TEXT, workflow_id TEXT, node_id TEXT, model TEXT, effort TEXT, fan_out INTEGER, PRIMARY KEY (project_key,workflow_id,node_id));
 INSERT INTO pipelines (id, project_key) VALUES ('p1','proj');
 `;
-// Minimal v7 seed: pipelines + sub_agents(+skills,+subagent_type) + pipeline_steps(+skills),
-// stamped user_version=7. The v7->v8 migration adds graphify_count to BOTH agent tables,
-// so the seed carries both with their full v7 columns and the v8 ALTERs are the only delta.
 const V7_SEED = `
 CREATE TABLE pipelines (id TEXT PRIMARY KEY, project_key TEXT);
 CREATE TABLE sub_agents (pipeline_id TEXT, id TEXT, skills TEXT, subagent_type TEXT, PRIMARY KEY (pipeline_id,id));
@@ -115,10 +91,6 @@ CREATE TABLE config_workflow_nodes (project_key TEXT, workflow_id TEXT, node_id 
 INSERT INTO pipelines (id, project_key) VALUES ('p1','proj');
 `;
 
-// One row per ladder step: v = the version whose step adds the column, stamp =
-// the seeded user_version. [table, col] pairs: col null = the table itself.
-// absent: missing from the seed; present: there after getDb(). indexes: the
-// sub_agents indexes the step creates. keepsRow: the seeded pipelines 'p1' row.
 const LADDER = [
   { name: 'opening a user_version=1 DB forward-migrates to v2 (adds sub_agents + indexes)',
     v: 2, stamp: 1, seed: [V1_PIPELINES],
@@ -156,7 +128,6 @@ test('opening a user_version=N DB forward-migrates to SCHEMA_VERSION with each s
     name: row.name,
     run: async () => {
       await freshHome();
-      // 1) Seed a real DB file at <worcaHome>/worca-cc.db, stamped at the old version.
       mkdirSync(worcaHome(), { recursive: true });
       const seed = new DatabaseSync(dbPath());
       for (const ddl of row.seed) seed.exec(ddl);
@@ -167,7 +138,6 @@ test('opening a user_version=N DB forward-migrates to SCHEMA_VERSION with each s
       }
       seed.close();
 
-      // 2) Open through production getDb() — migrate() must run the ladder from the stamp.
       const db = getDb();
       assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, `${at(row, 'PRAGMA', 'user_version')}: forward-migrated to the current version`);
       for (const [table, col] of row.present) {
@@ -179,7 +149,6 @@ test('opening a user_version=N DB forward-migrates to SCHEMA_VERSION with each s
         ).all().map((r) => r.name);
         assert.deepEqual(idx, row.indexes, `${at(row, 'sub_agents', 'indexes')}: both sub_agents indexes created`);
       }
-      // 3) Data-preserving migration: the seeded row survives.
       if (row.keepsRow) {
         assert.ok(db.prepare("SELECT 1 FROM pipelines WHERE id='p1'").get(), `${at(row, 'pipelines', 'p1')}: pre-existing data preserved`);
       }

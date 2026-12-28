@@ -1,5 +1,3 @@
-// test/node-tunables-slots.test.mjs — New pipeline rows inherit the run engine's step slot (plans/cascading-settings-design.md
-// §4.2, §6): the slot stands above the template's own config and below the project's pick, so "inherit" shows what runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildGraphNodeRows, pruneNodeSelection } from '../ui/public/node-tunables.mjs';

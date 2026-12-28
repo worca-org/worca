@@ -1,4 +1,3 @@
-// test/night-decider.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decideAsk } from '../src/core/night/decider.mjs';
@@ -61,6 +60,11 @@ test('recovery waits the backoff then retries', async () => {
   assert.ok(waited > 0);
 });
 
+test('a recovery question without a retry option is answered pause', async () => {
+  const r = await decideAsk({ kind: 'recovery', id: 'r', recovery: { cls: 'cli', attempt: 1, options: [{ id: 'pause', label: 'Pause' }] } }, { config: cfg, sleep: async () => { throw new Error('no wait'); } });
+  assert.deepEqual(r.payload, { decision: 'pause' });
+});
+
 test('the recovery retry budget is per node execution (the failed attempt), not per run', async () => {
   const decide = (attempt) => decideAsk({ kind: 'recovery', id: 'r', recovery: { cls: 'rate_limit', attempt } }, { config: cfg, sleep: async () => {} });
   assert.equal((await decide(1)).payload.decision, 'retry', 'a fresh execution always gets its retries, however many other steps failed tonight');
@@ -84,4 +88,10 @@ test('neverDecide clarify/questions also covers a form the clarifier or an agent
 test('08-9: Away decides no care or prototype ask any more (no run raises one): they wait like any unknown kind', async () => {
   assert.equal(await decideAsk({ kind: 'care', id: 'care-1', care: { pick: { position: 'thorough', reason: 'r' } } }, { config: cfg }), null);
   assert.equal(await decideAsk({ kind: 'prototype', id: 'p-1', prototype: { moment: 'built' } }, { config: cfg }), null);
+});
+
+test('without a retry option the rationale names the fix', async () => {
+  const finding = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+  const r = await decideAsk({ kind: 'recovery', id: 'r', recovery: { cls: 'cli', attempt: 1, options: [{ id: 'pause' }], finding } }, { config: cfg, sleep: async () => {} });
+  assert.equal(r.record.rationale, 'retrying cannot help here: Correct the path, then restart Worca.');
 });

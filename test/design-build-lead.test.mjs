@@ -1,4 +1,3 @@
-// test/design-build-lead.test.mjs — Design P2 Task 10: the DesignBuild lead pass and the slot semaphore.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,8 +18,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 useDesignEnv(after);
 
 const tick = () => new Promise((r) => setImmediate(r));
-/** A promise's outcome as a flag: `pending`, `ok` or `rejected` (with `err`). */
-function track(p) {
+function watchWithoutAwaiting(p) {
   const t = { state: 'pending', err: null };
   p.then(() => { t.state = 'ok'; }, (err) => { t.state = 'rejected'; t.err = err; });
   return t;
@@ -59,7 +57,6 @@ test('M5: an optional band passes through design-plan, and only when given', asy
 
 test('.crew.json lists the plan at once, with C-5 statuses', async () => {
   const d = newDesign(); const { build } = newBuild(d, { brief: 'MOCK_SECTIONS=2' });
-  // Read when the plan is sent: by the end of run() the builders have moved every section on.
   let crew = null; let rows = null;
   build.on('frame', (f) => {
     if (f.type !== 'design-plan') return;
@@ -256,7 +253,6 @@ test('a usage limit pauses the build; a budget-stopped result pauses it at total
   assert.deepEqual(await budget.build.run(), { status: 'paused', reason: 'total-limit' });
 });
 
-/** A process the CLI stops at its turn limit: probed exits 1 with empty stderr, after an `error_max_turns` result. */
 async function atTurnLimit(o) {
   o.onEvent({ type: 'result', subtype: 'error_max_turns', isError: true, costUsd: 0, cumulativeCost: true });
   throw new Error('claude exited with code 1: no stderr');
@@ -352,13 +348,12 @@ test('stop() aborts the running lead and the round ends stopped', async () => {
 });
 
 test('semaphore: FIFO, an aborted waiter leaves the queue, resize never touches a holder', async () => {
-  // Every grant is read through a settled flag after a tick, never awaited, so a broken queue fails instead of hanging.
   const s = createSemaphore(1);
-  const a = track(s.acquire());
+  const a = watchWithoutAwaiting(s.acquire());
   const bAbort = new AbortController();
-  const b = track(s.acquire({ signal: bAbort.signal }));
-  const c = track(s.acquire());
-  const d = track(s.acquire());
+  const b = watchWithoutAwaiting(s.acquire({ signal: bAbort.signal }));
+  const c = watchWithoutAwaiting(s.acquire());
+  const d = watchWithoutAwaiting(s.acquire());
   await tick();
   assert.deepEqual([a.state, b.state, c.state, d.state], ['ok', 'pending', 'pending', 'pending'], 'b, c and d wait while a holds');
   bAbort.abort();
@@ -371,27 +366,27 @@ test('semaphore: FIFO, an aborted waiter leaves the queue, resize never touches 
   s.release();
   await tick();
   assert.equal(d.state, 'ok');
-  const pre = track(s.acquire({ signal: AbortSignal.abort() }));
+  const pre = watchWithoutAwaiting(s.acquire({ signal: AbortSignal.abort() }));
   await tick();
   assert.equal(pre.err?.name, 'AbortError', 'an aborted signal never queues');
 
   const up = createSemaphore(1);
-  track(up.acquire());
-  const w = track(up.acquire());
+  watchWithoutAwaiting(up.acquire());
+  const w = watchWithoutAwaiting(up.acquire());
   await tick();
   assert.equal(w.state, 'pending');
   up.resize(3);
   await tick();
   assert.equal(w.state, 'ok', 'resize up wakes a waiter');
-  const third = track(up.acquire());
-  const fourth = track(up.acquire());
+  const third = watchWithoutAwaiting(up.acquire());
+  const fourth = watchWithoutAwaiting(up.acquire());
   await tick();
   assert.deepEqual([third.state, fourth.state], ['ok', 'pending'], 'three holders fill a size of 3');
 
   const down = createSemaphore(3);
-  for (let i = 0; i < 3; i++) track(down.acquire());
+  for (let i = 0; i < 3; i++) watchWithoutAwaiting(down.acquire());
   down.resize(1);
-  const next = track(down.acquire());
+  const next = watchWithoutAwaiting(down.acquire());
   await tick();
   assert.equal(next.state, 'pending', 'resize down leaves the three holders, and the next acquire waits');
   down.release(); await tick();
@@ -403,7 +398,6 @@ test('semaphore: FIFO, an aborted waiter leaves the queue, resize never touches 
 });
 
 test('useDesignEnv deletes WORCA_DESIGN_MAX_BUILDERS and WORCA_DESIGN_MAX_AGENTS until after, then restores them', () => {
-  // tools/test.mjs keeps the variables, and the pinned caps (12 fast, 3 off, 24 agents) read the defaults.
   const keys = ['WORCA_DESIGN_MAX_BUILDERS', 'WORCA_DESIGN_MAX_AGENTS'];
   const outer = keys.map((k) => process.env[k]);
   const hooks = [];

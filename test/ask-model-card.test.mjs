@@ -1,9 +1,3 @@
-// test/ask-model-card.test.mjs
-// The model card end to end over WORCA_MOCK (docs/models.md "Chat"): "add a local llama model"
-// proposes a keyless llama.cpp entry the parent re-validates against the real catalog; declining
-// changes nothing; applying writes it to settings.json through the same setter the Models view
-// uses and the event turn answers; a removal card takes it out again. Sandboxes HOME
-// (settings.json) + WORCA_HOME (DB).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -34,7 +28,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -119,13 +113,11 @@ test('model card: propose → decline changes nothing; propose → apply adds th
   assert.equal((await post(`/api/ask/threads/${t.id}/cards/${c.id}`, { state: 'applied' })).status, 409, 'applying twice is refused');
   snap = await snapshot(t.id);
   assert.ok(snap.messages.some((m) => m.role === 'assistant' && /Applied\./.test(m.text || '')), 'the event turn confirmed');
-  // The catalog serves it as a ready bridged model (a local OpenAI-compatible endpoint needs no key).
   const cat = await (await fetch(`${base}/api/models`)).json();
   const row = cat.models.find((m) => m.id === 'local-llama');
   assert.equal(row.bridged, 'openai');
   assert.equal(row.needsSignIn, false);
 
-  // Proposing the same id again is refused by the parent's re-validation: no card, a notice.
   cards = await turn(t.id, 'add a local llama model for my llama.cpp server');
   assert.equal(cards.length, 0);
   snap = await snapshot(t.id);

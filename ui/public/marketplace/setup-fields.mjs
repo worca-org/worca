@@ -1,11 +1,8 @@
-// ui/public/marketplace/setup-fields.mjs — the shared Set up fields of the plugin sheet (marketplace P4, CONTRACT §3.6
-// as amended by SM27): one section per task source, chat channel and model secrets. Secrets are never prefilled; a
-// stored one shows "Set" + Replace and stays out of the collected values until replaced. Pure: no fetch, no state; DOM
-// only through the `doc` handed in. The only listeners are More options and Replace, inside the returned tree.
 import { icon } from '../icons.mjs';
 import { fieldError } from '../feedback.mjs';
 import { chip } from './kinds.mjs';
 import { addVaultNote } from '../settings/secret-vault-note.mjs';
+import { h as make } from '../dom.mjs';
 
 const LETTER = { source: 's', channel: 'c', modelSecrets: 'm' };
 const MONO = /(?:ChatIds|Allowlist)$/;
@@ -13,13 +10,6 @@ const DOTS = '•'.repeat(10);
 const part = (s) => String(s ?? '').replace(/[^A-Za-z0-9_-]/g, '-');
 const base = (section) => `${LETTER[section.kind] ?? 's'}-${part(section.id)}`;
 const fieldId = (section, key) => `mk-f-${base(section)}-${part(key)}`;
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 function labelFor(doc, text, id, required) {
   const label = make(doc, 'label');
@@ -34,7 +24,6 @@ function markRequired(control) {
   control.setAttribute('aria-required', 'true');
 }
 
-/** Sources (named from `names`), channels, then model secrets; empty schemas and a broker-held key drop out. */
 export function setupSections(config, { names = {} } = {}) {
   const out = [];
   for (const s of config?.sources ?? []) {
@@ -45,7 +34,6 @@ export function setupSections(config, { names = {} } = {}) {
   }
   const m = config?.models;
   if (m?.schema?.length && !m.broker) {
-    // The server sends model secrets as optional, but plugin-setup-state counts every one as required (P5's Needs setup).
     out.push({ kind: 'modelSecrets', id: '', title: 'Model secrets', schema: m.schema.map((f) => ({ ...f, required: true })), values: m.values });
   }
   return out;
@@ -95,7 +83,7 @@ function control(doc, f, val, id, name) {
       sel.append(opt);
     }
     const v = typeof val === 'string' ? val : f.default != null ? String(f.default) : null;
-    if (v != null) sel.value = v;   // no stored value (a first profile): the default, never the first option
+    if (v != null) sel.value = v;
     if (f.required) markRequired(sel);
     wrap.append(sel);
     return wrap;
@@ -158,7 +146,6 @@ function setOpen(button, body, open) {
   button.setAttribute('aria-expanded', String(open));
 }
 
-/** One section.mk-setup: heading, the profile row of a multi-profile source, the fields, then More options. */
 export function renderSetupFields(doc, section, { mode = 'install' } = {}) {
   const root = make(doc, 'section', 'mk-setup');
   root.dataset.kind = section.kind;
@@ -194,8 +181,6 @@ export function renderSetupFields(doc, section, { mode = 'install' } = {}) {
   return root;
 }
 
-/** The PUT body of one section, as collectConfigForm builds it, except that an empty secret field is never sent: an
- *  untouched stored secret stays, and an optional one left empty is not stored as '' (read back as { set: true }). */
 export function collectSetupFields(el) {
   const values = {};
   for (const c of el.querySelectorAll('[data-key]')) {
@@ -211,8 +196,6 @@ export function collectSetupFields(el) {
   return out;
 }
 
-/** "Enter a value." under each empty required control (a stored secret left as is is not missing), the first focused;
- *  a folded one is unfolded first. Returns the count. */
 export function flagMissing(el) {
   const missing = [...el.querySelectorAll('[data-required="1"], .mk-profile-id')]
     .filter((c) => c.dataset.set !== '1' && String(c.value ?? '').trim() === '');

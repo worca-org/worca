@@ -17,7 +17,7 @@ What the walk proved:
 - Every reviewer is handed the gate's diff file, and the diff holds the second commit's change (diff binding).
 - The assemble script receives the challenged issues, the diff and every reviewer verdict (issues reach assemble).
 - The End result is the assemble review, and the run leaves exactly one `impl` review row.
-- The `impl` row is a valid verdict: `buildReview` (`src/core/automations.mjs`) turns it into a `COMMENT` review with a body and an inline comment on `src/feature.mjs`, on a line the second commit added.
+- The `impl` row is a valid verdict: `buildReview` (`src/core/automation-reviews.mjs`) turns it into a `COMMENT` review with a body and an inline comment on `src/feature.mjs`, on a line the second commit added.
 
 How the inline comment comes about: `buildReview` makes an inline comment only for a location written `path:line`; any other issue goes into the review body. The mock reviewer names the file alone, so the fixture's assemble script anchors an issue that names a changed file to that file's first changed line in the gate's diff. Real reviewers must be told to write `path:line`.
 

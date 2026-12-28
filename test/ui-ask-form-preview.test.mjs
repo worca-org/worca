@@ -1,7 +1,3 @@
-// test/ui-ask-form-preview.test.mjs
-// The Agents view previews a DECLARATION, so it needs the run-time envelope a
-// form's own `example` stands for (spec §11). Pure: plain objects in, one plain
-// object out. No DOM, no fetch.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { previewAskFromDef, previewFileUrl } from '../ui/public/ask/form-preview.mjs';

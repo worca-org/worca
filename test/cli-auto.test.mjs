@@ -1,7 +1,3 @@
-// test/cli-auto.test.mjs
-// Spawn harness = test/cli-args.test.mjs (temp repo + useTempHome + spawnSync) and the
-// interactive pipe driver of test/cli-interactive.test.mjs (inlined, minimal). A piped
-// child has no TTY, so the CLI prints NO ANSI colour codes and the cues below match.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -76,7 +72,7 @@ test('interactive: the proposal renders, revise re-asks, accept runs; cancel sto
   const r = await driveCli(['--project', freshRepo(), '--prompt', 'demo task', '--workflow', 'auto'], [
     { cue: /Choose \[a\/r\/c\]:/, send: 'r\n' },
     { cue: /What should change\?/, send: 'make it a quick fix\n' },
-    { cue: /Choose \[a\/r\/c\]:/, send: '\n' },            // empty = accept
+    { cue: /Choose \[a\/r\/c\]:/, send: '\n' },
   ]);
   assert.equal(r.sent, 3, r.stdout);
   assert.equal(r.code, 0, r.stderr + r.stdout);
@@ -111,7 +107,6 @@ test('finding 4: --no-human with an unanswerable stdin is refused BEFORE any row
 });
 
 test('--night --yes: night mode owns the answers and prints each decision', async () => {
-  // settings.json is read from $HOME: a clean one, so only the per-run opt-in makes the run eligible.
   const userHome = tmpDir('worca-cc-cliauto-night-home-');
   scratch.push(userHome);
   const r = spawnSync(process.execPath, [CLI, '--project', freshRepo(), '--prompt', 'demo task', '--yes', '--night'],

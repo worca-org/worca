@@ -1,5 +1,3 @@
-// tools/demo/extension-video/lib/start-host.mjs — the parent side of the demo Worca: spawn lib/worca-host.mjs in a
-// sandboxed env, wait for its WORCA_DEMO_READY line, stop it. The parent keeps the real HOME (Playwright's browsers).
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
@@ -7,13 +5,11 @@ import { createInterface } from 'node:readline';
 
 export const READY_PREFIX = 'WORCA_DEMO_READY ';
 
-/** Parse the host's ready line → {url, port, projectKey, appUrl, appPort, runId, actionStarted} or null. */
 export function parseReadyLine(line) {
   if (!line.startsWith(READY_PREFIX)) return null;
   try { return JSON.parse(line.slice(READY_PREFIX.length)); } catch { return null; }
 }
 
-/** Sandbox env for the demo Worca: everything under `home`, mock + scenario on, agent/remote vars dropped. */
 export function hostEnv(base, { home, port, scenario }) {
   const env = { ...base, HOME: home, USERPROFILE: home, WORCA_HOME: home, PORT: String(port), WORCA_MOCK: '1',
     WORCA_DEMO_SCENARIO: scenario, GIT_CONFIG_NOSYSTEM: '1', WORCA_PROJECTS_ROOT: home };

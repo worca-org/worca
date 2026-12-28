@@ -1,8 +1,3 @@
-// test/ui-sync-row.test.mjs — New pipeline: the two-phase branch list and the Branches table
-// (#527, plan §6.4 / §6.6 host side / §6.8; design v3: one table for a project or a workspace,
-// "Use branches from Origin · latest | Local copy", and a "What the run gets" cell per row). Boot copied from
-// test/ui-workspace-source-branches.test.mjs, with a fake socket (ui-history-shipit.test.mjs:33-48)
-// and per-test stubs for /api/branches, /api/sync and /api/run that can hold a response.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +7,6 @@ import { lastToast, cardAlertOf } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -35,7 +29,6 @@ const block = (base = 'dev', over = {}) => ({
   incoming: [{ sha: 'c0ffee1234', at: NOW, author: 'Ana', subject: 'Fix the thing' }],
   settings: { beforeRun: true, onDiverged: 'ask' }, ...over,
 });
-// As GET /api/branches?fresh=1 (server.mjs): the list's stale/fetchError are copied into its sync block.
 const freshBody = (dir, over = {}) => {
   const b = {
     ...CACHED[dir], remote: { name: 'origin', branches: [...CACHED[dir].branches, 'feat/remote'] },
@@ -46,14 +39,12 @@ const freshBody = (dir, over = {}) => {
 };
 const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 
-/** A promise the test resolves later: `hold()` → { promise, release(value) }. */
 function hold() {
   let release;
   const promise = new Promise((r) => { release = r; });
   return { promise, release };
 }
 
-// `hash`: the page shown at boot. With none it is Chat, and the New run form is hidden (its Schedule… opens nothing).
 async function boot({ fresh = null, syncGet = null, syncPost = null, run = null, workspaces = [], hash = '' } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: `http://localhost:4317/${hash ? `#${hash}` : ''}` }));
   const { window } = dom;
@@ -100,7 +91,7 @@ async function boot({ fresh = null, syncGet = null, syncPost = null, run = null,
     return Promise.resolve(ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }));
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   window.localStorage.clear();
@@ -124,7 +115,6 @@ async function waitFor(pred, ms = 2000) {
 const $ = (doc, sel) => doc.querySelector(sel);
 const change = (window, node) => node.dispatchEvent(new window.Event('change', { bubbles: true }));
 const click = (window, node) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-// The project row's "What the run gets" cell, and whether the Origin/Local choice is offered.
 const outcomeText = (doc) => $(doc, '#bt-project-outcome .bt-text')?.textContent || '';
 const outcomeTone = (doc) => (/tone-(\w+)/.exec($(doc, '#bt-project-outcome').className) || [])[1];
 const rowShown = (doc) => !$(doc, '#branches-mode-wrap').hidden;
@@ -221,7 +211,7 @@ test('6. a diverged project set to stop blocks Start under Origin; Local copy un
   $(ctx.doc, '#run-form').dispatchEvent(new ctx.window.Event('submit', { bubbles: true, cancelable: true }));
   await tick(); await tick();
   assert.equal(ctx.posted.length, 0, 'Start is refused before any request');
-  assert.match(cardAlertOf($(ctx.doc, '#run-form')).detail, /can’t start from origin yet/);   // #555: a card alert above Start
+  assert.match(cardAlertOf($(ctx.doc, '#run-form')).detail, /can’t start from origin yet/);
   click(ctx.window, $(ctx.doc, '#branches-mode-local'));
   assert.equal(outcomeText(ctx.doc), 'Includes your 2 unpushed commits');
   assert.equal($(ctx.doc, '#branches-blocked').hidden, true);
@@ -267,7 +257,7 @@ test('a 409 sync-diverged asks once: Start from origin/dev resends with syncPoli
       const btns = [...$(ctx.doc, '.sync-modal').querySelectorAll('button')].map((b) => b.textContent);
       assert.deepEqual(btns, ['Cancel']);
       click(ctx.window, $(ctx.doc, '.sync-modal button'));
-      await waitFor(() => lastToast(ctx.doc)?.title === 'Start cancelled' && !$(ctx.doc, '#start-btn').dataset.fbState);   // #555: a warn toast
+      await waitFor(() => lastToast(ctx.doc)?.title === 'Start cancelled' && !$(ctx.doc, '#start-btn').dataset.fbState);
       assert.equal(ctx.posted.length, 1);
       assert.equal($(ctx.doc, '#start-btn').disabled, false);
     } },
@@ -354,8 +344,6 @@ test('14. the server echo does not drop the Retry answer; a refusal is reported'
   assert.equal(outcomeText(ctx.doc), 'Gets 3 new commits from origin first');
 });
 
-// The server's status read reports its own standing fetch failure (git-sync negative cache), so
-// the row follows the server, never a browser-clock comparison.
 test('15. Offline follows the server\'s status read', async () => {
   const off = { stale: true, fetchError: { kind: 'network' } };
   let offline = true;
@@ -369,8 +357,6 @@ test('15. Offline follows the server\'s status read', async () => {
   await waitFor(() => syncGets(ctx.calls).some((c) => c.url.includes('base=release')));
   await tick(); await tick();
   assert.match(outcomeText(ctx.doc), /Can’t reach origin/);
-  // A good fetch since (the server says stale:false) clears it, whatever fetchedAt says about
-  // the browser's clock (a hosted server's clock can be behind it).
   offline = false;
   sel.value = 'dev'; change(ctx.window, sel);
   await waitFor(() => outcomeText(ctx.doc) === 'Gets 3 new commits from origin first');
@@ -420,11 +406,10 @@ test('Status unknown: a base the server cannot sync, a 200 {state:"unknown"}, an
         sel.value = 'dev'; change(ctx.window, sel);
         await waitFor(() => outcomeText(ctx.doc) === behind);
       }
-      // The SAME base keeps its last good answer when a re-read fails.
       mode = 'ok'; const n0 = syncGets(ctx.calls).length;
       sel.value = 'release'; change(ctx.window, sel);
       await waitFor(() => syncGets(ctx.calls).length > n0);
-      for (let i = 0; i < 5; i++) await tick();   // let release's answer land before the next read
+      for (let i = 0; i < 5; i++) await tick();
       assert.equal(outcomeText(ctx.doc), behind);
       mode = '500'; const n = syncGets(ctx.calls).length;
       change(ctx.window, sel);
@@ -444,10 +429,8 @@ test('scheduled runs post syncBeforeStart / syncOnDiverged only for controls act
         click(ctx.window, $(ctx.doc, '#start-more'));
         click(ctx.window, $(ctx.doc, '#start-menu-schedule'));
         await waitFor(() => $(ctx.doc, '#schedule-dialog .sx-ns-ok'));
-        // The Sync block sits in the dialog's rules panel: Change opens it.
         click(ctx.window, $(ctx.doc, '#schedule-dialog .sx-ns-change'));
       };
-      // Untouched dialog and choice: nothing.
       await openSheet();
       assert.ok($(ctx.doc, '#sx-ns-sync-auto'), 'the New-pipeline Schedule path opts in to the Sync block');
       click(ctx.window, $(ctx.doc, '.sx-ns-ok'));
@@ -456,7 +439,6 @@ test('scheduled runs post syncBeforeStart / syncOnDiverged only for controls act
       assert.equal('syncBeforeStart' in ctx.posted[0], false);
       assert.equal('syncOnDiverged' in ctx.posted[0], false);
       assert.equal('sync' in ctx.posted[0], false, 'the dialog key never reaches the wire');
-      // Both touched in the dialog.
       await openSheet();
       const auto = $(ctx.doc, '#sx-ns-sync-auto');
       auto.checked = false; change(ctx.window, auto);
@@ -519,7 +501,6 @@ test('workspace members get a row each in the shared table; with the choice unto
     { name: '18b. untouched choice: each member row follows its OWN beforeRun; picking one applies to all', run: async () => {
       const ctx = await boot({
         workspaces: WORKSPACES,
-        // web: behind with beforeRun:true (will sync → blue); api: behind with beforeRun:false (will not → amber).
         fresh: (dir) => freshBody(dir, { sync: block(CACHED[dir].current, { state: 'behind', behind: 2,
           settings: { beforeRun: dir !== '/a/api', onDiverged: 'ask' } }) }),
       });

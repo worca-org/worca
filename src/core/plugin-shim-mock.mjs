@@ -1,29 +1,17 @@
-// src/core/plugin-shim-mock.mjs
-// WORCA_MOCK=1's canned task-source answers (plugin-shim.mjs loads this module only in mock mode, so a real call never does):
-// listTasks and getTask for the offline smoke, A6's export ops (plans/requirements-a6-design.md §4, D19), A6.1's import ops
-// (plans/requirements-a61-design.md §4, D18) and Ticket updates' ops (plans/ticket-updates-design.md D17), so the Requirements
-// and Marketplace browser proofs run offline. Every name is made up.
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 
-/** A token-shaped value for the redaction the import does (D15): built here so no source line looks like a real secret, and
- *  obviously fake ("ghp_FAKEFAKE…"). The redactor still hides it, as it would a real one. */
 const FAKE_TOKEN = ['ghp', 'FAKE'.repeat(9)].join('_');
 
 const MOCK_TASKS = [
   { id: 'MOCK-1', title: 'Fix the login redirect', url: 'https://mock.test/MOCK-1', state: 'open', labels: ['bug'], updatedAt: '2026-07-12T00:00:00.000Z' },
   { id: 'MOCK-2', title: 'Add CSV export to reports', url: 'https://mock.test/MOCK-2', state: 'open', labels: ['feature'], updatedAt: '2026-07-12T00:00:00.000Z' },
 ];
-// A6 (plans/requirements-a6-design.md §4, D19): the export ops' canned answers, so the Requirements browser proof runs
-// offline. Tickets are numbered <project>-123, -124, … in one sequence; the fingerprint is the description's sha256 and
-// ticketState returns the last one written.
 let mockTicketNo = 123;
 const mockFingerprints = new Map();
 export function resetMockTickets() { mockTicketNo = 123; mockFingerprints.clear(); }
 const mockFingerprint = (text) => createHash('sha256').update(String(text ?? '')).digest('hex');
 const mockUrl = (key) => `https://mock.test/browse/${key}`;
-// Ticket updates (plans/ticket-updates-design.md D17): board 3's projects, board 4's CRM workflow (SHOP adds Resolved), and a
-// reportResult that answers by its move, so the Marketplace section and its browser proof run offline.
 const MOCK_PROJECTS = [['SHOP', 'Shop'], ['CRM', 'Customer portal'], ['OPS', 'Operations'], ['SUP', 'Support desk'],
   ['MKT', 'Marketing site'], ['DATA', 'Data platform']].map(([value, name]) => ({ value, label: `${name} (${value})`, name }));
 function mockStatuses(project) {
@@ -41,8 +29,6 @@ function mockReport(move) {
   }
   return { moved: null, note: '' };
 }
-// A6.1 (plans/requirements-a61-design.md §4, D18): the import ops' canned answers, so the Requirements browser proof runs offline.
-// People are made-up names. A download writes a tiny valid body to `dest`.
 const MOCK_SEARCH = Object.freeze([
   { key: 'SHOP-124', title: 'Partial cancel for multi-item orders', type: 'Story', status: 'In progress', updatedAt: '2026-10-25T12:00:00.000Z' },
   { key: 'SHOP-123', title: 'Cancel an order before it ships', type: 'Story', status: 'To do', updatedAt: '2026-10-26T12:00:00.000Z' },
@@ -89,8 +75,6 @@ export const MOCK_DEFAULTS = {
   }),
   reportResult: (args = {}) => mockReport(args.move),
   validateConfig: () => ({ ok: true }),
-  // Write-back stays on (what a missing capabilities op defaulted to before A6), the mock source can export and import, and it
-  // answers Ticket updates' ops (D17).
   capabilities: () => ({ writeBack: true, export: true, import: true, ticketUpdates: true }),
   listProjects: () => MOCK_PROJECTS.map((p) => ({ ...p })),
   listStatuses: (args = {}) => mockStatuses(args.project),
@@ -131,7 +115,7 @@ export const MOCK_DEFAULTS = {
     if (key === 'SHOP-999') return { gone: true };
     const known = MOCK_SEARCH.find((t) => t.key === key);
     const fp = mockFingerprint(MOCK_TICKET_DESCRIPTION);
-    if (!mockFingerprints.has(key)) mockFingerprints.set(key, fp);   // A6's edited check compares with the import's fingerprint
+    if (!mockFingerprints.has(key)) mockFingerprints.set(key, fp);
     return {
       key, url: mockUrl(key), title: known ? known.title : MOCK_SEARCH[0].title, description: MOCK_TICKET_DESCRIPTION, criteria: null,
       comments: MOCK_COMMENTS.map((c) => ({ ...c })), commentsTotal: 7, restrictedComments: 1, attachments: MOCK_ATTACHMENTS.map((a) => ({ ...a })),
@@ -144,7 +128,7 @@ export const MOCK_DEFAULTS = {
     const a = MOCK_ATTACHMENTS.find((x) => x.id === String(args.id));
     if (!a) return { gone: true };
     if (a.bytes > Number(args.maxBytes || Infinity)) return { tooLarge: true, bytes: a.bytes };
-    const ms = Number(process.env.WORCA_MOCK_DOWNLOAD_MS) || 0;   // the browser proof sees Downloading… (A6.1 D18)
+    const ms = Number(process.env.WORCA_MOCK_DOWNLOAD_MS) || 0;
     if (ms > 0) await new Promise((r) => setTimeout(r, ms));
     const body = mockBody(a.name);
     writeFileSync(args.dest, body, { flag: 'wx', mode: 0o600 });

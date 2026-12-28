@@ -1,8 +1,8 @@
-// test/db-migrate-v71.test.mjs — v71: utility_cost_ledger (Smart run naming spend, no run behind it).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION, getDb } from '../src/core/db.mjs';
+import { FRESH, shape } from './helpers/db-shape.mjs';
 import { recordUtilityCost, utilityTotals } from '../src/core/cost-budget.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 
@@ -14,8 +14,7 @@ test('v71 adds utility_cost_ledger to a v70 DB', () => {
   db.exec('DROP TABLE utility_cost_ledger; PRAGMA user_version = 70');
   migrate(db);
   assert.ok(SCHEMA_VERSION >= 71);
-  assert.deepEqual(db.prepare('PRAGMA table_info(utility_cost_ledger)').all().map((c) => c.name),
-    ['id', 'kind', 'amount_usd', 'tokens_in', 'tokens_out', 'model', 'ts']);
+  assert.deepEqual(shape(db), FRESH);
 });
 
 test('a naming call writes one utility row and zero cost_ledger rows; $0 leaves none; totals sum the window', () => {

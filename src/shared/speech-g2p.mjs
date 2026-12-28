@@ -1,26 +1,14 @@
-// src/shared/speech-g2p.mjs
-// English text → Kokoro phonemes, without eSpeak NG (GPL-3.0) — docs/speech.md.
-// Kokoro v1.0 was trained on misaki's phoneme set; this is a small JavaScript take
-// on misaki's English G2P (github.com/hexgrad/misaki, Apache-2.0): its gold/silver
-// pronunciation dictionaries (downloaded at run time, src/core/speech-assets.mjs),
-// its -s / -ed / -ing suffix rules and letter spelling, plus our own number
-// reading and a rough letter-to-sound fallback for words no dictionary knows.
-// No part-of-speech tagging: a word with several readings uses its DEFAULT one.
-// Pure: the worker passes the dictionaries in; tests pass small ones.
-
 const PRIMARY = 'ˈ';
 const SECONDARY = 'ˌ';
 const VOWELS = new Set('AIOQWYaiuæɑɒɔəɛɜɪʊʌᵻ');
 const US_TAUS = new Set('AIOWYiuæɑəɛɪɹʊʌ');
 const PUNCT = new Set(';:,.!?—…"“”()');
 
-// ── numbers → words ──────────────────────────────────────────────────────────
 const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
   'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
 const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
 const SCALES = [[1e12, 'trillion'], [1e9, 'billion'], [1e6, 'million'], [1e3, 'thousand']];
 
-/** 1234 → 'one thousand two hundred thirty-four' (integers up to the trillions). */
 export function numberToWords(n) {
   n = Math.floor(Math.abs(n));
   if (n < 20) return ONES[n];
@@ -36,13 +24,11 @@ export function numberToWords(n) {
 }
 
 const ORDINAL_WORDS = { one: 'first', two: 'second', three: 'third', five: 'fifth', eight: 'eighth', nine: 'ninth', twelve: 'twelfth' };
-/** 21 → 'twenty-first' */
 export function ordinalToWords(n) {
   const w = numberToWords(n);
   return w.replace(/([a-z]+)$/, (last) => ORDINAL_WORDS[last] || (last.endsWith('y') ? `${last.slice(0, -1)}ieth` : `${last}th`));
 }
 
-/** 1999 → 'nineteen ninety-nine', 2005 → 'two thousand five', 2025 → 'twenty twenty-five' */
 function yearToWords(y) {
   if (y % 1000 < 10 || (y >= 2000 && y < 2010)) return numberToWords(y);
   const hi = Math.floor(y / 100);
@@ -65,7 +51,6 @@ function money(sym, whole, frac) {
   return parts.join(' and ');
 }
 
-/** Spoken-form rewrite of numbers, money, times and a few symbols, before lookup. */
 export function normalizeText(text) {
   return String(text)
     .replace(/[‘’]/g, "'")
@@ -93,10 +78,7 @@ export function normalizeText(text) {
     .trim();
 }
 
-// ── dictionary lookup (misaki's Lexicon, without part-of-speech tags) ─────────
-
 function restress(ps) {
-  // Move each stress mark to just before the vowel that follows it.
   const out = [];
   let pending = '';
   for (const c of ps) {
@@ -107,7 +89,6 @@ function restress(ps) {
   return out.join('');
 }
 
-/** stress 0: demote to secondary; undefined: as stored. */
 function applyStress(ps, stress) {
   if (ps == null || stress == null) return ps;
   if (stress === 0) {
@@ -117,12 +98,6 @@ function applyStress(ps, stress) {
   return ps;
 }
 
-/**
- * createG2P({ gold, silver, british, also }) → { phonemize(text) → string, word(w) → string|null }
- * gold / silver: misaki's {us,gb}_{gold,silver}.json objects (word → phonemes | { DEFAULT, … }).
- * also: a further dictionary tried before any guessing — the British G2P passes the American
- * gold one, which knows words the British lexicon lacks ("orchestrator").
- */
 export function createG2P({ gold, silver = {}, british = false, also = {} }) {
   const ed_ = british ? 'ɪ' : 'ᵻ';
 
@@ -131,7 +106,6 @@ export function createG2P({ gold, silver = {}, british = false, also = {} }) {
     if (v == null) return null;
     return typeof v === 'string' ? v : v.DEFAULT ?? null;
   }
-  // misaki "grows" each dictionary with lower / Capitalized variants; look them up instead.
   function entry(word) {
     return raw(word)
       ?? (word.length > 1 && word === word.toLowerCase() ? raw(word[0].toUpperCase() + word.slice(1)) : null)
@@ -140,7 +114,6 @@ export function createG2P({ gold, silver = {}, british = false, also = {} }) {
   }
   const known = (w) => entry(w) != null;
 
-  /** Letter by letter: "NPM" → ˌɛnpˌiˈɛm (misaki's get_NNP). */
   function spell(word) {
     const letters = [...word].filter((c) => /[A-Za-z]/.test(c)).map((c) => raw(c.toUpperCase()));
     if (!letters.length || letters.some((p) => p == null)) return null;
@@ -198,7 +171,6 @@ export function createG2P({ gold, silver = {}, british = false, also = {} }) {
     return ing(applyStress(entry(stem), 0.5));
   }
 
-  /** Two dictionary words glued together ("outofdictionary" is too far; "worktree" is not). */
   function compound(w) {
     const lw = w.toLowerCase();
     for (let i = lw.length - 3; i >= 3; i -= 1) {
@@ -209,7 +181,6 @@ export function createG2P({ gold, silver = {}, british = false, also = {} }) {
     return null;
   }
 
-  // A rough English letter-to-sound pass for what nothing else covers (names, jargon).
   const LTS = [
     ['tion', 'ʃən'], ['sion', 'ʒən'], ['ture', 'ʧəɹ'], ['ough', 'ɔ'], ['augh', 'ɔ'], ['eigh', 'A'], ['igh', 'I'],
     ['tch', 'ʧ'], ['sch', 'sk'], ['ch', 'ʧ'], ['sh', 'ʃ'], ['th', 'θ'], ['ph', 'f'], ['wh', 'w'], ['ck', 'k'], ['ng', 'ŋ'],
@@ -239,8 +210,8 @@ export function createG2P({ gold, silver = {}, british = false, also = {} }) {
       const next = s[i + 1];
       if ('aeiou'.includes(c)) {
         const magicE = next && !'aeiou'.includes(next) && s[i + 2] === 'e' && i + 3 === s.length;
-        if (c === 'e' && i === s.length - 1 && out) { i += 1; continue; }           // silent final e
-        if (c === 'a' && i === s.length - 1 && stressed) { out += 'ə'; i += 1; continue; }   // unstressed final a
+        if (c === 'e' && i === s.length - 1 && out) { i += 1; continue; }
+        if (c === 'a' && i === s.length - 1 && stressed) { out += 'ə'; i += 1; continue; }
         mark();
         out += magicE ? LONG[c] : SHORT[c];
       } else if (c === 'y') {
@@ -262,7 +233,7 @@ export function createG2P({ gold, silver = {}, british = false, also = {} }) {
     if (w === 'a' || w === 'A') return 'ɐ';
     if (w === 'I') return `${SECONDARY}I`;
     if (w === 'an' || w === 'An') return 'ɐn';
-    if (w === 'the' || w === 'The') return 'ðə';                  // ði before a vowel: see phonemize()
+    if (w === 'the' || w === 'The') return 'ðə';
     const direct = entry(w);
     if (direct != null) return direct;
     if (w.endsWith("s'") && known(`${w.slice(0, -2)}'s`)) return entry(`${w.slice(0, -2)}'s`);
@@ -271,18 +242,16 @@ export function createG2P({ gold, silver = {}, british = false, also = {} }) {
       const p = fn(w) ?? (lw !== w ? fn(lw) : null);
       if (p) return p;
     }
-    if (/^[A-Z]{2,5}$/.test(w) || (w.length <= 3 && /^[a-z]+$/.test(w))) return spell(w);   // NPM, npm, API
-    if (/^[A-Z]{2,5}s$/.test(w)) return s_(spell(w.slice(0, -1)));                        // APIs
+    if (/^[A-Z]{2,5}$/.test(w) || (w.length <= 3 && /^[a-z]+$/.test(w))) return spell(w);
+    if (/^[A-Z]{2,5}s$/.test(w)) return s_(spell(w.slice(0, -1)));
     return compound(w) ?? sound(w) ?? spell(w);
   }
 
-  /** Split camelCase, snake_case, kebab-case and letter/digit runs into speakable parts. */
   function parts(w) {
     return w.split(/[-_/]+/).flatMap((p) => p.match(/[A-Z]{2,}(?=[A-Z][a-z]|\b|\d)|[A-Z]?[a-z']+|[A-Z]+|\d+/g) || []);
   }
 
   function wordPhonemes(w) {
-    // Whole word first (GitHub is in the dictionary); split only what is not.
     const split = /[-_/]/.test(w) || (/[a-z][A-Z]/.test(w) && !known(w));
     const direct = split ? null : word(w);
     if (direct) return direct;
@@ -298,7 +267,6 @@ export function createG2P({ gold, silver = {}, british = false, also = {} }) {
       if (!ps) continue;
       out += `${ps} `;
     }
-    // "the" before a vowel sound is ði, otherwise ðə (misaki's future_vowel, simplified).
     return out.replace(/(?<=^|\s)ðə (?=[ˈˌ]?[AIOWYiuæɑɒɔəɛɜɪʊʌᵻ])/gu, 'ði ').trim();
   }
 

@@ -1,8 +1,3 @@
-// ui/public/scheduled-runs/schedule-dialog-words.mjs
-// Every sentence, state line and choice the New schedule dialog shows, as pure functions of the rule, the pick and
-// the clock: no DOM, no fetch, no clock of its own. Each takes `now` (ms) and `tz` (the browser's IANA zone) where it
-// needs them. The dialog only paints what these give.
-
 import { describeRule, previewOccurrences, isSubDaily, zonedParts, zonedToUtc, WEEKDAYS } from '../../../src/shared/schedule/recurrence.mjs';
 import { dayTitle, timeOf, chipWords, graceWords } from './schedule-words.mjs';
 
@@ -11,30 +6,20 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const WORKDAYS = ['mo', 'tu', 'we', 'th', 'fr'];
 
-/** The When choices, in the order the dialog shows them. */
 export const PRESETS = Object.freeze([['once', 'Once'], ['after', 'After a run'], ['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Weekly'], ['monthly', 'Monthly']]);
-/** A day chip shows the first 2 letters; its aria-label is the full name. */
 export const DAY_NAMES = Object.freeze({ mo: 'Monday', tu: 'Tuesday', we: 'Wednesday', th: 'Thursday', fr: 'Friday', sa: 'Saturday', su: 'Sunday' });
-/** The month days the Monthly select offers. A stored day outside the list is added as monthDayWords(n). */
 export const MONTH_DAYS = Object.freeze([['1', 'the 1st'], ['15', 'the 15th'], ['last', 'the last day']]);
 
 const ordinal = (n) => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
-/** 'the 7th', 'the 22nd', 'the last day'. */
 export const monthDayWords = (n) => (n === 'last' ? 'the last day' : `the ${ordinal(Number(n))}`);
 
 const isWorkdays = (days) => Array.isArray(days) && days.join(',') === WORKDAYS.join(',');
 
-/** The preset a stored rule reads as. */
 export function presetOf(rule) {
   if (rule.freq === 'weekly') return isWorkdays(rule.weekdays) ? 'weekdays' : 'weekly';
   return rule.freq === 'monthly' ? 'monthly' : 'daily';
 }
 
-/**
- * The rule `normalizeRule` takes for a repeat preset (null for 'once' and 'after'). One of `time`, `times` or `step`
- * says when in the day. `keep` is the stored rule being edited: its interval, end and anchor stay while the preset is
- * the stored one; a preset change resets the interval to 1 and keeps the end.
- */
 export function ruleOfPreset(preset, { time, times, step, days, monthDay, tz, keep = null } = {}) {
   let rule;
   if (preset === 'daily') rule = { freq: 'daily', interval: 1 };
@@ -59,7 +44,6 @@ export function ruleOfPreset(preset, { time, times, step, days, monthDay, tz, ke
 const listJoin = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 const shortDay = (d) => DAY_NAMES[d].slice(0, 3);
 
-/** The Check line's rule: describeRule with a lowercase first letter; 2 to 6 weekly days (not mo-fr) by short names. */
 export function checkSentence(rule) {
   if (!rule) return '';
   let s = describeRule(rule);
@@ -70,12 +54,10 @@ export function checkSentence(rule) {
   return s.charAt(0).toLowerCase() + s.slice(1);
 }
 
-/** 'once, on Sat, Dec 12 at 02:00', or 'once' with no date picked. */
 export const onceCheck = (ms, tz) => (ms == null || !Number.isFinite(ms) ? 'once' : `once, on ${dayTitle(ms, tz)} at ${timeOf(ms, tz)}`);
 
 const titled = (option) => `‘${(option && option.title) || 'Untitled run'}’`;
 
-/** The Check line for After a run. `joinRow`: the "as the next run of that row" box is shown, checked and enabled. */
 export function afterCheck(option, { joinRow = false, policy = 'done' } = {}) {
   const name = titled(option);
   if (option && option.finishedAt) return `now, because ${name} has already finished`;
@@ -88,10 +70,6 @@ const GOING = ['running', 'starting', 'created'];
 const PAUSED = ['pausing', 'paused'];
 const toMs = (v) => (typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN);
 
-/**
- * The state line under an After a run choice (an AfterOption of GET /api/schedules/after-candidates). The dialog's
- * kept stored predecessor (not in the answer) carries `kept: true`.
- */
 export function optionState(option, now, tz) {
   if (!option) return '';
   if (option.kept) return 'Your current choice';
@@ -123,18 +101,15 @@ export function optionState(option, now, tz) {
   return '';
 }
 
-/** The civil day number of `ms` in `tz`. */
 function dayNo(ms, tz) {
   const p = zonedParts(ms, tz);
   return Math.floor(Date.UTC(p.y, p.m - 1, p.d) / DAY);
 }
-/** Local hh:mm on a civil day number, as an instant. */
 function atLocal(n, hh, mm, tz) {
   const d = new Date(n * DAY);
   return zonedToUtc({ y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), hh, mm }, tz);
 }
 
-/** 'starts 23:00' (today), 'starts tomorrow at 09:00', 'starts Mon, Dec 14 at 09:00'. */
 export function startsWords(ms, now, tz) {
   const ahead = dayNo(ms, tz) - dayNo(now, tz);
   if (ahead <= 0) return `starts ${timeOf(ms, tz)}`;
@@ -142,8 +117,6 @@ export function startsWords(ms, now, tz) {
   return `starts ${dayTitle(ms, tz)} at ${timeOf(ms, tz)}`;
 }
 
-/** 'just now', '5 min ago', '2 hours ago', 'yesterday', '3 days ago'. Days are calendar days in `tz` when given,
- *  else 24-hour blocks. */
 export function agoWords(ms, now, tz) {
   const ago = now - ms;
   if (!(ago >= MIN)) return 'just now';
@@ -153,11 +126,10 @@ export function agoWords(ms, now, tz) {
   return days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
-/** The Once quick picks, soonest first. A pick at the same instant as an earlier one (in the fixed order) is dropped. */
 export function quickPicks(now, tz) {
   const today = dayNo(now, tz);
   const tonight = [today, today + 1].map((n) => atLocal(n, 2, 0, tz)).find((t) => t > now) ?? atLocal(today + 1, 2, 0, tz);
-  const weekday = (new Date(today * DAY).getUTCDay() + 6) % 7; // Monday = 0
+  const weekday = (new Date(today * DAY).getUTCDay() + 6) % 7;
   const toMonday = (7 - weekday) % 7 || 7;
   const picks = [
     { id: 'hour', label: 'In 1 hour', at: Math.ceil((now + HOUR) / MIN) * MIN },
@@ -169,25 +141,20 @@ export function quickPicks(now, tz) {
   return out.sort((a, b) => a.at - b.at);
 }
 
-/** The First starts row: the next 3 starts ('Mon, Dec 14', or 'Today 17:00' for a sub-daily rule); [] with fewer.
- *  `firedCount`: the runs a stored series has made, which an 'after N runs' end counts. */
 export function firstStarts(rule, now, tz, { firedCount = 0 } = {}) {
   const starts = previewOccurrences(rule, now, 3, { firedCount });
   if (starts.length < 3) return [];
   return starts.map((ms) => (isSubDaily(rule) ? chipWords(ms, now, tz) : dayTitle(ms, tz)));
 }
 
-/** The fine print under the Check line. */
 export function fineWords({ kind, ifMissed, graceMin, afterPolicy } = {}) {
   if (kind === 'after') return afterPolicy === 'any' ? 'Starts even if a run before it fails' : 'Stops if a run before it fails';
   if (ifMissed === 'skip') return 'Skipped if Worca was off';
   return `Late start if Worca was off: up to ${graceWords(graceMin ?? 360)}`;
 }
 
-/** A rule that is valid but never runs again (an end date already past): the old sheet's words. */
 export const NO_FUTURE_RUN = 'This schedule has no future run.';
 
-/** A rule error from normalizeRule in the person's words; the spacing and frequency errors pass through. */
 export function ruleProblem(error) {
   return String(error || '').replace(/^rule\.weekdays needs at least one day$/, 'Pick at least one day.')
     .replace(/^rule\.end\.until.*/, 'Pick the last day it may run.').replace(/^rule\.end\.count.*/, 'Enter how many times it should run.')

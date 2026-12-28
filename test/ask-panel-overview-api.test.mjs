@@ -1,7 +1,3 @@
-// test/ask-panel-overview-api.test.mjs — what the chat panel gives the tool panel's Overview (issue 1064): the meter
-// routing (openContext: the Overview on the Chat page, the popover in the side column and for a new chat), the
-// aria-haspopup that follows it, contextSnapshot / threadFacts / contextActions, watch() kinds, and the running
-// commands with their Stop.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';

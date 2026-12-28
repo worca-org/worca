@@ -1,4 +1,3 @@
-// The <spoken>…</spoken> splitter (hands-free voice replies): pure, streamed and whole-text agree.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSpokenSplitter, splitSpoken, SPOKEN_OPEN, SPOKEN_CLOSE, SPOKEN_MAX_CHARS } from '../src/core/ask/spoken.mjs';
@@ -36,7 +35,6 @@ test('unclosed past the cap: everything after the opener becomes text', () => {
   const body = 'a'.repeat(30);
   assert.deepEqual(splitSpoken(`<spoken>${body}`, { maxChars: 20 }), { spoken: '', text: body });
   assert.deepEqual(splitSpoken(`<spoken>${body}</spoken>tail`, { maxChars: 20 }), { spoken: '', text: `${body}</spoken>tail` });
-  // streamed: what was already spoken stays spoken, the text side is complete
   const s = createSpokenSplitter({ maxChars: 20 });
   const a = s.push('<spoken>0123456789');
   assert.equal(a.spoken, '0123456789');
@@ -86,7 +84,6 @@ test('chunking equivalence: every split point and 1-char chunking agree with spl
 });
 
 test('the held tail never exceeds the marker length', () => {
-  // inside: at most SPOKEN_CLOSE.length - 1 chars wait, so speech streams as it comes
   const inside = createSpokenSplitter();
   inside.push(SPOKEN_OPEN);
   let raw = '';
@@ -96,7 +93,6 @@ test('the held tail never exceeds the marker length', () => {
     out += inside.push(ch).spoken;
     assert.ok(raw.length - out.length <= SPOKEN_CLOSE.length - 1, `${JSON.stringify(raw)} held ${raw.length - out.length}`);
   }
-  // lead: at most the opener's length (a proper prefix of it) waits
   const lead = createSpokenSplitter();
   let held = 0;
   for (const ch of SPOKEN_OPEN.slice(0, -1)) {

@@ -1,5 +1,3 @@
-// 05-1 (C6, README S12): the quiet line. A notice with a lead draws the lead, a space, then the text; a quiet
-// synthetic notice stays hidden. One makePanel per row (no app.js boot).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';
@@ -41,11 +39,9 @@ test('a notice with a lead draws the lead then the text; a quiet synthetic one s
   assert.equal(answered.textContent, 'You answered Write the tests first? Yes');
   const pressed = notices.find((n) => n.textContent.includes('Fix it'));
   assert.equal(pressed.querySelector('.ask-notice-lead').textContent, 'You pressed');
-  // A quiet synthetic notice is not drawn, and its row is hidden.
   assert.equal(notices.some((n) => n.textContent.includes('Hidden')), false);
   const quietRow = [...ctx.doc.querySelectorAll('.ask-msg-user')].find((r) => !r.querySelector('.ask-notice'));
   assert.ok(quietRow && quietRow.hidden, 'the quiet row is hidden');
-  // A notice with no lead keeps today's one span.
   const plain = notices.find((n) => n.textContent === 'Run started');
   assert.equal(plain.querySelector('.ask-notice-lead'), null);
   assert.equal(plain.children.length, 1);

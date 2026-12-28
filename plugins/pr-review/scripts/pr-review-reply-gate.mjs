@@ -1,6 +1,3 @@
-// plugins/pr-review/scripts/pr-review-reply-gate.mjs — the `prReviewReplyGate` script: read the
-// review thread out of the task, check Worca started it, and hand the reply agent the issue, the
-// answers and the code as it is now. No model. Every output is written on both paths.
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { parseThreadTask } from '../reply/thread.mjs';
@@ -17,7 +14,6 @@ function readTask(inputs) {
   try { return readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
-// The root body is "**<severity>**: <title>\n\n<detail>" plus a Consequence line and the marker.
 function parseIssue(body) {
   const clean = body.replace(/<!-- pr-review:issue [0-9a-f]{12} -->/g, '').trim();
   const [first, ...rest] = clean.split('\n');
@@ -27,7 +23,6 @@ function parseIssue(body) {
   return { severity: m ? m[1] : 'minor', title: (m ? m[2] : first).trim(), detail, consequence: c ? c[1].trim() : '' };
 }
 
-// Up to 80 lines around the location, read from the working tree (never outside the checkout).
 function codeNow(cwd, loc) {
   if (!loc) return 'There is no location for this point.';
   const gone = 'the file no longer exists at this path';

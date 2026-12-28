@@ -1,14 +1,10 @@
-// scripts/c4-discover.mjs — the `c4Discover` card: walks the checkout (every member on a
-// workspace run) for *.c4 / *.likec4 files and describes each one, so the setup agent can
-// offer them to the person. Parses with the viewer's own parser, so what it reports is what
-// the viewer can draw. Runs with worca's privileges; reads only.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseC4, buildViews } from '../ui/public/c4/c4-view.mjs';
 import { c4Roots, toPosixRel, c4CheckCommand } from './c4-paths.mjs';
 
 const EXT = /\.(c4|likec4)$/i;
-const MAX_FILES = 40;            // the setup form's table holds at most this many rows
+const MAX_FILES = 40;
 
 function walk(dir, skip, out, depth = 0) {
   if (depth > 12 || out.length >= MAX_FILES * 4) return;
@@ -37,7 +33,6 @@ export function describe(file, root) {
   }
 }
 
-/** The `c4-setup` form's `data`: one table row per file, a summary, and the default choice. */
 export function setupFormData(payload, roots) {
   const where = roots.length > 1 ? `the ${roots.length} workspace projects` : `\`${roots[0].name}\``;
   const bad = payload.files.filter((f) => !f.parses).length;
@@ -70,15 +65,12 @@ export default async function ({ outputs, params, ctx, log }) {
   const listed = found.slice(0, MAX_FILES);
   const payload = {
     roots: roots.map((r) => r.key),
-    // where each root is checked out for THIS run — the architect writes there
     rootDirs: roots.map((r) => ({ key: r.key, name: r.name, dir: r.dir })),
     workspace: roots.length > 1,
     count: found.length,
     files: listed,
-    // The architect's self-check, absolute and quoted: replace <FILE> with the file's absolute path.
     checkCommand: c4CheckCommand(),
   };
-  // The c4-setup form's data, built here so the setup agent copies it rather than composing it.
   payload.formData = setupFormData(payload, roots);
   writeFileSync(outputs.found.path, JSON.stringify(payload, null, 2), 'utf8');
   const lines = [`# C4 files found: ${found.length}`, '', `Searched: ${roots.map((r) => r.key).join(', ')}`, ''];

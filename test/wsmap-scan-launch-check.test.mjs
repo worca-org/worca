@@ -1,11 +1,3 @@
-// test/wsmap-scan-launch-check.test.mjs
-// Both Workspace scan routes — POST /api/workspaces/scan (first scan) and POST /api/workspaces/:id/scan
-// (re-scan) — refuse, before any run starts, every member a read-only scan cannot run over: a folder
-// inside another git repository, a repository with no commit. The 400 names each such member and why,
-// and every tree stays byte-identical. Plain POST /api/workspaces refuses a member inside another
-// repository too (#693); a re-scan still refuses one stored before that. scanMemberProblems is the check both
-// routes share.
-// Mock-driven (WORCA_MOCK=1), chdir-sandboxed, temp WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -15,30 +7,25 @@ import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { sendNoProjectRunsToScratchRepo } from './helpers/scratch-cwd.mjs';
 import * as workspaces from '../src/core/workspaces.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
+sendNoProjectRunsToScratchRepo();
 
-const origCwd = process.cwd();
-let cwdSandbox = null;
 let homeDir, srv, base, runs, prevHome;
 const created = [];
 
 before(async () => {
-  cwdSandbox = tmpDir('worca-cc-wslaunch-cwd-');
-  const g = (a) => spawnSync('git', a, { cwd: cwdSandbox });
-  g(['init', '-q', '-b', 'main']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);
-  writeFileSync(join(cwdSandbox, 'README.md'), '# sandbox\n');
-  g(['add', '-A']); g(['commit', '-qm', 'init']);
-  process.chdir(cwdSandbox);
   homeDir = tmpDir('worca-cc-wslaunch-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -47,20 +34,17 @@ before(async () => {
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
   for (const r of runs.values()) {
-    try { r.orch && typeof r.orch.stop === 'function' && r.orch.stop(); } catch { /* best-effort */ }
+    try { r.orch && typeof r.orch.stop === 'function' && r.orch.stop(); } catch {}
   }
   runs.clear();
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
-  process.chdir(origCwd);
   const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
-  if (cwdSandbox) await rm(cwdSandbox, RM);
   await rm(homeDir, RM);
   await Promise.all(created.map((d) => rm(d, RM)));
 });
 
 const git = (dir, ...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
-/** A throwaway repo holding `files` (posix relative paths), committed unless `commit` is false. */
 async function repo(label, files, { commit = true } = {}) {
   const dir = tmpDir(`worca-cc-wslaunch-${label}-`);
   created.push(dir);
@@ -75,14 +59,10 @@ async function repo(label, files, { commit = true } = {}) {
   if (commit) { git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'init'); }
   return dir;
 }
-/** A monorepo and the folder inside it a user might onboard as a member. */
 async function monorepo(label) {
   const mono = await repo(label, { 'README.md': '# mono\n', 'packages/api/package.json': '{"name":"@acme/api"}\n', 'packages/api/src/server.js': "app.get('/users/:id', h);\n" });
   return { mono, sub: join(mono, 'packages', 'api') };
 }
-/** Everything a scan could change in a tree: each file's bytes (a `.git` only as present), the
- *  status, every commit on every ref, every ref. `.git` internals are not hashed: git status may
- *  refresh the index's stat cache. */
 function treeState(dir) {
   const files = [];
   const walk = (abs, rel) => {
@@ -98,7 +78,6 @@ function treeState(dir) {
     log: out('log', '--all', '--format=%H %s'), refs: out('for-each-ref', '--format=%(refname) %(objectname)') };
 }
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-/** Scan runs registered for these workspace names (a scan's title is `Workspace scan: <name>`). */
 const scanRuns = (names) => [...runs.values()].filter((r) => names.some((n) => r.title === `Workspace scan: ${n}`));
 
 test('scanMemberProblems: nothing for repositories with a commit; one line per member that is not its own repository, has no commit or is missing', async () => {
@@ -110,10 +89,17 @@ test('scanMemberProblems: nothing for repositories with a commit; one line per m
   const plain = tmpDir('worca-cc-wslaunch-plain-');
   created.push(plain);
   const missing = join(ok, 'missing');
-  assert.deepEqual(scanMemberProblems([ok]), []);
-  assert.deepEqual(scanMemberProblems([ok, sub, fresh, plain, missing]), [
+  assert.deepEqual(await scanMemberProblems([ok]), []);
+  assert.deepEqual(await scanMemberProblems([ok, sub, fresh, plain, missing]), [
     `${sub} is not its own git repository`, `${fresh} has no commit`, `${plain} is not its own git repository`, `${missing} does not exist`,
   ]);
+});
+
+test('scanMemberProblems starts git only in the background: one that hangs must not freeze the server', async () => {
+  const members = [await repo('ok', { 'a.txt': 'a\n' }), (await monorepo('mono')).sub];
+  const calls = await gitCalls(() => workspaces.scanMemberProblems(members));
+  assert.ok(calls.length > 0);
+  assert.deepEqual(calls.filter((c) => !c.startsWith('async ')), []);
 });
 
 test('POST /api/workspaces/scan: 400 naming each member inside another repository or without a commit; no run starts, every tree byte-identical', async () => {
@@ -122,7 +108,6 @@ test('POST /api/workspaces/scan: 400 naming each member inside another repositor
   const ok = await repo('ok', { 'package.json': '{"name":"ok"}\n' });
   const before_ = [treeState(mono), treeState(fresh), treeState(ok)];
   for (const [name, paths, bad, why] of [
-    // #693: a member inside another repository is refused before the scan check, for every workspace.
     ['Nested', [sub, ok], [sub], /^member .* is inside the git repository at /],
     ['Fresh', [fresh, ok], [fresh], /has no commit/],
     ['Both', [sub, fresh], [sub], /^member .* is inside the git repository at /],
@@ -147,7 +132,6 @@ test('POST /api/workspaces/:id/scan: 400 for a workspace whose members a scan ca
   const refused = await post('/api/workspaces', { name: 'Plain Nested', projectPaths: [sub, ok1] });
   assert.equal(refused.status, 400);
   assert.match((await refused.json()).error, /^member .* is inside the git repository at /);
-  // A workspace stored before #693 (what plain create accepted then): seeded directly.
   const now = new Date().toISOString();
   getDb().prepare("INSERT INTO workspaces (id, name, description, created_at, updated_at) VALUES ('wks-plain-nested-0000a693', 'Plain Nested', '', ?, ?)").run(now, now);
   const m = getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, ?)');

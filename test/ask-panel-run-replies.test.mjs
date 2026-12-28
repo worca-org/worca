@@ -1,6 +1,3 @@
-// test/ask-panel-run-replies.test.mjs — the chat's own reply to a run event (plan 06 C14, D17): a woken turn that
-// answered with nothing is not drawn; a woken reply with text is drawn under its head line. Both on a stored chat and
-// in place, when the live turn ends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
@@ -8,7 +5,6 @@ import { makePanel } from './helpers/ask-panel-harness.mjs';
 const TID = 'askt_0000run1';
 const settle = async (ctx) => { for (let i = 0; i < 8; i++) await ctx.tick(); ctx.flush(); };
 
-/** The woken turn's own row: a quiet synthetic notice (startRunEventTurn's `synthetic: { quiet: true, event: 'run' }`). */
 const woken = (seq, text = 'Run "Plan" finished') => ({ id: `askm_u000000${seq}`, threadId: TID, seq, role: 'user', text: `[worca event] ${text}`,
   blocks: [{ kind: 'notice', synthetic: true, quiet: true, event: 'run', text }], status: null, createdAt: 't' });
 const reply = (seq, text, over = {}) => ({ id: `askm_a000000${seq}`, threadId: TID, seq, role: 'assistant', text, blocks: [], status: 'done',

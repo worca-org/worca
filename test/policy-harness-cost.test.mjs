@@ -1,7 +1,3 @@
-// test/policy-harness-cost.test.mjs
-// The step-boundary gate with a team policy in force (run-harness._checkCostLimits, team-policy
-// design §7): the tighter cap wins, a team breach pauses on the policy reason, an override or an
-// acknowledgement lets it through, and warn-on-breach / unattended runs log + record instead.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -32,7 +28,6 @@ after(async () => {
 const PROJ = '/tmp/proj-policy';
 const clearLedger = () => getDb().exec('DELETE FROM cost_ledger');
 
-/** An orchestrator with a seeded row and a policy already resolved (as _resolvePolicy leaves it). */
 async function orchWithPolicy(fields, { auto = false } = {}) {
   const orch = createOrchestrator({ projectDir: PROJ, auto });
   const { id, dir } = await seedPipeline(PROJ, { status: 'running' });
@@ -60,16 +55,18 @@ test('team soft cap tighter than local: pauses on cost_pipeline_policy and stamp
 });
 
 test('local tighter than team: the plain cost_pipeline pause; the local override does not touch the team cap', async () => {
-  await setPipelineCostLimitUsd(1);
-  const { orch, id } = await orchWithPolicy({ 'cost.pipelineLimitUsd': soft(5) });
-  orch.state.totalCostUsd = 2;
+  await setPipelineCostLimitUsd(1000);
+  const { orch, id } = await orchWithPolicy({ 'cost.pipelineLimitUsd': soft(5000) });
+  orch.state.totalCostUsd = 2000;
   assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
   assert.equal(orch.pauseReason, 'cost_pipeline');
+  assert.equal(orch.pauseDetail, 'pipeline cost limit reached ($2,000.00 >= $1,000.00)');
   orch._clearPauseReason(); orch.pauseRequested = false;
-  setCostCapOverride(id);                       // ignore MY cap …
-  orch.state.totalCostUsd = 6;                  // … but the team's still binds at $5
+  setCostCapOverride(id);
+  orch.state.totalCostUsd = 6000;
   assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
   assert.equal(orch.pauseReason, 'cost_pipeline_policy');
+  assert.equal(orch.pauseDetail, 'team cost cap reached ($6,000.00 >= $5,000.00, acme/gateway)');
   await setPipelineCostLimitUsd('');
 });
 
@@ -104,20 +101,20 @@ test('onBreach warn and unattended runs: one warning line, exceeded recorded, no
 
 test('team total cap: pauses on cost_total_policy; an acknowledgement for the window records the override', async () => {
   clearLedger();
-  const { orch, id } = await orchWithPolicy({ 'cost.totalLimitUsd': soft(2) });
-  recordCostDelta({ pipelineId: id, amountUsd: 2.5, tsMs: Date.now() });
+  const { orch, id } = await orchWithPolicy({ 'cost.totalLimitUsd': soft(2000) });
+  recordCostDelta({ pipelineId: id, amountUsd: 2500.5, tsMs: Date.now() });
   assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
   assert.equal(orch.pauseReason, 'cost_total_policy');
-  assert.match(orch.pauseDetail, /team total cap reached \(\$2\.50 >= \$2\.00 this month, acme\/gateway\)/);
+  assert.match(orch.pauseDetail, /team total cap reached \(\$2,500\.50 >= \$2,000\.00 this month, acme\/gateway\)/);
   orch._clearPauseReason(); orch.pauseRequested = false;
   setTotalAck(projectKey(PROJ), 'acme/gateway', costWindowStart(new Date(), 'monthly').getTime(), { reason: 'sprint end' });
   assert.doesNotThrow(() => orch._checkCostLimits());
   const s = readPolicyState(id);
   assert.deepEqual(s.overrides, ['total']); assert.equal(s.reason, 'sprint end');
-  // The LOCAL total cap is never bypassable by a team acknowledgement.
-  await setTotalCostLimitUsd(1);
+  await setTotalCostLimitUsd(1000);
   assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
   assert.equal(orch.pauseReason, 'cost_total');
+  assert.equal(orch.pauseDetail, 'total cost limit reached ($2,500.50 >= $1,000.00 this month)');
   await setTotalCostLimitUsd('');
   clearLedger();
 });
@@ -134,8 +131,6 @@ test('no policy on the run: byte-identical local behaviour, no policy state writ
   await setPipelineCostLimitUsd('');
 });
 
-// Tag dimensions (slice 3): a required key the run does not carry is a policy finding, read from the
-// start options at start and from the stored tags on resume (D5); a Settings-only list warns in the log (D8).
 const CC_DIMS = [{ key: 'cc', label: 'Cost centre', values: [], required: true }];
 function seedTagPolicy() {
   writeTeamPolicyPrefs(projectKey(PROJ), { slug: 'acme/gateway', hasOrigin: true, present: true, docKnown: true, headSha: 'abc1234def', checkedAt: new Date().toISOString(),

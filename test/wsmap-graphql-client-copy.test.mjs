@@ -1,14 +1,3 @@
-// test/wsmap-graphql-client-copy.test.mjs
-// A client repository keeps a copy of its server's GraphQL schema: Apollo Kotlin (src/main/graphql/schema.graphqls),
-// Apollo iOS and Relay need one, graphql-codegen setups often commit one. Read as SDL, the copy "provides" every root
-// field, so each GraphQL consume in the workspace has two owners and no host to break the tie: no GraphQL edge at all.
-// An SDL file whose root fields the member's own (non-test) operations select is a client copy: it provides nothing
-// and yields one unresolved item. Server evidence keeps its provides: a GraphQL server library imported by the member's
-// own JS / TS / Python code, or a server's own file in its listing (gqlgen, graphql-ruby, Lighthouse). SDL written in
-// code (Apollo typeDefs) is the member's own schema. With neither operations nor evidence, nothing changes. SDL in a
-// JVM server's src/main/resources/ is never a copy, and a survey fact citing a copy is rejected: the survey brief lists
-// the copy as unresolved, and an investigator that keys it would give every root field a second owner again.
-// The 1 MiB ReDoS and size-cap rows run in the slow tier: wsmap-graphql-client-copy-slow.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorkspace, runDetector, keysOf } from './helpers/wsmap-fixtures.mjs';
@@ -20,14 +9,12 @@ import detector from '../src/core/workspace-map/detectors/api-graphql.mjs';
 const SCHEMA = 'type Query {\n  invoice(id: ID!): Invoice\n  invoices: [Invoice]\n}\ntype Mutation {\n  pay(id: ID!): Invoice\n}\ntype Invoice { id: ID! }\n';
 const ROOTS = ['Mutation.pay', 'Query.invoice', 'Query.invoices'];
 const COPY = 'client copy of a GraphQL schema';
-// Apollo Kotlin: the operations and the schema copy side by side.
 const ANDROID = {
   'build.gradle.kts': 'plugins { id("com.apollographql.apollo") }\n',
   'src/main/graphql/Invoices.graphql': 'query Invoices { invoices { id } }\n',
   'src/main/graphql/schema.graphqls': SCHEMA,
 };
 
-/** fixture workspace → the real extract (default registry) → catalog → join */
 async function scan(spec) {
   const w = await makeWorkspace(spec);
   try {
@@ -40,7 +27,6 @@ async function scan(spec) {
 const graphqlEdges = (map) => map.edges.filter((e) => e.kind === 'graphql').map((e) => `${e.from} -> ${e.to} ${e.norm} ${e.confidence}`).sort();
 const graphqlOwners = (catalog) => catalog.entries.filter((e) => e.kind === 'graphql').map((e) => `${e.member} ${e.norm}`).sort();
 
-/** api-graphql alone over each member of one fixture workspace (claims → detect → finish, as extract runs it). */
 async function detectEach(spec) {
   const w = await makeWorkspace(spec);
   try {
@@ -50,7 +36,6 @@ async function detectEach(spec) {
   } finally { await w.cleanup(); }
 }
 const reasons = (r) => r.unresolved.map((u) => u.reason);
-/** each server shape keeps every root field and reports nothing; the client beside them loses its copy's provides */
 function assertServers(r, labels) {
   for (const [key, label] of Object.entries(labels)) {
     assert.deepEqual(keysOf(r[key], 'graphql', 'provides'), ROOTS, label);
@@ -62,7 +47,6 @@ function assertServers(r, labels) {
 test('Apollo Kotlin: the client\'s schema copy provides nothing — both GraphQL consumers reach the server, exact', async () => {
   const { extract, catalog, map } = await scan({
     api: { 'package.json': '{"name":"api","dependencies":{"apollo-server":"3"}}\n', 'schema.graphql': SCHEMA, 'src/index.js': 'module.exports = {};\n' },
-    // plus a copy under a test path: no provides that count, and no unresolved item either
     android: { ...ANDROID, 'src/test/graphql/schema.graphqls': SCHEMA },
     web: { 'package.json': '{"name":"web"}\n', 'src/q.graphql': 'query Invoice { invoice(id: 1) { id } }\n' },
   });
@@ -81,7 +65,6 @@ test('a surveyed client never gives its schema copy back its provides: a survey 
   });
   try {
     const extract = await extractWorkspace({ name: 'W', members: w.members });
-    // What an investigator asked to "key" the unresolved copy would report: the copy's root fields, cited on their lines.
     const copied = (key, line, match) => ({ kind: 'graphql', key, file: 'src/main/graphql/schema.graphqls', line, match });
     const survey = { version: 1, members: { android: { status: 'investigated', role: 'Android app', aliases: [], consumes: [],
       provides: [copied('Query.invoices', 3, 'invoices: [Invoice]'), copied('Mutation.pay', 6, 'pay(id: ID!): Invoice')] } } };
@@ -101,7 +84,6 @@ test('a survey fact citing the copy in another letter case never re-keys it (a c
   });
   try {
     const extract = await extractWorkspace({ name: 'W', members: w.members });
-    // macOS and Windows verify the file in any letter case; on Linux these paths are missing files, rejected anyway.
     for (const file of ['src/main/GraphQL/schema.graphqls', 'SRC/main/graphql/Schema.graphqls']) {
       const survey = { version: 1, members: { android: { status: 'investigated', role: 'Android app', aliases: [], consumes: [],
         provides: [{ kind: 'graphql', key: 'Mutation.pay', file, line: 6, match: 'pay(id: ID!): Invoice' }] } } };
@@ -121,7 +103,6 @@ test('a usage use or relation citing a client\'s schema copy makes no edge: the 
     const catalog = await buildCatalog({ extract, survey: null });
     const id = (n) => catalog.entries.find((e) => e.norm === `graphql:${n}`).id;
     const copy = 'src/main/graphql/schema.graphqls';
-    // What an investigator "resolving" the usage brief's unresolved copy writes: root fields, cited on the copy's lines.
     const usage = { version: 1, members: {
       android: { status: 'investigated', rejected: [], uses: [{ entry: id('Mutation.pay'), file: copy, line: 6, match: 'pay(id: ID!): Invoice' }],
         other: [{ to: 'api', kind: 'graphql', key: 'Query.invoice', file: copy, line: 2, match: 'invoice(id: ID!): Invoice' }] },
@@ -159,7 +140,6 @@ test('server evidence: a GraphQL server library imported by the member\'s own co
       'src/jobs/warm.ts': "import gql from 'graphql-tag';\nexport const WARM = gql`query Warm { invoices { id } }`;\n",
     },
     cjs: { 'schema.graphql': SCHEMA, 'server.js': "const { createYoga } = require('graphql-yoga');\n", 'scripts/smoke.js': "const Q = gql`query { invoice(id: 1) { id } }`;\n" },
-    // the server import below a docstring and a stdlib import, as real modules open: SERVER_PY_RE reads every line (/m)
     py: { 'schema.graphql': SCHEMA, 'app/main.py': '"""Shop API."""\nimport os\n\nimport strawberry\nfrom strawberry.fastapi import GraphQLRouter\n', 'app/warm.py': 'from gql import gql\nQ = gql("""\n  query Warm { invoices { id } }\n""")\n' },
   });
   assertServers(r, { esm: 'ES import (@apollo/server)', cjs: 'CommonJS require (graphql-yoga)', py: 'Python (strawberry)' });
@@ -191,7 +171,6 @@ test('graphql-java-kickstart: a schema directly in src/main/resources/ is the se
       'src/main/resources/schema.graphqls': SCHEMA,
       'frontend/src/queries.graphql': 'query Invoices { invoices { id } }\n',
     },
-    // a multi-module build: the server module's resources sit below the member root
     modules: { 'pom.xml': '<project><modules><module>shop-api</module></modules></project>\n', 'shop-api/src/main/resources/graphql/schema.graphqls': SCHEMA, 'frontend/src/queries.graphql': 'query Invoices { invoices { id } }\n' },
   });
   assertServers(r, { kickstart: 'src/main/resources/schema.graphqls', modules: 'a multi-module build: shop-api/src/main/resources/' });
@@ -203,7 +182,6 @@ test('a root docs/, examples/ or samples/ folder documents the API: its operatio
     docs: { 'schema.graphql': SCHEMA, 'docs/queries.graphql': 'query Invoices { invoices { id } }\n' },
     examples: { 'graph/schema.graphqls': SCHEMA, 'examples/client.ts': 'export const Q = gql`query { invoice(id: 1) { id } }`;\n' },
     samples: { 'schema.graphql': SCHEMA, 'Samples/pay.graphql': 'mutation Pay { pay(id: 1) { id } }\n' },
-    // Apollo Kotlin mirrors packages: operations and the copy under src/main/graphql/com/example/
     kotlin: {
       'build.gradle.kts': 'plugins { id("com.apollographql.apollo") }\n',
       'src/main/graphql/com/example/Invoices.graphql': 'query Invoices { invoices { id } }\n',
@@ -222,7 +200,6 @@ test('server evidence: a server\'s own file in the listing (gqlgen, graphql-ruby
     ruby: { 'app/graphql/shop_schema.rb': 'class ShopSchema < GraphQL::Schema\nend\n', 'schema.graphql': SCHEMA, 'app/javascript/queries.graphql': front },
     lighthouse: { 'config/lighthouse.php': '<?php\nreturn [];\n', 'graphql/schema.graphql': SCHEMA, 'resources/js/queries.graphql': front },
     laravel: { 'app/GraphQL/Queries/Invoices.php': '<?php\nnamespace App\\GraphQL\\Queries;\n', 'graphql/schema.graphql': SCHEMA, 'resources/js/queries.graphql': front },
-    // server files below the member root (a monorepo's service folders)
     nested: { 'services/api/gqlgen.yml': 'schema:\n  - graph/*.graphqls\n', 'services/api/graph/schema.graphqls': SCHEMA, 'backend/app/graphql/shop_schema.rb': 'class ShopSchema < GraphQL::Schema\nend\n', 'web/src/queries.graphql': front },
   });
   assertServers(r, { gqlgen: 'gqlgen.yml', ruby: 'graphql-ruby schema class', lighthouse: 'Lighthouse config', laravel: 'Laravel app/GraphQL class', nested: 'server files below the member root' });
@@ -268,13 +245,10 @@ test('no server evidence: Yoga\'s client packages (@graphql-yoga/apollo-link, @g
 
 test('a client copy of a schema no member serves (an outside API: GitHub) keeps its own operations off a member that also serves Query.node', async () => {
   const GH = 'type Query {\n  viewer: User!\n  node(id: ID!): Node\n  repository(owner: String!, name: String!): Repository\n  organization(login: String!): Org\n  search(query: String!): [Repository]\n}\ntype User { login: String! }\ninterface Node { id: ID! }\ntype Repository { name: String! }\ntype Org { login: String! }\n';
-  // a Relay server: the invoice schema plus Query.node and Query.viewer
   const API = SCHEMA.replace('  invoices: [Invoice]\n', '  invoices: [Invoice]\n  node(id: ID!): Invoice\n  viewer: Invoice\n');
   const { extract, map } = await scan({
     api: { 'package.json': '{"name":"api"}\n', 'src/server.ts': "import { ApolloServer } from '@apollo/server';\n", 'schema.graphql': API },
-    // a dashboard querying GitHub's GraphQL API with graphql-codegen, GitHub's schema committed
     dashboard: { 'package.json': '{"name":"dashboard"}\n', 'github.schema.graphql': GH, 'src/viewer.graphql': 'query Viewer { viewer { login } }\n', 'src/repo.graphql': 'query Repo($id: ID!) { node(id: $id) { id } }\n' },
-    // Apollo Kotlin's copy of api's schema, one field out of date: still api's schema
     android: { ...ANDROID, 'src/main/graphql/schema.graphqls': SCHEMA.replace('  invoices: [Invoice]\n', '  invoices: [Invoice]\n  legacyInvoices: [Invoice]\n') },
   });
   assert.deepEqual(graphqlEdges(map), ['android -> api graphql:Query.invoices exact'], 'the copy of api\'s schema joins; the copy of GitHub\'s never does');
@@ -290,7 +264,6 @@ test('a usage use or relation citing the copy in another letter case makes no ed
     const extract = await extractWorkspace({ name: 'W', members: w.members });
     const catalog = await buildCatalog({ extract, survey: null });
     const id = (n) => catalog.entries.find((e) => e.norm === `graphql:${n}`).id;
-    // macOS and Windows verify the file in any letter case; on Linux these paths are missing files, rejected anyway.
     for (const file of ['src/main/GraphQL/schema.graphqls', 'SRC/main/graphql/Schema.graphqls']) {
       const usage = { version: 1, members: {
         android: { status: 'investigated', rejected: [], uses: [{ entry: id('Mutation.pay'), file, line: 6, match: 'pay(id: ID!): Invoice' }],
@@ -333,7 +306,6 @@ test('no server evidence: a Go, .NET or Kotlin GraphQL CLIENT, or a server libra
     genqlient: { 'go.mod': 'module example.com/cli\n', 'schema.graphql': SCHEMA, 'genqlient.graphql': ops, 'client.go': 'package main\n\nimport "github.com/Khan/genqlient/graphql"\n' },
     shake: { 'schema.graphql': SCHEMA, 'Queries/Invoices.graphql': ops, 'Program.cs': 'using StrawberryShake;\nbuilder.Services.AddInvoicesClient().ConfigureHttpClient(c => c.BaseAddress = new Uri("http://api/graphql"));\n' },
     kotlin: { ...ANDROID, 'src/main/kotlin/Api.kt': 'import com.apollographql.apollo.ApolloClient\n' },
-    // DGS's client package (`com.netflix.graphql.dgs.client`) is a client, beside a copy outside src/main/resources/
     dgsclient: { 'src/main/graphql/schema.graphqls': SCHEMA, 'src/main/graphql/Invoices.graphql': ops, 'src/main/kotlin/app/Bff.kt': 'package app\n\nimport com.netflix.graphql.dgs.client.WebClientGraphQLClient\n' },
     gqlclient: { 'schema.graphql': SCHEMA, 'Queries/Invoices.graphql': ops, 'Program.cs': 'using GraphQL.Client.Http;\nbuilder.Services.AddGraphQLHttpClient();\nvar c = new GraphQLHttpClient("http://api/graphql", new SystemTextJsonSerializer());\n' },
     tested: { 'schema.graphql': SCHEMA, 'web/queries.graphql': ops, 'tests/Api.Tests/ServerTests.cs': 'services.AddGraphQLServer();\n' },
@@ -352,7 +324,6 @@ test('a host naming a member still resolves a consume on an outside copy\'s fiel
   });
   try {
     const extract = await extractWorkspace({ name: 'W', members: w.members });
-    // the survey reports the api call with its host: a GraphQL consume of Query.viewer addressed to api
     const survey = { version: 1, members: { dashboard: { status: 'investigated', role: 'dashboard', aliases: [], provides: [],
       consumes: [{ kind: 'graphql', key: 'Query.viewer', target: 'api:4000', file: 'src/me.ts', line: 1, match: "fetch('http://api:4000/graphql'" }] } } };
     const catalog = await buildCatalog({ extract, survey });

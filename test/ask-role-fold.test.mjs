@@ -1,6 +1,3 @@
-// test/ask-role-fold.test.mjs — the role fold (ui/public/ask/role-fold.mjs), moved out of ui/public/shape/role-rows.mjs
-// (plan 08, slice 08-2): one check row per role with its fixed / disputed / open counts, Show over its findings. Cases
-// cut from test/ui-shape-role-rows.test.mjs. jsdom, in-process.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

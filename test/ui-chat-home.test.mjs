@@ -1,6 +1,3 @@
-// test/ui-chat-home.test.mjs — the Chat home over P1's [data-chat-home]: the hero around the hero slot, the feature
-// block and presets, visits (only while the home shows), late answers from an old visit, the design verb, centring,
-// and findFollowingThread.
 import { test, afterEach } from 'node:test';
 import { VERB_HOLD_MS, FADE_MS, HERO_VERBS } from '../ui/public/chat/home-verbs.mjs';
 import assert from 'node:assert/strict';
@@ -19,9 +16,6 @@ const SHELL = (view) => `<!doctype html><html><body><section class="view" data-v
     </div></div>
     <div class="ask-transcript"></div><div class="chat-dock" data-chat-dock></div></div></div></section></body></html>`;
 
-// holds: names of loaders whose answer the test releases itself (flags, pins, workflows, presets).
-// storage: the home's localStorage (null: none). gets(): the GET /api/design calls (deps.fetch answers `designs`).
-// clock: true hands the home a fakeClock as its timers (`s.clock`); designOn(v) flips what deps.designOn answers.
 function setup({ view = 'home', runs = RUNS(), flags = null, level = 'expert', pins = undefined, holds = [], presets = null, reducedMotion = false,
   storage = null, designs = [], design = true, clock: fake = false } = {}) {
   const dom = trackDom(new JSDOM(SHELL(view), { url: 'http://localhost:4317/' }));
@@ -126,8 +120,6 @@ test('an answer after leave is dropped (flags, pins, presets, each held)', async
   await settle(s.window);
   s.page.dataset.view = 'thread';
   await settle(s.window);
-  // loadPins asks workflows() only after pins() answers, so its hold exists only once pins is released: release in
-  // two rounds, or the old visit never reaches its token check.
   for (const name of ['flags', 'pins', 'presets']) s.releases[name]();
   await settle(s.window);
   assert.ok(s.releases.workflows, 'precondition: the workflow list was asked after the pins answered');
@@ -227,7 +219,6 @@ test('a stored open list with Design in front asks once, at the visit; building 
 test('showDesign({ designs: true }) before the visit asks once in all, at the visit; on a visited home it asks at once', async () => {
   const s = setup({ view: 'thread', storage: memStorage(), designs: DESIGNS });
   await settle(s.window);
-  // An alias route: the page turns to the home and showDesign runs in the same task, before the observer's records.
   s.page.dataset.view = 'home';
   s.home.showDesign({ designs: true });
   assert.equal(s.gets(), 0, 'not visited yet: the visit will load');

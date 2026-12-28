@@ -1,4 +1,3 @@
-// test/graph-sessions-geometry.test.mjs — tray rectangles from the model alone (no DOM), hand-computed fixtures.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sessionHeads, sessionRects } from '../src/shared/graph/sessions.mjs';
@@ -95,7 +94,6 @@ test('scale multiplies every constant with the strip on: the head, the pads, the
 });
 
 test('the clamp leaves trays stacked in rows alone (their boxes overlap in x)', () => {
-  // autoLayout stacks rows ROW_GAP 64 apart: the upper tray's PAD_B (12) and the lower strip (54 above its cards) overlap by 2.
   const m = sessionRects([spec('s1', ['a', 'b']), spec('s2', ['c', 'd'])],
     byId(N('a', 0, 100), N('b', 320, 100), N('c', 0, 314), N('d', 320, 314)), sizeOf, new Map());
   assert.deepEqual([...m.values()].map((t) => [t.x, t.w]), [[-12, 576], [-12, 576]]);

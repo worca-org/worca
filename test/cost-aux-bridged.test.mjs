@@ -1,11 +1,6 @@
-// test/cost-aux-bridged.test.mjs — worca's own AI calls on a BRIDGED model (OpenRouter and friends) book
-// what the upstream said they cost. The CLI prices a catalog id it does not know at $0; the bridge books
-// the upstream's usage.cost under the tag in its URL (/r/<tag>). A pipeline node reads it back by its
-// execution id (run-harness _onAgentEvent); the Away mode review, the run title and the Auto workflow
-// classifier must do the same, or their spend is hidden behind a $0.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -13,7 +8,12 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { addGlobalModel, setNightMode, setNightModeToggle } from '../src/core/settings.mjs';
 import { generateTitle } from '../src/core/title.mjs';
 import { classifyTask } from '../src/core/auto/classify.mjs';
+import { generateOverview } from '../src/core/overview-agent.mjs';
+import { generatePrDescription } from '../src/core/pr-description.mjs';
+import { triagePrComment } from '../src/core/pr-comment-triage.mjs';
+import { listSubAgents } from '../src/core/artifacts.mjs';
 import { recordBridgeCost, bridgeCostFor, _resetBridgeTelemetry } from '../src/core/bridge/telemetry.mjs';
+import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -30,9 +30,7 @@ after(async () => {
 });
 beforeEach(async () => { _resetBridgeTelemetry(); await setNightMode(null); await setNightModeToggle('auto'); });
 
-/** The tag the bridge books under: the `/r/<tag>` segment of the spawn's base URL ('' = untagged). */
 const tagOf = (env) => { const m = /\/r\/([^/]+)/.exec(String(env?.ANTHROPIC_BASE_URL || '')); return m ? decodeURIComponent(m[1]) : ''; };
-/** A bridged spawn: the upstream reports $0.0123 for the call; the CLI prices the unknown id at $0. */
 const bridged = (text, seen = []) => async (o) => {
   seen.push(tagOf(o.modelEnv));
   recordBridgeCost({ tag: tagOf(o.modelEnv), costUsd: 0.0123 });
@@ -80,7 +78,7 @@ test('a bridged review that ends without a result still books what the upstream 
   await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1, deciderModel: 'or-qwen' });
   await setNightModeToggle('on');
   const clock = fakeClock();
-  const run = async (o) => {                                       // the 5-min timeout aborts it before any result
+  const run = async (o) => {
     recordBridgeCost({ tag: tagOf(o.modelEnv), costUsd: 0.0123 });
     throw Object.assign(new Error('aborted'), { name: 'AbortError' });
   };
@@ -121,7 +119,6 @@ test('an Auto workflow round tags its classifier call with the pipeline and the 
   assert.equal(seen.bridgeTag, 'auto-classify:p-bridge:3');
 });
 
-/** A bridged spawn the run's signal cuts before its `result`: the upstream already billed $0.0123. */
 const cutAfterBilling = (ctrl) => (o) => {
   recordBridgeCost({ tag: tagOf(o.modelEnv), costUsd: 0.0123 });
   setImmediate(() => ctrl.abort());
@@ -148,4 +145,55 @@ test('a bridged run title cut by a stop still reports what the upstream billed',
   assert.equal(t, '', 'a stopped title keeps the provisional one');
   assert.deepEqual(seen, [[0.0123, 'or-qwen']]);
   assert.equal(bridgeCostFor('run-title:p1'), null);
+});
+
+const helperRow = (id, type) => listSubAgents(id).find((s) => s.subagentType === type);
+const billedThenFailed = (tags) => async (o) => {
+  tags.push(tagOf(o.modelEnv));
+  recordBridgeCost({ tag: tags.at(-1), costUsd: 0.0123 });
+  throw new Error('the CLI died');
+};
+
+test('the Overview on a bridged model books the upstream cost on its sub-agent row', async () => {
+  const { id, dir, key } = await seedPipeline(join(home, 'ov-proj'));
+  await mkdir(dir, { recursive: true });
+  const tags = [];
+  await generateOverview(key, id, { model: 'or-qwen', force: true, runClaudeImpl: bridged('{"narrative":"x","diffFindings":[],"diffCheckTruncated":false}', tags) });
+  assert.match(tags[0], new RegExp(`^overview:${id}:[0-9a-f]{8}$`), 'the spawn is tagged with the job, the run and the call');
+  assert.equal(helperRow(id, 'overview').costUsd, 0.0123, 'the upstream figure, not the CLI\'s $0');
+  assert.equal(bridgeCostFor(tags[0]), null, 'the tag is consumed');
+
+  await assert.rejects(generateOverview(key, id, { model: 'or-qwen', force: true, runClaudeImpl: billedThenFailed(tags) }), /the CLI died/);
+  assert.equal(bridgeCostFor(tags[1]), null);
+  assert.notEqual(tags[1], tags[0], 'two calls at once for one run never read each other\'s figure');
+});
+
+test('a PR description on a bridged model books the upstream cost on its sub-agent row', async () => {
+  const { id, dir, key } = await seedPipeline(join(home, 'prd-proj'));
+  await mkdir(dir, { recursive: true });
+  const tags = [];
+  await generatePrDescription(key, id, { model: 'or-qwen', baseBranch: 'main', runClaudeImpl: bridged('## Summary\nDid x.', tags) });
+  assert.match(tags[0], new RegExp(`^pr-description:${id}:[0-9a-f]{8}$`));
+  assert.equal(helperRow(id, 'pr-description').costUsd, 0.0123);
+  assert.equal(bridgeCostFor(tags[0]), null);
+
+  await assert.rejects(generatePrDescription(key, id, { model: 'or-qwen', baseBranch: 'main', runClaudeImpl: billedThenFailed(tags) }), /the CLI died/);
+  assert.equal(bridgeCostFor(tags[1]), null, 'a failed call leaves no figure for the next one');
+  assert.notEqual(tags[1], tags[0]);
+});
+
+test('a PR comment check on a bridged model books the upstream cost; with no run to book on, its tag is still consumed', async () => {
+  const { id } = await seedPipeline(join(home, 'triage-proj'));
+  const pickModel = async () => ({ model: 'or-qwen', effort: null, refusal: null });
+  const tags = [];
+  const verdict = await triagePrComment({ body: 'add a null check', author: 'bot', pipelineId: id, cwd: home, pickModel,
+    runClaudeImpl: bridged('It asks for a null check.\nFEEDBACK', tags) });
+  assert.equal(verdict, true);
+  assert.match(tags[0], new RegExp(`^pr-comment-check:${id}:[0-9a-f]{8}$`));
+  assert.equal(helperRow(id, 'pr-comment-check').costUsd, 0.0123);
+  assert.equal(bridgeCostFor(tags[0]), null);
+
+  await triagePrComment({ body: 'review skipped', author: 'bot', cwd: home, pickModel, runClaudeImpl: bridged('A notice.\nOTHER', tags) });
+  assert.match(tags[1], /^pr-comment-check:[0-9a-f]{8}$/, 'no run: a tag of its own');
+  assert.equal(bridgeCostFor(tags[1]), null, 'nothing is left behind for a later call');
 });

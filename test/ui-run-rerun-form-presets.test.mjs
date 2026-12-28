@@ -1,13 +1,9 @@
-// test/ui-run-rerun-form-presets.test.mjs — the tests of test/ui-run-rerun-form.test.mjs where a run preset meets
-// Rerun. They need the preset in the list app.js fetches once, when it loads (GET /api/presets), so they live in their
-// own file, booted with it (test/helpers/shared-app-boot.mjs). Shared boot and fixtures: helpers/history-detail-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 import { ROW, DETAIL, openDetail, click, settle, go, ok, fail, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
-// The preset list is fetched when app.js loads, so its answer is the file's.
 const PRESET = { id: 'rp_aaaaaaaaaaaa', name: 'Quick fix', scope: { kind: 'global', ref: null }, updatedAt: '2026-10-16T00:00:00Z', setup: { workflowId: 'wf_default', guardrailsId: 'normal', humanInLoop: false } };
 const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: historyFetch((url, opts) => (url.includes('/api/presets') && ((opts && opts.method) || 'GET') === 'GET' ? ok({ presets: [PRESET] }) : null)),
@@ -27,7 +23,6 @@ const waitFor = async (pred, ms = 4000) => {
   while (!pred()) { if (Date.now() > end) throw new Error('waitFor timed out'); await new Promise((r) => setTimeout(r, 0)); }
 };
 
-/** The saved run's page with the Rerun arms. `box.payload` / `box.check` / `box.fileStatus` are mutable per test. */
 async function bootRerun({ presets = [], payload = PAYLOAD(), status = 'done', check = () => ({ broken: [] }), files = { 'spec.md': 'hello' }, rerunReply = null } = {}) {
   const box = { payload, check, files, posts: [], gets: [], rerunReply };
   const ctx = await bootDetail({
@@ -54,7 +49,7 @@ async function bootRerun({ presets = [], payload = PAYLOAD(), status = 'done', c
     },
   });
   ctx.box = Object.assign(ctx.box, box);
-  globalThis.FileReader = ctx.window.FileReader;   // app.js reads attached files through the bare global
+  globalThis.FileReader = ctx.window.FileReader;
   await openDetail(ctx, '');
   await settle(ctx.window, 6);
   return ctx;
@@ -129,7 +124,7 @@ test('after a preset and then No preset, a target change judges the target alone
   const ctx = await bootRerun({ presets: [PRESET], check: (b) => { checks.push(b); return { broken: b.targetOnly ? [] : [goneSet] }; } });
   await chooseRerun(ctx);
   const d = doc(ctx);
-  d.querySelector('#mock').checked = false;   // an edit before the preset: the hold was modified
+  d.querySelector('#mock').checked = false;
   d.querySelector('#mock').dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
   const sel = d.querySelector('#presetSelect');
   await waitFor(() => [...sel.options].some((o) => o.value === PRESET.id));

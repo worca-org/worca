@@ -1,17 +1,8 @@
-// scripts/workspace-map-extract.mjs — the `workspaceMapExtract` card (wsmap spec §6.1), stage 1 of
-// wf_workspace_scan: the static boundary facts of every member -> extract.json, plus the survey
-// brief the survey agent reads. Bad data never fails the run: no workspace, no member, a crashed
-// extraction or one past EXTRACT_DEADLINE_MS writes the "every member none" document (failedExtract),
-// so the survey investigates everything (D2, spec §7). The card fails only when it cannot write its
-// outputs at all.
 import { extractWorkspace, failedExtract, surveyBrief } from '../src/core/workspace-map/extract.mjs';
 import { outPath, writeJson, writeText, workspaceOf, isObj, checkerFor, briefHead, withDeadline } from './workspace-map-io.mjs';
 
-/** Below the card's 30-minute sidecar timeout: a slow extraction degrades (spec §7), never pauses the run. */
 export const EXTRACT_DEADLINE_MS = 25 * 60 * 1000;
 
-/** `extract` (extractWorkspace) raced against `deadlineMs`: `{ doc, why }` — doc null and `why` set when
- *  the extraction crashed or did not finish in time. Exported, with both parameters, for the tests. */
 export async function extractWithin({ name, members, extract = extractWorkspace, deadlineMs = EXTRACT_DEADLINE_MS }) {
   try {
     const doc = await withDeadline(extract({ name, members }), deadlineMs, null);

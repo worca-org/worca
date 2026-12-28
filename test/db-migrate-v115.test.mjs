@@ -1,7 +1,3 @@
-// v115: seed AND refresh the shipped Shaper workflow (wf_plans, plan 07 C15, README S2/S23) as a v2 row — the V113
-// (Build a plan) shape for one more shipped graph. A fresh DB and a DB stamped at v114 both gain it; an archived row
-// or a person's own live row holding the id is never resurrected or rewritten; a person-edited seed is left alone by
-// the refresh that runs on every later bump, and a deleted row is not seeded again.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,9 +8,8 @@ import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { realPortsFn } from './helpers/graph-ports.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import {
-  GRAPH_SHAPER_WORKFLOW as CUR, SHAPER_WORKFLOW_ID as ID, shaperGraphFingerprint,
-} from '../src/core/graph/shaper-workflow.mjs';
+import { GRAPH_SHAPER_WORKFLOW as CUR, SHAPER_WORKFLOW_ID as ID } from '../src/core/graph/shaper-workflow.mjs';
+import { presentationGraphFingerprint } from '../src/core/graph/presentation-workflow.mjs';
 
 useTempHome(after);
 
@@ -36,7 +31,7 @@ test('a fresh home lists wf_plans, named Shaper, under coding, and the stored gr
     assert.equal(row.origin, null, 'a worca seed, not a plugin row');
     assert.equal(row.archived_at, null);
     const graph = JSON.parse(row.graph);
-    assert.equal(shaperGraphFingerprint(graph), shaperGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(graph), presentationGraphFingerprint(CUR));
     const { errors } = validateGraph({ ...CUR, nodes: graph.nodes, wires: graph.wires }, realPortsFn());
     assert.deepEqual(errors, [], JSON.stringify(errors, null, 1));
   } finally { db.close(); }
@@ -57,7 +52,7 @@ test('a DB stamped at v114 migrates to the current version and gains the seed; t
     assert.ok(row, 'seeded on the ladder');
     assert.equal(row.name, 'Shaper');
     assert.equal(row.domain, 'coding');
-    assert.equal(shaperGraphFingerprint(JSON.parse(row.graph)), shaperGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(JSON.parse(row.graph)), presentationGraphFingerprint(CUR));
     assert.deepEqual(db.prepare('SELECT * FROM workflows WHERE id <> ? ORDER BY id').all(ID), before,
       'the other seeds and the user row are byte-identical');
   } finally { db.close(); }
@@ -122,8 +117,6 @@ test('the refresh on a later bump leaves a person-edited seed and a pinned curre
 });
 
 test('a deleted wf_plans is not brought back by a later bump', async () => {
-  // Stamped at the seed's own rung or later, a bump must not re-run the INSERT (deleteWorkflow really DELETEs).
-  // The stamps extend by themselves as SCHEMA_VERSION grows.
   const stamps = Array.from({ length: SCHEMA_VERSION - 114 }, (_, i) => 115 + i);
   await checkRows([
     { name: 'db.mjs seeds at its own rung, never at every bump', run: () => {

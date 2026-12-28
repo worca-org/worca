@@ -5,7 +5,6 @@ const MAX_TEXT = 110;
 const COMMENT = /^\s*(?:\/\/|\/\*|\*|#|<!--|--\s)/;
 const NO_HASH_COMMENT = /\.(?:js|mjs|cjs|ts|tsx|jsx|css|scss|html|vue|svelte)$/i;
 
-// A line that only comments: '#' does not start a comment in web-language files.
 export function isCommentLine(path, text) {
   if (!COMMENT.test(text)) return false;
   return !(NO_HASH_COMMENT.test(path) && /^\s*#/.test(text));
@@ -55,10 +54,6 @@ function reviewerNeed(role, paths) {
   return hit ? { needed: true, why: `${hit} changed` } : { needed: false, why: 'no matching path changed' };
 }
 
-// Whatever a project's areas say, a file is skipped as documentation only when it is prose (.md, .rst) in a known
-// prose place: under a docs/ folder, or a README, CHANGELOG, CONTRIBUTING, LICENSE, CODE_OF_CONDUCT or SECURITY file.
-// Everything else is reviewed, and so is a file an agent may read as instructions, wherever it is: its words steer
-// what runs. Names are read in any case. When in doubt, review.
 const PROSE = /\.(?:md|rst)$/i;
 const PROSE_FILE = /^(?:README|CHANGELOG|CONTRIBUTING|LICENSE|CODE_OF_CONDUCT|SECURITY)\.(?:md|rst)$/i;
 const NEVER_DOCS_DIR = /^(?:\..*|agents|skills|commands|prompts|rules)$/i;
@@ -82,7 +77,6 @@ function skipRule(paths, changed, gate, areaIds) {
   return null;
 }
 
-// Pure: a parsed diff plus loaded criteria in, a plain summary out. No git, no I/O.
 export function scanDiff(files, criteria) {
   const { gate, areas, tripwires } = criteria;
   const paths = [...files.keys()];

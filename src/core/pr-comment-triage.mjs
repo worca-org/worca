@@ -1,29 +1,22 @@
-// src/core/pr-comment-triage.mjs
-// Watch PR: before a listed reviewer's PR-level comment starts a paid fix run, one short tool-less model call
-// decides whether it asks for code changes. Review bots also post notices ("review skipped", "rate limit
-// exceeded"), placeholders ("processing…") and summaries as PR-level comments; those start nothing.
-// Booked on the run that created the PR (sub_agents), like the PR description.
 import { randomUUID } from 'node:crypto';
 import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
-import { resolveModelEnv, resolveModelCost } from './config.mjs';
+import { resolveModelEnv } from './config.mjs';
+import { helperCost } from './title.mjs';
 import { modelForJob, JobModelRefusal } from './model-roles.mjs';
 import { AUX_EFFORT, helperEngineFor } from './model-env.mjs';
-import { upsertSubAgent } from './artifacts.mjs';
+import { upsertSubAgent } from './runs/run-parts.mjs';
 import { worcaHome } from './projects.mjs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** An empty folder to run in: no project's CLAUDE.md or settings steer the answer. */
 function scratchDir() {
   const dir = join(worcaHome(), 'tmp', 'pr-comment-check');
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-/** Characters of the comment sent to the model: a verdict says what it wants near the top. */
 export const TRIAGE_BODY_CAP = 6_000;
-/** A check that has not answered by then failed; the watcher tries again later. */
 export const TRIAGE_TIMEOUT_MS = 90_000;
 
 let _runClaude = runClaude;
@@ -49,11 +42,10 @@ export const TRIAGE_SYSTEM_PROMPT = [
   'must be fixed). Line 2: exactly one word, FEEDBACK or OTHER.',
 ].join(' ');
 
-/** The comment as plain text: HTML comments (bots' hidden state) and tags dropped, blank runs squeezed. */
+const replaceUpTo = (text, end, re, to) => { const at = text.lastIndexOf(end) + end.length; return at < end.length ? text : text.slice(0, at).replace(re, to) + text.slice(at); };
+
 export function commentText(body) {
-  return String(body || '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
+  return replaceUpTo(replaceUpTo(String(body || ''), '-->', /<!--[\s\S]*?-->/g, ''), '>', /<\/?[a-zA-Z][^>]*>/g, ' ')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n\s*\n+/g, '\n\n')
@@ -72,8 +64,6 @@ export function buildTriagePrompt({ body, author }) {
   ].join('\n');
 }
 
-/** true (asks for changes), false (anything else), or null when the reply names neither word. The LAST of the two
- *  words decides: a model that reasons before answering ("FEEDBACK? No, a notice. OTHER") ends on its answer. */
 export function parseTriageVerdict(text) {
   const words = String(text || '').toUpperCase().match(/\b(FEEDBACK|OTHER)\b/g);
   if (!words) return null;
@@ -81,15 +71,6 @@ export function parseTriageVerdict(text) {
 }
 
 const refusalWarned = new Set();
-/**
- * One check. `engine` is the origin run's engine (helper jobs run on Claude for engines without helpers);
- * the model is the PR comment triage job's (model-jobs.mjs `prTriage`): the project's classifier slot (its model only),
- * else the Quick jobs role (the project's team roles too), else Worca's Quick default. No model at all (Claude Code
- * signed out, nothing set): a JobModelRefusal after one console warning per project, so the watcher leaves the comment
- * unhandled and checks it again after TRIAGE_RETRY_MS (a sign-in or a role then lets it through). Throws too when the
- * call fails or the reply is unreadable; the watcher then tries again later.
- * @returns {Promise<boolean>} whether the comment asks for code changes
- */
 export async function triagePrComment({ body, author, projectKey = null, engine = 'claude', pipelineId = null, cwd = scratchDir(), signal,
   runClaudeImpl = _runClaude, pickModel = modelForJob } = {}) {
   const helper = helperEngineFor(engine);
@@ -109,20 +90,19 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
   let costUsd = null;
   let usage = null;
   const startedAt = new Date().toISOString();
+  const bridgeTag = `pr-comment-check:${pipelineId ? `${pipelineId}:` : ''}${randomUUID().slice(0, 8)}`;
   let text = '';
   try {
     ({ text } = await runClaudeImpl({
       cwd,
       systemPrompt: TRIAGE_SYSTEM_PROMPT,
       prompt: buildTriagePrompt({ body, author }),
-      // The comment is untrusted: no tools and no MCP server on Claude, a read-only sandbox elsewhere.
       allowedTools: [],
       tools: [],
       strictMcpConfig: true,
-      // Not the user's ~/.claude hooks, plugins or output style: they change how the model answers.
       ...(onClaude ? { settingSources: ['project'] } : {}),
       model: model || undefined,
-      modelEnv: onClaude ? resolveModelEnv(model) : undefined,
+      modelEnv: onClaude ? resolveModelEnv(model, { tag: bridgeTag }) : undefined,
       ...(onClaude ? {} : { engine: helper, sandbox: 'read-only' }),
       effort: pick.effort ?? AUX_EFFORT,
       spawnKind: 'aux',
@@ -136,13 +116,12 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
+    const booked = helperCost({ model, costUsd, usage, bridgeTag });
     if (pipelineId) {
-      let booked = null;
-      if (costUsd != null) { const r = resolveModelCost(model, Number(costUsd), usage); booked = Number.isFinite(r) ? r : null; }
       try {
         upsertSubAgent(pipelineId, { id: `pr-comment-check-${randomUUID().slice(0, 8)}`, label: 'pr comment check', status: 'finished',
           startedAt, finishedAt: new Date().toISOString(), costUsd: booked, subagentType: 'pr-comment-check' });
-      } catch { /* booking is best effort */ }
+      } catch {}
     }
   }
   const verdict = parseTriageVerdict(text);

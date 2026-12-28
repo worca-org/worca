@@ -1,4 +1,3 @@
-// test/runner-cost.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extractResultCost, runClaude } from '../src/core/claude-runner.mjs';
@@ -17,7 +16,7 @@ test('extractResultCost: total_cost_usd / legacy cost_usd, truthful zero, null f
     } },
     { name: 'extractResultCost returns null for non-result / costless events', run: () => {
       assert.equal(extractResultCost({ type: 'assistant', message: {} }), null);
-      assert.equal(extractResultCost({ type: 'result' }), null); // no cost field present
+      assert.equal(extractResultCost({ type: 'result' }), null);
       assert.equal(extractResultCost({ type: 'result', total_cost_usd: 'NaN' }), null);
       assert.equal(extractResultCost(null), null);
     } },
@@ -31,10 +30,6 @@ test('extractResultCost: total_cost_usd / legacy cost_usd, truthful zero, null f
 
 test('mock runClaude emits a single zero-cost result event', async () => {
   const events = [];
-  // clarify with no MOCK_OUT performs no file writes (mockClarify
-  // returns at the `if (!out)` guard before any writeFile / tool_use emit, and
-  // emits no `type:'result'` event of its own), so this is a side-effect-free way
-  // to exercise the single synthesized mock result emission.
   await runClaude({ mock: true, prompt: 'MOCK_ROLE: clarify', onEvent: (e) => events.push(e) });
   const results = events.filter((e) => e.type === 'result');
   assert.equal(results.length, 1, 'exactly one result event in mock mode');

@@ -1,6 +1,3 @@
-// The Design stage's Agents popover and dot tip (ui/public/design/agents-panel.mjs) and the chat's Plan list
-// (ui/public/design/plan-list.mjs): markup per the mock (canvas/build.mjs popover, tip, planCard, stoppedRows,
-// FAIL_CARD), every frame string as text, rows kept across paints, Stop per agent, and the M8/M12 Retry rules.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -178,7 +175,19 @@ test('M8: a failed section gets its card, Retry waits until nothing else runs, D
   assert.equal(list.el.querySelector('.dz-fail'), null);
 });
 
-// Review fix cycle 2 (M6): one post per press, and a refusal the person can see.
+test('a repaint of the Plan list keeps the focus on Retry and Details', () => {
+  const { list } = rigList();
+  const M = { ...PLAN, stopped: [{ id: 'faq', name: 'FAQ' }], failed: [{ id: 'quotes', name: 'Quotes', agentId: 'q' }], canRetry: true };
+  list.paint(M);
+  const buttons = [...list.el.querySelectorAll('.dz-retry-row button, .dz-fail button')];
+  assert.deepEqual(buttons.map((b) => b.textContent), ['Retry', 'Retry', 'Details']);
+  for (const b of buttons) {
+    b.focus();
+    list.paint({ ...M, count: 29 });
+    assert.equal(list.el.ownerDocument.activeElement === b, true, b.textContent);
+  }
+});
+
 test('a Retry posts once while its call is out; a refusal reads "Could not retry" with the server\'s word, until the next press', async () => {
   const { win, doc } = dom();
   const calls = []; const out = [];
@@ -188,7 +197,7 @@ test('a Retry posts once while its call is out; a refusal reads "Could not retry
   list.paint(M);
   const b = list.el.querySelector('.dz-retry-row button');
   const small = list.el.querySelector('.dz-retry-row small');
-  b.click(); b.dispatchEvent(new win.Event('click'));   // jsdom's click() skips a disabled button; a dispatched one does not
+  b.click(); b.dispatchEvent(new win.Event('click'));
   assert.deepEqual(calls, ['faq']);
   assert.equal(b.disabled, true);
   list.paint(M);

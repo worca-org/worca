@@ -51,7 +51,7 @@ test('a pick sets value and data-engine, redraws the trigger, focuses it and fir
 test('it opens on the value it holds now; Add model reaches the host; a disabled trigger opens nothing', () => {
   const adds = [];
   const r = rig({ onAddModel: (e) => adds.push(e) });
-  r.btn.value = 'gpt-6.1-sol'; r.btn.dataset.engine = 'codex';   // set by a host, as on a <select>
+  r.btn.value = 'gpt-6.1-sol'; r.btn.dataset.engine = 'codex';
   r.btn.click();
   assert.equal(r.opt('harness', 'codex').getAttribute('aria-selected'), 'true');
   assert.ok(r.opt('model', 'gpt-6.1-sol').querySelector('.ask-model-check'));
@@ -61,7 +61,6 @@ test('it opens on the value it holds now; Add model reaches the host; a disabled
   const d = rig({ disabled: true, title: 'Set in Settings › Memory' });
   d.btn.click();
   assert.deepEqual([d.btn.disabled, d.btn.title, d.pop()], [true, 'Set in Settings › Memory', null]);
-  // .click() on a disabled button reaches no listener; a dispatched click does, so only it shows the trigger's own guard.
   d.btn.dispatchEvent(new d.doc.defaultView.MouseEvent('click', { bubbles: true, cancelable: true }));
   assert.equal(d.pop(), null, 'a dispatched click on a disabled trigger opens nothing');
 });

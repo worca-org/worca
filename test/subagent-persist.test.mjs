@@ -1,11 +1,3 @@
-// test/subagent-persist.test.mjs
-// Layer A (DB) — upsertSubAgent / listSubAgents round-trip + idempotency + anti-clobber.
-// Seeds the FK-parent pipelines row via the production seedPipeline helper, then drives
-// the two new helpers directly: a spawn INSERT, an idempotent status-only UPDATE that
-// must NOT null the COALESCE-guarded columns (label/started_at/duration_ms/tokens/
-// cost_usd/ui_phase/subagent_type/run_model), the camelCase row->record mapping,
-// started_at,id ordering, and the detail read (readPipeline / readPipelineByKey ->
-// rowToState -> state.subAgents) that History reconstructs the live view from.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -53,16 +45,11 @@ test('idempotent upsert: telemetry and status-only finish updates keep one row a
   const proj = tmpDir('worca-cc-sa-proj-');
   const { id: pid } = await seedPipeline(proj, { title: 'Run', status: 'running' });
 
-  // Spawn carries label + startedAt + uiPhase + subagentType + runModel; a later
-  // telemetry upsert fills duration/tokens/cost.
   upsertSubAgent(pid, { id: 'toolu_ccc', label: 'build index', nodeId: 's0_0', stepIndex: 0,
     cycle: 0, stepKey: '0:s0_0', status: 'running', startedAt: '2026-06-07T00:00:03Z',
     uiPhase: 'refine', subagentType: 'general-purpose', runModel: 'sonnet' });
   upsertSubAgent(pid, { id: 'toolu_ccc', durationMs: 4200, tokens: 1500, costUsd: 0.012 });
-  // Finish: a further upsert with the SAME id carries ONLY status + finishedAt
-  // (no label/started/telemetry/uiPhase/type/model).
   upsertSubAgent(pid, { id: 'toolu_ccc', status: 'finished', finishedAt: '2026-06-07T00:00:12Z' });
-  // A second child spawned with no subagentType and no runModel.
   upsertSubAgent(pid, { id: 'toolu_ddd', label: 'AR items', nodeId: 's0_0', stepIndex: 0, cycle: 0,
     status: 'finished', startedAt: '2026-06-07T00:00:04Z' });
 
@@ -124,7 +111,6 @@ test('idempotent upsert: telemetry and status-only finish updates keep one row a
 test('listSubAgents orders by (started_at, id)', async () => {
   const proj = tmpDir('worca-cc-sa-proj-');
   const { id: pid } = await seedPipeline(proj, { title: 'Run', status: 'running' });
-  // Insert out of order; same started_at for two rows to exercise the id tiebreak.
   upsertSubAgent(pid, { id: 'toolu_z', status: 'running', startedAt: '2026-06-07T00:00:05Z' });
   upsertSubAgent(pid, { id: 'toolu_a', status: 'running', startedAt: '2026-06-07T00:00:05Z' });
   upsertSubAgent(pid, { id: 'toolu_m', status: 'running', startedAt: '2026-06-07T00:00:01Z' });
@@ -134,8 +120,6 @@ test('listSubAgents orders by (started_at, id)', async () => {
 });
 
 test('readPipelineByKey exposes state.subAgents: camelCase records in (started_at,id) order, [] when none', async () => {
-  // readPipeline(dir, id) is readPipelineByKey(projectKey(dir), id) — the same path
-  // all 3 detail endpoints use: rowToState -> listSubAgents.
   const proj = tmpDir('worca-cc-sa-rts-proj-');
   const { id: pid, key } = await seedPipeline(proj, { title: 'Demo', status: 'done',
     startedAt: '2026-06-07T00:00:00Z' });
@@ -154,7 +138,6 @@ test('readPipelineByKey exposes state.subAgents: camelCase records in (started_a
       assert.ok(detail && detail.state, 'detail resolved');
       assert.ok(Array.isArray(detail.state.subAgents), 'state.subAgents is an array');
       assert.equal(detail.state.subAgents.length, 2, 'both sub-agents reconstructed');
-      // Ordered by started_at -> the running 'first' precedes the finished 'second'.
       assert.deepEqual(detail.state.subAgents.map((s) => s.id), ['toolu_1', 'toolu_2'], 'ordered by started_at');
       assert.equal(detail.state.subAgents[0].status, 'running');
       assert.equal(detail.state.subAgents[0].label, 'first');

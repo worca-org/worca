@@ -1,10 +1,3 @@
-// test/plugin-agent-registry-ask.test.mjs
-// Ask forms spec §10: a PLUGIN agent's `ask` block is honoured only when the
-// plugin NEGOTIATES plugin API 4. Below that the block is stripped AT LOAD —
-// one choke point — and reported through the same onDrop sink NOT_META_V2 uses,
-// so the Plugins card, `worca plugin doctor` and `worca plugin list` all name it. The
-// agent itself keeps loading with its ports and its generic questions.
-// Fixture layout mirrors test/plugin-agent-registry.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -22,7 +15,6 @@ const scratch = [];
 function tmp(prefix) { const d = tmpDir(prefix); scratch.push(d); return d; }
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
 
-/** A minimal form that passes gate 1: one display item, one required select. */
 const FORM = {
   version: 1,
   title: 'Pick one',
@@ -48,9 +40,6 @@ function writeAgent(dir, key, extra = {}) {
   }, null, 2));
 }
 
-/** Lay a plugin out the way plugin-store does: versions/<sha7>/agents + a REAL
- *  current -> versions/<sha7> link + a lock entry. `range` is the engines value
- *  (null writes NO manifest at all). */
 function installFakePlugin(name, agents, { range = '>=4 <5' } = {}) {
   const versionDir = join(pluginDir(name), 'versions', 'abc1234');
   const agentsDir = join(versionDir, 'agents');

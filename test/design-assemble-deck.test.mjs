@@ -1,7 +1,3 @@
-// test/design-assemble-deck.test.mjs — Design P7 Task 4: presentation and pitch assemble on the real OpenDeck
-// `deck-stage`. The kit scripts are inlined from `work/.kit/` by a fixed list, so no doc references `.kit/` by URL;
-// shell slots do not apply to decks, and lint says so (`shell-slot-kind`, `shell-stage`).
-// Text checks on a doc that inlines the kit go through `parse`: deck-stage.js's own comments hold the stage markup.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync, copyFileSync } from 'node:fs';
@@ -26,7 +22,6 @@ const BASE = { 'shell.html': SHELL, 'tokens.css': ':root{--a:1}', 'global.js': '
 const dirs = []; after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 function seed(files) { const d = tmpDir('ddeck-'); dirs.push(d); const work = join(d, 'work'); mkdirSync(work); for (const [rel, text] of Object.entries(files)) { mkdirSync(dirname(join(work, rel)), { recursive: true }); writeFileSync(join(work, rel), text); } return work; }
 async function world(files = BASE, kind = 'pitch') { const work = seed(files); await stageDesignKit({ kind, workDir: work }); return work; }
-/** BASE with `shell`, and the three deck kit scripts copied in by hand, for rows that must stay sync. */
 function stagedSync(shell) { const work = seed({ ...BASE, 'shell.html': shell }); mkdirSync(join(work, '.kit')); for (const name of KIT_SCRIPTS) copyFileSync(join(DECK_KIT, name), join(work, '.kit', name)); return work; }
 const parse = (html) => new JSDOM(html).window.document;
 const ordered = (html, parts) => parts.reduce((at, p) => { const i = html.indexOf(p, at); assert.ok(i >= 0, `after ${at}: ${p}`); return i + p.length; }, 0);
@@ -41,7 +36,6 @@ test('run: the real stage wraps the slides, its rail off; kit scripts inline and
   ordered(r.html, [BRIDGE, 'customElements.define(\'deck-stage\'', 'window.__DECK_PIPELINE', '__deckEnhanceRan', 'window.G=1;']);
   assert.equal([...d.querySelectorAll('[src],[href]')].some((e) => /(^|\/)\.kit\//.test(e.getAttribute('src') ?? e.getAttribute('href'))), false);
   assert.equal(d.querySelectorAll('script[src]').length, 0);
-  // One element per kit script, then global.js: four scripts after the bridge, each kit file's text escaped once.
   assert.equal(d.querySelectorAll('body > script').length, 4);
   assert.equal(count(r.html, 'customElements.define(\'deck-stage\''), 1);
   assert.equal(count(r.html, '<!--worca:sections-->'), 0);
@@ -72,19 +66,15 @@ test('shell slots do not apply: every slide sits in the stage, in plan order; th
   assert.ok(html.includes('<div class="x"></div>'), 'the slot is emptied');
   const all = '<!doctype html><html><head><!--worca:head--></head><body><div data-worca-slot="s1"></div><div data-worca-slot="s2"></div><!--worca:foot--></body></html>';
   assert.throws(() => assembleDesign({ workDir: stagedSync(all), plan: DECK, mode: 'run' }), (e) => e.code === 'BAD_SHELL');
-  // Every board kind, in every mode, with or without a plan: a slot left in a build doc would be the bridge's place
-  // for that section, outside the board.
   const work = stagedSync(slotted);
   for (const [plan, kind] of [[null, 'pitch'], [{ ...DECK, kind: 'video' }, null], [DECK, null]]) {
     assert.ok(assembleDesign({ workDir: work, plan, kind, mode: 'build', bridge: BRIDGE }).html.includes('<div class="x"></div>'), `${plan?.kind ?? kind} build`);
   }
-  // dist and standalone open with no worca around them: the slot goes there too, and no worca attribute is left.
   for (const mode of ['dist', 'standalone']) {
     const out = assembleDesign({ workDir: work, plan: DECK, mode }).html;
     assert.ok(out.includes('<div class="x"></div>'), `${mode}: the slot is emptied`);
     assert.equal(out.includes('data-worca-'), false, mode);
   }
-  // Two markers are refused as one fault, as on the web.
   const twice = SHELL.replace('<!--worca:sections-->', '<!--worca:sections--><!--worca:sections-->');
   assert.throws(() => assembleDesign({ workDir: stagedSync(twice), plan: DECK, mode: 'dist' }), (e) => e.code === 'BAD_SHELL');
 });
@@ -95,7 +85,6 @@ test('a missing kit file stops the strict modes, naming it; build does not need 
   assert.ok(built);
   assert.equal(built.includes('deck-stage:not(:defined)'), false, 'the build doc never upgrades the stage');
   assert.equal(parse(built).querySelectorAll('deck-stage:not([data-worca-board])').length, 0, 'no run stage in a build doc');
-  // The caller maps the error by its field, never by its text; dist leaves no folder behind.
   assert.throws(() => assembleDesign({ workDir: work, plan: DECK, mode: 'dist' }), (e) => e.kitFile === 'deck-enhance.js');
   assert.equal(existsSync(join(dirname(work), 'dist')), false);
 });
@@ -117,8 +106,6 @@ test('lint: a slot or the stage in a deck shell is an error', async () => {
   assert.deepEqual(await rules(SHELL.replace('<!--worca:foot-->', '<div data-worca-slot="s1"></div><!--worca:foot-->')), ['shell-slot-kind']);
   assert.deepEqual(await rules(SHELL.replace('<!--worca:sections-->', '<deck-stage><!--worca:sections--></deck-stage>')), ['shell-stage']);
   assert.deepEqual(await rules(SHELL.replace('<!--worca:sections-->', '')), ['shell-marker']);
-  // A nested film wrapper counts too, and any number of stages is one error; a duplicate or unknown slot is still one
-  // shell-slot-kind per slot, and a missing marker is one shell-marker however many slots there are.
   assert.deepEqual(await rules(SHELL.replace('<!--worca:sections-->', '<main><section><div data-film></div></section></main><!--worca:sections-->')), ['shell-stage']);
   assert.deepEqual(await rules(SHELL.replace('<!--worca:sections-->', '<deck-stage></deck-stage><main><deck-stage><!--worca:sections--></deck-stage></main>')), ['shell-stage']);
   const slots = '<div data-worca-slot="s1"></div><div data-worca-slot="s1"></div><div data-worca-slot="zz"></div>';

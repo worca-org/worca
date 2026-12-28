@@ -1,5 +1,3 @@
-// test/graph-route.test.mjs — the orthogonal router: every claim provable
-// without DOM. Fixtures use real card sizes (NODE_W=220) so clearances are honest.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -12,13 +10,6 @@ const orthogonal = (pts) => pts.every((p, i) => !i || p.x === pts[i - 1].x || p.
 const insideRect = (p, r, m) =>
   p.x > r.x - m + 0.01 && p.x < r.x + r.w + m - 0.01 &&
   p.y > r.y - m + 0.01 && p.y < r.y + r.h + m - 0.01;
-/**
- * Sample every leg at 1px steps. A route is "crossing" when any sample sits
- * inside a RAW card (any leg — stubs exit outward, they never enter a card),
- * or inside a CLEARANCE-inflated card on an INTERIOR leg (the first and last
- * legs are the port exits: they legally cross their own card's clearance band
- * because the anchor sits ON the card edge).
- */
 function crossesObstacle(pts, rects) {
   for (let i = 1; i < pts.length; i += 1) {
     const a = pts[i - 1]; const b = pts[i];
@@ -34,9 +25,6 @@ function crossesObstacle(pts, rects) {
 }
 
 test('clearance headroom: stubs outrank the inflation; the inflation clears the card-top ornaments', () => {
-  // A wire hugging the clearance line carries the mid-arc `N×` pill (18px tall,
-  // centred on the line → ±9px) past ornaments overhanging the card top: .nrun
-  // at top:-9px, .npip/.ngate at -7px. 9 + 9 + 6px air = 24.
   assert.ok(ROUTE_CLEARANCE >= 24, 'the badge (±9px) must clear .nrun (-9px) with air');
   assert.ok(ROUTE_STUB > ROUTE_CLEARANCE, 'stub tips must clear their own card\'s inflated rect');
 });
@@ -53,14 +41,14 @@ test('offset rows, clear channel: orthogonal, starts and ends at the anchors, ho
   assert.ok(orthogonal(pts));
   assert.deepEqual(pts[0], a);
   assert.deepEqual(pts[pts.length - 1], b);
-  assert.equal(pts[1].y, a.y);                       // leaves horizontally
-  assert.ok(pts[1].x >= a.x + ROUTE_STUB);           // full exit stub
-  assert.equal(pts[pts.length - 2].y, b.y);          // enters horizontally
+  assert.equal(pts[1].y, a.y);
+  assert.ok(pts[1].x >= a.x + ROUTE_STUB);
+  assert.equal(pts[pts.length - 2].y, b.y);
   assert.ok(pts[pts.length - 2].x <= b.x - ROUTE_STUB);
 });
 
 test('a card square in the corridor: the route detours around it, never inside the clearance band', () => {
-  const blocker = CARD(360, 40, 300);                // sits between source (right edge 280) and target (left edge 680)
+  const blocker = CARD(360, 40, 300);
   const a = { x: 280, y: 190 }; const b = { x: 680, y: 190 };
   const obstacles = [CARD(60, 100, 200), blocker, CARD(680, 100, 200)];
   const pts = routeWire(a, b, obstacles);
@@ -69,13 +57,6 @@ test('a card square in the corridor: the route detours around it, never inside t
 });
 
 test('backward (loop) wire: a TRUE above/below tie resolves BELOW the cards', () => {
-  // Anchors at card mid-height (cards span y 60..240, inflated 48..252):
-  // above channel cost (150−48)·2 = 204 equals below (252−150)·2 = 204, turns
-  // and arrival penalty identical — a REAL tie. At the goal both candidate
-  // entries share x, y, f, turns and mid-distance, so ONLY the arrival
-  // direction can decide: §3.2's dir priority ranks 'up' (from below) over
-  // 'down' (from above). This test pins that priority — with the naive
-  // right,down,left,up order the route resolves ABOVE and this stays red.
   const from = CARD(400, 60, 180); const to = CARD(60, 60, 180);
   const a = { x: 620, y: 150 }; const b = { x: 60, y: 150 };
   const pts = routeWire(a, b, [from, to]);
@@ -85,9 +66,7 @@ test('backward (loop) wire: a TRUE above/below tie resolves BELOW the cards', ()
 });
 
 test('looseEnd ghost: a straight leftward mirror drag stays a dead-straight two-point route', () => {
-  // Arrival rules are strict-only (§3.2): a free cursor may be approached
-  // moving leftward. Without that scoping this red test paints a 3-bend staple.
-  const a = { x: 400, y: 160 };                      // input anchor on the card's left edge
+  const a = { x: 400, y: 160 };
   const pts = routeWire(a, { x: 300, y: 160 }, [CARD(400, 80)], { mirror: true, looseEnd: true });
   assert.deepEqual(pts, [a, { x: 300, y: 160 }]);
 });
@@ -107,12 +86,7 @@ test('jammed: target buried under an overlapping card still yields a clean ortho
   assert.ok(pts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)), 'never NaN');
 });
 
-// ------------------------------------------- routeAll: stagger + separation
-
 test('fan-out from ONE output anchor: siblings peel apart at distinct, id-ordered positions', () => {
-  // Empirical note: A*'s late-bend + simplify collapse the staggered stub tips
-  // here (all three raw routes bend at x=380); separateRoutes then shifts the
-  // clustered bend legs to 375/380/385. The assertions pin the visible outcome.
   const a = { x: 280, y: 116 };
   const wires = [
     { id: 'w1', a, b: { x: 400, y: 96 } },
@@ -125,8 +99,6 @@ test('fan-out from ONE output anchor: siblings peel apart at distinct, id-ordere
   assert.deepEqual(tips, [...tips].sort((p, q) => p - q), 'w1 innermost — lane order follows the id sort');
 });
 
-/** The shared-channel fixture: both anchors sit BELOW the blocker's midline, so
- *  both wires genuinely take the same below channel. */
 const CHANNEL_OBSTACLES = [CARD(60, 100, 260), CARD(360, 40, 300), CARD(680, 100, 260)];
 const CHANNEL_WIRES = [
   { id: 'wa', a: { x: 280, y: 260 }, b: { x: 680, y: 260 } },
@@ -135,7 +107,6 @@ const CHANNEL_WIRES = [
 
 test('two wires sharing a below-channel separate by a lane gap; the spread never exceeds the clearance budget', () => {
   const { raw, routes } = routeAll(CHANNEL_WIRES, CHANNEL_OBSTACLES);
-  // raw routes share the descent/channel/ascent lines; separated ones do not overlap
   const vx = (pts) => pts.filter((p, i) => i && pts[i - 1].x === p.x).map((p) => p.x);
   const sharedRaw = vx(raw.get('wa')).filter((x) => vx(raw.get('wb')).includes(x));
   assert.ok(sharedRaw.length, 'fixture really produces shared vertical channels');
@@ -167,7 +138,7 @@ test('routeAll with prev+dirty reuses far routes and re-routes near ones; a dirt
   const wires = ids.map((id, k) => ({ id, a: { x: 280, y: 116 + 300 * k }, b: { x: 400, y: 116 + 300 * k } }));
   const obstacles = ids.flatMap((_, k) => [CARD(60, 60 + 300 * k), CARD(400, 60 + 300 * k)]);
   const first = routeAll(wires, obstacles);
-  const dirty = { x: 290, y: 60, w: 60, h: 80 };                    // covers only wa's corridor
+  const dirty = { x: 290, y: 60, w: 60, h: 80 };
   const mixed = routeAll(wires, obstacles, { prev: first.raw, dirty });
   assert.equal(mixed.raw.get('wb'), first.raw.get('wb'), 'a far wire reuses the SAME cached array');
   assert.equal(mixed.raw.get('wc'), first.raw.get('wc'), 'a far wire reuses the SAME cached array');
@@ -176,18 +147,15 @@ test('routeAll with prev+dirty reuses far routes and re-routes near ones; a dirt
   assert.deepEqual(canonical.routes, routeAll(wires, obstacles).routes, 'a dirty=null pass is canonical');
 });
 
-// -------------------------------------------------- paint, midpoint, hit test
-
 test('routePathD: straight line has no Q; each corner is L + Q; radius clamps on short jogs', () => {
   assert.equal(routePathD([{ x: 0, y: 0 }, { x: 100, y: 0 }]), 'M 0 0 L 100 0');
   const d = routePathD([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 30 }]);
-  assert.equal(d, 'M 0 0 L 32 0 Q 40 0 40 8 L 40 30');           // r = 8
+  assert.equal(d, 'M 0 0 L 32 0 Q 40 0 40 8 L 40 30');
   const tight = routePathD([{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 40 }]);
-  assert.equal(tight, 'M 0 0 L 3 0 Q 6 0 6 3 L 6 40');           // r clamps to 6/2
+  assert.equal(tight, 'M 0 0 L 3 0 Q 6 0 6 3 L 6 40');
 });
 
 test('routeMid: half the arc length, exact on a two-bend elbow', () => {
-  // legs 40 + 30 + 40 = 110; midpoint 55 → 15 into the vertical leg
   assert.deepEqual(routeMid([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 30 }, { x: 80, y: 30 }]), { x: 40, y: 15 });
 });
 

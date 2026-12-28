@@ -1,4 +1,3 @@
-// test/workflow-test-trust.test.mjs — D14, D95, D96, P4-Q6: trust marks from the person's answers.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -23,11 +22,9 @@ test('never unreliable below 10 answers (D14); confirm until a round is done, th
 test('from 10 answers: 80% overall, and 70% on each side that has 3 answers or more (P4-Q6)', () => {
   assert.equal(trustOf({ answers: [...ans(true, true, 9), ...ans(false, true, 1)] }).state, TRUST.RELIABLE);
   assert.deepEqual(trustOf({ answers: [...ans(true, true, 6), ...ans(true, false, 4)] }), { state: TRUST.UNRELIABLE, n: 10, agree: 6, decides: false });
-  // 85% overall, but Worca's "not met" agrees only 1 of 3: it fails the side rule.
   const side = [...ans(true, true, 16), ...ans(false, true, 1), ...ans(false, false, 2), ...ans(true, false, 1)];
   assert.equal(trustOf({ answers: side }).state, TRUST.UNRELIABLE);
   assert.deepEqual(agreementOf(side).saidNot, { n: 3, agree: 1 });
-  // 2 "not met" answers, both wrong: too few for the side rule; 18 of 20 overall.
   assert.equal(trustOf({ answers: [...ans(true, true, 18), ...ans(false, false, 2)] }).state, TRUST.RELIABLE);
 });
 
@@ -60,7 +57,6 @@ test('answers: one per person and verdict, replaced and removed; counted per key
   assert.equal(trustFor('wf', 'f1', 'm').state, 'collecting');
 });
 
-// Rules pinned at their edges (Task 8 fix round 1).
 const mk = (purpose, met, { fp = 'f1', model = 'm' } = {}) => cs.insertJudgement({ workflowId: 'wf', exampleId: 1, fp, model, purpose, tryId: 1,
   j: { met, reason: 'r', proof: 'p', proofFound: true } }).id;
 

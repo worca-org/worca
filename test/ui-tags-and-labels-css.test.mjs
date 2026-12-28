@@ -1,5 +1,3 @@
-// test/ui-tags-and-labels-css.test.mjs — the tag line and picker rules: tokens only, no motion, wrapping, ellipsis;
-// the old strip rules are gone.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

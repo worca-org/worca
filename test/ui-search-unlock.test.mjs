@@ -1,5 +1,3 @@
-// test/ui-search-unlock.test.mjs — the hand-off after a locked top bar search result is picked (search-unlock.mjs):
-// where each lock is cleared, when the user is taken on, and when the pick is forgotten (R-po-15, 16, 19, 20, 21).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSearchUnlock } from '../ui/public/search-unlock.mjs';
@@ -11,7 +9,7 @@ function rig(state = { level: 'simple', flags: {} }) {
     levelOk: (min) => rank(state.level) >= rank(min),
     flagOk: (key) => state.flags[key] === true,
     openMode: () => log.push('mode:open'),
-    closeMode: () => { log.push('mode:close'); u.modeClosed(); },   // the real dialog reports its own close
+    closeMode: () => { log.push('mode:close'); u.modeClosed(); },
     go: (h) => log.push(`go:${h}`),
     labsHash: (k) => `settings/experimental/${k}`,
   });

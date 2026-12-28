@@ -1,6 +1,3 @@
-// test/schedules-view-notify.test.mjs — #555 §7.1: the Schedules page reports a series action's result through
-// `deps.notify` (an ok toast titled by the action, an err toast on failure), or in the opened row's note for the two
-// actions the row itself answers (Run now, Skip next).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -40,12 +37,11 @@ function mount({ routes = {} } = {}) {
   const host = document.createElement('div');
   const msgEl = document.createElement('p');
   document.body.replaceChildren(host, msgEl);
-  const deps = { confirmModal: async () => true, targetLabel: () => '', workflowLabel: () => '', notify: (o) => toasts.push(o) };
+  const deps = { confirmModal: async () => true, workflowLabel: () => '', notify: (o) => toasts.push(o) };
   const view = createSchedulesView({ host, msgEl, deps });
   return { view, toasts, msgEl, calls, host };
 }
 const row = (host, key) => [...host.querySelectorAll('.sx-row[data-key]')].find((r) => r.dataset.key === key);
-/** Open a row once; later lookups re-read it (each repaint rebuilds it, open). */
 const open = (host, key) => row(host, key).querySelector('.sx-row-btn').click();
 const act = (host, key, name) => row(host, key).querySelector(`.sx-acts [data-act="${name}"]`);
 const note = (host, key) => row(host, key).querySelector('.sx-note')?.textContent ?? '';
@@ -107,7 +103,7 @@ test('a waiting run\'s Cancel and Run now failures say what failed and the next 
       open(m.host, 't:t_1');
       act(m.host, 't:t_1', 'cancel').click();
       await settle();
-      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'Could not cancel the waiting run', detail: UNREACHABLE_DETAIL }]);
+      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'The waiting run may not have been cancelled', detail: UNREACHABLE_DETAIL }]);
       assert.equal(m.msgEl.textContent, '');
       m.view.destroy();
     } },
@@ -126,7 +122,7 @@ test('a waiting run\'s Cancel and Run now failures say what failed and the next 
       open(m.host, 's:sch_1');
       act(m.host, 's:sch_1', 'run').click();
       await settle();
-      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'Could not start the run now', detail: UNREACHABLE_DETAIL }]);
+      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'The run may have started', detail: UNREACHABLE_DETAIL }]);
       assert.equal(m.msgEl.textContent, '');
       m.view.destroy();
     } },
@@ -141,7 +137,7 @@ test('a waiting run\'s Cancel and Run now failures say what failed and the next 
       await m.view.load();
       m.host.querySelector('.sx-need [data-act="run"]').click();
       await settle();
-      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'Could not start the run now', detail: UNREACHABLE_DETAIL }]);
+      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'The run may have started', detail: UNREACHABLE_DETAIL }]);
       assert.equal(m.calls.filter((c) => c.endsWith('/resolve')).length, 0, 'a failed action resolves nothing');
       m.view.destroy();
     } },

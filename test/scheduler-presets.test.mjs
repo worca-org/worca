@@ -1,5 +1,3 @@
-// test/scheduler-presets.test.mjs — a schedule follows its run preset (#712 slice 3, D1–D5): the link is kept, the
-// preset is read at fire time, and a broken or deleted preset fails the ticket with a reason that names the item.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -27,10 +25,10 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_PROJECTS_ROOT = projectsRoot;
   process.env.WORCA_MOCK = '1';
-  process.env.WORCA_IDENTITY_HEADER = H;   // a request without the header is the local install (sees every preset)
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_HEADER = H;
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const mod = await import('../ui/server.mjs');
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -49,7 +47,6 @@ after(async () => {
   if (projectDir) await rm(projectDir, { recursive: true, force: true, maxRetries: 10 });
 });
 
-// humanInLoop: false — a fired mock run must not park at wf_default's approval gates until the file's after().
 const savePreset = async (name, setup) => (await (await post('/api/presets', { name, scope: { kind: 'project', projectDir: project.path },
   setup: { workflowId: 'wf_default', mock: true, humanInLoop: false, ...setup }, basis: { projectDir: project.path } })).json()).preset;
 const scheduleFrom = async (preset, extra = {}) => {
@@ -59,7 +56,6 @@ const scheduleFrom = async (preset, extra = {}) => {
   return r.json();
 };
 const runNow = async (id) => (await post(`/api/schedules/${id}/run-now`)).json();
-// run_setup is written when the run's row is created, after invokeStartRun returns (same idea as api-schedules `until`).
 async function until(fn, ms = 20000) {
   const end = Date.now() + ms;
   for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 50)); }
@@ -78,15 +74,12 @@ test('the schedule keeps the link, never a presetId inside its stored request', 
 test('editing a preset after scheduling changes the body the fired run uses', { timeout: 120000 }, async () => {
   const preset = await savePreset('Quick fix', { guardrailsId: 'normal', overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5' } } } });
   const made = await scheduleFrom(preset);
-  // claude-sonnet-4-6 is in the catalog (src/core/config.mjs); an id outside it would be refused at fire time.
   const put = await send('PUT', `/api/presets/${preset.id}`, { setup: { ...preset.setup, guardrailsId: 'secure',
     overlay: { ...preset.setup.overlay, nodes: { ...preset.setup.overlay.nodes, n_plan: { model: 'claude-sonnet-4-6', effort: 'high' } } } },
     basis: { projectDir: project.path } });
   assert.equal(put.status, 200, await put.clone().text());
   const fired = await runNow(made.runId);
   assert.equal(fired.status, 'fired', JSON.stringify(fired));
-  // run-now's pipelineId is almost always null: fireTicket answers { ok: true } and the ticket learns its pipeline id
-  // on the run's first `state` event. Wait for it on the ticket instead.
   const { getTicket } = await import('../src/core/scheduler.mjs');
   const { readRunSetup } = await import('../src/core/run-presets-store.mjs');
   const pid = await until(() => getTicket(made.runId)?.pipelineId);
@@ -117,7 +110,6 @@ test('a deleted preset fails the ticket naming the preset; a repeating series fa
   const now = await runNow(made.runId);
   assert.equal(now.status, 'failed');
   assert.equal(now.failReason, 'Preset "Gone soon" no longer exists');
-  // The series "Run now" button (runScheduleNow) mints its own occurrence: it follows the preset too.
   const extra = await runNow(made.scheduleId);
   assert.notEqual(extra.runId, made.runId);
   assert.equal(getTicket(extra.runId).presetId, preset.id);
@@ -130,15 +122,13 @@ test('a deleted preset fails the ticket naming the preset; a repeating series fa
   assert.equal(row.presetGoneName, 'Gone soon');
 });
 
-// PR #769 review: the keys a start set apart from the preset are kept at fire time; the rest follow the preset.
 test('overriddenKeys names the keys a start changed; bodyFollowingPreset keeps exactly those', async () => {
   const { overriddenKeys, bodyFollowingPreset } = await import('../src/shared/run-presets.mjs');
   const preset = { id: 'rp_x', scope: { kind: 'project', ref: 'p' }, setup: { workflowId: 'wf_default', engine: 'claude' } };
-  // An Ask card on a Permissive preset (no guardrailsId) that had to name Normal, and picked another workflow.
   const card = { projectDir: '/p', prompt: 'x', workflowId: 'wf_other', engine: 'claude', guardrailsId: 'normal' };
   const keep = overriddenKeys(card, preset.setup);
   assert.deepEqual(keep, ['workflowId', 'guardrailsId']);
-  const later = { ...preset, setup: { workflowId: 'wf_default', engine: 'codex' } };   // the preset edited after scheduling
+  const later = { ...preset, setup: { workflowId: 'wf_default', engine: 'codex' } };
   const body = bodyFollowingPreset(card, later, { keep });
   assert.equal(body.guardrailsId, 'normal', 'the card\'s guardrails win over a Permissive preset');
   assert.equal(body.workflowId, 'wf_other', 'the card\'s workflow is kept');
@@ -148,7 +138,7 @@ test('overriddenKeys names the keys a start changed; bodyFollowingPreset keeps e
 
 test('a field changed in the form before scheduling stays as set when the preset is edited later', { timeout: 120000 }, async () => {
   const preset = await savePreset('Form change', { guardrailsId: 'normal', overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5' } } } });
-  const made = await scheduleFrom(preset, { guardrailsId: 'secure' });   // the person picked Secure in the form
+  const made = await scheduleFrom(preset, { guardrailsId: 'secure' });
   const { getTicket } = await import('../src/core/scheduler.mjs');
   assert.deepEqual(getTicket(made.runId, { withRequest: true }).request.internal.presetOverrides, ['guardrailsId']);
   const put = await send('PUT', `/api/presets/${preset.id}`, { setup: { ...preset.setup, guardrailsId: 'normal',
@@ -164,12 +154,10 @@ test('a field changed in the form before scheduling stays as set when the preset
 });
 
 test('a ticket from an Ask card never fires on Permissive, whatever the preset resolves to', async () => {
-  // No guardrailsId: a start reads it as the install default (V21), Permissive on an install from before v71.
   const preset = await savePreset('Loose', {});
   const { createTicket } = await import('../src/core/scheduler.mjs');
   const { prepare, GUARDRAILS_DEFAULT_META_KEY } = await import('../src/core/db.mjs');
   const ticket = () => createTicket({ title: 'nightly', projectDir: project.path, runAtMs: Date.now() + 86400000,
-    // A ticket stored without presetOverrides (as one made before the fix): the card's Normal is not kept.
     request: { projectDir: project.path, prompt: 'nightly', guardrailsId: 'normal', internal: { presetName: 'Loose' } },
     askThreadId: 'th_test', askCardId: 'card_test', presetId: preset.id });
   prepare("INSERT OR REPLACE INTO store_meta (key, kind, data) VALUES (?, 'setting', ?)").run(GUARDRAILS_DEFAULT_META_KEY, JSON.stringify('permissive'));
@@ -181,7 +169,6 @@ test('a ticket from an Ask card never fires on Permissive, whatever the preset r
   } finally {
     prepare('DELETE FROM store_meta WHERE key = ?').run(GUARDRAILS_DEFAULT_META_KEY);
   }
-  // A fresh install's default is Normal, so the same preset is no Permissive start.
   const fresh = await runNow(ticket().id);
   assert.doesNotMatch(String(fresh.failReason || ''), /resolves to Permissive/);
 });

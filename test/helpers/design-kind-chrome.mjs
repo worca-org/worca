@@ -1,34 +1,15 @@
-// A rig for the deck and video chrome (ui/public/design/kind-chrome.mjs) with no stage around it: a JSDOM `.dz-wrap`,
-// a `createKindChrome` posting into a list, a crew colour, and a fake rail frame host. It keeps the view state the real
-// stage's model would (`selectKindChrome`) and hands the chrome a `kindChromeView` of it on every change, as the stage's
-// `dispatch` does.
-//
-//   chrome.setPlan({sections})      the plan's sections (removed ones left out, as the model does)
-//   chrome.resize({cw, ch})         the stage's size
-//   chrome.onDesignFrame(frame)     a `design-build` (or a snapshot's build) sets the round's status
-//   chrome.setDocMode(mode)         a newly loaded doc: the view takes `docMode`, then the chrome sees its `ready`
-//   chrome.onFrameMessage(msg)      a C-6 message, passed through
-//   chrome.viewState() / restore(v)  the slide and film time to save, and to put back with the next run doc's ready
-//   chrome.silence()                the stage lost its frame: the film's sound stops
 import { JSDOM } from 'jsdom';
 import { createKindChrome } from '../../ui/public/design/kind-chrome.mjs';
 import { kindChromeView } from '../../ui/public/design/kind-view.mjs';
 
-/** Three slides: one done, one being written, one still planned. */
 export const SLIDES = Object.freeze([
   Object.freeze({ id: 's1', job: 'Title', status: 'done', agentId: 'a_1' }),
   Object.freeze({ id: 's2', job: 'Problem', status: 'writing', agentId: 'a_2' }),
   Object.freeze({ id: 's3', job: 'Ask', status: 'planned', agentId: null }),
 ]);
 
-// The model's OPEN_BUILD: a round with agents at work, or paused on a question.
 const LIVE = Object.freeze(['planning', 'building', 'integrating', 'paused']);
 
-/**
- * @param {{kind?: string, sections?: object[], cw?: number, ch?: number, loadTracks?: () => Promise<object|null>,
- *   fileUrl?: (name: string) => string}} [o] `loadTracks` and `fileUrl` go to the chrome as given: a video given both
- *   plays its sound (stub the page's media first)
- */
 export function rig({ kind = 'pitch', sections = SLIDES, cw = 1096, ch = 900, loadTracks, fileUrl } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="dz-wrap"></div></body></html>', { url: 'http://localhost/' });
   const win = dom.window;

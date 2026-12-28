@@ -1,10 +1,8 @@
-// test/ui-dot-orb.test.mjs — the worca orb (ui/public/dot-orb.mjs): phases, the shared frame loop, the jsdom-safe path.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createDotOrbs, orbSphere, ORB_PHASES, turnPhase } from '../ui/public/dot-orb.mjs';
 
-/** A window with a hand-cranked rAF and a 2d context that counts its dots. */
 function rig({ reduced = false } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>');
   const win = dom.window;
@@ -87,7 +85,7 @@ test('two orbs share one loop; a hidden live orb keeps the loop but draws nothin
   const orbs = createDotOrbs({ doc: r.doc, win: r.win });
   const a = r.place(orbs.create(22));
   const b = orbs.create(16);
-  r.doc.body.appendChild(b);                       // connected, offsetParent null: out of sight
+  r.doc.body.appendChild(b);
   orbs.set(a, 'tool'); orbs.set(b, 'write');
   r.crank();
   const before = r.ctx.arcs;
@@ -118,16 +116,14 @@ test('an orb that left the loop while detached re-reads its ink when it is back:
   r.place(el);
   orbs.set(el, 'think');
   assert.equal(r.ctx.fillStyle, 'rgb(24, 24, 27)');
-  // The turn ends on screen: the orb eases to rest, the rebuilt thread drops its row, and the loop lets it go.
   orbs.set(el, 'rest');
   el.remove();
   r.crank(130);
   assert.equal(r.pending(), false, 'past the detached grace: the loop let it go');
   theme('rgb(236, 236, 233)');
-  r.place(el);                                       // the next turn re-parents the same canvas
+  r.place(el);
   orbs.set(el, 'think');
   assert.equal(r.ctx.fillStyle, 'rgb(236, 236, 233)', 'the new theme\'s ink, not the last turn\'s');
-  // An orb already still when its row went (the chat was out of sight) leaves at the next create()'s sweep instead.
   orbs.set(el, 'rest');
   for (let i = 0; i < 2000 && r.pending(); i += 1) r.crank();
   el.remove();

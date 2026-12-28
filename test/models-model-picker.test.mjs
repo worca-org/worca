@@ -1,6 +1,3 @@
-// test/models-model-picker.test.mjs — the Jobs tab's model and effort picker (models-menu P6 Task 2, DESIGN JOB-3…JOB-5,
-// CAT-8): the short list and the rest for one harness, the three panes as data, what a pick turns a value into, the
-// button's label, and the open menu in the Chat composer's grammar (ask-panel.mjs openPopover / menuItem).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -36,7 +33,6 @@ function setup() {
   return { doc, win, anchor, picks, open };
 }
 const menuOf = (doc) => doc.querySelector('.menu.ask-pop.ask-pop-model.mdl-pick-pop[role="menu"]');
-// A row's label: its .ask-model-name, else its first span (Effort, More models, a back row).
 const itemNamed = (doc, name) => [...menuOf(doc).querySelectorAll('.menu-item')].find((b) => {
   const n = b.querySelector('.ask-model-name') || b.querySelector('span');
   return !!n && n.textContent === name;
@@ -51,14 +47,10 @@ test('the short list and the rest: one per family, the own models, the blocked o
   assert.deepEqual(splitForPicker(CAT, 'cursor'), { primary: [], rest: [] });
   const signedOut = CAT.map((m) => (m.id === 'or-grok' ? { ...m, signInReason: 'not_signed_in' } : m));
   assert.equal(splitForPicker(signedOut, 'claude').rest.find((m) => m.id === 'or-grok').hint, 'Needs sign-in');
-  // The current pick holds its family's slot, so Opus 5 stays in the rest.
   assert.deepEqual(ids(splitForPicker(CAT, 'claude', 'claude-opus-5-5').primary), ['claude-opus-5-5', 'claude-haiku-4-5', 'my-gw']);
-  // Entries are copies: the catalogue rows are never marked.
   assert.equal(CAT.find((m) => m.id === 'or-grok').blocked, undefined);
-  // Your own models are never demoted, however many there are.
   const two = [...CAT, { id: 'my-gw-2', label: 'My GW 2', custom: 'global', efforts: ['high'] }];
   assert.deepEqual(ids(splitForPicker(two, 'claude').primary), ['claude-opus-5-5', 'claude-haiku-4-5', 'my-gw', 'my-gw-2']);
-  // Codex built-ins keep the newest of each family (astra, sol, terra, luna) in primary and demote older versions.
   const codexCat = [
     { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', engine: 'codex', efforts: ['high', 'ultra'] },
     { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', engine: 'codex', efforts: ['low', 'high'] },
@@ -78,14 +70,11 @@ test('the current pick is always up front, hidden, blocked or gone (case 2)', ()
   assert.ok(ids(grok.primary).includes('or-grok'));
   assert.equal(grok.primary.find((m) => m.id === 'or-grok').blocked, undefined);
   assert.ok(!ids(grok.rest).includes('or-grok'));
-  // Catalogue order, as the Chat picker: Opus 5.5 took the Opus slot before the loop met the picked Opus 5, and stays.
   const opus5 = splitForPicker(CAT, 'claude', 'claude-opus-5');
   assert.deepEqual(ids(opus5.primary), ['claude-opus-5-5', 'claude-opus-5', 'claude-haiku-4-5', 'my-gw']);
   assert.deepEqual(ids(opus5.rest), ['or-grok']);
-  // The picked model's family counts as seen: a later Opus goes to the rest.
   const later = [...CAT, { id: 'claude-opus-4-1', label: 'Opus 4.1', efforts: ['high'] }];
   assert.deepEqual(ids(splitForPicker(later, 'claude', 'claude-opus-5-5').rest), ['claude-opus-5', 'or-grok', 'claude-opus-4-1']);
-  // A stored pick from another harness still shows in its own picker.
   assert.ok(ids(splitForPicker(CAT, 'claude', 'gpt-6.1-sol').primary).includes('gpt-6.1-sol'));
   const gone = items({ value: { model: 'deleted-one' } });
   const row = itemOf(gone, 'deleted-one (not in the catalog)');
@@ -103,7 +92,6 @@ test('the main pane: clear item, the short list, Effort and More models (case 3)
     assert.equal(typeof i.tick, 'boolean');
     assert.equal(typeof i.disabled, 'boolean');
   }
-  // CAT's short list is one connection: no heads in the main pane.
   assert.equal(main.filter((i) => i.kind === 'head').length, 0);
   assert.deepEqual(main.filter((i) => i.model).map((i) => i.label), ['Opus 5.5', 'Haiku 4.5', 'My GW']);
   const effort = itemOf(main, 'Effort');
@@ -121,9 +109,7 @@ test('the main pane: clear item, the short list, Effort and More models (case 3)
   assert.equal(none[0].tick, true);
   assert.equal(itemOf(none, 'Effort').hint, 'Model default');
   assert.equal(itemOf(items({ value: { model: 'claude-opus-5-5' } }), 'Effort').hint, 'Model default');
-  // Nothing left over: no More models row.
   assert.equal(itemOf(pickerItems({ catalog: CAT, engine: 'codex', clearLabel: 'x' }), 'More models'), undefined);
-  // An effort-only value: the clear item is not ticked.
   assert.equal(items({ value: { effort: 'high' }, allowEffortOnly: true })[0].tick, false);
 });
 
@@ -133,7 +119,6 @@ test('Effort is off without a model, on a model-only job and with no effort list
   assert.equal(at({ value: null, allowEffortOnly: true })[0], false);
   assert.deepEqual(at({ value: { model: 'claude-opus-5-5' }, modelOnly: true }), [true, 'not supported']);
   assert.deepEqual(at({ value: null, allowEffortOnly: true, engine: 'cursor' }), [true, 'not supported']);
-  // A model without efforts (Grok, once picked) reads "not supported" too.
   assert.deepEqual(at({ value: { model: 'or-grok' } }), [true, 'not supported']);
 });
 
@@ -149,7 +134,6 @@ test('the effort pane: back row, Model default, then the model\'s efforts or the
   const none = pane(null);
   assert.deepEqual(none.filter((i) => i.kind === 'item' && !i.back).map((i) => i.label), ['Model default', 'medium', 'high', 'xhigh', 'max']);
   assert.equal(itemOf(none, 'Model default').tick, true);
-  // A stored id the catalogue lost: the harness's efforts.
   assert.deepEqual(pane({ model: 'gone' }).filter((i) => i.kind === 'item' && !i.back).map((i) => i.label), ['Model default', 'medium', 'high', 'xhigh', 'max']);
 });
 
@@ -184,15 +168,11 @@ test('picking the ticked "<id> (not in the catalog)" row again keeps its effort;
   const gone = { model: 'gone', effort: 'high' };
   assert.deepEqual(applyPick(gone, { type: 'model', id: 'gone' }, o), { model: 'gone', effort: 'high' });
   assert.deepEqual(applyPick(gone, { type: 'model', id: 'gone' }, { ...o, modelOnly: true }), { model: 'gone' }, 'a model-only job never takes an effort');
-  // From the lost id to a catalogue model: the new model's list decides (Haiku: medium, high).
   assert.deepEqual(applyPick(gone, { type: 'model', id: 'claude-haiku-4-5' }, o), { model: 'claude-haiku-4-5', effort: 'high' });
   assert.deepEqual(applyPick({ model: 'gone', effort: 'max' }, { type: 'model', id: 'claude-haiku-4-5' }, o), { model: 'claude-haiku-4-5' });
-  // A catalogue model picked again still drops an effort it does not list.
   assert.deepEqual(applyPick({ model: 'claude-haiku-4-5', effort: 'max' }, { type: 'model', id: 'claude-haiku-4-5' }, o), { model: 'claude-haiku-4-5' });
-  // Acts with no id are not re-picks: an effort-only value still clears and changes.
   assert.equal(applyPick({ effort: 'high' }, { type: 'clear' }, o), null);
   assert.deepEqual(applyPick({ effort: 'high' }, { type: 'effort', effort: 'max' }, { ...o, allowEffortOnly: true }), { effort: 'max' });
-  // In the open menu: the lost row has the tick and the focus, and picking it hands back the stored value.
   const { doc, picks, open } = setup();
   open({ value: gone });
   const row = itemNamed(doc, 'gone (not in the catalog)');
@@ -227,7 +207,6 @@ test('the open menu is the Chat grammar: a pick closes it, focuses the button, t
     assert.ok(b.matches('button.menu-item.ask-pop-item[role="menuitem"][type="button"]'));
     assert.equal(b.tabIndex === -1 || b === doc.activeElement, true);
   }
-  // Ticked on open: nothing is picked, so the clear item has the tick and the focus.
   assert.ok(first.querySelector('.ask-model-check'));
   assert.equal(doc.activeElement, first);
   assert.ok(menu.querySelector('.ask-pop-divider'));
@@ -278,7 +257,6 @@ test('Escape closes it and focuses the button, and no later handler sees the key
   assert.equal(ev.defaultPrevented, true);
   assert.equal(later, 0);
   assert.deepEqual(picks, []);
-  // Closed: Escape is the page's again.
   doc.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   assert.equal(later, 1);
 });
@@ -289,7 +267,6 @@ test('Effort redraws the pane in place; a disabled Effort item fires nothing', (
   const off = itemNamed(doc, 'Effort');
   assert.equal(off.disabled, true);
   assert.ok(off.title);
-  // A dispatched click reaches a disabled button (jsdom's click() would skip it).
   off.dispatchEvent(new doc.defaultView.MouseEvent('click', { bubbles: true }));
   assert.ok(menuOf(doc).querySelector('.ask-pop-row-value'));
   assert.equal(menuOf(doc).querySelector('.ask-pane-back'), null);

@@ -1,6 +1,3 @@
-// test/chat-widgets-server-facts.test.mjs — the server's side of a widget's facts (plan 01 C6, README S6): it reads
-// the database and calls plan 02's builders, so `get_widgets`, the column's order and the screen agree. Seeded runs
-// on a temp home; a neutral graph written here (O6, O7).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -18,7 +15,7 @@ import { EMPTY_WIDGET_DOC } from '../src/core/chat-widgets/store.mjs';
 
 useTempHome(after);
 const projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-wfacts-proj-'));
-after(() => rmSync(projectDir, { recursive: true, force: true }));   // only a key source: nothing is written in it
+after(() => rmSync(projectDir, { recursive: true, force: true }));
 
 const OUT = { id: 'out', type: 'md', when: 'always' };
 const node = (id, kind, label, inputs, outputs) => ({
@@ -26,7 +23,6 @@ const node = (id, kind, label, inputs, outputs) => ({
   ports: { inputs, outputs, await: kind === 'agent' },
 });
 const wire = (id, from, fromPort, to, toPort) => ({ id, from: { node: from, port: fromPort }, to: { node: to, port: toPort }, loop: false });
-/** task → a → b → c (runs once per item) → end */
 const STEPPER = {
   version: 2, template: { id: 'wf_neutral', name: 'Neutral' },
   graph: {
@@ -94,7 +90,6 @@ test('files are loaded, never read synchronously', async () => {
   assert.deepEqual(files, fileFactsOf(rows), 'the index, in index order');
   for (const path of ['a.md', 'notes/b.md']) assert.ok(files.some((f) => f.path === path), path);
   assert.deepEqual(files.find((f) => f.path === 'notes/b.md'), { path: 'notes/b.md', name: 'b.md' });
-  // Every other kind answers as serverFacts does.
   assert.deepEqual(facts('run', id), serverFacts('run', id));
 });
 

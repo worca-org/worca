@@ -1,5 +1,3 @@
-// test/exec-env-project-env.test.mjs — per-project environments (plans/e2b-execution-design.md §18): the spec schema and
-// hash, the record in worca's DB, the e2b fallback order, staleness, and builds that run only in the server process.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -71,7 +69,6 @@ test('e2b server identity: the normalised E2B_API_URL (E2B Cloud when unset) plu
   const local = e2bServerIdentity({ E2B_API_KEY: 'e2b_localkey99', E2B_API_URL: 'http://LOCALHOST:3000/' });
   assert.equal(local.id, e2bServerIdentity({ E2B_API_KEY: 'e2b_localkey99', E2B_API_URL: 'http://localhost:3000' }).id);
   assert.equal(local.label, 'http://localhost:3000 (key e2b_…ey99)');
-  // An SSH tunnel to a remote server and a local one can share the URL: the key (its team) tells them apart.
   assert.notEqual(e2bServerIdentity({ E2B_API_KEY: 'e2b_remotekey1', E2B_API_URL: 'http://localhost:3000' }).id, local.id);
   assert.doesNotMatch(JSON.stringify(local), /localkey/);
 });
@@ -171,6 +168,18 @@ test('in the server process: a build records name/specHash/baseVersion/builtAt/b
   } finally { markServerProcess(false); }
 });
 
+test('a listener that throws at the end of a build does not reject the build nobody waits for, or change its outcome', async () => {
+  markServerProcess(true);
+  try {
+    const k = key(); setProjectEnvSpec(k, {});
+    for (const [backend, state] of [['loopback', 'done'], ['loopfail', 'error']]) {
+      const job = startEnvironmentBuild({ projectKey: k, backend, onState: (j) => { if (j.state !== 'running') throw new Error('listener'); } });
+      await assert.doesNotReject(job.done);
+      assert.equal(job.state, state);
+    }
+  } finally { markServerProcess(false); }
+});
+
 test('a failed build keeps the previous record', async () => {
   markServerProcess(true);
   try {
@@ -216,7 +225,6 @@ test('e2b egress: a project field, open unless set to allow; allow hands the run
   assert.equal(t.name, 'worca-agent', 'the egress field never names a template');
   assert.deepEqual(t.notes.filter((n) => /^sandbox network/.test(n.text)), [{ level: 'info',
     text: `sandbox network: allow, so the sandbox reaches only registry.npmjs.org; the model relay still works. ${field.help}` }]);
-  // A denied name under an allowed wildcard cannot be carved out in E2B: the run log says so, Sandbox.create never sees the key.
   const w = resolveRunEnvironment(e2b, k, { env: { WORCA_EGRESS_ALLOW: '.github.com', WORCA_EGRESS_DENY: 'gist.github.com' } });
   assert.deepEqual(w.network, { allowOut: ['github.com', '*.github.com'], denyOut: ['0.0.0.0/0'] });
   assert.ok(w.notes.some((n) => n.level === 'warn' && n.text === 'sandbox network: WORCA_EGRESS_DENY names gist.github.com, which an allowed wildcard covers; E2B cannot carve it out, so it stays reachable.'));
@@ -229,7 +237,6 @@ test('e2b egress: a project field, open unless set to allow; allow hands the run
   assert.deepEqual(Object.keys(view.fields.find((f) => f.key === 'template')).sort(), ['hint', 'key', 'label', 'value'], 'the template field is unchanged');
 });
 
-// From #1620 (the spec on its own): the stricter checks and the record's shape, kept so the spec's contract stays tested.
 test('spec: a stored spec is version 1; every refusal is an EnvSpecError with its code', () => {
   assert.equal(normalizeEnvSpec({}).version, ENV_SPEC_VERSION);
   for (const [input, re] of [

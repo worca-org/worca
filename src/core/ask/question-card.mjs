@@ -1,12 +1,11 @@
-// src/core/ask/question-card.mjs — the `question` card (freeform chat D5): a bounded choice or a text answer the model
-// asks for with ask_question. Validated in the MCP child (what the model sees) and again in the parent (which alone
-// mints the card); answered on the cards route; continued by a `[worca event] question card …` turn. Pure.
+import { proseHead } from './redact.mjs';
+import { plainTags } from './card-event-text.mjs';
+
 export const QUESTION_LIMITS = Object.freeze({ question: 300, options: 25, optionId: 40, optionLabel: 100, optionDescription: 100, placeholder: 100, answerText: 2000 });
 const OPTION_ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const L = QUESTION_LIMITS;
 const oneLine = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v);
 
-/** input → {ok:true, card} | {ok:false, errors:[...]}. Never throws on junk. */
 export function validateQuestion(input) {
   const errors = [];
   const i = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
@@ -34,7 +33,6 @@ export function validateQuestion(input) {
     ...(i.placeholder ? { placeholder: i.placeholder.trim() } : {}) } };
 }
 
-/** A route body against a stored question card → {ok:true, patch, answerText} | {ok:false, error}. */
 export function checkQuestionAnswer(card, body) {
   const b = body && typeof body === 'object' ? body : {};
   if (card.answer === 'choice') {
@@ -47,12 +45,13 @@ export function checkQuestionAnswer(card, body) {
   return { ok: true, patch: { answerText: t }, answerText: t };
 }
 
-/** The event turn's text (the mock matches its start: keep the prefix stable). */
+const quoted = (text) => plainTags(JSON.stringify(text));
+
 export function questionEventPrompt({ cardId, card, answerText, choice = null }) {
-  const what = card.answer === 'choice' ? `option "${choice}" (${JSON.stringify(answerText)})` : `text ${JSON.stringify(answerText)}`;
-  return `[worca event] question card ${cardId} answered: ${what}. The question was ${JSON.stringify(card.question)}. Continue from the answer.`;
+  const what = card.answer === 'choice' ? `option "${choice}" (${quoted(answerText)})` : `text ${quoted(answerText)}`;
+  return `[worca event] question card ${cardId} answered: ${what}. The question was ${quoted(card.question)}. Continue from the answer.`;
 }
 
 export function questionNoticeText({ card, answerText }) {
-  return `Answered: ${String(answerText).slice(0, 120)}${card.answer === 'text' && answerText.length > 120 ? '…' : ''}`;
+  return `Answered: ${proseHead(answerText, 120)}${card.answer === 'text' && answerText.length > 120 ? '…' : ''}`;
 }

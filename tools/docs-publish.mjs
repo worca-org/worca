@@ -1,15 +1,5 @@
 #!/usr/bin/env node
-// Publish docs.worca.dev: fast-forward the `docs-live` pointer to a commit on dev.
-//
-//   npm run docs:publish                 # docs-live -> origin/dev
-//   npm run docs:publish -- --to <ref>   # docs-live -> <ref> (must be on origin/dev)
-//   npm run docs:publish -- --dry-run    # every check, no push
-//
-// Cloudflare Workers Builds deploys `docs-live` (docs-site/README.md). Before moving
-// it, this checks that the target is on origin/dev and a fast-forward of docs-live,
-// that its newest changelog entry has its page, and that the site actually builds
-// from the target's tree (docs-site/build.mjs run on a `git archive` of it) — so a
-// broken entry never reaches the pointer.
+// Usage: npm run docs:publish -- [--to <ref>] [--dry-run] pushes docs-live, and Cloudflare then deploys docs.worca.dev
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -49,7 +39,6 @@ if (!gitOk('merge-base', '--is-ancestor', live, target)) {
   fail(`docs-live (${short(live)}) is not an ancestor of ${short(target)}; it only ever fast-forwards along dev`);
 }
 
-// --- the changelog at the target ---------------------------------------------
 let entries;
 try {
   entries = JSON.parse(git('show', `${target}:docs/changelog/entries.json`));
@@ -68,11 +57,8 @@ if (stableVersion && !versions.includes(stableVersion)) {
   warnings.push(`${stableVersion} is released (tag ${stable}) but has no changelog entry yet`);
 }
 
-// --- build the target's tree exactly as Workers Builds will --------------------
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'worca-docs-publish-'));
 try {
-  // The paths build.mjs reads: changelog pages point at ui/public/assets for the logo; the
-  // /architecture/ page copies the C4 viewer and its dagre from ui/public/c4.
   const archive = spawnSync('git', ['archive', '--format=tar', target, 'package.json', 'docs', 'docs-site', 'ui/public/assets', 'ui/public/c4'], {
     cwd: repo, maxBuffer: 1024 * 1024 * 1024,
   });

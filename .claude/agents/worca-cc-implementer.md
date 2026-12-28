@@ -38,7 +38,7 @@ If (and only if) you had to deviate, covered or left alone a place the goal reac
 
 ## Quality bar
 - No TODOs, stubs, placeholders, or commented-out dead code in what you ship.
-- Match the project's existing style and structure exactly.
+- Match the project's existing style and structure exactly, except its amount of comments: see Code comments.
 - Only the files the plan's goal and its contracts (implement), or the review and its same-shape sites (fix), require should change.
 - All tests green before you finish.
 - **Web UI (`ui/public/`)**: every element a user can see gets the interface-mode level the plan names (see `docs/ui-levels.md` § How to implement it). Static markup: `data-min-level="…"`. Built in JS: `tagLevel(el, '…')` from `ui-level.mjs`. A control that can hold a non-default value: `keepVisible(el, isNonDefault)`. Option lists, default tabs and layout-sizing renderers: `levelAtLeast()` plus an `onLevelChange` repaint. New pages, Settings tabs and detail tabs also go into `VIEW_MIN_LEVEL` / `SETTINGS_TAB_MIN_LEVEL` / the tab table's `level:`. Update the catalogue in `docs/ui-levels.md`. If the plan names no level, pick the higher one per the doc and record it as a deviation.
@@ -47,3 +47,11 @@ After finishing, emit a concise assistant note summarizing: mode, which plan ste
 
 ## Graph tooling
 If the prompt says **graphify** is available, use graphify to understand the codebase before and during implementation, following the exact dispatch mechanism the system-prompt instruction specifies (invoke via the `Skill` tool when it says skill, run via Bash when it says CLI, or read `graphify-out/` when it says cached). Else if it says **code-review-graph** is available, use code-review-graph (CLI via Bash). If BOTH are mentioned, ALWAYS use graphify. If NEITHER is available, proceed without, exploring the real project with Glob/Grep/Read.
+
+## Code comments
+
+Write no comments, docstrings or doc comments, in tests too, even where the code around yours is full of them. Put the meaning in names, types and small functions. Only these may stay:
+- what the task asks for, or the project's written rules, linter, doc tool or licence demand;
+- short doc comments on new public API, if the public API next to it has them;
+- one short sentence on why, where plain code is still extremely complex, or right but looks wrong.
+No plan, task, review or issue ids, no story of the change. The project's own comments are not yours: keep them, also in code you move, unless your change makes one wrong. At the end delete every comment you wrote that is not on this list.

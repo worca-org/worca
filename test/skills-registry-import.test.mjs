@@ -1,13 +1,11 @@
-// test/skills-registry-import.test.mjs — staging an import (skills registry design §2b-8, §5 import consent, §7):
-// a folder, a pasted SKILL.md, one of ~/.claude/skills; the proposed name; limits checked before copying;
-// discard; stale stages; the ~/.claude/skills listing; stage → commit.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync, utimesSync, chmodSync, lstatSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync, readlinkSync, rmSync, utimesSync, chmodSync, lstatSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { RESPELLED, respelledTmpDir } from './helpers/tmp.mjs';
 import { copyFixture, writeSkill, skillMd, POSIX } from './helpers/skills-registry-fixtures.mjs';
 import { stageImport, discardStage, listHomeSkills, STAGE_TTL_MS } from '../src/core/skills-registry/import.mjs';
 import { commitImport, readSkillLibrary, stagesDir, SkillLibraryError } from '../src/core/skills-registry/library.mjs';
@@ -45,6 +43,18 @@ test('a folder: staged under tmp/skills/<16 hex>, origin recorded, inspected, co
   assert.equal(e.hash, s.inspection.hash);
   assert.deepEqual(Object.keys(readSkillLibrary().skills), ['beta-scripts']);
   assert.deepEqual(stages(), []);
+});
+
+test('a folder typed in another spelling: an absolute link to its own file is staged as a link in the stage', { skip: !POSIX || RESPELLED.skip }, async () => {
+  const { disk, typed } = respelledTmpDir('worca-skills-import-typed-');
+  const d = writeSkill(join(disk, 'my-skill'), { 'SKILL.md': skillMd('my-skill'), 'docs/ref.md': 'ref' });
+  for (const { how, path } of typed) for (const [link, asked] of [[disk, path], [path, disk]]) {
+    rmSync(join(d, 'ref.md'), { force: true });
+    symlinkSync(join(link, 'my-skill', 'docs', 'ref.md'), join(d, 'ref.md'));
+    const s = await stageImport({ kind: 'dir', path: join(asked, 'my-skill') });
+    assert.deepEqual([s.inspection.problems, readlinkSync(join(s.dir, 'ref.md'))], [[], join('docs', 'ref.md')], how);
+    discardStage(s.stage);
+  }
 });
 
 test('the proposed name: the SKILL.md frontmatter name (folder renamed), else the folder name made valid', async () => {
@@ -126,12 +136,25 @@ test('stages left for a day are swept by the next stageImport; fresh ones stay',
   assert.deepEqual(stages(), [fresh.stage, `${fresh.stage}.json`, 'keep-me', next.stage, `${next.stage}.json`].sort());
 });
 
+test('a day-old stage that cannot be removed does not stop the next import', { skip: !POSIX || process.getuid?.() === 0 }, async () => {
+  const stuck = writeSkill(join(stagesDir(), '0123456789abcdef'), { 'ro/x.md': 'x\n' });
+  const t = (Date.now() - STAGE_TTL_MS - 60_000) / 1000;
+  utimesSync(stuck, t, t);
+  chmodSync(join(stuck, 'ro'), 0o555);
+  try {
+    const next = await stageImport({ kind: 'paste', name: 'next', content: skillMd('next') });
+    assert.deepEqual([next.name, existsSync(stuck)], ['next', true]);
+  } finally {
+    chmodSync(join(stuck, 'ro'), 0o755);
+  }
+});
+
 test('a SKILL.md linked to a FIFO or /dev/zero is staged and listed without being read', { skip: !POSIX }, async () => {
   const fifo = join(src, 'pipe');
   execFileSync('mkfifo', [fifo]);
   const from = writeSkill(join(src, 'piped-skill'), { 'notes.md': 'x\n' });
   symlinkSync(fifo, join(from, 'SKILL.md'));
-  const s = await stageImport({ kind: 'dir', path: from }); // the FIFO first: a regression blocks, it never reads /dev/zero
+  const s = await stageImport({ kind: 'dir', path: from });
   assert.deepEqual([s.name, s.inspection.problems], ['piped-skill', ['SKILL.md: symlink pointing outside the skill folder', 'SKILL.md is missing']]);
   const skills = join(process.env.HOME, '.claude', 'skills');
   mkdirSync(join(skills, 'zero'), { recursive: true });
@@ -169,7 +192,6 @@ test('a source holding something that cannot be read is refused before anything 
 });
 
 test("a copy that fails after the checks is a 400 and leaves nothing behind; a folder holding Worca's own stages is refused", { skip: !POSIX || process.getuid?.() === 0 }, async () => {
-  // a file over 1 MB is never read by the checks; either copy order, a read-only folder copied first never pins the stage
   for (const [ro, locked] of [['aa', 'zz.bin'], ['zz', 'aa.bin']]) {
     const from = writeSkill(join(src, `copy-${ro}`), { 'SKILL.md': skillMd(`copy-${ro}`), [`${ro}/x.md`]: 'x\n', [locked]: Buffer.alloc(2 << 20) });
     chmodSync(join(from, ro), 0o555);
@@ -185,10 +207,26 @@ test("a copy that fails after the checks is a 400 and leaves nothing behind; a f
   writeFileSync(join(process.env.WORCA_HOME, 'SKILL.md'), skillMd('home'));
   await rejects(stageImport({ kind: 'dir', path: process.env.WORCA_HOME }), 400, /^folder: it holds Worca's own import folder$/);
   const upper = process.env.WORCA_HOME.toUpperCase();
-  if (upper !== process.env.WORCA_HOME && existsSync(upper)) { // a case-insensitive disk (macOS): one folder, other letters
+  if (upper !== process.env.WORCA_HOME && existsSync(upper)) {
     await rejects(stageImport({ kind: 'dir', path: upper }), 400, /^folder: it holds Worca's own import folder$/);
   }
   assert.deepEqual(stages(), []);
+});
+
+test('a copy that stops after a read-only folder was copied leaves no stage', { skip: !POSIX || process.getuid?.() === 0 }, async () => {
+  const from = writeSkill(join(src, 'half'), { 'SKILL.md': skillMd('half'), 'ro/x.md': 'x\n' });
+  chmodSync(join(from, 'ro'), 0o555);
+  const cpSync = fs.cpSync;
+  fs.cpSync = (...args) => { cpSync(...args); throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
+  syncBuiltinESMExports();
+  try {
+    await rejects(stageImport({ kind: 'dir', path: from }), 400, /^folder: could not copy it \(ENOSPC\)$/);
+    assert.deepEqual(stages(), []);
+  } finally {
+    fs.cpSync = cpSync;
+    syncBuiltinESMExports();
+    chmodSync(join(from, 'ro'), 0o755);
+  }
 });
 
 test('a link inside the folder written absolute, or through the folder\'s own name, is staged pointing into the stage', { skip: !POSIX }, async () => {
@@ -223,7 +261,7 @@ test('a read-only source folder whose links are written absolute, or through its
 test('a folder that grows while it is copied is never copied past the limits', async () => {
   const from = writeSkill(join(src, 'growing'), { 'SKILL.md': skillMd('growing') });
   const cpSync = fs.cpSync;
-  fs.cpSync = (...args) => { // the checks have passed; now a build writes into the folder
+  fs.cpSync = (...args) => {
     for (let i = 0; i < 400; i++) writeFileSync(join(from, `out-${i}.txt`), 'x\n');
     return cpSync(...args);
   };

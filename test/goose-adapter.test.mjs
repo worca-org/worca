@@ -1,5 +1,3 @@
-// test/goose-adapter.test.mjs — the Goose CLI adapter: argv, the stream-json normalizer against real goose 1.54
-// captures (test/fixtures/goose), MCP wrappers, error classes, preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
@@ -12,7 +10,7 @@ import {
 } from '../src/core/engines/goose.mjs';
 import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
-import { fakeGoose } from './helpers/fake-goose.mjs';
+import { fakeGoose, gooseReplyLines } from './helpers/fake-goose.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const FIX = new URL('./fixtures/goose/', import.meta.url);
@@ -99,7 +97,7 @@ test('normalizer: a provider failure (exit 0) is the run\'s error, classed from 
   assert.match(auth.final.error, /^Ran into this error: .*API key not valid/);
   assert.equal(classifyGooseError(auth.final.error), 'auth');
   assert.equal(auth.final.costUsd, null);
-  const auth155 = replay('provider-error-auth-1.55.jsonl');   // goose 1.55: an `error` content item and event, exit 1
+  const auth155 = replay('provider-error-auth-1.55.jsonl');
   assert.match(auth155.final.error, /^Ran into this error: .*API key not valid/);
   assert.equal(classifyGooseError(auth155.final.error), 'auth');
   const model = replay('provider-error-model.jsonl');
@@ -217,6 +215,20 @@ test('spawn on Windows: no wrapper folder; the server\'s command goes to --with-
   assert.deepEqual(readdirSync(base), [], 'no wrapper folder');
 });
 
+test('spawn: a gone session\'s line is flagged as a gone session', POSIX, async () => {
+  const dir = tmp();
+  const gone = fakeGoose(dir, null, { lines: [], exit: 1, stderr: "Error: No session found with name 'worca-1-abc'" });
+  const second = fakeGoose(tmp(), 'fresh');
+  writeFileSync(gone.bin, `#!/bin/sh\nif [ -f ${JSON.stringify(join(dir, 'once'))} ]; then exec ${JSON.stringify(second.bin)} "$@"; fi\ntouch ${JSON.stringify(join(dir, 'once'))}\necho "Error: No session found with name 'worca-1-abc'" >&2\nexit 1\n`);
+  const events = [];
+  const r = await runGooseProcess({ cwd: tmp(), bin: gone.bin, prompt: 'p', resumeSessionId: 'goose:worca-1-abc', scratchBase: tmp(), onEvent: (e) => events.push(e) });
+  assert.equal(r.text, 'fresh');
+  const flagged = events.filter((e) => e.sessionGone === true);
+  assert.equal(flagged.length, 1, 'one gone-session line, flagged');
+  assert.equal(flagged[0].type, 'stderr');
+  assert.equal(flagged[0].text, "[worca] goose: session worca-1-abc… is gone; starting a fresh one");
+});
+
 test('spawn: resume passes --resume --name; a gone session retries fresh once, said out loud', POSIX, async () => {
   const ok = fakeGoose(tmp(), 'again');
   await runGooseProcess({ cwd: tmp(), bin: ok.bin, prompt: 'p', resumeSessionId: 'goose:worca-1-abc', scratchBase: tmp() });
@@ -224,7 +236,6 @@ test('spawn: resume passes --resume --name; a gone session retries fresh once, s
 
   const dir = tmp();
   const gone = fakeGoose(dir, null, { lines: [], exit: 1, stderr: "Error: No session found with name 'worca-1-abc'" });
-  // The retry must succeed: swap in a binary that answers once the first call has failed.
   const second = fakeGoose(tmp(), 'fresh');
   writeFileSync(gone.bin, `#!/bin/sh\nif [ -f ${JSON.stringify(join(dir, 'once'))} ]; then exec ${JSON.stringify(second.bin)} "$@"; fi\ntouch ${JSON.stringify(join(dir, 'once'))}\necho "Error: No session found with name 'worca-1-abc'" >&2\nexit 1\n`);
   const events = [];
@@ -232,6 +243,28 @@ test('spawn: resume passes --resume --name; a gone session retries fresh once, s
   assert.equal(r.text, 'fresh');
   assert.ok(events.some((e) => e.type === 'stderr' && /is gone; starting a fresh one/.test(e.text)));
   assert.ok(!second.args().includes('--resume'));
+});
+
+test('a resumed session starts its MCP servers from the same path as the run before', POSIX, async () => {
+  const mcpConfigPath = join(tmp(), 'mcp.json');
+  writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: { gh: { command: 'gh-mcp' } } }));
+  const fake = fakeGoose(tmp(), 'done');
+  const opts = { cwd: tmp(), bin: fake.bin, prompt: 'go', mcpConfigPath, scratchBase: tmp() };
+  const started = () => fake.args()[fake.args().indexOf('--with-extension') + 1];
+  let sessionId = null;
+  await runGooseProcess({ ...opts, onEvent: (e) => { sessionId = e.sessionId ?? sessionId; } });
+  const first = started();
+  await runGooseProcess({ ...opts, resumeSessionId: sessionId });
+  assert.ok(fake.args().includes('--resume'));
+  assert.equal(started(), first);
+});
+
+test('goose is told the project folder, not the one Worca runs in, in PWD', POSIX, async () => {
+  const cwd = tmp();
+  const bin = join(tmp(), 'goose');
+  const lines = gooseReplyLines('the PWD').map((l) => JSON.stringify(l)).join('\n');
+  writeFileSync(bin, `#!/usr/bin/env node\nconsole.log(${JSON.stringify(lines)}.replace('the PWD', process.env.PWD));\n`, { mode: 0o755 });
+  assert.equal((await runGooseProcess({ cwd, bin, prompt: 'go', scratchBase: tmp() })).text, cwd);
 });
 
 test('spawn: a provider error fails the run with its class even though goose exits 0', POSIX, async () => {

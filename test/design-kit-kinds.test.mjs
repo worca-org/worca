@@ -1,6 +1,3 @@
-// test/design-kit-kinds.test.mjs — Design P7 Task 3: stageDesignKit stages the kit of each design kind into
-// `work/.kit/` (the deck CONTRACT plus OpenDeck's three runtime scripts byte for byte, the film CONTRACT with film.js
-// and gsap), and the two CONTRACTs pin what the assembler, the lint and the player enforce.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -96,7 +93,6 @@ test('the CONTRACTs pin what the assembler, the lint and the player enforce', ()
   for (const must of ['data-label', '<section data-section="<id>" data-label="<job>">', 'data-step', 'data-deck-anim="rise|draw|wipe|pop|count"', 'data-deck-caption', 'data-deck-skip', '36px', '56px', '20px', '4.5:1', '30 words', 'deck-stage', '"kind":"presentation"']) assert.ok(deck.includes(must), must);
   for (const must of ['<div data-section="<id>" data-scene>', 'composed state', '(root, S)', 'S.tl', 'S.dur', 'S.onFrame', 'S.enter', 'S.exit', 'S.random', 'setTimeout', 'requestAnimationFrame', 'Date', 'Math.random', 'gsap.from', '"fps":60', '"duration"', 'pure function of film time']) assert.ok(film.includes(must), must);
   assert.doesNotMatch(film, /plate|mascot|narrat|mp4|sfx/i);
-  // Beyond the plan (p8t1 live proof): what the real deck and film broke, now in the rules they read.
   assert.ok(deck.includes('Nothing reaches past the canvas') && deck.includes('`overflow:hidden`'), 'a bleeding shape is clipped inside the slide');
   assert.ok(film.includes('CSS has no `@keyframes`, `animation`, `transition` or `will-change`, in `tokens.css` and `global.css` too'), 'film CSS rules');
 });

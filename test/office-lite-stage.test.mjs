@@ -1,6 +1,3 @@
-// test/office-lite-stage.test.mjs — the stage routes an Office file to the simplified preview only when the PDF probe answers
-// 501 and the caller passed deps.loadOfficeLite; office-lite.mjs then loads the libraries, fetches the capped bytes, reads,
-// renders, and never throws (refusals become the caller's info view, stale renders never mount, blob URLs are revoked).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -10,13 +7,13 @@ import { OfficeLiteError } from '../ui/public/artifacts/office-zip.mjs';
 import { OFFICE_LITE_LIMITS } from '../src/shared/artifact-kinds.mjs';
 import { fixture, manyEntries, respond } from './helpers/office-lite-fixtures.mjs';
 import { officeVendor } from './helpers/office-vendor.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 const MD = { marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default };
 const realLoad = async () => MD;
 const URLS = { text: (r) => `/t/${r}`, raw: (r) => `/raw/${r}`, download: (r) => `/raw/${r}?download=1`, pdf: (r) => `/raw/${r}?as=pdf` };
 const loadOfficeLite = () => import('../ui/public/artifacts/office-lite.mjs');
 
-/** A window, its stage, a recording fetch: HEAD answers `heads[url]` (default 200), GET answers `bodies[url]`. */
 function harness({ heads = {}, bodies = {} } = {}) {
   const { window: win } = new JSDOM('<!doctype html><html><body><div id="stage"><p>Loading…</p></div></body></html>',
     { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://localhost:4317/' });
@@ -101,6 +98,16 @@ test('T-S3 the banner says LITE_NOTE and its Download probes the download URL; d
   assert.equal(err.textContent, 'Download failed: File not found');
 });
 
+test('the preview clips what it paints, so position:fixed content of a document never covers the app', async () => {
+  const h = fallback('memo.docx', fixture('memo.docx'));
+  await h.load('memo.docx');
+  const style = h.doc.createElement('style');
+  style.textContent = styleRules().filter((r) => r.sel.startsWith('.olp')).map((r) => `${r.sel}{${r.body}}`).join('\n');
+  h.doc.head.append(style);
+  const box = h.stage.querySelector('.olp-docx').closest('.olp');
+  assert.match(h.win.getComputedStyle(box).getPropertyValue('contain'), /\b(?:paint|content|strict)\b/);
+});
+
 test('T-S4 refusals become info with their texts: no .olp, nothing left unrevoked', async () => {
   const L = OFFICE_LITE_LIMITS;
   const cases = [
@@ -127,7 +134,6 @@ test('T-S4 refusals become info with their texts: no .olp, nothing left unrevoke
   assert.deepEqual(await noGlobal.load('q.xlsx', { deps: { loadOfficeLite, officeImport: async () => ({}) } }), { state: 'info', reason: OFFICE_NEEDS_LIBREOFFICE }, 'an import that sets no global');
   const noMd = fallback('m.docx', fixture('memo.docx'));
   assert.deepEqual(await noMd.load('m.docx', { deps: { loadOfficeLite, officeImport: noMd.vendor.importer } }), { state: 'info', reason: OFFICE_NEEDS_LIBREOFFICE }, 'docx without loadMarkdown');
-  // A failure after docx-preview made its blobs: every one is revoked.
   const late = fallback('m.docx', fixture('memo.docx'));
   const brokenPurify = () => ({ addHook() {}, sanitize() { throw new Error('purify'); } });
   const out = await late.load('m.docx', { deps: { loadOfficeLite, officeImport: late.vendor.importer, loadMarkdown: async () => ({ createDOMPurify: brokenPurify }) } });
@@ -199,7 +205,6 @@ test('T-S7 a new fallback render revokes the URLs of a disconnected stage, and o
 });
 
 test('T-S6b each live() re-check stops the next step: after the module load, the vendor import, the fetch, the zip open and loadMarkdown', async () => {
-  /** A docx fallback whose JSZip.loadAsync calls are counted; `flip(step)` ends the render's life at that step. */
   const run = async (step) => {
     const h = fallback('m.docx', fixture('memo.docx'));
     let alive = true;

@@ -1,4 +1,3 @@
-// test/skills-registry-texts.test.mjs — skip and layer texts (skills registry design §4.1, §4.2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

@@ -1,7 +1,3 @@
-// test/ui-schedule-dialog-subdaily.test.mjs
-// The New schedule dialog's "More than once a day": a list of times, or every N minutes/hours in an optional time
-// range. The Check sentence proves the rule, the rule's own words refuse a too-close or too-often rule, and Edit
-// reopens a stored step. (The dialog counterpart of the schedule sheet's sub-daily rows.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -71,7 +67,6 @@ test('set times read every day at 09:00, 13:00 and 17:00; too close and too ofte
   setVal(window, $('#sx-ns-times'), '09:00, 09:10');
   assert.match(errText(doc), /at least 15 minutes apart: 09:00 and 09:10 are 10 minutes apart/);
   assert.equal(doc.querySelector('.sx-ns-sentence b').textContent, 'every day at 09:00, 13:00 and 17:00', 'the last good rule stays');
-  // The sheet disabled its OK here; the dialog's Set time refuses the press instead: nothing resolves, the words stay.
   press(window, $('.sx-ns-ok'));
   await tick(2);
   assert.ok(doc.getElementById('schedule-dialog'), 'a too-close rule is never set');
@@ -79,7 +74,6 @@ test('set times read every day at 09:00, 13:00 and 17:00; too close and too ofte
   setVal(window, $('#sx-ns-plan'), 'step', 'change');
   setVal(window, $('#sx-ns-step'), '5');
   assert.match(errText(doc), /every 5 minutes is too often/);
-  // Once a day goes back to the At row, keeping the first time.
   setVal(window, $('#sx-ns-plan'), 'times', 'change');
   setVal(window, $('#sx-ns-times'), '17:00, 08:30');
   press(window, $('.sx-ns-more'));
@@ -108,7 +102,6 @@ test('edit reopens a 120-minute step as 2 hours', async () => {
   const out = await done;
   assert.deepEqual(out.repeat.rule.step, rule.step);
   assert.equal(out.repeat.rule.tz, 'Europe/Berlin', 'a stored zone stays');
-  // A 60-minute step stays in minutes (hours start at 120).
   const b = await open({ mode: 'edit', task: 'x', initial: { rule: { ...rule, step: { minutes: 60, from: '00:00', to: '23:59' } } } });
   assert.equal(b.$('#sx-ns-step').value, '60');
   assert.equal(b.$('#sx-ns-step-unit').value, 'minutes');

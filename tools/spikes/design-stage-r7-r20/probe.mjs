@@ -1,18 +1,3 @@
-// tools/spikes/design-stage-r7-r20/probe.mjs — Design P4 Task 1 (risks R7 and R20): does the overlay keep up with a
-// scrolling sandboxed frame, and what do `vh` units do when the camera sizes the frame to `stageH / scale`?
-// Standalone: node:http, playwright-core, and Chrome from findChrome(). manual: needs a real browser, not part of
-// npm test (M14).
-//
-//   node tools/spikes/design-stage-r7-r20/probe.mjs --browser chromium|firefox|webkit
-//
-// Prints `ok|FAIL <id> <detail>` per check after `#` header lines. Exit 0 when every row is ok, 1 on any FAIL.
-//
-// The parent page `/` holds the stage (1091 x 900, the well colour) with `.frame-box` (`position:absolute;
-// transform-origin:0 0`, `translate(ox,0) scale(s)`, 1280 px wide, `viewH` tall) holding a `sandbox="allow-scripts"`
-// iframe and `.overlay-doc`. The overlay is translated by `-scrollX,-scrollY` on each posted `rects` and holds the
-// markers. The frame posts `rects` from one animation-frame flag on `scroll`, `resize` and a ResizeObserver, as P3's
-// bridge does. The frame page has sections `A` (`height:100vh`), `B` (`height:clamp(480px,60vh,800px)`) and `C`
-// (`height:600px`), then a striped filler for scroll travel.
 import http from 'node:http';
 import { inflateSync } from 'node:zlib';
 import { chromium, firefox, webkit } from 'playwright-core';
@@ -21,20 +6,20 @@ import { findChrome } from '../../../assets/deck-preview/chrome.mjs';
 const VIEWPORT = { width: 1280, height: 1000 };
 const STAGE = { left: 20, top: 20, w: 1091, h: 900 };
 const PAGE_W = 1280;
-const FIT = STAGE.w / PAGE_W;                 // 0.8523: the frame at fit is 900 / FIT = 1056 px tall
-const FLOOR = 0.45;                            // CAMERA_MIN: the frame at the floor is 900 / 0.45 = 2000 px tall
-const EFFECTIVE_H = STAGE.h - 96 - 2 * 14;     // 776: stageH minus the HUD band and 14 px of padding each side (L4.22)
-const R7_SPEED = 2000;                         // px/s of document scroll; the step per frame comes from the frame's own rate
+const FIT = STAGE.w / PAGE_W;
+const FLOOR = 0.45;
+const EFFECTIVE_H = STAGE.h - 96 - 2 * 14;
+const R7_SPEED = 2000;
 const R7_FRAMES = 120;
 const R7_WARMUP = 10;
 const R7_SHOTS = 12;
-const R7_PASS_FRAMES = 1.5;                    // "at most about one frame of travel", in the parent's (the screen's) frames
+const R7_PASS_FRAMES = 1.5;
 const RATE_FRAMES = 21;
 const CLICK = { x: STAGE.left + 500, y: STAGE.top + 450 };
 const BAND_GAP = 400;
 const REFLOW_HEIGHTS = [1056, 2000, 1056];
 const EASE_MS = 400;
-const EASE_STEPS = 24;                         // 25 samples, one per 16.7 ms frame of the 400 ms ease
+const EASE_STEPS = 24;
 const TWEEN_Y = 3000;
 const TWEEN_MS = 400;
 const TWEEN_PASS_MS = 450;
@@ -56,10 +41,7 @@ const PAGES = {
   kit: { secs: [['nav', 'height:80px'], ['h1', 'height:clamp(480px,60vh,800px)'], ['c1', 'height:300px'], ['c2', 'height:300px'], ['foot', 'height:300px']] },
 };
 
-/* The two functions below run in the browser; they are inlined with Function.prototype.toString and use nothing
- * from this module's scope. */
-
-function frameMain(cfg) {
+function frameMainSentAsText(cfg) {
   const post = (m) => parent.postMessage(m, '*');
   const abs = (t) => performance.timeOrigin + t;
   const docRect = (el) => {
@@ -76,7 +58,6 @@ function frameMain(cfg) {
       bands: [...document.querySelectorAll('[data-band]')].map((el) => docRect(el)[1]),
     });
   };
-  // `rects` at most once per animation frame, however many scrolls, resizes and observations ask for it.
   const requestRects = () => {
     if (queued) return;
     queued = true;
@@ -91,7 +72,6 @@ function frameMain(cfg) {
   const go = (y, behavior = 'instant') => scrollTo({ top: y, left: 0, behavior });
   let drive = null;
 
-  // R7: scroll by a fixed step every animation frame and log what each frame set.
   function startDrive(d) {
     const run = { stop: false, log: [] };
     drive = run;
@@ -113,7 +93,6 @@ function frameMain(cfg) {
     requestAnimationFrame(tick);
   }
 
-  // The camera's scroll (L4.27): a rAF tween capped at `ms`, with a timer landing the end.
   function tween(d) {
     const t0 = performance.now();
     const y0 = scrollY;
@@ -154,7 +133,6 @@ function frameMain(cfg) {
     requestAnimationFrame(step);
   }
 
-  // The frame's own animation-frame interval over `n` frames.
   function rate(d) {
     const ivs = [];
     let prev = 0;
@@ -186,7 +164,7 @@ function frameMain(cfg) {
   requestRects();
 }
 
-function parentMain(cfg) {
+function parentMainSentAsText(cfg) {
   const stage = document.getElementById('stage');
   const box = document.querySelector('.frame-box');
   const frame = box.querySelector('iframe');
@@ -284,7 +262,6 @@ function parentMain(cfg) {
     return settle();
   }
 
-  // The frame's and the parent's animation-frame intervals, measured over the same frames.
   async function rate() {
     const fp = waitFor((d) => d.t === 'rate', 15000, 'frame rate');
     send({ cmd: 'rate', n: cfg.rateFrames });
@@ -300,7 +277,6 @@ function parentMain(cfg) {
     return { frame: f.med, frameMin: f.min, frameMax: f.max, parent: own[own.length >> 1] };
   }
 
-  // R7 in two halves, so the probe can click in the frame between them.
   let r7 = null;
   async function r7Prepare(s) {
     await load('abc');
@@ -391,7 +367,6 @@ function parentMain(cfg) {
     await load('abc');
     await layout(cfg.floor, Math.round(cfg.stageH / cfg.floor));
     await scrollFrame(0);
-    // The mutant resizes the frame to the zoomed-in height before the ease; the rule keeps the taller one.
     if (!keepTall) await layout(cfg.floor, Math.round(cfg.stageH / cfg.fit));
     return [{ transform: tf(cfg.floor) }, { transform: tf(cfg.fit) }];
   }
@@ -467,7 +442,7 @@ html,body{margin:0;background:#fff}
 [hidden]{display:none}
 </style></head><body><div id="stage"><div class="frame-box"><iframe sandbox="allow-scripts" title="frame"></iframe><div class="overlay-doc"></div></div></div>
 <script src="/parent.js"></script></body></html>`;
-const PARENT_JS = `(${parentMain})(${JSON.stringify(PARENT_CFG)});\n`;
+const PARENT_JS = `(${parentMainSentAsText})(${JSON.stringify(PARENT_CFG)});\n`;
 
 function frameDoc(name) {
   const p = PAGES[name];
@@ -478,7 +453,7 @@ html{background:rgb(244,241,234)${p.smooth ? ';scroll-behavior:smooth' : ''}}
 body{margin:0;font:16px/1 sans-serif}
 section{display:block;box-sizing:border-box;overflow:hidden}
 .band{height:${BAND_GAP}px;box-sizing:border-box;border-top:6px solid ${rgb(BAND)}}
-</style></head><body>${secs}${bands}<script>(${frameMain})(${JSON.stringify({ page: name })});</script></body></html>`;
+</style></head><body>${secs}${bands}<script>(${frameMainSentAsText})(${JSON.stringify({ page: name })});</script></body></html>`;
 }
 
 function handler(req, res) {
@@ -495,7 +470,6 @@ function handler(req, res) {
   return send(404, 'text/plain', '');
 }
 
-/** An 8-bit RGB or RGBA, non-interlaced PNG (what Playwright's screenshots are) -> {width, height, channels, data}. */
 function decodePng(buf) {
   if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('screenshot is not a PNG');
   let off = 8;
@@ -557,7 +531,6 @@ const pixel = (img, x, y) => {
 };
 const near = (p, c, tol) => Math.abs(p[0] - c[0]) <= tol && Math.abs(p[1] - c[1]) <= tol && Math.abs(p[2] - c[2]) <= tol;
 
-/** Rows where a run of `color` starts in column x, leaving out runs cut by the image's top or bottom edge. */
 function runTops(img, x, color, tol = 60) {
   const tops = [];
   let prev = true;
@@ -569,7 +542,6 @@ function runTops(img, x, color, tol = 60) {
   return tops;
 }
 
-/** Each marker's top minus its nearest stripe's top, in screen px, for pairs closer than maxGap. Pure. */
 function pairLags(markTops, bandTops, maxGap) {
   const out = [];
   for (const m of markTops) {
@@ -596,9 +568,6 @@ const sc = (s) => (s === 1 ? '1' : String(s));
 
 const rateText = (r) => `frame ${f1(r.frame)} ms (${f1(r.frameMin)}-${f1(r.frameMax)}), parent ${f1(r.parent)} ms`;
 
-/** R7 over the drive's 120 measured frames: for each parent frame, the marker's screen y minus the element's screen y,
- *  where the element sits where the frame's own log says it had scrolled by that frame. The drive scrolls 2000 px/s
- *  in steps of the frame's own animation frames; the lag is judged in the parent's frames, which are the screen's. Pure. */
 function r7LagRow(m, id) {
   const { log, samples, s, rate } = m;
   const ivP = rate.parent;
@@ -633,10 +602,6 @@ function r7LagRow(m, id) {
   };
 }
 
-/** The alignment on screen: marker top minus stripe top in one screenshot, judged at rest (within 1.5 px). The numbers
- *  while scrolling are printed, not judged: Firefox's and WebKit's screenshots draw the page on request, after both
- *  documents caught up, and Chrome's, though copied from a composited frame, still read one frame or none with the
- *  overlay held back a whole extra frame. The timing rows judge the lag. */
 async function r7PixelRow(page, s) {
   const g = await page.evaluate((x) => window.__p.pixelSetup(x), s);
   const clip = { x: Math.floor(g.markerX) - 1, y: STAGE.top, width: Math.ceil(g.bandX) - Math.floor(g.markerX) + 3, height: STAGE.h };
@@ -671,8 +636,6 @@ async function r7PixelRow(page, s) {
   };
 }
 
-/** Whether the sandboxed frame's animation frames keep the parent's pace: fresh, after a wheel over it, after a click
- *  in it. The bridge posts `rects` and runs the camera's scroll tween on those frames. */
 async function frameRafRow(page) {
   await page.evaluate(() => window.__p.load('abc'));
   const fresh = await page.evaluate(() => window.__p.rate());
@@ -702,7 +665,6 @@ async function r7Lag(page, s, { click = false } = {}) {
   return r7LagRow(await page.evaluate(() => window.__p.r7Run()), `r7-lag-s${sc(s)}${click ? '-clicked' : ''}`);
 }
 
-/** R20 reflow: A tracks vh, B stops at its clamp, C holds its 600 px. Pure. */
 function reflowRow(steps) {
   const close = (a, b) => Math.abs(a - b) <= 0.5;
   const bad = [];
@@ -728,7 +690,6 @@ function reflowRow(steps) {
 
 const floorAt = (runs) => runs.find((r) => r.s === FLOOR)?.k ?? null;
 
-/** R20 feedback over 8 crew changes. Pure. */
 function feedbackRow({ vh2, vh1, kit, hold }) {
   const scales = (runs) => runs.map((r) => f3(r.s)).join(' ');
   const perCrew = new Map();
@@ -835,7 +796,6 @@ function launchOptions(name) {
   return { executablePath, headless: true, args: noSandbox ? ['--no-sandbox', '--disable-dev-shm-usage'] : [] };
 }
 
-/** Chrome only: whether the sandboxed frame got its own renderer (an `iframe` target). */
 async function frameProcess(name, ctx, page) {
   if (name !== 'chromium') return 'unknown';
   try {

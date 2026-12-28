@@ -45,6 +45,14 @@ describe('areasFor', () => {
     assert.deepEqual(areasFor(['src/cli/main.mjs', '.github/workflows/ci.yml']), ['area:cli', 'area:ci']);
     assert.deepEqual(areasFor(['e2e/extension/pair.spec.mjs', 'ui/public/browser-extension/pair.mjs']), ['area:extension']);
   });
+  it('maps a page or server module that sits beside the feature folders by the start of its name', () => {
+    assert.deepEqual(areasFor(['ui/public/run-presets-view.mjs']), ['area:runs']);
+    assert.deepEqual(areasFor(['ui/public/models-view.mjs', 'ui/public/team-metrics-view.mjs']), ['area:models', 'area:team']);
+    assert.deepEqual(areasFor(['ui/public/ask-panel.mjs', 'ui/public/requirements-view.mjs', 'ui/public/results-view.mjs']), ['area:chat', 'area:runs', 'area:requirements']);
+    assert.deepEqual(areasFor(['ui/server/ask-host.mjs']), ['area:chat']);
+    assert.deepEqual(areasFor(['ui/server/run-events.mjs', 'ui/server/terminal/pane.mjs']), ['area:runs', 'area:terminal']);
+    assert.deepEqual(areasFor(['ui/server.mjs', 'ui/server/context.mjs', 'ui/public/app.js', 'ui/public/dom.mjs', 'ui/public/runsheet.mjs', 'ui/routes/run-presets-view.mjs', 'src/core/run-changes.mjs']), []);
+  });
   it('gives no label to flat files, tests, docs and look-alike paths', () => {
     assert.deepEqual(areasFor(['src/core/config.mjs', 'test/chat.test.mjs', 'docs/setup.md', 'build/src/core/chat/x.mjs', 'src/core/chatty/x.mjs']), []);
   });

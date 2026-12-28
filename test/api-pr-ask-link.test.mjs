@@ -1,5 +1,3 @@
-// test/api-pr-ask-link.test.mjs — worca Chat P2 Task 7: the chat's pull-request card is applied by POST /api/pr itself
-// (R9): validated BEFORE anything is pushed, flipped on success with {url, draft, existed}, left proposed on failure.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -14,7 +12,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { useSandboxHome } from './helpers/source-branch-current.mjs';
 
-useSandboxHome(after);   // settings.json (the chat's reply to runs) resolves under HOME
+useSandboxHome(after);
 let srv, base, home, prevHome, repo, runId, key;
 let n = 0;
 
@@ -22,7 +20,7 @@ before(async () => {
   home = tmpDir('worca-cc-prlink-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
   repo = tmpDir('worca-cc-prlink-repo-');
   const seeded = await seedPipeline(repo, { title: 'My feature', status: 'done',
     branch: { source: 'main', feature: 'worca-cc/my-feature-pp', branchKept: true, commit: 'abc' } });
@@ -45,19 +43,17 @@ after(async () => {
 beforeEach(() => { gitInfo.reset(); });
 
 const post = (body) => fetch(`${base}/api/pr`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-/** gh + git faked like test/pr-api.test.mjs's success case; `create` decides what `gh pr create` answers. */
 function stubGh(seen, create = { ok: true, stdout: 'https://github.com/x/y/pull/7\n', stderr: '', code: 0 }) {
   gitInfo.setRunner((cmd, args) => {
     seen.push([cmd, ...args]);
     if (cmd === 'gh' && args[0] === '--version') return Promise.resolve({ ok: true, stdout: 'gh 2.x', stderr: '', code: 0 });
     if (cmd === 'git' && args[0] === 'remote') return Promise.resolve({ ok: true, stdout: 'origin\thttps://github.com/x/y.git (push)\n', stderr: '', code: 0 });
     if (cmd === 'git' && args[0] === 'push') return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 });
-    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'create') return Promise.resolve(create);
+    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'create') return Promise.resolve(typeof create === 'function' ? create() : create);
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'view') return Promise.resolve({ ok: true, stdout: 'MERGEABLE\n', stderr: '', code: 0 });
     return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 });
   });
 }
-/** A thread with one pull-request card for `pipelineId`, in `state`. */
 function seedCard({ pipelineId = runId, state = 'proposed', type = 'pull-request' } = {}) {
   const t = createThread();
   const cardId = `card_${String(++n).padStart(8, '0')}`;
@@ -127,6 +123,17 @@ test('a workspace run: each member PR posts the same ask link; the second is not
     const block = findCard(link.askThreadId, link.askCardId).block;
     assert.equal(block.state, 'applied');
     assert.deepEqual(block.card.result.members.map((m) => m.memberKey), ['api-00000001', 'web-00000002']);
+
+    const both = seedCard({ pipelineId: id });
+    const open = (memberKey) => post({ projectKey: `workspaces/${WK}`, id, memberKey, ...both });
+    let web = null;
+    stubGh([], async () => {
+      if (!web) { web = open('web-00000002'); await web; }
+      return { ok: true, stdout: 'https://github.com/x/y/pull/8\n', stderr: '', code: 0 };
+    });
+    assert.deepEqual([(await open('api-00000001')).status, (await web).status], [200, 200]);
+    assert.deepEqual(findCard(both.askThreadId, both.askCardId).block.card.result.members.map((m) => m.memberKey), ['web-00000002', 'api-00000001'],
+      'one that joins while another is being opened stays');
   } finally {
     await rm(apiDir, { recursive: true, force: true });
     await rm(webDir, { recursive: true, force: true });
@@ -180,8 +187,8 @@ test('a project card already applied is not opened again by naming a member: the
 
 test('on a shared sign-in another person\'s thread is an unknown askThreadId: nothing pushed, the card stays proposed (impl review m1 mutation killer)', async () => {
   const prev = process.env.WORCA_IDENTITY_HEADER;
-  process.env.WORCA_IDENTITY_HEADER = 'x-test-user';         // a per-person sign-in (identity.mjs 'header')
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   try {
     const t = createThread({ createdBy: 'alice@example.com' });
     const askCardId = `card_${String(++n).padStart(8, '0')}`;

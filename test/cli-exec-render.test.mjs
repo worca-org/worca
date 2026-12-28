@@ -1,11 +1,7 @@
-// test/cli-exec-render.test.mjs — the CLI's exec line formatter (pure, no IO).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { formatExecLine, formatGateHeader, formatResultLine, formatTotals, formatRunSummary, formatResumeHints, fmtDur } from '../src/cli/render.mjs';
 
-// Every node kind the engine ships (task / agent / or / and / end); the OR
-// valve's out-wire feeds a LOOP input, which is how a loop re-fires through a
-// valve on the seeds (probe P13).
 const M = { version: 2, template: { id: 'wf', name: 'W' }, graph: {
   nodes: [
     { id: 'n_task', kind: 'task', key: null, label: 'Task', ports: { inputs: [], outputs: [{ id: 'task', type: 'md' }] } },
@@ -36,13 +32,10 @@ test('done lines on an engine that reports no cost show no $0.00; a cost worca k
 test('start lines name the loop port and the node that published on the wire that delivered it', () => {
   assert.equal(line({ nodeId: 'n_impl', executionId: 'x:n_impl:2', ordinal: 2, status: 'start',
     trigger: { wireIds: ['w9'], freshPorts: ['fix'] } }), '▶ Implementer #2 · fix ← Reviewer');
-  // Through an OR valve the delivering wire is the valve's out-wire: the source IS the valve (P13).
   assert.equal(line({ nodeId: 'n_impl', executionId: 'x:n_impl:2', ordinal: 2, status: 'start',
     trigger: { wireIds: ['w10'], freshPorts: ['fix'] } }), '▶ Implementer #2 · fix ← OR');
-  // A loop port with no delivering wire in the trigger names the port alone.
   assert.equal(line({ nodeId: 'n_impl', executionId: 'x:n_impl:2', ordinal: 2, status: 'start',
     trigger: { wireIds: [], freshPorts: ['fix'] } }), '▶ Implementer #2 · fix');
-  // A fresh NON-loop port is not a re-fire: no port segment at all.
   assert.equal(line({ nodeId: 'n_impl', executionId: 'x:n_impl:1', ordinal: 1, status: 'start',
     trigger: { wireIds: ['w12'], freshPorts: ['plan'] } }), '▶ Implementer #1');
   assert.equal(line({ nodeId: 'n_impl', executionId: 'x:n_impl:1', ordinal: 1, status: 'start' }), '▶ Implementer #1');
@@ -64,7 +57,6 @@ test('agent done lines carry duration · cost and the verdict word', () => {
     costUsd: 0.02, durationMs: 12000, verdict: { hasBlocking: true } }), '✓ Reviewer #1  12s · $0.02; blocking');
   assert.equal(line({ nodeId: 'n_rev', agentKey: 'reviewer', executionId: 'x:n_rev:2', ordinal: 2, status: 'done',
     costUsd: 0.02, durationMs: 12000, verdict: { hasBlocking: false } }), '✓ Reviewer #2  12s · $0.02; clean');
-  // MAJ-10: a verdict file nobody wrote is treated as clean, but it must not READ as an approval.
   assert.match(line({ nodeId: 'n_rev', agentKey: 'reviewer', executionId: 'x:n_rev:1', ordinal: 1, status: 'done', verdict: { hasBlocking: false, missing: true } }),
     /; no verdict written \(treated as clean\)$/);
   assert.equal(line({ nodeId: 'n_impl', executionId: 'x:n_impl:1', ordinal: 1, status: 'done', costUsd: 0 }),
@@ -73,7 +65,6 @@ test('agent done lines carry duration · cost and the verdict word', () => {
 
 test('flow nodes print ONE dim done line — the marker only for AND/OR/COMBINE — and never a start, paused, error, ordinal, duration or cost', () => {
   assert.equal(line({ nodeId: 'n_or', agentKey: null, executionId: 'x:n_or:1', ordinal: 1, status: 'done' }), '✓ OR · OR → Implementer');
-  // Real flow `done` events carry costUsd:0 (and the CLI enriches a durationMs): neither may print.
   assert.equal(line({ nodeId: 'n_or', agentKey: null, executionId: 'x:n_or:2', ordinal: 2, status: 'done', costUsd: 0, durationMs: 5 }), '✓ OR · OR → Implementer');
   assert.equal(line({ nodeId: 'n_and', agentKey: null, executionId: 'x:n_and:1', ordinal: 1, status: 'done', costUsd: 0 }), '✓ AND · AND', 'no out-wire → the bare kind');
   assert.equal(line({ nodeId: 'n_task', agentKey: null, executionId: 'x:n_task:1', ordinal: 1, status: 'done', costUsd: 0 }), '✓ Task', 'the Task card carries no marker even with an out-wire');
@@ -89,12 +80,10 @@ test('error, paused, skipped, bookend and unattributed events', () => {
   assert.equal(line({ nodeId: 'n_rev', agentKey: 'reviewer', executionId: 'x:n_rev:1', ordinal: 1, status: 'error' }), '✗ Reviewer #1: failed');
   assert.equal(line({ nodeId: 'n_impl', executionId: 'x:n_impl:1', ordinal: 1, status: 'paused' }), '⏸ Implementer #1  paused');
   assert.equal(line({ nodeId: 'n_impl', executionId: 'x:n_impl:1', status: 'skipped', ordinal: 1 }), '', 'skipped renders nothing');
-  // P8's bookend executions (ids from the shared constant) render nothing on any status.
   assert.equal(line({ nodeId: 'preflight', agentKey: null, executionId: 'x:preflight:1', ordinal: 1, status: 'done' }), '');
   assert.equal(line({ nodeId: 'done', agentKey: null, executionId: 'x:done:1', ordinal: 1, status: 'start' }), '');
   assert.equal(formatExecLine(ev({ status: 'done' }), M), '', 'no nodeId → nothing');
   assert.equal(formatExecLine(null, M), '');
-  // A node the manifest does not know renders as an agent with its raw id.
   assert.equal(line({ nodeId: 'n_ghost', executionId: 'x:n_ghost:1', ordinal: 1, status: 'start' }), '▶ n_ghost #1');
 });
 
@@ -112,9 +101,6 @@ test('End renders exactly one line, on done: the bound wire and the basename', (
 });
 
 test('gate header, result line, totals and fmtDur', () => {
-  // MAJ-11: the cycle number comes from the PAYLOAD (`deliveryNo`), never from the
-  // id. A wire that holds more than once mints `gate-<wireId>-<deliveryNo>-h<holdNo>`,
-  // so parsing the id's trailing number would print the HOLD ordinal as the cycle.
   assert.equal(formatGateHeader({ id: 'gate-w9-3', kind: 'gate', wireId: 'w9', deliveryNo: 3, holdNo: 1 }, M), '? Loop gate · Reviewer → Implementer  3/3 cycles used');
   assert.equal(formatGateHeader({ id: 'gate-w9-1', kind: 'gate', wireId: 'w9', deliveryNo: 1, holdNo: 1 }, M), '? Loop gate · Reviewer → Implementer  1/3 cycles used');
   assert.equal(formatGateHeader({ id: 'gate-w9-1-h2', kind: 'gate', wireId: 'w9', deliveryNo: 1, holdNo: 2 }, M), '? Loop gate · Reviewer → Implementer  1/3 cycles used', 'a re-hold is the SAME cycle');
@@ -134,8 +120,6 @@ test('gate header, result line, totals and fmtDur', () => {
 test('formatRunSummary: v1 renders nothing; v2 counts executions without the bookends and sums THEIR active time', () => {
   assert.deepEqual(formatRunSummary({ stepper: { version: 1 }, steps: [], totalActiveMs: 5 }), [], 'a v1 run has no v2 summary');
   assert.deepEqual(formatRunSummary(null), []);
-  // Today's bookends: key 'preflight' / 'done' with NO executionId; P8's carry the
-  // BOOKEND_EXECUTION_IDS. Neither is an execution, and neither's time counts.
   const steps = [
     { key: 'preflight', executionId: null, nodeId: null, activeMs: 209 },
     { key: 'x:n_plan:1', executionId: 'x:n_plan:1', nodeId: 'n_plan', activeMs: 719999 },
@@ -149,16 +133,12 @@ test('formatRunSummary: v1 renders nothing; v2 counts executions without the boo
       totalActiveMs: 999999, totalCostUsd: 1.23 }),
     ['Result: /tmp/p/plan.md', '2 executions · 12m00s active · $1.23'],
     'state.totalActiveMs (which includes preflight) is NOT what prints');
-  // Quiescence is the reducer's rule: status 'done' AND endReached false.
   assert.deepEqual(
     formatRunSummary({ stepper: { version: 2 }, steps: [], status: 'done', endReached: false, totalActiveMs: 0, totalCostUsd: 0 }),
     ['Finished at quiescence; End not reached', '0 executions · 0s active · $0.00']);
-  // A stopped (or errored) run also has endReached false — it must NOT be sold as
-  // a quiescent finish; it falls through to the ordinary result line.
   assert.deepEqual(
     formatRunSummary({ stepper: { version: 2 }, steps: [], status: 'stopped', endReached: false, totalActiveMs: 0, totalCostUsd: 0 }),
     ['Result: completed', '0 executions · 0s active · $0.00']);
-  // Unapplied directions add one trailing line; none present adds nothing.
   assert.deepEqual(
     formatRunSummary({ stepper: { version: 2 }, steps: [], endReached: true, result: { type: 'md', path: '/p.md' },
       totalActiveMs: 0, totalCostUsd: 0, directions: { posted: 2, applied: 1, pending: [{ id: 'd9', text: 'darker accent' }] } }),
@@ -180,7 +160,6 @@ test('formatRunSummary: the Away mode line, only when it answered', () => {
 
 test('formatResumeHints: the resume command, plus each other engine after a usage limit an engine hit', () => {
   assert.deepEqual(formatResumeHints({ reason: 'error' }, 'ab12cd34'), ['Resume with: worca resume ab12cd34']);
-  // A provider's limit (no limitEngine): no other engine, but another model has its own allowance.
   assert.deepEqual(formatResumeHints({ reason: 'usage_limit' }, 'ab12cd34'), ['Resume with: worca resume ab12cd34', 'Or continue now with another model: worca resume ab12cd34 --model <id>'], 'not an engine limit');
   assert.deepEqual(formatResumeHints({ reason: 'usage_limit', limitEngine: 'codex' }, 'ab12cd34'), [
     'Resume with: worca resume ab12cd34',

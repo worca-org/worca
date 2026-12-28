@@ -1,7 +1,3 @@
-// test/pr-review-walk-proof.test.mjs
-// Proof that the PR review workflow shape walks: a script gate hands one diff to four
-// reviewers, a challenger, and an assemble script, all through the real orchestrator in
-// mock mode on a two-commit repo. The fixture lives in test/fixtures/pr-review-walk.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -14,7 +10,7 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readPipelineExtras, listArtifacts } from '../src/core/artifacts.mjs';
 import { normalizeReview } from '../src/core/protocol.mjs';
-import { buildReview } from '../src/core/automations.mjs';
+import { buildReview } from '../src/core/automation-reviews.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';

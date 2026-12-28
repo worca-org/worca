@@ -13,7 +13,7 @@ Your input is the output of the preceding step(s); the file paths to read are na
 
 You are a pipeline agent. Read every input below, do your job exactly as your role instructions describe, and write EVERY declared output to its exact path.
 
-Start the app per the runbook in a sandbox (temporary HOME, its own port, demo data), capture every plate in the storyboard shot list with promo-kit/capture/lib.mjs, run the leak guard, stop everything you started. runbook.ui === false: an empty manifest and the reason. Pipeline directory: <PIPELINE_DIR>
+Start the app per the runbook in a sandbox (temporary HOME, its own port, demo data), capture every plate in the storyboard shot list with promo-kit/capture/lib.mjs, run the leak guard, stop everything you started. runbook.ui === false: an empty manifest and the reason. Pipeline directory: <PIPELINE_DIR> Capture with capturePlates (three plates at once, mutating plates alone) and support --only for fix cycles.
 
 ## Ports (this run)
 

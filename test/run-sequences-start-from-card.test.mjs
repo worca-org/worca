@@ -1,7 +1,3 @@
-// test/run-sequences-start-from-card.test.mjs — chat flow C6: the sequence card's door without a request.
-// startSequenceFromCard answers what POST /api/run-sequences answers for the same card (the started, the refused and the
-// already-started card, the lock), flips the card with `starting: null, held: null` (C4), and answers 503 while Worca
-// drains. Booted like test/api-run-sequences-card.test.mjs (mock mode, no scheduler timer).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -16,7 +12,7 @@ import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 useTempHome(after);
 useSandboxHome(after);
 
-let homeDir, prevHome, srv, base, mod, runs, getDb, store, routes, writeProjectSettings;
+let homeDir, prevHome, srv, base, mod, runs, getDb, store, sequences, writeProjectSettings;
 let dir, gitKey, branch;
 const JSONH = { 'Content-Type': 'application/json' };
 const door = async (b) => {
@@ -37,11 +33,11 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no reply turn on a member's run
-  ({ runs } = mod);
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   store = await import('../src/core/ask/store.mjs');
-  routes = await import('../ui/routes/runs/run-sequences.mjs');
+  sequences = mod._testing.ctx.runSequences;
   ({ writeProjectSettings } = await import('../src/core/settings-cascade.mjs'));
   const { addProject } = await import('../src/core/projects.mjs');
   srv = mod.server;
@@ -65,7 +61,6 @@ after(async () => {
 
 const mode = (m) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': m });
 let cardN = 0;
-/** A proposed `run-sequence` card in a fresh chat; `block` adds keys to the stored block. */
 function sequenceCard(over = {}, block = {}) {
   const thread = store.createThread();
   const id = `card_5f${String(++cardN).padStart(6, '0')}`;
@@ -82,7 +77,7 @@ function sequenceCard(over = {}, block = {}) {
   store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed', card, ...block }] });
   return { askThreadId: thread.id, askCardId: id };
 }
-const fromCard = (link, extra = {}) => routes.startSequenceFromCard({ threadId: link.askThreadId, cardId: link.askCardId, actor: 'pat', ...extra });
+const fromCard = (link, extra = {}) => sequences.startSequenceFromCard({ threadId: link.askThreadId, cardId: link.askCardId, actor: 'pat', ...extra });
 const cardOf = (link) => store.findCard(link.askThreadId, link.askCardId).block;
 const counts = () => ({
   sequences: getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n,
@@ -112,7 +107,6 @@ test('the started card: 201 { id } as the route answers, the card flips with sta
   assert.equal(row.ask_card_id, link.askCardId);
   const [m1] = getDb().prepare('SELECT * FROM run_sequence_members WHERE sequence_id = ? ORDER BY position').all(r.body.id);
   assert.ok(runs.get(m1.ticket_id), 'member 1 runs: the scheduler ticked after the create, as created() does');
-  // The route's flip carries the same two keys.
   assert.equal(cardOf(twin).starting, null);
   assert.equal(cardOf(twin).held, null);
   startedLink = link;
@@ -139,7 +133,6 @@ test('the refused card: the branch rule, the card\'s type, an unknown chat or ca
     assert.deepEqual(await door(b), r);
     assert.equal(cardOf(a).state, 'proposed');
     assert.deepEqual(counts(), before, 'nothing is staged or queued');
-    // A refused start holds no lock: the same card with a branch picked starts.
     const picked = await fromCard(a, { sourceBranch: branch });
     assert.equal(picked.status, 201, JSON.stringify(picked.body));
   } finally { mode('current'); }
@@ -154,7 +147,6 @@ test('the refused card: the branch rule, the card\'s type, an unknown chat or ca
   assert.deepEqual(await door(ghostThread), await fromCard(ghostThread));
   const ghostCard = { askThreadId: thread.id, askCardId: 'card_0e0e0e0e' };
   assert.deepEqual(await fromCard(ghostCard), { status: 400, body: { error: 'unknown askCardId' } });
-  // A branch picked on the card wins over the one the card names: it starts, as the route's door does.
   const named = sequenceCard({ sourceBranch: branch });
   const picked = await fromCard(named, { sourceBranch: branch });
   assert.equal(picked.status, 201, JSON.stringify(picked.body));
@@ -178,11 +170,11 @@ test('two starts at the same moment start one sequence: the other answers 409 Th
 test('503 while Worca drains: nothing is created, the card stays proposed', async () => {
   const link = sequenceCard({ sourceBranch: branch });
   const before = counts();
-  mod.DRAIN.on = true;
+  mod._testing.ctx.DRAIN.on = true;
   try {
-    assert.deepEqual(await fromCard(link), { status: 503, body: { ...mod.DRAIN_REFUSAL } });
+    assert.deepEqual(await fromCard(link), { status: 503, body: { ...mod._testing.ctx.DRAIN_REFUSAL } });
     assert.deepEqual(await door(link), await fromCard(link));
-  } finally { mod.DRAIN.on = false; }
+  } finally { mod._testing.ctx.DRAIN.on = false; }
   assert.deepEqual(counts(), before);
   assert.equal(cardOf(link).state, 'proposed');
 });

@@ -1,4 +1,3 @@
-// test/api-run-memory-scope.test.mjs — POST /api/run's memoryScope gate (agent-memory-design.md §7.3): 400s, the 409, a mock start.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -10,7 +9,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);   // outer isolation: /api/run finishes ASYNC in-process (api-sources pattern)
+useTempHome(after);
 
 let homeDir, prevHome, srv, base, runs, _testing;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -41,8 +40,8 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');   // imported ⇒ no port bind
-  ({ runs, _testing } = mod);
+  const mod = await import('../ui/server.mjs');
+  ({ _testing, _testing: { ctx: { runs } } } = mod);
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -55,13 +54,10 @@ after(async () => {
 });
 
 test('POST /api/run: the memoryScope matrix answers 400 before any target lookup', async () => {
-  // The workspace case goes FIRST: it creates nothing at all. The projectDir cases name a dir
-  // that must never exist — without the gate the route would reach the target checks and
-  // (for a legal-looking body) `mkdir` it, so their order in this test is load-bearing.
   let r = await post('/api/run', { workspaceId: 'wks-ghost-0000abcd', prompt: 'x', workflowId: 'wf_memory_defrag', memoryScope: 'global' });
   assert.equal(r.status, 400, 'a workspace target is refused BEFORE the workspace lookup (never a 404)');
   assert.match((await r.json()).error, /targets one project, not a workspace/);
-  const projectDir = join(tmpdir(), `worca-cc-never-created-${process.pid}-${Date.now()}`);   // unique: a leftover from an earlier run must not mask the assertion below
+  const projectDir = join(tmpdir(), `worca-cc-never-created-${process.pid}-${Date.now()}`);
   r = await post('/api/run', { projectDir, prompt: 'x', workflowId: 'wf_memory_defrag' });
   assert.equal(r.status, 400); assert.match((await r.json()).error, /needs memoryScope/);
   r = await post('/api/run', { projectDir, prompt: 'x', workflowId: 'wf_default', memoryScope: 'global' });
@@ -111,8 +107,6 @@ test('POST /api/run: a defragment can be SCHEDULED while one on its scope is liv
 });
 
 test('a scheduled defragment that FIRES while one on its scope is live is refused at fire time: the ticket fails and no run starts', async () => {
-  // Scheduling no longer checks the live run (it may be long over when the ticket fires); the fire re-enters
-  // startRunHandler as an internal request, where the per-scope 409 is the only guard against two defragments at once.
   const dir = gitDir('memscope');
   const { getTicket } = await import('../src/core/scheduler.mjs');
   runs.set('fake-global', { id: 'fake-global', orch: { memoryScope: 'global', pause: () => ({}) }, projectDir: dir, kind: 'run', status: 'running', events: [], pendingQuestion: null });
@@ -197,8 +191,6 @@ test('POST /api/run: a legal defragment request starts a mock pipeline that fini
   assert.equal(typeof _testing.startRunHandler, 'function', 'the defragment wrappers delegate to it');
 });
 
-// DA-F7: a data-loss guard with zero coverage is a guard that will be deleted by the next
-// refactor. Resuming a stale paused defrag would sync its old mount over a live one's work.
 test('resumeRun: a paused defragment run refuses to resume while another one on its scope is live', async () => {
   const { addProject } = await import('../src/core/projects.mjs');
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
@@ -216,8 +208,36 @@ test('resumeRun: a paused defragment run refuses to resume while another one on 
       (e) => e.status === 409 && e.body?.runId === 'live-g' && /already live/.test(e.body?.error || ''));
   } finally { runs.delete('live-g'); }
   assert.equal(projectKey(dir).length > 0, true);
-  // With nothing live on the scope the same resume passes the guard and starts.
   const out = await _testing.resumeRun(id, { mock: true });
   assert.equal(out.ok, true);
   await untilSettled(out.runId);
+});
+
+test('a resume and a start of one memory scope at the same moment: one of them runs, and a refused resume lets go of the scope', async () => {
+  const { addProject } = await import('../src/core/projects.mjs');
+  const { seedPipeline } = await import('./helpers/db-seed.mjs');
+  const { graphResumePoint } = await import('./helpers/graph-templates.mjs');
+  const { RunHarness } = await import('../src/core/run-harness.mjs');
+  const dir = gitDir('memrace');
+  await addProject({ name: 'memrace', path: dir });
+  const paused = async () => (await seedPipeline(dir, { title: 'paused defragment', status: 'paused', resumePoint: graphResumePoint({ workflowId: 'wf_memory_defrag', memoryScope: 'global' }) })).id;
+  const resume = (id) => _testing.resumeRun(id, { mock: true }).then((r) => ({ status: 200, runId: r.runId }), (e) => ({ status: e.status, ...e.body }));
+  const start = async () => { const r = await post('/api/run', { projectDir: dir, prompt: 'tidy up', workflowId: 'wf_memory_defrag', memoryScope: 'global', guardrailsId: 'normal', mock: true }); return { status: r.status, ...(await r.json()) }; };
+  const one = async (what, pair) => {
+    const got = (await Promise.all(pair)).sort((a, b) => a.status - b.status);
+    assert.deepEqual(got.map((r) => r.status), [200, 409], `${what}: ${JSON.stringify(got)}`);
+    assert.deepEqual([got[1].error, got[1].runId], ['a defragment run for this memory scope is already live', got[0].runId], what);
+    await untilSettled(got[0].runId);
+  };
+  const [a, b, c, id] = [await paused(), await paused(), await paused(), await paused()];
+  const real = RunHarness.prototype.engineResumeRefusal;
+  RunHarness.prototype.engineResumeRefusal = async function () { await new Promise((r) => setTimeout(r, 50)); return real.call(this); };
+  try { await one('two resumes', [resume(a), resume(b)]); } finally { RunHarness.prototype.engineResumeRefusal = real; }
+  await one('a resume and a start', [resume(c), start()]);
+
+  RunHarness.prototype.engineResumeRefusal = async () => ({ error: 'not on this engine', engines: [] });
+  try { assert.equal((await resume(id)).code, 'engine-refused'); } finally { RunHarness.prototype.engineResumeRefusal = real; }
+  const again = await resume(id);
+  assert.equal(again.status, 200, JSON.stringify(again));
+  await untilSettled(again.runId);
 });

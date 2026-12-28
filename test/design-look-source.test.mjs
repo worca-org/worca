@@ -1,5 +1,3 @@
-// test/design-look-source.test.mjs — the `Look source:` line a document's lead writes first in brand.md: the forms it
-// accepts, and every refusal's exact text (the plan gate and the lint rule hand these to the lead).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LOOK_SOURCES, LOOK_LINE, readLookSource } from '../src/core/design/look-source.mjs';

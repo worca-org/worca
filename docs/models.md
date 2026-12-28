@@ -46,7 +46,7 @@ model, **Change where it runs** in the model form's foot makes the choice again
 
 ### Harnesses, providers and models
 
-A **harness** runs the agents: Claude Code, Codex, Copilot, Cursor, Gemini CLI, Goose,
+A **harness** runs the agents: Claude Code, Codex, Copilot, Cursor, Antigravity, Goose,
 OpenCode or Qwen Code, picked per run (see [Engines](#engines)), and per step when a step's model names one (see
 [Per-step harness](#per-step-harness)). A **provider** is where a model's tokens are billed: a harness's own
 sign-in, or an endpoint. A **model** sits on one provider. Which harnesses can
@@ -120,9 +120,9 @@ Agents run on Claude Code by default. The other engines are all in **beta**: Ope
   **Allow unguarded** (`--allow-unguarded-engine`), or Permissive (`--guardrails permissive`); the partial
   rules still apply, and the run log lists what is held. One consent covers every harness the run uses, a Claude
   Code run with one step on Codex included.
-- Copilot, Cursor, Gemini CLI and Qwen Code report no dollar cost; Goose and OpenCode price
+- Copilot, Cursor, Antigravity and Qwen Code report no dollar cost; Goose and OpenCode price
   what they know. Each section's **Cost** note says how worca shows it.
-- Chat runs on every engine but Cursor ([Chat](#chat)).
+- Chat runs on every engine but Cursor and Antigravity ([Chat](#chat)).
 - A model's connection decides which engines can run it
   ([Harnesses, providers and models](#harnesses-providers-and-models)).
 
@@ -280,6 +280,8 @@ models](#gemini-and-qwen-models)). Anthropic-compatible has no list. A provider
 that needs a key or a sign-in says so, with **Set key** or **Sign in**. **Enter
 an id instead** opens the model form for the same provider.
 
+A sign-in's list works the same way. **Antigravity (AGY)** lists one row per model, with the efforts agy lists for it; ticking `gemini-4-carbon` adds one model whose *Efforts* are exactly those ([Antigravity (AGY)](#antigravity-agy)).
+
 **The model form** registers any model id (a proxy, a fine-tune, an alternative
 provider). It is step 2 for a sign-in, a custom endpoint and *Enter an id
 instead*, and it is what **Edit** and **Duplicate** open:
@@ -383,7 +385,7 @@ unchanged ([Model roles](#model-roles)).
 ## Model roles
 
 Every model slot that has no value of its own falls back to one of three
-roles. Set them once in the setup assistant (its Models step), or with the role
+roles. Set them once in the setup assistant (its Roles step, for the harness runs start on), or with the role
 tiles of Models › Jobs. Everything else then follows
 them: you only set a model elsewhere to override a role.
 
@@ -421,13 +423,12 @@ Roles are kept per harness (`modelRoles.claude`, `modelRoles.codex`,
 `modelRoles.copilot`, … one per engine): a Claude run never reads the Codex
 roles, not even for a step pinned to Codex: that step's own pick names its model. An empty role on Claude Code or Codex runs Worca's default for it (below);
 on every other harness the tool picks its own model. Nothing in `settings.json`
-is rewritten for this. Every engine has roles, so a Copilot, Cursor, Gemini CLI, Qwen Code,
+is rewritten for this. Every engine has roles, so a Copilot, Cursor, Antigravity, Qwen Code,
 Goose or OpenCode run takes its steps' models from that engine's roles. Helper
 jobs still run on Claude or Codex only, so the other engines' roles cover
 steps and Chat. On OpenCode, which refuses a step that names no model, roles
-are the simple way to give every step one. The setup assistant shows roles for
-Claude, the engines it found ready and your run engine; the harness tiles of
-Models › Jobs (Expert) show every engine. A team policy's `models.roles` and a
+are the simple way to give every step one. The setup assistant sets the roles of
+the harness runs start on; the harness tiles of Models › Jobs (Expert) show every engine. A team policy's `models.roles` and a
 shared team setup carry Claude's and Codex's roles only.
 
 A role names a catalog model that runs on its harness; the server refuses any
@@ -482,7 +483,8 @@ warnings (the tool decides, or Claude Code is signed out).
   `model_confirm`; `--yes` runs pause too, and nothing resumes it by itself. It
   also stops a step right after its `[init]` line when Claude Code started a
   premium model nobody chose, or a different model than was asked for (an alias,
-  a routed model and a session-group member are never compared). **Continue on
+  a routed model and a session-group member are never compared; a model whose env
+  sets `ANTHROPIC_MODEL` is compared with that id as well). **Continue on
   <model>** (`POST /api/resume { "confirmModel": "<id>" }`, or
   `worca resume <id> --confirm-model <model>`) runs it, and the run does not ask
   again for that model; **Switch model and continue…** (`worca resume <id>
@@ -625,6 +627,8 @@ URL on this machine or a private network (`localhost`, `127.x`, `10.x`,
 LM Studio, a LAN vLLM, needs no key: leave it empty and the bridge sends no
 `Authorization` header. The OpenAI-compatible row's **Import models** opens Add
 model's list for the base URL typed in the row ([Import from a server you run](#import-from-a-server-you-run)).
+In the [setup assistant](setup-assistant.md#the-guide), the Models step's **Find models** lists the same server,
+and the OpenAI-compatible models you tick there are imported when you apply.
 
 **Max concurrent requests** is per provider. Requests over the cap wait; they
 never fail. Copilot's ships at 4 (keep it low), the others' at 8. OpenRouter
@@ -707,6 +711,12 @@ already names it fails at its next spawn with the fix in the message rather than
 with an opaque 401.
 
 ## Cost and quota
+
+Opus 5.6 (`claude-opus-5-6`, $4 / $20 per Mtok) and Sonnet 5.6 (`claude-sonnet-5-6`,
+$2 / $10) sit beside Opus 5.5 and Sonnet 5.5 at the same prices, both with a 1M
+window. The defaults stay on the 5.5 models; pick a 5.6 model on the Models page.
+Anthropic serves Opus 5.6 only with 30-day data retention or zero data retention;
+an organization with neither sees a run on it fail at its first turn.
 
 The CLI prices a bridged call by its model *name*, which it does not know, so
 it reports **$0**. Copilot bills premium requests, not tokens, so imported
@@ -1087,12 +1097,46 @@ claude auth status                         # check: it should say you are signed
 **Make sure worca finds it.** worca runs the `claude` that is first on its `PATH`. Point it at another binary with
 `WORCA_CLAUDE_BIN=/path/to/claude`. On native Windows, Anthropic's
 [native installer](https://docs.anthropic.com/en/docs/claude-code/setup) (`claude.exe`) and the npm install both
-work. For an npm install worca runs the package's native `claude.exe` next to npm's `claude.cmd` shim.
+work. For an npm install worca runs the package's native `claude.exe` next to npm's `claude.cmd` shim. With both
+installed, the one in the earlier `PATH` folder runs.
 
 **How worca checks it.** Getting started's **Connect Claude Code** step and the setup assistant run
 `claude auth status` (see [getting-started.md](getting-started.md)). An API key, an OAuth token, a custom endpoint
 or the Bedrock / Vertex switch in worca's environment counts as signed in. When a chat turn or a model test fails
 because the CLI is signed out, worca says so instead of showing the bare error.
+
+### Locked-down steps
+
+Two built-in steps run locked down: **Prerequisites** (`prerequisites`) and Promo video's **Promo: brand**
+(`promoBrand`). They read what a person wrote, or files fetched from the web, so they get as little as possible:
+
+- **Tools:** Read, Write and Glob only. No shell, no web, no search tool, no skills, no slash commands, and no MCP server
+  (strict MCP config).
+- **Reads:** the secret files stay denied (`.env*`, key files, `~/.ssh`, cloud and credential stores, the coding CLIs'
+  sign-ins). Promo: brand also has a read guard that refuses a Read or Glob outside the run's pipeline folder;
+  Prerequisites must read the project and the workflow's steps, so it has the deny rules only.
+- **Writes:** a write guard refuses every path but the step's own output files.
+- **Settings:** only the project's settings load. When the run loads your own Claude setup, the step keeps only your
+  sign-in (an API key helper and the sign-in variables): no user hooks, plugins or skills.
+
+Only Claude Code can hold this, so a run that puts one of these steps on another engine is refused at start, and no
+per-step pick can override that. Where each setup stands:
+
+| Setup | The lockdown |
+|---|---|
+| This machine | holds |
+| The hosted Docker image (agent isolation) | holds |
+| The credential broker | holds |
+| A Docker or E2B sandbox | the guards cannot run there: an explicit sandbox pick is refused (pick Local for the workflow); a saved sandbox default steps aside and the run stays local; a paused run that started on such a default is refused on resume |
+| Shared sessions | a locked step never joins one |
+
+**Known gaps.**
+- Managed settings that set `allowManagedHooksOnly` or `disableAllHooks` drop the write and read guards (as they do
+  for Design). The tool list, the deny rules and the strict MCP config still hold, because they ride the command line:
+  no shell, no web, no MCP, and the secret files stay denied. Only the narrowing of writes to exact files, and of reads
+  to folders, is lost.
+- The project's own `.claude/settings.json` hooks still load, as for every agent. The locked step cannot write one, but
+  an earlier shell step in the same workflow can.
 
 ## Codex
 
@@ -1188,6 +1232,9 @@ copilot login                    # follow the prompts to sign in to GitHub
 `WORCA_COPILOT_BIN=/path/to/copilot`. On Windows an npm install needs no `WORCA_*_BIN`: worca runs the package's
 native `.exe` when it finds one next to npm's `.cmd` shim, else `node <entry script>` from the shim (never a shell),
 and the variable may point at a `.exe` or a `.cmd`.
+With several installs, the first `PATH` folder holding a `copilot` worca can run wins. VS Code's Copilot launcher
+(a folder named `copilot-shim`) is used only when `PATH` has no other usable `copilot`, wherever it sits; a
+`WORCA_COPILOT_BIN` path that names it is used as given.
 
 **Use it.** Pick Copilot per run under **Default harness** on New run (Advanced), or run
 `worca --engine copilot …`. To make it the default, use **Default for new runs** (Models › Catalogue or Models › Jobs)
@@ -1276,7 +1323,7 @@ worca can run pipelines on Cursor's headless CLI agent. Chat does not run on Cur
 - Your own Cursor settings still apply: permissions in `~/.cursor/cli-config.json` and MCP servers in `~/.cursor/mcp.json` are read by Cursor, and when worca attaches MCP servers it passes `--approve-mcps`, which may approve your own servers too. No Cursor flag is known that turns them off.
 - MCP servers: worca writes the run's servers into the checkout's `.cursor/mcp.json`, with secrets as `${env:NAME}` references whose values reach Cursor through its environment, never the file.
 - The servers in the checkout's own `.mcp.json` join them only when Claude Code would run them without asking, as on Codex: named in `enabledMcpjsonServers`, or all of them with `enableAllProjectMcpServers: true`, minus those in `disabledMcpjsonServers`. The run names the ones it leaves out for want of approval.
-- Both files are added to the repository's `.git/info/exclude`. That file is shared with your main checkout, so these two lines also hide a root-level `.cursor/cli.json` or `.cursor/mcp.json` there from `git status`; delete the two lines under `# worca: Cursor engine config` if you mind. The files are removed when the run ends and never reach the run's diff or commit. worca never writes to `~/.cursor`. If the run's checkout already holds a `.cursor/cli.json` or `.cursor/mcp.json` that worca did not write (tracked or not) and the run needs to write it, the run stops with an error instead of changing your file. worca never removes such a file. An agent's own `.cursor/cli.json` or `.cursor/mcp.json` stays in the run's result: worca stages it even though its own exclude line would hide it, unless your own ignore rules exclude that path.
+- Both files are added to the repository's `.git/info/exclude`. That file is shared with your main checkout, so these two lines also hide a root-level `.cursor/cli.json` or `.cursor/mcp.json` there from `git status`; delete the two lines under `# worca: Cursor engine config` if you mind. If that file, or `.git/info`, is a link to one you share between repositories, the lines land in the shared file and work in all of them (linked to `/dev/null` there are none, and an agent that commits everything commits worca's files too); where agents run as another OS user (`WORCA_AGENT_USER`) worca does not follow a link that leads out of the repository's git folder, and the step stops with an error. The files are removed when the run ends, and worca does not put them into the run's commit. Two cases are different. When worca itself is killed during a step whose agent had changed one of them, nobody puts worca's copy back, and the changed file counts as the agent's work. And when an agent changes one of them and adds it to git itself (`git add -f`; a plain `git add -A` is enough once a parallel step has ended meanwhile, because worca then lists new files in git's index), git tracks the file, and worca treats it as your project's own. It then goes into the run's result, with worca's server entries if the agent left them in, and the next step that has to write it stops with an error, which names the way out: `git rm -f .cursor/mcp.json` (or `cli.json`) in the run's checkout. worca never writes to `~/.cursor`. If the run's checkout already holds a `.cursor/cli.json` or `.cursor/mcp.json` that worca did not write (tracked or not) and the run needs to write it, the run stops with an error instead of changing your file. worca never removes such a file, also when a merge puts it there during a step. An agent's own `.cursor/cli.json` or `.cursor/mcp.json` stays in the run's result: worca stages it even though its own exclude line would hide it, unless your own ignore rules exclude that path.
 - The host guard's kill-check hook does not run on Cursor; its instructions to the agent still apply.
 
 **Usage limits.** A usage limit is the allowance of whoever the step ran on:
@@ -1297,7 +1344,9 @@ Verified on `agy 1.5.30`.
 2. Sign in once in a terminal: `agy login`. `agy login --status` reports your sign-in status, and worca runs it during preflight and readiness checks. At run start, if explicit Antigravity models are chosen, worca also compares them with `agy models` and warns in the run log about any it does not list. It warns rather than refusing because agy also accepts a listed id without its effort suffix (`gemini-4-hydrogen` with an effort) and custom models from its own settings, which the list does not show; an id agy does not know, agy refuses itself when the step starts. Nothing is checked if `agy models` cannot be read.
 3. Pick Antigravity (AGY) per run on New run (`--engine gemini`), or as a default with **Default for new runs** (Models › Catalogue or Models › Jobs).
 
-**Models.** worca ships no built-in Antigravity models. Use **Add model** › *A sign-in* › **Antigravity (AGY)** to import models directly from `agy models`, or add a slug manually. These models take no env and no endpoint. Models that accept `--effort` offer `none`, `low`, `medium`, `high`, `xhigh` and `max`; fixed-effort slugs (such as `*-low`, `*-high`, `gemini-pro-orchestrator*`) omit `--effort` automatically.
+**Models.** worca ships no built-in Antigravity models. Use **Add model** › *A sign-in* › **Antigravity (AGY)** to import models directly from `agy models`, or add a slug manually. The list shows one row per model (`gemini-4-carbon`), with the efforts agy lists for it (`low · medium · high`); agy itself lists one id per effort (`gemini-4-carbon-low`, `-high`), and worca folds them into one. These models take no env and no endpoint. A job picks the model and, if it wants one, an effort from that model's own list. worca sends it as `--effort`, kept within the model's efforts: a pick agy would refuse (a role effort `max` on a model that stops at `high`) runs at the nearest listed effort, and the run log says so. A pick with no effort sends no `--effort`, and agy uses its own default. A model with no effort list (`gemini-pro-orchestrator`), or an entry that still carries its effort in its id (`*-low`, `*-high`), never gets `--effort`. A `*-minimal` id is never folded in: `--effort` has no `minimal`, so it stays a model of its own.
+
+**Merge.** Entries imported before this change are still one per effort. On Models › Catalogue, the Antigravity group shows a banner for each such model (*Gemini Carbon is in the catalogue 3 times, once per effort*; with the model itself already there, *Gemini Neon is in the catalogue 2 times: the model and 1 effort variant*) with a **Merge** button. Merge creates the one model (or adds the efforts to the one you already have, keeping its label and price), moves every job that used a variant onto the model with that effort (roles, steps, helper jobs, project steps and workflow nodes, Chat, Away mode's decider and the workspace scan) and then removes the variants. A project that keeps the variant's id as its own legacy model keeps its picks, its saved runs and presets included. Nothing is merged until you click it.
 
 **Cost & usage limits.** Antigravity reports token usage (`input_tokens`, `output_tokens`, `thinking_tokens`, `cache_read_tokens`) without billing amounts, so run cost shows as *cost unknown* unless you price the model on the Models page. Account quota usage is polled via `agy usage --json` (5-hour session and 7-day weekly windows) and refreshed immediately when a turn hits a quota limit.
 
@@ -1306,9 +1355,17 @@ Verified on `agy 1.5.30`.
 **What Antigravity holds, and what it does not.**
 
 - Runs headlessly with `--input-format stream-json --output-format stream-json --dangerously-skip-permissions --disable-slash-commands`. worca writes session-only deny rules (`--settings <temp file>`) using Antigravity's `permissions.deny` `action(target)` syntax (`command(*)`, `command(prefix)`, `read_file(<abs>)`, `write_file(<abs>)`, `read_url(*)`/`execute_url(*)`/`download_url(*)`, `mcp(server/tool)`/`mcp(server/*)`). Bare `Bash`, `Read`/`Edit`/`Write` (including `Read(*)` etc.), `WebFetch`, and MCP rules are held. Command prefix rules and exact path rules (`Read(/secret.txt)`, `~/...`, `//abs`, relative paths — resolved to absolute paths against the checkout's realpath) are held **only in part** (wrappers bypass command prefixes; file rules stop Antigravity's file tools, not its shell) and need **Allow unguarded** (`--allow-unguarded-engine`). A folder rule ending in `/**` (`Read(/secrets/**)`, `Edit(~/notes/**)`) becomes the folder's absolute path: agy blocks every file inside it at any depth and matches whole folder names, so it is held in the same part as an exact path. Other glob path rules (`Read(.env*)`, `Read(**/*.pem)`, `Edit(sub/*)`) are not matched by `agy` and are reported as **not held**, along with `Glob`, `Grep`, and `WebSearch`.
+- **Allow rules, for accounts whose admin enforces "Proceed in sandbox".** An Antigravity admin policy (Terminal command auto execution = *Proceed in sandbox*) overrides `--dangerously-skip-permissions`. Headless `agy` cannot ask for approval, so it denies every command and file write. On some managed Macs the sandbox also cannot write, not even in the workspace. So worca adds `permissions.allow` rules to the same settings file (verified on `agy 1.5.31`):
+  - `write_file(<dir>)` for the checkout and each writable run folder, so agy's own file tools can write there.
+  - `command(<cmd>)` for each command in a default list (`git`, `node`, `npm`, `npx`, `ls`, `cat`, `grep`, `rg`, `find`, `sed`, `mkdir`, `rm`, …). These run **in the sandbox** without asking. Set `agyAllowCommands` in `~/.worca-cc/settings.json` to replace the list, for example `"agyAllowCommands": ["git", "npm", "cargo"]`.
+  - `unsandboxed(<cmd>)` only for the commands you list in `agyUnsandboxedCommands`, for example `"agyUnsandboxedCommands": ["git", "npm"]`. agy may retry those outside the sandbox when the sandbox blocks them. Nothing leaves the sandbox by default: `node`, `python3`, `npx` or `find -exec` could run anything there. Where the sandbox cannot write, shell commands that write (a build, `git commit`, `npm install`) need this list. The run log names the commands that may leave the sandbox. Antigravity applies `unsandboxed` rules on business and enterprise accounts only; other accounts ignore them and show a warning.
+
+  A path or command agy cannot hold exactly (parentheses, a line break, or a wildcard such as `*`: agy denies everything for `command(*)`) is left out, and the run log names it. Wrappers such as `env`, `sh` or `xargs` are not in the default list, because one rule for them would let any program through. Deny rules still win over a broader allow rule. agy still asks about a command that writes a file with a `>` redirect (`echo x > file`): it wants an exact match for redirects, which a prefix rule cannot give, so under the policy that command is denied. Pipes (`… | tee file`), `&&` chains and agy's own file tool work. Without the admin policy, `--dangerously-skip-permissions` already approves everything, so these rules change nothing that worca relies on.
+- **Thinking in the run log.** agy's stream-json output carries only a thinking token count, never the text, even with `showThinking` on. agy does write each model step's thinking summary to its transcript, `~/.gemini/antigravity-cli/brain/<conversation id>/.system_generated/logs/transcript_full.jsonl` (under the HOME agy runs with), and the line is there by the time stream-json reports that step done (verified on `agy 1.5.31`). worca reads only what was appended since its last read, and shows each step's thinking as a Thinking row, before that step's tool calls or answer. A missing or unreadable transcript just means no Thinking rows. Easy prompts often have no thinking summary at all.
+- **A turn whose tools were all denied fails.** When agy's result lists `denied_actions` and no tool step finished, the step fails with a message naming what was denied and the setting to change. Before, such a turn exited 0, and the run finished green with no changes. The decision comes from the tool steps, not the text: "I'll start by listing the files" followed by only denials still fails. A command that agy reports with a non-zero exit code does not count as finished: where the sandbox cannot write, the sandboxed command fails with exit code 1 and the retry outside it is denied, and that turn fails too. If at least one tool step finished, worca keeps the turn and its changes and logs a warning in the live log instead.
 - No per-role tool restriction, sub-agents, hook telemetry, native skills or system-prompt flag (worca folds its system prompt into the stdin NDJSON user message).
 - Extra workspace folders are passed via `--add-dir`; a run refuses to start if one would sit inside worca's home outside the run store.
-- **MCP servers & approval.** worca writes stdio and Streamable HTTP servers into the checkout's `.agents/mcp_config.json` (hidden via `.git/info/exclude`, restored in `finally`, never committed). Legacy SSE servers are refused by `agyMcpProblems`. Because `agy` starts every server in `.agents/mcp_config.json` under the working directory and any `--add-dir` automatically (with no opt-out flag), worca refuses to spawn `agy` while a repository's own `.agents/mcp_config.json` names a server that is not approved, or cannot be verified (such as a symlink or malformed JSON). Its servers are listed on Project › Sets with **Approve**, but the approval works differently from `.mcp.json`: it allows the server's current entry only (command, arguments, environment and the rest), recorded as a fingerprint in worca's own data folder, outside the repository. If the repository changes the entry, the run is refused again until you approve it again. An approval of the same name in `.mcp.json`, `enabledMcpjsonServers` or `enableAllProjectMcpServers` does not count for `.agents/mcp_config.json`; a server turned off in `disabledMcpjsonServers` still blocks the run, since agy cannot skip it. Your own user-level servers in `~/.gemini/config/mcp_config.json` still attach on every Antigravity run; worca surfaces their names before Start on New run, in the run gate, and in the run log.
+- **MCP servers & approval.** worca writes stdio and Streamable HTTP servers into the checkout's `.agents/mcp_config.json` (hidden via `.git/info/exclude`, also where that is a link, as on Cursor; put back after the step if the agent changed it, and not committed unless an agent changes it and adds it to git itself, as on Cursor). If the checkout already holds an `.agents/mcp_config.json` that worca did not write and the run has servers to attach, the run stops with an error and your file stays as it is. Legacy SSE servers are refused by `agyMcpProblems`. Because `agy` starts every server in `.agents/mcp_config.json` under the working directory and any `--add-dir` automatically (with no opt-out flag), worca refuses to spawn `agy` while a repository's own `.agents/mcp_config.json` names a server that is not approved, or cannot be verified (such as a symlink or malformed JSON). Its servers are listed on Project › Sets with **Approve**, but the approval works differently from `.mcp.json`: it allows the server's current entry only (command, arguments, environment and the rest), recorded as a fingerprint in worca's own data folder, outside the repository. If the repository changes the entry, the run is refused again until you approve it again. An approval of the same name in `.mcp.json`, `enabledMcpjsonServers` or `enableAllProjectMcpServers` does not count for `.agents/mcp_config.json`; a server turned off in `disabledMcpjsonServers` still blocks the run, since agy cannot skip it. Your own user-level servers in `~/.gemini/config/mcp_config.json` still attach on every Antigravity run; worca surfaces their names before Start on New run, in the run gate, and in the run log.
 - **Resume.** worca captures Antigravity's `conversation_id` and resumes paused turns via `--resume <id>`. If Antigravity no longer knows the conversation, the turn retries fresh and logs it.
 - **Chat on Antigravity (AGY) is not available.** Verified on `agy 1.5.30`: while `permissions.deny` blocks shell (`run_command`, `run_workflow`) and file tools (`read_file`, `write_file`, `edit_file`) including inside sub-agents, `search_web` and `schedule` cannot be blocked, `permissions.deny: ["mcp(*)"]` overrides `allow: ["mcp(worca/*)"]`, and user servers in `~/.gemini/config/mcp_config.json` still start. Antigravity models are not offered in Chat. Upgrading from Gemini CLI: a saved `askEngine: "gemini"` shows as *Antigravity (AGY) (unavailable)* in Settings › Chat so you can pick another engine (new chats fall back to Claude Code until changed), existing Requirements features on `gemini` keep their stored choice and ask you to change the model (`NOT_OFFERED`), and existing Gemini CLI chat threads keep their history and continue on Claude Code (fresh session) or any other Chat engine via the model picker.
 
@@ -1430,11 +1487,17 @@ first engine that is installed (in the picker's order) when that engine is your 
 already on it keeps its model, marked *not installed* with the reason, led by a **Set up** row for that engine, and can
 move to another engine. An engine that
 is installed but not signed in stays offered: the chat says what to fix when you send. Claude Code follows the same rule
-(`WORCA_CLAUDE_BIN`, else `claude` on your `PATH`). Every engine's setup row opens its setup dialog (**Connect
-OpenAI Codex**, **Connect Goose**, … **Connect Claude Code**): the install command and sign-in step from that engine's section below, its
-`WORCA_<ENGINE>_BIN`, a link to the section, and **Check again**. Check again asks the server whether the program is
-installed (the same look as the picker's) and, once it is, whether the engine is ready, as Models › Jobs reports it
-(`GET /api/engines/<engine>/setup`). When no engine is installed, the model button says **Set up a harness**, and its
+(`WORCA_CLAUDE_BIN`, else `claude` on your `PATH`). Every engine's setup row opens its setup dialog (**Claude Code**, **OpenAI Codex**, **Goose**, …), and so does **Check
+<engine>** in a Catalogue group's ⋯ menu on Models. The head shows the engine's mark and name with its state word (**Ready**,
+**Not found**, **Can't run**, **Not signed in**, or a failing shell command). The body says the cause and then the fix, in
+the same words as the notice at start. It shows the install and sign-in commands (each with a copy button) only where they
+help, and, when everything works, a grey line and which `WORCA_<ENGINE>_BIN`-style variables the engine uses. The foot has
+the link to the engine's section here, **Close** and **Check again**. Opening the dialog reads the status without running
+anything (`GET /api/engines/<engine>/setup`); **Check again** is `POST /api/engines/<engine>/setup`: it asks the server
+whether the program is installed (the same look as the picker's) and, once it is, whether the engine is ready, as
+Models › Jobs reports it, and it also tests your shell file for Claude Code. Where only a restart helps (a variable that
+leads to a missing file), there is no **Check again**. A program that doesn't answer within 8 seconds isn't
+reported, so a slow machine gives no false warning; a program that hangs can therefore show as **Ready**. When no engine is installed, the model button says **Set up a harness**, and its
 menu lists the engines to set up. A Claude chat sent while it is missing says "Claude Code is not installed" with the path it looked
 for, and its **Set up…** link opens the same dialog. On every engine but Claude, a chat has no shell and no
 file tools of its own, reads through worca's `read_file`, `grep` and `glob`, and stops with an error the moment the engine
@@ -1724,7 +1787,7 @@ talks to answers at all.
   that time. Cost-cap, usage-limit, sign-in, quota, model and error pauses, and your
   own pauses, are never resumed. The audit trail says "Network back: … run resumed
   by worca (network watch)": the system resumed it, not a person.
-- **Settings**: *Settings › Runs › Wait for the network* (Advanced) switches it off
+- **Settings**: *Settings › General › Wait for the network* (Advanced) switches it off
   or changes the longest wait (30 minutes to 24 hours); `settings.json` key
   `networkWait: { enabled, maxWaitMin }`. For tests and CI the env wins when set:
   `WORCA_NETWORK_WAIT` (`0` / `false` = off), `WORCA_NETWORK_WAIT_MAX_MS` (the longest
@@ -1746,7 +1809,7 @@ talks to answers at all.
 - **`engine cursor: cannot run cursor-agent (ENOENT)`**: install the Cursor CLI or set `WORCA_CURSOR_BIN`.
 - **`engine gemini: cannot run agy (ENOENT)`** / **`engine qwen: cannot run qwen (ENOENT)`**; install the CLI or set `WORCA_AGY_BIN` / `WORCA_QWEN_BIN`.
 - **`engine goose: cannot run goose (ENOENT)`**: install the Goose CLI or set `WORCA_GOOSE_BIN`.
-- **`… resolves to a script shim (…)`** (Windows, any engine), the only thing on `PATH` is npm's `.cmd` launcher and worca found neither a native `.exe` next to it nor a node entry script it names. The message says what was looked for; set the engine's `WORCA_*_BIN` to the full path of its `.exe`, or reinstall the package without `--ignore-scripts` / `--omit=optional`.
+- **`… resolves to a script shim (…)`** (Windows, any engine), no folder on `PATH` holds a CLI worca can run: it found npm's `.cmd` launcher, but neither a native `.exe` next to it nor a node entry script it names. The message says what was looked for; set the engine's `WORCA_*_BIN` to the full path of its `.exe`, or reinstall the package without `--ignore-scripts` / `--omit=optional`.
 - **A Goose step fails with "Ran into this error: … API key not valid"**: Goose reached the provider without a working key: run `goose configure`, or set the provider's key in worca's environment (and allowlist it under a scrubbing guardrail set).
 - **`engine opencode: cannot run opencode (ENOENT)`**: install OpenCode or set `WORCA_OPENCODE_BIN`.
 - **`engine opencode: a step of this run names no model`** or **`refusing to start OpenCode without a model`**; set a model for the run (or each step), or set `WORCA_OPENCODE_ALLOW_DEFAULT_MODEL=1` to let OpenCode pick its own default.
@@ -1773,9 +1836,14 @@ talks to answers at all.
 - **A rate-limited step** (429 / 529) retries three times, waiting 5s, 10s and
   20s (longer when the upstream sends `retry-after`, at most 40s a wait), on top
   of the CLI's own ~3 minutes of retries, then pauses as recoverable, resume it
-  once the limit clears.
+  once the limit clears. A 429 that says `insufficient_quota`, or OpenAI's
+  "You exceeded your current quota", is not a rate limit: the account has no credit
+  left, so worca does not retry it and the step pauses as a quota pause, on every
+  engine (on a bridged Claude model the CLI's own retries come first). Google words
+  its limits the same way but names the window: a per-minute limit retries; a daily
+  one on Gemini CLI and Qwen Code is a usage limit, so the step pauses.
 - **A step loses the network**: worca waits for the endpoint (up to 4 hours by
-  default, Settings › Runs › Wait for the network) and retries by itself; see
+  default, Settings › General › Wait for the network) and retries by itself; see
   [When the network drops](#when-the-network-drops).
 - **"prompt is too long" early in a run**: expected on a translated model:
   Copilot's prompt limits are well below Anthropic's, and the run compacts.

@@ -1,4 +1,3 @@
-// test/requirements-attach-title.test.mjs — suggested run title for attached features.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { suggestTitle } from '../ui/public/requirements-attach/title.mjs';

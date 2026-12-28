@@ -1,5 +1,3 @@
-// test/api-settings-apply.test.mjs — worca Chat P2 Task 1: POST /api/settings and PATCH /api/projects/:key/settings
-// share their bodies with Ask's change_setting (applySettingsPatch / applyProjectSettingsPatch).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -38,13 +36,11 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
 
-/** The frames one action broadcasts to an open socket (the hello excluded): polled until a `want` frame arrives or
- *  1 s passes — never a fixed sleep (review P2-6). */
 async function framesOf(fn, want = 'settings-changed') {
   const ws = new WebSocket(wsBase);
   const frames = [];
   await new Promise((r) => ws.once('open', r));
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* not JSON */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   await fn();
   for (const t0 = Date.now(); !frames.some((f) => f.type === want) && Date.now() - t0 < 1000;) await new Promise((r) => setTimeout(r, 10));
   ws.close();

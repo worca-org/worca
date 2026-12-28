@@ -1,13 +1,8 @@
-// test/ui-chat-widgets-buttons.test.mjs — a widget's buttons in the column and the chip (plan 02 C12, C13, 02-4): the
-// four states, the press and each of its answers (README S11), one in-flight guard per button shared by the chip and the
-// card, a press answered after a chat switch (Δ1), a button that cannot be pressed staying focusable (Δ2), what a screen
-// reader hears, and a card's tab order. The button's face is the square card's (redesign 2026-12-09): its state in
-// `data-state`, a clock while it is scheduled, three dots while it starts or its press is out, the main button last in
-// the card's row. jsdom, a fake `fetch` whose press answers can be held, a fake panel ctx.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createChatWidgets } from '../ui/public/chat/widgets-column.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const A = 'ask_0000000a';
 const B = 'ask_0000000b';
@@ -28,10 +23,6 @@ const deferred = () => { let release; const p = new Promise((r) => { release = r
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 4) => { for (let i = 0; i < n; i++) await tick(); };
 
-/**
- * The panel's page with every slot of the widgets, a fake ctx and the column mounted on it. `docs[thread]` is what the
- * widgets GET answers (a function of the call count may vary it); `press(call)` answers each press POST.
- */
 function rig({ docs = {}, press = () => json(200, { cardId: CARD }), pageW = 1216, chatsW = 340, thread = A,
   pressTimeoutMs = 15000 } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
@@ -94,7 +85,6 @@ function rig({ docs = {}, press = () => json(200, { cardId: CARD }), pageW = 121
     go: (id) => { state.thread = id; },
   };
 }
-/** A button's face (widget-card.mjs paintButtonFace): its words, the three dots, the clock. */
 const labelOf = (b) => b.querySelector(':scope > span.chat-widget-btn-label');
 const dotsOf = (b) => b.querySelector(':scope > span.chat-widget-btn-dots');
 const clockOf = (b) => b.querySelector(':scope > .chat-widget-btn-ic');
@@ -124,9 +114,9 @@ test('buttons: the four states', async () => {
   r.handle.relayout();
   await settle();
   ready(r.button());
-  assert.equal(r.button().className, 'btn btn-primary btn-block');
+  assert.equal(r.button().className, 'btn btn-primary btn-pill btn-accent');
   ready(r.button('one'), 'Build one');
-  assert.equal(r.button('one').className, 'btn btn-block');
+  assert.equal(r.button('one').className, 'btn btn-pill btn-soft');
   const main = r.button();
   for (const [n, label] of [[2, 'Waiting for your answer'], [3, 'Starting'], [4, 'Scheduled']]) {
     r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: n });
@@ -139,15 +129,13 @@ test('buttons: the four states', async () => {
     assert.equal(b.getAttribute('aria-disabled'), 'true', `${label}: not pressable`);
     assert.equal(b.hasAttribute('aria-busy'), false, `${label}: held by its card, no press is out`);
     assert.equal(b.disabled, false, `${label}: never disabled (Δ2)`);
-    assert.equal(b.className, 'btn btn-primary btn-block');
-    // Starting draws three dots after its word (so the word has no "…"); Scheduled a clock before it.
+    assert.equal(b.className, 'btn btn-primary btn-pill btn-accent');
     assert.equal(!!dotsOf(b), label === 'Starting', `${label}: dots only while it starts`);
     assert.equal(!!clockOf(b), label === 'Scheduled', `${label}: a clock only while it is scheduled`);
     if (label === 'Starting') assert.equal(b.lastElementChild, dotsOf(b));
     if (label === 'Scheduled') assert.equal(b.firstElementChild, clockOf(b));
     ready(r.button('one'), 'Build one');
   }
-  // The hold goes: ready again, its own words alone.
   r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 5 });
   await settle();
   assert.equal(r.button(), main);
@@ -162,13 +150,11 @@ test('buttons: the main button stands last in the card\'s row, at the right; eac
   r.handle.relayout();
   await settle();
   const row = () => [...r.card().querySelectorAll(':scope > .chat-widget-btns > button')];
-  assert.deepEqual(row().map((b) => [b.dataset.button, b.className]), [['one', 'btn btn-block'], ['build-all', 'btn btn-primary btn-block']],
+  assert.deepEqual(row().map((b) => [b.dataset.button, b.className]), [['one', 'btn btn-pill btn-soft'], ['build-all', 'btn btn-primary btn-pill btn-accent']],
     'the widget\'s first button is the main one, and the last in the row');
-  // The first in the row is the second button: a press on it is its own, found by its id and not by its place.
   r.click(row()[0]);
   busy(r.button('one'), 'Build one');
   ready(r.button());
-  // The main one, pressed while the other's press is out: one guard per button, so it posts too.
   r.click(row()[1]);
   await settle();
   assert.deepEqual(r.presses().map((c) => c.url), [PRESS_ONE, PRESS]);
@@ -179,12 +165,11 @@ test('buttons: the main button stands last in the card\'s row, at the right; eac
   await settle();
   ready(r.button('one'), 'Build one');
   assert.deepEqual(r.revealed, [CARD, CARD]);
-  // A hold on the second button alone: it waits, the main one stays ready and in its place.
   r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 2 });
   await settle();
   assert.deepEqual(row().map((b) => [b.dataset.button, b.dataset.state]), [['one', 'waiting'], ['build-all', 'ready']]);
   assert.equal(r.button('one').textContent, 'Waiting for your answer');
-  assert.equal(r.button('one').className, 'btn btn-block', 'the class is kept in every state');
+  assert.equal(r.button('one').className, 'btn btn-pill btn-soft', 'the class is kept in every state');
   ready(r.button());
   r.handle.destroy();
 });
@@ -216,8 +201,8 @@ test('buttons: busy, refused, network and no answer, with C12\'s words; the butt
   const cases = [
     [() => json(409, { error: 'busy' }), { tone: 'warn', title: 'The chat is replying. Try again in a moment.' }],
     [() => json(409, { error: 'refused', reason: 'the project is gone' }), { tone: 'warn', title: "This can't be started any more: the project is gone" }],
-    [() => { throw new Error('Failed to fetch'); }, { tone: 'err', title: 'Could not press "Build all in a row".', detail: 'Failed to fetch' }],
-    [() => new Promise(() => {}), { tone: 'err', title: 'Could not press "Build all in a row".', detail: 'No answer' }],
+    [() => { throw new Error('Failed to fetch'); }, { tone: 'err', title: '"Build all in a row" may not have been pressed.', detail: UNREACHABLE_DETAIL }],
+    [() => new Promise(() => {}), { tone: 'err', title: '"Build all in a row" may not have been pressed.', detail: 'Worca did not answer in time. Check what was changed before you try again.' }],
   ];
   for (const [ans, want] of cases) {
     answer = ans;
@@ -278,7 +263,6 @@ test('buttons: a double press posts once; the busy label stays; a held button po
   await settle();
   ready(r.button());
   assert.deepEqual(r.revealed, [CARD]);
-  // The hold arrives with the signal: the button reads Waiting, and a click on it posts nothing.
   r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 2 });
   await settle();
   assert.equal(r.button().textContent, 'Waiting for your answer');
@@ -301,7 +285,7 @@ test('buttons: the chip\'s button and the card\'s share one guard', async () => 
   const cb = r.chipButton();
   assert.ok(cb, 'the first widget\'s first button, in the chip');
   assert.equal(r.chip.lastElementChild, cb, 'after the chip\'s left part');
-  assert.equal(cb.className, 'btn btn-sm btn-primary', 'primary while ready');
+  assert.equal(cb.className, 'btn btn-primary btn-pill btn-accent', 'primary while ready');
   assert.equal(cb.dataset.button, 'build-all');
   ready(cb);
   r.click(cb);
@@ -316,7 +300,6 @@ test('buttons: the chip\'s button and the card\'s share one guard', async () => 
   ready(r.button());
   r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 2 });
   await settle();
-  // One painter draws the face on the chip and on the card: the same words, the same state, the same dots.
   for (const b of [r.chipButton(), r.button()]) {
     assert.equal(b.textContent, 'Starting');
     assert.equal(b.dataset.state, 'starting');
@@ -326,12 +309,11 @@ test('buttons: the chip\'s button and the card\'s share one guard', async () => 
     assert.equal(b.hasAttribute('aria-busy'), false);
   }
   assert.equal(r.chipButton(), cb, 'the chip\'s button is the same element through every state');
-  assert.equal(r.chipButton().className, 'btn btn-sm', 'no longer primary once held');
-  assert.equal(r.button().className, 'btn btn-primary btn-block', 'the card\'s keeps its class');
+  assert.equal(r.chipButton().className, 'btn btn-pill btn-soft', 'no longer primary once held');
+  assert.equal(r.button().className, 'btn btn-primary btn-pill btn-accent', 'the card\'s keeps its class');
   r.click(r.chipButton());
   await settle();
   assert.equal(n, 1, 'a held chip button posts nothing');
-  // The column again: the chip and its button hide with it.
   r.width.page = 1216;
   r.handle.relayout();
   assert.equal(r.chip.hidden, true);
@@ -355,7 +337,6 @@ test('buttons: a press answered after a chat switch reveals nothing; after a rel
   r.handle.relayout();
   await settle();
   ready(r.button());
-  // The same chat read again (a reconnect) while the press is out: the answer still reveals.
   hold = deferred();
   r.click(r.button());
   r.handle.reload();
@@ -365,7 +346,6 @@ test('buttons: a press answered after a chat switch reveals nothing; after a rel
   await settle();
   assert.deepEqual(r.revealed, [CARD]);
   ready(r.button());
-  // A refusal for a chat left behind says nothing here either.
   hold = deferred();
   r.click(r.button());
   r.go(B);
@@ -374,7 +354,6 @@ test('buttons: a press answered after a chat switch reveals nothing; after a rel
   hold.release(json(409, { error: 'busy' }));
   await settle();
   assert.deepEqual(r.toasts, []);
-  // The panel already shows another chat and the column is not told yet: the answer is still chat A's.
   r.go(A);
   r.handle.relayout();
   await settle();
@@ -402,7 +381,6 @@ test('buttons: a state change is announced; a new widget once; rows that move sa
     if (words) expect.push(words);
     assert.deepEqual(r.said, expect, `rev ${k}`);
   }
-  // A chat switch and back: the widget is not new in this chat, and nothing changed state.
   r.go(B);
   r.handle.relayout();
   await settle();
@@ -422,7 +400,6 @@ test('buttons: the tab order of a card: fold, ×, the rows that open, the button
     'Plans', 'Hide Plans', 'Open p1t1-plan.md', 'Open p1t2-plan.md', 'Build one', 'Build all in a row',
   ]);
   assert.ok(focusable[0].classList.contains('chat-widget-fold'));
-  // The segments between the head and the rows hold nothing to stop on.
   assert.equal(r.card().querySelector(':scope > .chat-widget-segs').querySelectorAll('button, a, [tabindex]').length, 0);
   assert.ok(focusable.slice(-2).every((el) => el.parentElement.classList.contains('chat-widget-btns')));
   r.handle.destroy();

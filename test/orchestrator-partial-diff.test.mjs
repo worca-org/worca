@@ -1,15 +1,8 @@
-// test/orchestrator-partial-diff.test.mjs
-// The diff artifact must survive the NON-done terminal paths. A run that is
-// stopped (or that paused on a failure) mid-flight still commits its work onto
-// the kept feature branch, so History must be able to show that work:
-// _buildResults() runs on the stopped and error-paused branches too, while the
-// checkpoint refs and the worktree are still live (the `finally` tears them down
-// right after — except on a pause, where the checkout is KEPT for the resume).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { existsSync, writeFileSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -18,6 +11,8 @@ import { listArtifacts, readPipelineForResume } from '../src/core/artifacts.mjs'
 import { getDb } from '../src/core/db.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 
 useTempHome(after);
@@ -33,11 +28,6 @@ async function freshRepo() {
 
 const okVerifier = async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' });
 
-// Write a file the moment the worktree exists. The default `seed.txt` is TRACKED:
-// `git diff <checkpoint>` (what _buildResults runs) sees a tracked edit with no
-// intent-to-add staging, so those assertions do not depend on which dispatch step
-// the run was stopped in. Pass a fresh `name` for the UNTRACKED case, which git
-// diff is blind to until the terminal path stages it.
 function editOnWorktree(orch, text, name = 'seed.txt') {
   const box = { done: false, dir: null };
   orch.on('state', (s) => {
@@ -100,7 +90,6 @@ test(`[${engine.id}] a run that pauses on a failure mid-flight persists results.
 
 test(`[${engine.id}] resuming a run paused with a pre-fix diff base corrects it to the worktree start (audit line)`, async () => {
   const repo = await freshRepo();
-  // A commit off main that the run never makes: a pre-fix run persisted the checkout's HEAD (here: this) as its base.
   const git = (args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
   git(['checkout', '-q', '-b', 'other']);
   writeFileSync(join(repo, 'other.txt'), 'other\n');
@@ -117,8 +106,7 @@ test(`[${engine.id}] resuming a run paused with a pre-fix diff base corrects it 
   const start = orch1.getState().branch.baseSha;
   assert.ok(start);
   const saved = readPipelineForResume(orch1.state.id);
-  saved.resumePoint.checkpointRef = wrong;            // what a run started before the fix carries
-  // ...with a record from then: no startHead / baseRefs (a record that has them is _refreshMergeBases' to correct).
+  saved.resumePoint.checkpointRef = wrong;
   const rec = JSON.parse(saved.row.branch);
   delete rec.startHead; delete rec.baseRefs;
   saved.row.branch = JSON.stringify(rec);
@@ -134,9 +122,6 @@ test(`[${engine.id}] resuming a run paused with a pre-fix diff base corrects it 
 });
 
 test(`[${engine.id}] the persisted patch matches what the kept feature branch commit carries`, async () => {
-  // Ordering guard: _buildResults must run BEFORE the `finally` tears the checkout
-  // down. It diffs the live worktree against the checkpoint; teardown then commits
-  // the same exclusion set onto the kept branch — so the two diffs agree.
   const repo = await freshRepo();
   const orch = engine.create({
     projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
@@ -157,10 +142,6 @@ test(`[${engine.id}] the persisted patch matches what the kept feature branch co
   assert.equal(bodyOf(persisted), bodyOf(fromBranch));
 });
 
-// A file the agent CREATED is the whole point of the feature, and it is exactly
-// what a plain `git diff <checkpoint>` cannot see: only the review loop's
-// intent-to-add staging (`git add -A -N`, :2204/:2311) makes it visible, and a
-// stopped run never reaches it. The terminal paths stage themselves.
 test(`[${engine.id}] a stopped run keeps the files the agent CREATED (untracked) in the patch`, async () => {
   const repo = await freshRepo();
   const orch = engine.create({
@@ -178,12 +159,10 @@ test(`[${engine.id}] a stopped run keeps the files the agent CREATED (untracked)
   assert.match(text, /^new file mode /m, 'staged as an addition, not as a context-free blob');
   assert.match(text, /\+agent created this/);
 
-  // results.json is built from the same diff base, so it must agree.
   const view = JSON.parse(readFileSync(results(res.pipelineDir), 'utf8'));
   assert.deepEqual(view.newFiles.map((f) => f.path), ['brand-new.txt']);
   assert.equal(view.summary.filesNew, 1);
 
-  // The kept branch carried it all along — that gap is what this pins.
   const feature = orch.getState().branch.feature;
   const fromBranch = spawnSync('git', ['-C', repo, 'diff', 'main', feature]).stdout.toString();
   assert.match(fromBranch, /\+agent created this/, 'precondition: the kept branch carries the file');
@@ -205,19 +184,11 @@ test(`[${engine.id}] a failure-paused run keeps the files the agent CREATED too`
   assert.ok(existsSync(orch.getState().branch.worktreeDir), 'the checkout is KEPT — the run is resumable');
 });
 
-// A checkpoint existing is NOT the same as the run having a diff. Every downstream
-// "does this run have a diff?" test is an EXISTENCE test: a 0-byte patch makes
-// /diff answer 200-empty instead of 404, /recovery-patch serve an empty
-// attachment, the comments routes report patchAvailable:false and 409 every
-// create, and the detail page open on the Diff tab to render "(no files changed)".
 test(`[${engine.id}] a stopped run whose worktree was never touched persists nothing`, async () => {
   const repo = await freshRepo();
   const orch = engine.create({
     projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
   });
-  // No editOnWorktree: the checkpoint IS established (step 3 precedes the worktree
-  // setup that names the feature branch), so `if (!members.length) return` does
-  // NOT catch this — the diff under that checkpoint is simply empty.
   orch.on('state', (s) => { if (s.branch && s.branch.feature) orch.stop(); });
 
   const res = await orch.run();
@@ -236,7 +207,7 @@ test(`[${engine.id}] a run stopped before the checkpoint exists writes no result
     projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
   });
   const p = orch.run();
-  orch.stop();                       // abort before preflight can build a checkpoint
+  orch.stop();
   const res = await p;
   assert.equal(res.status, 'stopped', JSON.stringify(res));
   assert.ok(res.pipelineDir, 'the pipeline row still exists');
@@ -302,15 +273,8 @@ test(`[${engine.id}] a resumed run that is then stopped persists results.json + 
 });
 }
 
-// Review of PR #376: the empty-patch early return above also ran on the DONE
-// path, so a finished run with no file changes (review-only / plan-only / no-op
-// workflow) stopped writing results.json — which carries the review-derived
-// keyThingsToCheck/blockingIssues the task-source write-back reads
-// (sources.mjs). Absent diff stays absent; absent RESULTS is a regression.
 test('a done run with NO file changes still persists results.json (no 0-byte diff-patch)', async () => {
   const repo = await freshRepo();
-  // A review-only workflow: the mock reviewer writes no project files, so the
-  // checkpoint diff is genuinely empty.
   const wf = await writeGraphWorkflow({
     id: 'wf_review-only', name: 'Review only',
     nodes: [
@@ -335,4 +299,17 @@ test('a done run with NO file changes still persists results.json (no 0-byte dif
   const arts = await listArtifacts(orch.getState().id);
   assert.ok(arts.some((a) => a.kind === 'results'), 'results indexed');
   assert.ok(!arts.some((a) => a.kind === 'diff-patch'), 'diff-patch not indexed');
+});
+
+test('changes git could not list are said in the log, never saved as "nothing changed" without a word', { skip: process.platform === 'win32' && 'a shell script stands in for git' }, async () => {
+  const repo = await freshRepo();
+  const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = tmpDir('partial-diff-bin-');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor w in "$@"; do [ "$w" = --name-status ] && kill -9 $$; done\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const logs = [];
+  const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+  editOnWorktree(orch, 'finished work\n');
+  orch.on('log', (l) => logs.push(l));
+  await withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}` }, async () => assert.equal((await orch.run()).status, 'done'));
+  assert.ok(logs.some((l) => l.level === 'warn' && /git could not list what changed in .*may show fewer changes than the run made/.test(l.text)), JSON.stringify(logs.filter((l) => l.level === 'warn')));
 });

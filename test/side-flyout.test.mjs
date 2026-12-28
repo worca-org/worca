@@ -1,7 +1,3 @@
-// test/side-flyout.test.mjs — the sidebar popup controller (ui/public/side-flyout.mjs): placement and
-// clamping (rects stubbed: jsdom has no layout), the open/close rules (a click opens, never hover; a
-// pointer close lets go of focus), Escape with refocus, outside clicks, scroll and resize, [data-nav] clicks, the arrow keys,
-// aria-expanded, and the one stack that orders nested and competing popups.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -24,7 +20,6 @@ const PAGE = `<!doctype html><body>
   <button type="button" id="out">Elsewhere</button>
   <div id="extra">Counts as inside</div></body>`;
 
-/** `mouse`: `(hover: hover)` matches, as on a desktop — jsdom has no matchMedia of its own. */
 function setup({ mouse = false, ...opts } = {}) {
   const { window } = new JSDOM(PAGE);
   const doc = window.document;
@@ -38,7 +33,6 @@ function setup({ mouse = false, ...opts } = {}) {
   return { window, doc, $, fly, calls, click, key };
 }
 
-/** Stub a layout box: getBoundingClientRect plus offsetWidth/offsetHeight. */
 function box(el, { left = 0, top = 0, width = 0, height = 0 }) {
   el.getBoundingClientRect = () => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top });
   Object.defineProperty(el, 'offsetWidth', { configurable: true, get: () => width });
@@ -96,7 +90,7 @@ test('placeFlyout: side / up / beside / down, each clamped to the viewport; un-h
       const { window, $ } = setup(); viewport(window, 1000, 800);
       box($('menu'), { width: 264, height: 120 }); box($('trig'), { left: 300, top: 500, width: 32, height: 32 });
       placeFlyout($('menu'), $('trig'), { mode: 'up-end', win: window });
-      assert.deepEqual([$('menu').style.left, $('menu').style.top], ['68px', '374px']);   // 332 - 264, 500 - 120 - 6
+      assert.deepEqual([$('menu').style.left, $('menu').style.top], ['68px', '374px']);
     } },
     { name: 'beside: right of the parent menu + 4, 5px above the item; flips left when there is no room', run: () => {
       const { window, $ } = setup();
@@ -128,7 +122,6 @@ test('placeFlyout: side / up / beside / down, each clamped to the viewport; un-h
 });
 
 test('placeFlyout fit (down): below when it fits, above when only above has room, else below capped; never over the trigger', async () => {
-  /** A menu of height `h` for a 32 px trigger at `top` in a 1280×800 viewport (gap 4, margin 8): where it went. */
   const place = (top, h, { fit = true, stale = '' } = {}) => {
     const { window, $ } = setup();
     viewport(window, 1280, 800);
@@ -220,7 +213,7 @@ test('createFlyout: a pointer close lets go of focus; the keyboard\'s hands it b
   await checkRows([
     { name: 'a second click on the trigger closes it and leaves the trigger unfocused', run: () => {
       const { doc, $, fly, click } = setup();
-      $('trig').focus();                                     // the mouse press focuses the button (Chrome)
+      $('trig').focus();
       click($('trig'));
       assert.equal(fly.isOpen(), true);
       click($('trig'));
@@ -239,7 +232,7 @@ test('createFlyout: a pointer close lets go of focus; the keyboard\'s hands it b
     { name: 'a route picked with the pointer closes it without pulling focus to the trigger', run: () => {
       const { doc, $, fly, click } = setup();
       click($('trig'));
-      $('b').focus();                                        // the press focuses the item
+      $('b').focus();
       click($('b'));
       assert.equal(fly.isOpen(), false);
       assert.equal(doc.activeElement, doc.body);
@@ -375,7 +368,7 @@ test('createFlyout: closing with focus inside hands focus back to the trigger; f
   const { window, doc, $, fly, click } = setup();
   click($('trig'), 0);
   assert.equal(doc.activeElement, $('a'));
-  click($('b'), 0);                                         // a route inside: the popup closes
+  click($('b'), 0);
   assert.equal(fly.isOpen(), false);
   assert.equal(doc.activeElement, $('trig'), 'not left on a hidden item (Chrome drops it to <body>)');
   fly.open();
@@ -480,7 +473,7 @@ test('createFlyout: focus leaving the popup closes it (Tab away) and stays where
 test('createFlyout: only focus leaving the popup closes it: focus moving between two places outside, or put back on a re-rendered control, leaves it open', () => {
   const { doc, $, fly, click } = setup();
   $('out').focus();
-  click($('trig'));                                          // a pointer open: focus stays where it was
+  click($('trig'));
   assert.equal(fly.isOpen(), true);
   $('extra').tabIndex = 0;
   $('extra').focus();
@@ -488,10 +481,10 @@ test('createFlyout: only focus leaving the popup closes it: focus moving between
   const old = doc.createElement('button');
   $('extra').after(old);
   old.focus();
-  old.remove();                                              // a row re-rendered under focus…
+  old.remove();
   const fresh = doc.createElement('button');
   $('extra').after(fresh);
-  fresh.focus();                                             // …and focused again by its owner
+  fresh.focus();
   assert.equal(fly.isOpen(), true, 'focus came back from nowhere');
   $('a').focus();
   $('out').focus();
@@ -500,7 +493,6 @@ test('createFlyout: only focus leaving the popup closes it: focus moving between
 
 test('createFlyout: a press on the popup keeps it open while another component moves focus on that press (the Ask sheet hands focus back as it closes)', () => {
   const { window, doc, $, fly, click } = setup();
-  // Like the Ask sheet: any press outside it closes it, and focus goes back where it was.
   doc.addEventListener('pointerdown', (e) => { if (e.target !== $('out')) $('out').focus(); }, true);
   const press = (el) => {
     el.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true }));
@@ -513,12 +505,12 @@ test('createFlyout: a press on the popup keeps it open while another component m
   assert.equal(fly.isOpen(), true, 'the press did not close the menu under the pointer');
   click($('b'));
   assert.equal(fly.isOpen(), false, 'the click that follows picks the item');
-  click($('trig'), 0);                                       // the press is over (pointerup)
+  click($('trig'), 0);
   $('out').focus();
   assert.equal(fly.isOpen(), false, 'with no press in progress, focus leaving closes it again');
   click($('trig'), 0);
   $('b').dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true }));
-  $('b').dispatchEvent(new window.PointerEvent('pointercancel', { bubbles: true }));   // the browser took the press (a scroll)
+  $('b').dispatchEvent(new window.PointerEvent('pointercancel', { bubbles: true }));
   assert.equal(fly.isOpen(), true);
   $('a').focus();
   $('out').focus();
@@ -535,7 +527,7 @@ test('createFlyout: a mouse click on its own trigger closes a keyboard-opened po
 });
 
 test('createFlyout: destroy() closes it and removes every listener it added, by name and capture flag; the shared Escape listener stays', () => {
-  const { window, doc, $, fly, click, key } = setup();          // the first flyout made the shared Escape listener
+  const { window, doc, $, fly, click, key } = setup();
   const live = [];
   const capture = (o) => (typeof o === 'boolean' ? o : !!o?.capture);
   const track = (target) => {
@@ -547,7 +539,7 @@ test('createFlyout: destroy() closes it and removes every listener it added, by 
       remove(t, fn, o);
     };
   };
-  $('menu2').closest('[hidden]');   // jsdom's selector engine adds its own window listeners on its first use
+  $('menu2').closest('[hidden]');
   for (const target of [window, doc, $('trig2'), $('menu2'), $('aside')]) track(target);
   const other = createFlyout({ doc, win: window, trigger: $('trig2'), menu: $('menu2'), closeOn: $('aside') });
   assert.ok(live.length >= 9, `it listens: ${live.length}`);
@@ -574,7 +566,6 @@ test('createFlyout: a right-click on the popup (its context menu takes the mouse
   assert.equal(fly.isOpen(), false, 'focus leaving after a right-click still closes it');
 });
 
-// 'below' is 'down' with `fit` always on, left-aligned to its trigger (the readiness chip sits at the left of a row).
 const belowSetup = (rect) => {
   const { window } = new JSDOM('<button id="t"></button><div id="m"></div>');
   const doc = window.document;
@@ -594,20 +585,18 @@ test('placeFlyout below: under the trigger and left-aligned when it fits; shifte
   assert.equal(menu.style.maxHeight, '');
   trigger.getBoundingClientRect = () => ({ left: 1000, right: 1120, top: 100, bottom: 122, width: 120, height: 22 });
   placeFlyout(menu, trigger, { mode: 'below', win });
-  assert.equal(menu.style.left, '732px');        // 1200 - 460 - 8
+  assert.equal(menu.style.left, '732px');
   assert.equal(menu.style.top, '128px');
 });
 
 test('placeFlyout below: a low trigger opens above, never over it; with no room either way it is capped and scrolls', () => {
   const { trigger, menu, win } = belowSetup({ left: 300, right: 420, top: 760, bottom: 782, width: 120, height: 22 });
   placeFlyout(menu, trigger, { mode: 'below', win });
-  // room below: 900 - 782 - 6 - 8 = 104; room above: 760 - 6 - 8 = 746, which holds all 560px
-  assert.equal(menu.style.top, '194px');         // 760 - 6 - 560: its bottom edge sits gap px over the trigger
+  assert.equal(menu.style.top, '194px');
   assert.equal(menu.style.maxHeight, '');
   trigger.getBoundingClientRect = () => ({ left: 300, right: 420, top: 400, bottom: 422, width: 120, height: 22 });
   Object.defineProperty(menu, 'offsetHeight', { value: 800 });
   placeFlyout(menu, trigger, { mode: 'below', win });
-  // room below 464, above 386: stays below, capped to the room there
   assert.equal(menu.style.top, '428px');
   assert.equal(menu.style.maxHeight, '464px');
 });

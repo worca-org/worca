@@ -1,7 +1,3 @@
-// test/ui-security-setups.test.mjs — the UI of the security setups (#1619) under jsdom, against the real markup:
-// Settings › Runs › Execution environment follows the selected backend (exec-env-settings-card.mjs), Settings ›
-// General › Security (security-status-view.mjs), the run page's and New run's "not sandboxed" and first-use image build
-// (run-sandbox-note.mjs), the hardened box's clone-only Add project (worca-box.mjs) and the docs links (docs-links.mjs).
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -138,7 +134,7 @@ test('the Details strip\'s Sandbox cell: the segment\'s words capitalised, rebui
   paintSandboxCell(row, null);
   assert.equal(dd.textContent, '');
   assert.equal(row.hidden, true, 'no segment, no cell');
-  paintSandboxCell(null, null);   // no cell on the page: nothing to do
+  paintSandboxCell(null, null);
 });
 
 test("New run's note: the real markup, shown for Local on a native install, with the Choose a setup link", () => {

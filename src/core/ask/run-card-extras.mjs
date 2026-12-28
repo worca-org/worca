@@ -1,22 +1,10 @@
-// src/core/ask/run-card-extras.mjs — worca Chat P3: the result facts the chat run card shows for a finished run,
-// shaped from results.json (src/core/results.mjs assembleResults) and the artifact index. Pure: no I/O. The server
-// reads the file and the index (ui/server.mjs askRunCardExtras) and serves this on GET /api/ask/runs/:id as `extras`.
 import { isBrowsableKind } from '../../shared/artifact-kinds.mjs';
+import { ENDED_SET } from '../../shared/run-status.mjs';
 
-/** Files listed under the result headline. */
 export const RUN_CARD_TOP_FILES = 4;
-/** Artifact chips; one more row tells the card to offer "All artifacts". */
 export const RUN_CARD_ARTIFACTS = 6;
-/** The pipeline statuses a run card shows a result region for (results.json is written on these paths only). */
-export const RUN_CARD_FINISHED = Object.freeze(new Set(['done', 'stopped', 'error']));
+export const RUN_CARD_FINISHED = ENDED_SET;
 
-/**
- * results.json → { filesChanged, additions, deletions, checks, topFiles:[{path, additions, deletions, status,
- * binary?, projectKey?}] }, or null without a summary object. filesChanged = filesNew + filesChanged ('D' rows
- * already count inside filesChanged — the Diff tab badge rule). checks = keyThingsToCheck (the Overview's "things
- * to check"). A workspace run reads every perProject entry and tags its files with the project key. Equal churn
- * sorts by path by code point (never localeCompare), so every OS lists the same four files.
- */
 export function runCardResults(raw, { top = RUN_CARD_TOP_FILES } = {}) {
   if (!raw || typeof raw !== 'object' || !raw.summary || typeof raw.summary !== 'object') return null;
   const s = raw.summary;
@@ -51,9 +39,6 @@ export function runCardResults(raw, { top = RUN_CARD_TOP_FILES } = {}) {
   };
 }
 
-/** The page of a run's artifact index that holds its LAST `n` browsable rows — the newest outputs (listRunArtifacts
- *  is oldest-first, so its first rows are the prompt and the plan). `rows` = the cheap listArtifacts rows
- *  ({kind, relPath}, no stat); returns {total, offset} for listRunArtifacts({limit: n, offset, browsableOnly}). */
 export function lastArtifactsWindow(rows, n = RUN_CARD_ARTIFACTS) {
   const total = (Array.isArray(rows) ? rows : []).filter((a) => a && isBrowsableKind(a.kind)).length;
   return { total, offset: Math.max(0, total - Math.max(0, n)) };

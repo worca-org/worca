@@ -1,4 +1,3 @@
-// A run started with noCheckoutSettings hands the mode to every agent node, logs it once and resumes with it.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -8,6 +7,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { seedQuickFix } from './helpers/engines.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
+import { helperSpawnOpts } from '../src/core/checkout-free.mjs';
 import { runAgentExecution } from '../src/core/graph/executor.mjs';
 import { setNightMode, setNightModeToggle } from '../src/core/settings.mjs';
 
@@ -58,11 +58,10 @@ test('a run without the option is unchanged', { timeout: 120000 }, async () => {
   assert.equal('noCheckoutSettings' in orch._buildResumePoint(null), false);
 });
 
-// The run's own helper spawns in its checkout (title, Auto classifier, Away decider) get the mode too.
 test('the run title, Auto classifier and Away decider spawns load no checkout settings in the mode', { timeout: 120000 }, async () => {
   const mk = (extra) => createOrchestrator({ projectDir: gitDir('cks-helpers'), workflowId: 'wf_quick-fix', prompt: 'x', claude: { mock: true }, ...extra });
   const free = mk({ noCheckoutSettings: true });
-  const o = free._checkoutFreeSpawnOpts();
+  const o = helperSpawnOpts(free);
   assert.equal(o.strictMcpConfig, true);
   assert.equal(o.disableSlashCommands, true);
   assert.ok(o.noSettingSources === true || JSON.stringify(o.settingSources) === '["user"]');
@@ -75,11 +74,10 @@ test('the run title, Auto classifier and Away decider spawns load no checkout se
   assert.equal(seen.strictMcpConfig, true, 'Auto classifier');
   assert.equal(seen.disableSlashCommands, true);
   const plain = mk({});
-  assert.deepEqual(plain._checkoutFreeSpawnOpts(), {});
+  assert.deepEqual(helperSpawnOpts(plain), {});
   assert.equal('strictMcpConfig' in (await plain._titleGenOpts()), false);
 });
 
-// The Away decider never loads the user source: in the mode it loads no settings source at all, even on a run that keeps `user`.
 test('the Away decider spawn loads no settings source in the mode, even when the run keeps the user source', { timeout: 120000 }, async () => {
   await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1 });
   await setNightModeToggle('on');
@@ -94,7 +92,7 @@ test('the Away decider spawn loads no settings source in the mode, even when the
       return { text: '{"decisions":[{"id":"a","choice":"y","confidence":90,"rationale":"fits","reversible":true,"scores":{}}]}' };
     };
     const orch = createOrchestrator({ projectDir: gitDir('cks-away'), nightClock: clock, nightRunClaude: run, claude: { model: 'claude-sonnet-5-5' }, ...extra });
-    orch._settingSources = null;                     // the run keeps the person's own settings (the `user` source)
+    orch._settingSources = null;
     const p = orch._ask({ id: 'c1', kind: 'clarify', questions: [{ id: 'a', question: 'A?', options: ['x', 'y'] }] });
     for (const end = Date.now() + 5000; orch.pendingQuestion && Date.now() < end;) {
       for (const [id, tm] of [...timers]) if (tm.at <= t) { timers.delete(id); tm.fn(); }
@@ -105,7 +103,7 @@ test('the Away decider spawn loads no settings source in the mode, even when the
     return { orch, spawn: seen[0] };
   };
   const free = await decide({ noCheckoutSettings: true });
-  assert.deepEqual(free.orch._checkoutFreeSpawnOpts().settingSources, ['user'], 'the run\'s other helpers keep the user source');
+  assert.deepEqual(helperSpawnOpts(free.orch).settingSources, ['user'], 'the run\'s other helpers keep the user source');
   assert.equal(free.spawn.noSettingSources, true);
   assert.equal(free.spawn.settingSources, undefined);
   assert.equal(free.spawn.strictMcpConfig, true);

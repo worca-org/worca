@@ -1,7 +1,3 @@
-// test/extension-install-settings.test.mjs — Settings › General › Browser extension › Install in app.js
-// (docs/browser-extension.md#install): GET /api/extension/install painted into #extensionInstallHost, the tab follows
-// the browser Worca is open in, a tab click switches the panel and Copy path writes the folder to the clipboard.
-// Run under `timeout 60` while red: app.js timers keep the process alive.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -51,7 +47,7 @@ async function boot() {
     return reply(200, { config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   window.localStorage.clear();
@@ -64,7 +60,6 @@ test('Settings shows the Install block; a tab switch and Copy path work', async 
   const t = await boot();
   t.window.location.hash = 'settings';
   await until(() => t.doc.querySelector('#extensionInstallHost .xi-path'), 'the install path');
-  // jsdom's UA is neither Edge nor Firefox → Chrome opens first
   assert.equal(t.doc.querySelector('#extensionInstallHost [data-xi-panel]:not([hidden])').dataset.xiPanel, 'chrome');
   t.doc.querySelector('#xi-tab-firefox').click();
   assert.equal(t.doc.querySelector('#extensionInstallHost [data-xi-panel]:not([hidden])').dataset.xiPanel, 'firefox');

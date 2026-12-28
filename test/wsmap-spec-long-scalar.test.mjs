@@ -1,9 +1,3 @@
-// test/wsmap-spec-long-scalar.test.mjs
-// A node budget bounds how many nodes a spec detector visits, not the bytes it re-reads: one long scalar that every
-// operation reads again — a server object aliased by every `servers` entry, a `$ref` aliased by every AsyncAPI 3
-// operation, one long AsyncAPI 3 address every operation sends to — cost its length per reference (quadratic CPU), and
-// a long server path or operationId joined into every fact's `detail` kept the whole joined string alive behind the
-// clipped detail (a 1 MiB spec ran extract out of memory). Each long scalar is now read once per file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setFlagsFromString } from 'node:v8';
@@ -13,11 +7,9 @@ import { detectorById } from '../src/core/workspace-map/detectors/index.mjs';
 const KB = 1024;
 const MB = 1024 * KB;
 const member = { key: 'm', name: 'm', dir: '/w/m', projectDir: '/w/m' };
-/** head, then line(i) until the file is `size` long */
 const grow = (head, line, size) => { let s = head; for (let i = 0; s.length < size - 16; i += 1) s += line(i.toString(36)); return s; };
 const detect = (id, rel, text) => detectorById(id).detect({ rel, text }, { member, members: [member], files: [rel], state: {} });
 
-// The retained-heap test runs first: once the detectors are warm, V8 may not keep the joined string (a fresh process does).
 test('api-openapi / api-asyncapi: a long server path or operationId is never kept once per fact (retained heap)', () => {
   setFlagsFromString('--expose-gc');
   const gc = runInNewContext('gc');

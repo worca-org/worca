@@ -1,4 +1,3 @@
-// The helper spawns' runners forward the settings-free fields (classifier, Away decider, run title).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyTask } from '../src/core/auto/classify.mjs';

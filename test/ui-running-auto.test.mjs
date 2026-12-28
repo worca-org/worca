@@ -1,6 +1,3 @@
-// test/ui-running-auto.test.mjs — an Auto run: the deciding placeholder on the run page
-// (spec §7.3; the list row carries no graph), the row's Needs-you word while the proposal waits,
-// and the "Auto → ‹name›" header badge on the run page (spec §7.5). Boot: test/helpers/run-page-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { proposalFor } from './helpers/auto-proposal-fixture.mjs';
@@ -24,16 +21,13 @@ function helloRunning(ctx, extra = {}) { helloRun(ctx, { runId: RUN_ID, ...extra
 const cardOf = (ctx) => runCard(ctx, RUN_ID);
 const inNeeds = (ctx) => ctx.window.document.querySelector(`#runs-list .runs-sec[data-section="needs"] .runs-row[data-run-id="${RUN_ID}"]`);
 const rowWord = (row) => row.querySelector('.runs-row-sub').textContent.split(' · ')[0];
-// The run page's header badge (the list row has none).
 const rdBadge = (ctx) => ctx.window.document.querySelector('#run-detail .rd-row1 .auto-badge');
-// The deciding placeholder / run graph lives on the run page's Workflow tab only (the list card has no graph).
 const pageHost = (ctx) => ctx.window.document.querySelector('#run-detail .rd-graph .run-flow');
 async function openPage(ctx) {
   ctx.go(`running/${RUN_ID}/details/workflow`); await settle(ctx.window);
   return pageHost(ctx);
 }
 
-// The bootstrap manifest exactly as buildGraphManifest() emits it for the empty Auto template.
 const DECIDING = { version: 2, template: { id: 'wf_auto', name: 'Auto' }, auto: { status: 'deciding', humanInLoop: true }, graph: { nodes: [], wires: [] }, bookends: { preflight: true, done: true }, steps: [{ kind: 'preflight', nodes: [{ id: 'preflight', label: 'Preflight', sub: 'checks' }] }, { kind: 'done', nodes: [{ id: 'done', label: 'Done', sub: 'complete' }] }], feedbacks: [] };
 
 test('a deciding Auto run paints the orb placeholder, not an empty graph; the label follows the pending proposal', async () => {
@@ -51,7 +45,6 @@ test('a deciding Auto run paints the orb placeholder, not an empty graph; the la
   assert.equal(host.querySelector('.auto-deciding-label').textContent, 'Waiting for your decision');
   ctx.showRunning(); await settle(ctx.window);
   assert.ok(inNeeds(ctx), 'the waiting proposal puts the run in Needs you');
-  // In Needs you a single row says what is asked ("say each thing once": the head and its "?" say Needs you).
   assert.equal(rowWord(cardOf(ctx)), 'Review the workflow', 'the row says what waits for the person');
   assert.equal(cardOf(ctx).dataset.state, 'needs-you');
 });
@@ -68,10 +61,6 @@ test('the real manifest replaces the placeholder with the graph (the orb is stop
   assert.ok(host.querySelector('.gv-stage'), 'the run graph mounted');
 });
 
-// A classifier failure parks the run with auto.status still 'deciding' (spec D17 / §5.6,
-// the errors-pause policy) — as does a user pause. isLive(r) is false there, so the SAME
-// host that already owns a live orb must give it up, and the copy must not claim the
-// decision is gone: resume() re-enters _decideTopology.
 test('a run parked while deciding drops the orb and says so; resuming brings the orb back', async () => {
   const ctx = await boot(); helloRunning(ctx, { stepper: DECIDING }); ctx.showRunning();
   await openPage(ctx);
@@ -89,8 +78,6 @@ test('a run parked while deciding drops the orb and says so; resuming brings the
 
 test('a run STOPPED while deciding is frozen: no orb, and A24’s "did not decide" line', async () => {
   const ctx = await boot(); helloRunning(ctx, { stepper: DECIDING }); ctx.showRunning();
-  // finishRun repaints the stepper one last time while the page still exists; hold the
-  // host, because a stopped run leaves the live list on the very next render.
   const host = await openPage(ctx);
   ctx.dispatch({ type: 'done', runId: RUN_ID, status: 'stopped' });
   assert.equal(host.querySelector('.ask-orb'), null, 'a stopped run would spin its canvas forever');
@@ -123,8 +110,6 @@ test('the run page header badge reads "Auto" while deciding and "Auto → name" 
   ]);
 });
 
-// A workspace run forces fan-out on the agents that run per project (proposal.mjs `fanOutLocked`):
-// the tunables row shows the switch on, locked, and says why on hover.
 test('a workspace-run proposal paints a locked fan-out switch titled "Runs per project on a workspace"', async () => {
   const ctx = await boot();
   helloRunning(ctx, { stepper: DECIDING, kind: 'workspace-run', workspaceId: 'wks-team-00000001' });

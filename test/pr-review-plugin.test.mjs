@@ -1,4 +1,3 @@
-// test/pr-review-plugin.test.mjs — the shipped pr-review plugin lints and its gate case runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve, dirname } from 'node:path';

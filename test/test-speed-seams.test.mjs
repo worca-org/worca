@@ -1,4 +1,3 @@
-// test/test-speed-seams.test.mjs — the env/option knobs the suite uses to wait less (suite reduction Task 8).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { controlCheckIntervalMs, CONTROL_CHECK_INTERVAL_MS } from '../src/core/pipeline-commands.mjs';

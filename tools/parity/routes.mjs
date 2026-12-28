@@ -1,4 +1,3 @@
-// tools/parity/routes.mjs — #919 slice 2: list a target's /api routes and probe them signed in and signed out.
 import http from 'node:http';
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -15,17 +14,15 @@ export const PLACEHOLDER = 'parity-missing';
 export const classOf = (key) => ROUTE_CLASSES[key]?.class ?? 'unclassified';
 const REDUCED_HEALTH = '{"name":"string","version":"string"}';
 
-/** A router's recorded mount path (tools/express-routes.mjs) → its literal prefix ('' for '/'); null when it is not literal. */
 export function mountPrefix(mount) {
   if (mount === '/') return '';
   if (typeof mount !== 'string' || /[:*?+()[\]{}\\]/.test(mount)) return null;
   return mount.replace(/\/+$/, '');
 }
 
-/** The route list of a routeTable (Express 4 or 5): every /api METHOD path, in normalizePath's spelling, sorted. */
 export function routesFromStack(stack, prefix = '', seen = new Map()) {
   for (const l of stack) {
-    if (l.stack) {   // a nested router (app.use(path, router)): resolve it with its mount prefix (D6)
+    if (l.stack) {
       const p = mountPrefix(l.mount);
       if (p === null) throw new Error(`route list: cannot read the mount path of router "${l.name}" (${JSON.stringify(l.mount)})`);
       routesFromStack(l.stack, prefix + p, seen);
@@ -45,8 +42,6 @@ export function routesFromStack(stack, prefix = '', seen = new Map()) {
   return prefix ? [] : [...seen.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, r]) => r);
 }
 
-/** Runs inside the target's own node, Express 4 or 5 (an image or tree from before the Express 5 bump lists too): records
- *  mounts, imports its server (no listen: isMain is false) and prints its routeTable, nested routers included. */
 export const LIST_ROUTES_SCRIPT = `
 const { pathToFileURL } = await import('node:url');
 const { createRequire } = await import('node:module');
@@ -56,7 +51,6 @@ const { app } = await import(pathToFileURL(process.env.PARITY_SERVER).href);
 // exit only once the pipe has drained: a piped stdout is async, and an early exit cuts the line at 64 KB
 process.stdout.write('PARITY_ROUTES ' + JSON.stringify((${routeTable})(app)) + '\\n', () => process.exit(0));`;
 
-/** execFileSync with stderr captured: a server that throws at load is one short error with its stderr tail, not the whole command. */
 function runLister(what, file, args, opts) {
   try { return execFileSync(file, args, { ...opts, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] }); }
   catch (e) {
@@ -98,7 +92,6 @@ export function fillPath(method, path, seed) {
   return path.replace(/:(\w+)\??/g, (_, name) => encodeURIComponent(map[name] && seed[map[name]] ? seed[map[name]] : PLACEHOLDER));
 }
 
-/** node:http, not fetch: fetch replaces the Host header (D10). Never throws; a dropped socket is `crashed`. */
 export function request(t, method, path, { host, body, timeoutMs = 15_000 } = {}) {
   const u = new URL(t.base);
   const payload = method === 'GET' || method === 'HEAD' ? undefined : (body ?? '{}');
@@ -121,10 +114,6 @@ export function request(t, method, path, { host, body, timeoutMs = 15_000 } = {}
   });
 }
 
-/**
- * Signed in, on the probe server only (D8). GETs twice (volatile detection), then non-GETs; `skip` routes recorded,
- * not called. A crash restarts the target through `restart()` → { t, seed } and the row stays `crashed` (D9).
- */
 export async function probeSignedIn(target, routes, seed, { restart, log = () => {} } = {}) {
   let t = target; let s = seed; const out = [];
   const one = async (method, url) => {
@@ -154,7 +143,6 @@ export function judgeSignedOut(row, pub = PUBLIC_ROUTES) {
   return null;
 }
 
-/** Signed out: canary first, then every route (the 401 middleware answers before any handler). */
 export async function probeSignedOut(t, routes) {
   const canary = await request(t, 'GET', '/api/projects', { host: SIGNED_OUT_HOST });
   if (canary.status !== 401) throw new Error(`signed-out canary GET /api/projects answered ${canary.status}: the probe was treated as local`);

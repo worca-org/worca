@@ -1,5 +1,3 @@
-// test/git-sync-combine.test.mjs — one ship flow, slice 3: a user group's combine check (git merge-tree over every
-// member branch) and the combined branch One ships from, against real repositories. No checkout ever moves.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -22,18 +20,16 @@ after(async () => {
 });
 beforeEach(() => _testing.reset());
 
-/** dev with f.txt, g.txt and h.txt; branches b1..bN at dev, each committing `edits[i]` = [file, text]. */
 function groupWorld(edits) {
   const w = makeWorld(root, { feature: 'b1' });
   writeFileSync(join(w.a, 'h.txt'), 'h\n'); g(w.a, 'add', 'h.txt'); g(w.a, 'commit', '-qm', 'h');
   edits.forEach(([file, text], i) => {
     const b = `b${i + 1}`;
-    g(w.a, 'branch', '-f', b, 'dev');                  // b1 exists (world's feature) and is not checked out
+    g(w.a, 'branch', '-f', b, 'dev');
     commitOnFeat(w, file, text, b);
   });
   return w;
 }
-/** HEAD, the named branches and the checkout's status: nothing of it may change. */
 const snapshot = (w, branches) => [g(w.a, 'rev-parse', 'HEAD'), ...branches.map((b) => g(w.a, 'rev-parse', b)),
   g(w.a, 'status', '--porcelain')];
 
@@ -46,6 +42,16 @@ test('two branches touching different files combine clean; nothing is checked ou
   assert.deepEqual(c.heads, heads0.slice(1, 3));
   assert.deepEqual(snapshot(w, ['b1', 'b2']), heads0);
   assert.equal(heads0[3], '', 'the checkout is clean');
+});
+
+test('a git that gives no answer about a branch has not said that it is missing, or free', async () => {
+  const w = groupWorld([['f.txt', 'one from b1\n'], ['g.txt', 'g from b2\n']]);
+  const combine = await checkCombine(w.a, { branches: ['b1', 'b2'] });
+  _testing.setRunner((args, opts) => (args.some((a) => /^refs\/heads\/(?:b2|both)\^/.test(a))
+    ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, opts)));
+  const c = await checkCombine(w.a, { branches: ['b1', 'b2'] });
+  assert.deepEqual([c.status, c.kind, /^git gave no answer in /.test(c.error)], ['error', 'failed', true]);
+  assert.equal((await writeCombinedBranch(w.a, { branch: 'both', combine, message: 'x' })).kind, 'failed');
 });
 
 test('two branches editing the same line report a conflict naming the file', async () => {
@@ -94,4 +100,20 @@ test('writeCombinedBranch refuses a branch that exists with other commits, and a
   assert.deepEqual([r.ok, r.kind], [false, 'exists']);
   assert.match(r.error, /already exists with other commits/);
   assert.equal((await writeCombinedBranch(w.a, { branch: 'worca-cc/x', combine: { status: 'conflicts' }, message: 'm' })).kind, 'bad-request');
+});
+
+test('writeCombinedBranch: two members with the same head: a retry still knows its own commit', async () => {
+  const w = groupWorld([['f.txt', 'x\n']]);
+  g(w.a, 'branch', 'b2', 'b1');
+  const combine = await checkCombine(w.a, { branches: ['b1', 'b2'] });
+  const write = () => writeCombinedBranch(w.a, { branch: 'both', combine, message: 'm' });
+  assert.deepEqual([(await write()).via, (await write()).via], ['created', 'reused']);
+});
+
+test('writeCombinedBranch: a branch of that name made meanwhile keeps its commits', async () => {
+  const w = groupWorld([['f.txt', 'x\n'], ['g.txt', 'y\n']]);
+  const combine = await checkCombine(w.a, { branches: ['b1', 'b2'] });
+  _testing.setRunner((args, opts) => { if (args[0] === 'update-ref') g(w.a, 'branch', 'both', 'dev'); return _testing.defaultRun(args, opts); });
+  const r = await writeCombinedBranch(w.a, { branch: 'both', combine, message: 'm' });
+  assert.deepEqual([r.ok, r.kind, g(w.a, 'rev-parse', 'both')], [false, 'exists', g(w.a, 'rev-parse', 'dev')]);
 });

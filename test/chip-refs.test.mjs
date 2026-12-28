@@ -1,6 +1,3 @@
-// test/chip-refs.test.mjs — src/shared/chip-refs.mjs: which links and which text in a Chat answer name a GitHub pull
-// request or issue, an Azure DevOps pull request or work item, a worca run or a chat, and the key the browser sends to
-// POST /api/ask/refs/resolve (parseRefKey, the server's half). Pure: no DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';

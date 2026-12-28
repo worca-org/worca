@@ -1,15 +1,8 @@
-// test/api-agent-caller-gate.test.mjs — G1: under agent isolation a caller on this machine
-// may be the agent itself (its tools reach worca's port on 127.0.0.1), so loopback is no
-// identity. Such a caller gets the API only with the server's per-boot token (ui.json, 0600,
-// readable by the worca user and not by the agent user); without it every /api route and the
-// WebSocket answer 403, except the healthcheck and the per-turn Ask relay routes, which carry
-// their own credential. G17: a configured identity header from such a caller is ignored.
-// Local mode, app imported (no port bind), loopback fetch, temp HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -21,8 +14,7 @@ useTempHome(after);
 const ENV_KEYS = ['WORCA_HOME', 'WORCA_MOCK', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_IDENTITY_HEADER', 'WORCA_IDENTITY_TRUSTED_PROXIES'];
 const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 const JSONH = { 'content-type': 'application/json' };
-let homeDir, srv, base, port, token, testing;
-// The TCP peer the server sees, when a test sets one (any local user can bind 127.0.0.2; this host may not route it).
+let homeDir, app, srv, base, port, token, testing;
 let PEER = null;
 
 const isolate = () => { process.env.WORCA_AGENT_USER = 'worca-agent'; process.env.WORCA_AGENT_HOME = '/home/worca-agent'; };
@@ -33,7 +25,7 @@ async function call(method, path, body, headers = {}) {
     body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
   let json = null;
-  try { json = JSON.parse(text); } catch { /* not JSON */ }
+  try { json = JSON.parse(text); } catch {}
   return { status: r.status, body: json };
 }
 const withToken = () => ({ [UI_TOKEN_HEADER]: token });
@@ -54,7 +46,8 @@ before(async () => {
   const mod = await import('../ui/server.mjs');
   testing = mod._testing;
   token = testing.uiToken();
-  srv = appServer(mod.app);
+  app = mod.app;
+  srv = appServer(app);
   srv.on('connection', (sock) => {
     const real = sock.remoteAddress;
     Object.defineProperty(sock, 'remoteAddress', { configurable: true, get: () => PEER ?? real });
@@ -115,13 +108,28 @@ test('isolation on: the healthcheck and the per-turn relay routes stay reachable
     const h = await call('GET', '/api/health');
     assert.equal(h.status, 200);
     assert.equal(h.body.name, '@worca/app');
-    // The relay routes answer for themselves: an unknown turn token is their own 403, not the gate's.
     const relay = await call('POST', '/api/ask/relay', { line: '{}' }, { 'x-worca-relay': 'nope' });
     assert.equal(relay.status, 403);
     assert.notEqual(relay.body?.code, 'AGENT_CALLER_BLOCKED');
     const cmds = await call('POST', '/api/ask/commands', { op: 'list' }, { 'x-worca-ask-command': 'nope' });
     assert.notEqual(cmds.body?.code, 'AGENT_CALLER_BLOCKED');
   } finally { unisolate(); }
+});
+
+test('isolation on: without the token only the health check answers, and three routes that ask for a credential of their own', async () => {
+  const routes = app.router.stack.filter((l) => l.route).flatMap((l) => [l.route.path].flat().filter((p) => typeof p === 'string')
+    .flatMap((p) => Object.keys(l.route.methods).map((m) => [m.toUpperCase(), p.replace(/[:*][A-Za-z]+/g, 'x').replace(/[{}]/g, '')])));
+  assert.ok(routes.length > 400, `${routes.length} routes`);
+  Object.assign(testing.uiControl, { token, onShutdown: () => {} });
+  isolate();
+  try {
+    const open = new Map();
+    for (const [method, path] of routes.filter(([, p]) => !p.startsWith('/api/ingress/'))) {
+      const r = await call(method, path);
+      if (r.body?.code !== 'AGENT_CALLER_BLOCKED') open.set(`${method} ${path}`, r.status);
+    }
+    assert.deepEqual(Object.fromEntries(open), { 'GET /api/health': 200, 'POST /api/ask/relay': 403, 'POST /api/ask/commands': 403, 'POST /api/shutdown': 401 });
+  } finally { unisolate(); Object.assign(testing.uiControl, { token: null, onShutdown: null }); }
 });
 
 test('isolation on: the per-boot token restores the API (the in-box worca CLI); a wrong token does not', async () => {
@@ -179,7 +187,6 @@ test('X1: the identity header names a person only from WORCA_IDENTITY_TRUSTED_PR
 
 test('X1: the /ws upgrade drops the identity header from an untrusted peer: the socket names nobody', async () => {
   process.env.WORCA_IDENTITY_HEADER = 'X-Forwarded-Email';
-  // Opens /ws and answers the server-side socket the connection handler set up (ws.worcaViewer, ws.terminalActor).
   const socketAs = (peer) => new Promise((done, fail) => {
     PEER = peer;
     const known = new Set(testing.sockets);
@@ -212,7 +219,6 @@ test('the worca CLI sends the instance file token: `worca run --preset` lists pr
     const code = await cmdRun(['--preset', 'nope', '--prompt', 'x'], { out: () => {}, err: (s) => errs.push(s),
       fail: (m) => { throw new Error(m); }, ui: async () => base, cwd: homeDir });
     assert.equal(code, 1);
-    // Past the gate: the server answered the preset list (unknown preset, or presets off), not a 403.
     assert.ok(!errs.join('\n').includes('agent isolation'), errs.join('\n'));
     assert.ok(errs.join('\n').match(/no run preset named|run presets are turned off/), errs.join('\n'));
   } finally { unisolate(); }

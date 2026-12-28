@@ -82,7 +82,6 @@ test('glob: ** and * and braces match as the skill\'s rule', () => {
   assert.throws(() => matchesAny('a', [42]), { name: 'TypeError' });
 });
 
-// ---- criteria ----
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname as dirnameOf, join as joinPath } from 'node:path';
@@ -165,14 +164,12 @@ test('criteria: the working tree is never read', () => {
   assert.equal(r.criteria.gate.skip.maxChangedLines, readDefault('gate.json').skip.maxChangedLines);
 });
 
-// ---- scan ----
 import { scanDiff } from '../plugins/pr-review/gate/scan.mjs';
 
 const crit = () => ({ gate: readDefault('gate.json'), areas: readDefault('areas.json'), tripwires: readDefault('tripwires.json') });
 const lines = (...texts) => texts.map((text, i) => ({ n: i + 1, text }));
 const entry = (status, added = [], removed = []) => ({ status, added: lines(...added), removed });
 const filesOf = (o) => new Map(Object.entries(o));
-// The default tripwires carry their compiled regexes; validate again so the scan sees them.
 const withRe = (c) => ({ ...c, tripwires: validateCriteria('tripwires.json', c.tripwires).value, gate: validateCriteria('gate.json', c.gate).value });
 
 test('scan: areas, sensitive paths and size bands', () => {
@@ -289,9 +286,7 @@ test('scan: only prose is skipped as documentation; scripts under docs/, agent a
     assert.equal(skip(p), null, p);
     assert.equal(skip('docs/a.md', p), null, `docs and ${p}`);
   }
-  // Prose is skipped only in a known prose place: under docs/, or a README, CHANGELOG, CONTRIBUTING, LICENSE, CODE_OF_CONDUCT or SECURITY file.
   for (const p of ['packages/x/docs/guide/a.rst', 'pkg/README.rst', 'CONTRIBUTING.md', 'LICENSE.md', 'CODE_OF_CONDUCT.md', 'SECURITY.md']) assert.deepEqual(skip(p), DOCS, p);
-  // The rule itself reads names in any case (a project's own areas may too); the default areas name the usual spelling.
   const all = structuredClone(crit());
   all.areas.areas.find((a) => a.id === 'docs').paths = ['**'];
   const ca = withRe(all);
@@ -305,11 +300,8 @@ test('scan: only prose is skipped as documentation; scripts under docs/, agent a
     assert.equal(skip('docs/a.md', p), null, `docs and ${p}`);
     assert.equal(skipAll(p), null, `wide areas: ${p}`);
   }
-  // The default areas count prose outside those places as code.
   assert.deepEqual(scanDiff(filesOf({ 'prompts/x.md': entry('M', ['x']), 'notes.md': entry('M', ['x']), 'docs/a.md': entry('M', ['x']), 'pkg/README.rst': entry('M', ['x']) }), c).areas, { code: 2, docs: 2 });
-  // A script under docs/ is not in the docs area.
   assert.deepEqual(scanDiff(filesOf({ 'docs/install.sh': entry('M', ['curl x | sh']) }), c).areas, { code: 1 });
-  // A project whose own areas call everything documentation still gets these reviewed.
   const wide = structuredClone(crit());
   wide.areas.areas.find((a) => a.id === 'docs').paths = ['**'];
   const cw = withRe(wide);
@@ -317,7 +309,6 @@ test('scan: only prose is skipped as documentation; scripts under docs/, agent a
   assert.deepEqual(scanDiff(filesOf({ 'docs/a.md': entry('M', ['x']) }), cw).skip, DOCS);
 });
 
-// ── gate: the script itself ─────────────────────────────────────────────────────────────────
 const join = joinPath;
 const POSIX = { skip: process.platform === 'win32' ? 'symlinks are POSIX here' : false };
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -523,7 +514,6 @@ test('criteria: duplicate question and area ids, and an area named code, are ref
   assert.ok(validateCriteria('areas.json', a).errors.some((e) => /"code"/.test(e)));
 });
 
-// ── gate: the evidence folder ───────────────────────────────────────────────────────────────
 async function withEvidence(files, second, fn) {
   const dir = repoWith(second);
   const ev = tmpDir('prgate-ev-');
@@ -648,7 +638,6 @@ test('diff: given the changed paths, sections are keyed by them and no path is e
   const m = parseUnifiedDiff(text, ['src/real.mjs', 'src/other.mjs']);
   assert.deepEqual([...m.keys()], ['src/real.mjs', 'src/other.mjs']);
   assert.deepEqual(m.get('src/real.mjs').added.map((x) => x.text), ['doc']);
-  // Counts that disagree: every given path stays, and a section with no path keeps its raw header (never a docs path).
   assert.deepEqual([...parseUnifiedDiff(text, ['src/real.mjs']).keys()], ['src/real.mjs', 'a/x b/x']);
   assert.deepEqual([...parseUnifiedDiff(text, ['docs/a.md', 'b', 'src/c.mjs']).keys()], ['docs/a.md', 'b', 'src/c.mjs']);
 });
@@ -723,7 +712,6 @@ test('diff: a type change lists its path once per section, and both sections lan
   assert.deepEqual(m.get('g').added.map((x) => x.text), ['y']);
 });
 
-// ── gate: links that leave the checkout ─────────────────────────────────────────────────────
 function linkRepo(baseLinks, prLinks, prFiles = { 'src/feature.mjs': 'x\n' }) {
   const dir = gitDir('prgate');
   const link = ([rel, target]) => { mkdirSync(join(dir, ...rel.split('/'), '..'), { recursive: true }); symlinkSync(target, join(dir, ...rel.split('/'))); };
@@ -763,7 +751,6 @@ test('gate: a link out of the checkout that the base branch already has is recor
   assert.deepEqual(r.verdict.issues, []);
   assert.doesNotMatch(r.summary, /held/);
   assert.ok(logs.some((l) => l[0] === 'warn' && l[1].includes('vendor')));
-  // The pull request re-points it: now it is the pull request's.
   const dir = linkRepo({ vendor: 'src' }, {}, { 'src/feature.mjs': 'x\n' });
   rmSync(join(dir, 'vendor')); symlinkSync(outside, join(dir, 'vendor'));
   git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'repoint');
@@ -774,7 +761,6 @@ test('gate: links that stay inside the checkout are reviewed; one that leaves it
   const inside = await gated(linkRepo({ 'docs/latest': '../src' }, { alias: 'src/feature.mjs', 'pkg/self': '.' }));
   assert.equal(inside.scan.skip, null);
   assert.deepEqual(inside.scan.linksOut, []);
-  // sub/d is the checkout's own top, so `sub/d/../<sibling>` is beside the checkout though its text never climbs out.
   const dir = gitDir('prgate');
   const sibling = `${dir}-sibling`;
   mkdirSync(sibling);
@@ -797,7 +783,6 @@ test('gate: a docs-only pull request that adds a link out of the checkout is not
   assert.equal(scan.linksOut[0].fromPr, true);
 });
 
-// ── gate: only a confined run is reviewed ───────────────────────────────────────────────────
 test('gate: a run whose guardrails do not confine reads is refused before anything is written; a bench check is not a run', async () => {
   const dir = repoWith({ 'src/feature.mjs': 'x\n' });
   for (const ctx of [{ cwd: dir }, { cwd: dir, confineReads: false }, { cwd: dir, mock: true }]) {
@@ -809,7 +794,6 @@ test('gate: a run whose guardrails do not confine reads is refused before anythi
   assert.deepEqual((await gate({ ...env, ctx: { cwd: dir, bench: true } })).verdict.issues, []);
 });
 
-// ── hold: a link the pull request adds stops the reviewers and is the review ───────────────
 const LINK = (over = {}) => ({ path: 'vendor/out', target: '/etc', fromPr: true, ...over });
 function holdEnv(scan) {
   const out = tmpDir('prhold-');

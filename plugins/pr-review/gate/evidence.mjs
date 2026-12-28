@@ -1,10 +1,7 @@
-// Reads the evidence folder the CI Evidence job produced. The folder is untrusted data: the file is
-// size-bounded, validated by parseEvidenceText, and a refusal reason goes to the log only.
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { EVIDENCE_MAX_BYTES, evidenceSummary, parseEvidenceText } from '../ci/evidence/format.mjs';
 
-// At most EVIDENCE_MAX_BYTES + 1 bytes, so an oversized file is seen as oversized. Null when absent.
 export function readBounded(path, max = EVIDENCE_MAX_BYTES + 1) {
   let fd;
   try {

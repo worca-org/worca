@@ -1,4 +1,3 @@
-// test/ui-folder-run-running.test.mjs — Projects, any way (P1b): a Folder run on the Running page.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
@@ -7,17 +6,15 @@ import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 
 const app = useSharedApp({ before, beforeEach, after });
 const bootApp = runPageOn(app);
-// A test that turns git off on the one shared page (data-git) has it back as it was when the test ends.
 beforeEach((t) => restoreAfter(t, app.document.documentElement.dataset, 'git'));
 
 const COUNTS = { added: 9, modified: 4, deleted: 1 };
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const tabs = (ctx) => [...ctx.window.document.querySelectorAll('#run-detail .rd-tab')].map((b) => b.dataset.sec);
-/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
 const stateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
   return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 const $ = (ctx, sel) => ctx.window.document.querySelector(`#run-detail ${sel}`);
-const FOLDER_TABS = ['overview', 'task', 'changes', 'artifacts', 'workflow', 'qa', 'logs', 'agents'];   // the table's order
+const FOLDER_TABS = ['overview', 'task', 'changes', 'artifacts', 'workflow', 'qa', 'logs', 'agents'];
 
 test('a live folder run: Changes in place of Diff and Actions, from its hello or its run-created frame', async () => {
   await checkRows([
@@ -48,7 +45,7 @@ test('learned from a state frame: the tabs rebuild, no branch row, chip or Sync,
   await ctx.settle();
   assert.ok(tabs(ctx).includes('diff'), 'an older server: a git run until it says otherwise');
   ctx.dispatch({ type: 'state', runId: 'r1', id: 'p1', status: 'running', steps: [], workMode: 'folder',
-    branch: { workMode: 'folder', copyDir: '/tmp/worca/runs/p1/repos/tax' } });   // a folder record has copyDir, never worktreeDir (S51)
+    branch: { workMode: 'folder', copyDir: '/tmp/worca/runs/p1/repos/tax' } });
   await ctx.settle();
   assert.deepEqual(tabs(ctx), FOLDER_TABS);
   for (const sel of ['.rd-base', '.rd-branch-copy', '.rd-sync']) assert.equal($(ctx, sel).hidden, true, sel);
@@ -83,8 +80,6 @@ test('a finished folder run before its saved row lands: Ready · 14 files change
   ctx.go('running/r1');
   await ctx.settle(8);
   assert.equal(ctx.window.location.hash, '#running/r1', 'no saved row yet: it stays here');
-  // Runs redesign: the one status block (run-model.mjs) words the run.
-  // Slice 3 (D14): the card head words the pending copy and carries its actions; the route has 2 rows (s2).
   assert.equal(stateOf($(ctx, '.rd-glance')).word, 'Ready');
   assert.equal(stateOf($(ctx, '.rd-glance')).text, 'Ready · 14 files changed in a copy');
   assert.equal($(ctx, '.rd-apply-slot'), null);
@@ -92,11 +87,9 @@ test('a finished folder run before its saved row lands: Ready · 14 files change
   assert.equal(ctx.window.document.querySelectorAll('#run-detail .rd-route .rd-route-row').length, 2);
   assert.doesNotMatch($(ctx, '.rd-sheet').textContent, /worktree/i);
   assert.equal($(ctx, '.rd-pr-slot').hidden, true);
-  // Run 06: Changes is the Progress card's numeral, to the Changes tab.
   const changes = $(ctx, '.rov-lead .rov-num[data-num="changes"] > dd > a.rov-num-link');
   assert.equal(changes.dataset.text, '14 files');
   assert.equal(changes.getAttribute('href'), '#running/r1/details/changes');
-  // One level: the card lists no tab-opening rows; the Changes tab's badge carries the count.
   assert.equal(ctx.window.document.querySelector('#run-detail .rd-result .rd-srow[data-rd-tab]'), null, 'no tab rows on the card');
   assert.equal($(ctx, '.rd-tab[data-sec="changes"] .rd-tab-badge').textContent, '14');
   assert.equal($(ctx, '.rd-tab[data-sec="diff"]'), null);
@@ -268,7 +261,7 @@ test('P5: a finished all-Folder workspace run before its saved row lands: no run
     return null;
   } });
   helloRun(ctx, { runId: 'w2', pipelineId: 'pw', status: 'done', workMode: 'folder', kind: 'workspace-run', workspaceId: 'wks-1', projectDir: '/tmp/ws' });
-  ctx.go('running/w2/details/changes');   // the tabs are built before the saved state lands, then rebuilt from it
+  ctx.go('running/w2/details/changes');
   await ctx.settle(8);
   assert.equal(ctx.window.location.hash, '#running/w2/details/changes', 'no saved row yet: it stays here');
   assert.equal($(ctx, '.rd-tab[data-sec="changes"] .rd-tab-badge').textContent, '5');
@@ -281,7 +274,6 @@ test('P5: a finished all-Folder workspace run before its saved row lands: no run
   assert.equal($(ctx, '.rd-head-acts [data-head="apply-folder"]'), null, 'no run-level Apply on the glance (it would POST without a memberKey)');
   assert.equal($(ctx, '.rd-head-acts [data-head="discard-folder"]'), null);
   assert.equal(stateOf($(ctx, '.rd-glance')).word, 'Finished', 'notes is still pending');
-  // Applying the last pending member settles the saved state's rollup too: with no History row the headline reads it.
   ctx.go('running/w2/details/changes');
   await ctx.settle(8);
   const notes = ctx.window.document.querySelector('#run-detail .rd-sec[data-sec="changes"] section[data-member-key="notes-00000004"]');
@@ -327,7 +319,6 @@ test('P5: a reload on a live mixed workspace run\'s Changes tab opens Changes on
       { projectKey: 'notes-00000004', projectName: 'notes', projectDir: '/r/notes', workMode: 'folder' }] });
   await ctx.settle();
   assert.equal($(ctx, '.rd-tab.active')?.dataset.sec, 'changes');
-  // A tab the person picks while Changes is still pending wins: the rebuild keeps it.
   const ctx2 = await bootApp();
   helloRun(ctx2, { runId: 'w1', pipelineId: 'pw', kind: 'workspace-run', workspaceId: 'wks-1', projectNames: ['api', 'notes'], projectDir: '/tmp/ws' });
   ctx2.go('running/w1/details/changes');
@@ -346,9 +337,7 @@ test('P5: the Runs list row of a finished all-Folder workspace run never reads i
   const P2 = [{ projectKey: 'notes-00000004', projectName: 'notes', projectDir: '/r/notes', workMode: 'folder' },
     { projectKey: 'docs-00000005', projectName: 'docs', projectDir: '/r/docs', workMode: 'folder' }];
   const ctx = await bootApp({ fetchHandler: (url) => (url.endsWith('/api/history') ? ok({ pipelines: [], ghAvailable: false }) : null) });
-  // its own run id: an earlier test finished a w2, and the shared app keeps the runs it saw finish
   helloRun(ctx, { runId: 'w3', pipelineId: 'pw', kind: 'workspace-run', workspaceId: 'wks-1', projectNames: ['notes', 'docs'], projectDir: '/tmp/ws', workMode: 'folder' });
-  // An all-Folder workspace's state.branch is the harness's scalar mirror of its FIRST member's record (_primaryMirror).
   ctx.dispatch({ type: 'state', runId: 'w3', id: 'pw', status: 'running', steps: [], target: 'workspace', workMode: 'folder', projects: P2,
     branch: { workMode: 'folder', copyDir: '/x/notes', changes: { state: 'applied', counts: { added: 2, modified: 0, deleted: 0 } } } });
   ctx.dispatch({ type: 'done', runId: 'w3', status: 'done' });

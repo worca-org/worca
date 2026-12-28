@@ -1,16 +1,9 @@
-// src/cli/pr.mjs
-// `worca pr post` — post a run's verdict, or a verdict file, as a pull request review (Labs: prReview).
-//
-// The review is built and posted by the same code the server's review finish uses (automations.mjs `postReview`,
-// pr-post.mjs hosts). The verdict file is untrusted text: it is never executed and never used as a path; it reaches
-// the host only through `normalizeReview` and `buildReview`.
-
 import { stat, readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
 import { flagEnabled } from '../core/flags.mjs';
 import { ghApi } from '../core/git-info.mjs';
-import { postReview } from '../core/automations.mjs';
+import { postReview } from '../core/automation-reviews.mjs';
 import { runVerdicts, parseVerdictText, parsePrTarget, reviewHostFor, MAX_VERDICT_BYTES } from '../core/pr-post.mjs';
 import { resolveRunRef } from './runs.mjs';
 

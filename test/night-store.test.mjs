@@ -1,4 +1,3 @@
-// test/night-store.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -29,7 +28,6 @@ test('night decisions round-trip in order; counters derive from rows', async () 
   assert.equal(rows[0].flagged, false);
   assert.deepEqual(readNightDecisions(null), []);
   assert.equal(countNightDecisions(null), 0);
-  // answers/checks count what the list shows: the cost-cap override is a row, the pause is not.
   assert.deepEqual(nightCounts(pid), { decisions: 2, flagged: 3, answers: 3, checks: 2 }, 'flagged counts every flagged row');
   assert.deepEqual(nightCounts(null), { decisions: 0, flagged: 0, answers: 0, checks: 0 });
 });
@@ -53,7 +51,7 @@ test('nightSpendSinceUsd sums cost_ledger across all pipelines since the anchor 
   const t0 = Date.now();
   recordCostDelta({ pipelineId: pidA, stepKey: 'x:a:1', amountUsd: 1.5, tsMs: t0 - 10 * 60_000 });
   recordCostDelta({ pipelineId: pidB, stepKey: 'x:b:1', amountUsd: 2, tsMs: t0 - 30_000 });
-  recordCostDelta({ pipelineId: pidB, stepKey: 'x:b:1', amountUsd: 9, tsMs: t0 - 3_600_000 });   // before the anchor
+  recordCostDelta({ pipelineId: pidB, stepKey: 'x:b:1', amountUsd: 9, tsMs: t0 - 3_600_000 });
   assert.equal(nightSpendSinceUsd(t0 - 20 * 60_000), 3.5);
 });
 

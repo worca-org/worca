@@ -1,8 +1,3 @@
-// test/preflight-npm-claude-resolve.test.mjs — npm-installed Claude Code on
-// native Windows: the `claude.cmd` shim on PATH is unspawnable by Node, but the
-// package's native claude.exe sits at npm's fixed layout next to it. Worca
-// resolves and spawns that .exe directly; the remaining unsupported cases get
-// an actionable explanation.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, chmodSync, rmSync, readFileSync, existsSync } from 'node:fs';
@@ -43,7 +38,6 @@ test('win32 + only the npm shim, native binary next to it: resolves to that .exe
   assert.equal(r.source, 'npm');
   assert.match(r.note, /npm-installed Claude Code binary/);
   assert.ok(r.note.includes(EXE) && r.note.includes('"claude"'));
-  // …and there is nothing to explain: the spawn will succeed.
   assert.equal(explainUnspawnableClaude('claude', { ...WIN, exists: has(SHIM, EXE), isNativeExe: nativeIf(EXE) }), null);
 });
 
@@ -91,7 +85,6 @@ test('isNativeExe: MZ header and real size; the 500-byte text placeholder and a 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// ── end to end: the runner spawns the resolved binary ────────────────────────
 let prevMock, prevOrch, prevPath, platformDesc, dir;
 beforeEach(() => {
   prevMock = process.env.WORCA_MOCK; prevOrch = process.env.ORCH_MOCK; prevPath = process.env.PATH;
@@ -108,8 +101,6 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** npm's global layout in a temp dir: <dir>/<bin>.cmd + the package's bin/claude.exe
- *  (a shell script here — POSIX ignores the extension; the PE check is swapped out). */
 function layoutNpmInstall(bin) {
   writeFileSync(join(dir, `${bin}.cmd`), '@echo off\r\n');
   const exe = join(dir, ...NPM_CLAUDE_EXE_SEGMENTS);
@@ -141,14 +132,13 @@ test('runClaude on a faked win32 host with the placeholder binary: ENOENT carrie
   layoutNpmInstall(bin);
   process.env.PATH = dir;
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
-  _testing.set({ isNativeExe: () => false });        // "still the placeholder"
+  _testing.set({ isNativeExe: () => false });
   await assert.rejects(
     runClaude({ bin, prompt: 'hi', cwd: dir, onEvent: () => {} }),
     (err) => /ENOENT/.test(err.message) && /postinstall did not run/.test(err.message) && /install\.cjs/.test(err.message),
   );
 });
 
-// ── the shared resolver's shim parse, seen through the Claude wrappers ───────
 const SHIM_TAIL = 'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & ';
 const NODE_SHIM_TEXT = ['@ECHO off', 'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ') ELSE (', '  SET "_prog=node"', ')',
   SHIM_TAIL + '"%_prog%"  "%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*'].join('\r\n');

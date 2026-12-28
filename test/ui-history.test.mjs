@@ -6,29 +6,16 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
-
-// Behavior tests for the finished runs in the Runs list (`#runs-list .runs-row[data-kind="hist"]`,
-// the History rows from GET /api/history). We boot the REAL app.js against the REAL
-// index.html under jsdom, stub fetch + WebSocket, navigate to #runs (which loads
-// History), and assert the rows render, link to the saved page, and show the load
-// states. Card-only features (the meta segments, the diff pill) left with the card (D14).
-//
-// Each test gets a fresh DOM + a fresh module import (cache-busted) so module
-// top-level state can't leak between cases.
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const PROJECT = '/tmp/proj';
 
-// Boot app.js into a fresh jsdom window. `fetchHandler(url, opts)` may return a
-// Promise to override a request; returning null falls through to the defaults.
 async function boot({ fetchHandler } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
 
-  // jsdom doesn't implement scrollIntoView; the viewer modal calls it on open.
   window.Element.prototype.scrollIntoView = function () {};
 
   const wsBox = { ws: null };
@@ -55,8 +42,6 @@ async function boot({ fetchHandler } = {}) {
       const r = fetchHandler(String(url), opts || {});
       if (r) return r;
     }
-    // Default boot fetches: /api/projects returns our one project so the select
-    // can be populated; /api/config benign.
     if (String(url).includes('/api/projects')) {
       return Promise.resolve({
         ok: true,
@@ -74,29 +59,23 @@ async function boot({ fetchHandler } = {}) {
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
     try {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
-    } catch {
-      /* read-only global already present — leave it */
-    }
+    } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0)); // let loadProjects/loadConfig settle
+  await new Promise((r) => setTimeout(r, 0));
 
-  // Select our project the way a user would: set the <select> value + dispatch
-  // change. This triggers onProjectChanged -> loadHistory(PROJECT).
   function selectProject() {
     const sel = window.document.querySelector('#projectSelect');
     sel.value = PROJECT;
     sel.dispatchEvent(new window.Event('change', { bubbles: true }));
   }
-  // The Runs page (History's rows live in its list now).
   function showRuns() {
     window.location.hash = 'runs';
     window.dispatchEvent(new window.Event('hashchange'));
   }
-  // Three macrotasks covers fetch -> safeJson -> paint for the detail load.
   const settle = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 
   return { window, calls, wsBox, selectProject, showRuns, settle };
@@ -108,8 +87,6 @@ function runsListResponse(pipelines, live = []) {
 const runsList = (pipelines, live = []) => Promise.resolve({ ok: true, status: 200, json: async () => ({ pipelines, live }) });
 
 const KEY = 'proj-0000abcd';
-// MOST-SPECIFIC FIRST: the keyed detail URL /api/history/<key>/<id> has both
-// /api/history and /api/history/pr as prefixes, so every arm matches with endsWith.
 const armsFor = (rows, detailById) => (url) => {
   if (url.endsWith('/api/history/pr')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
   for (const [id, payload] of Object.entries(detailById || {})) {
@@ -121,10 +98,6 @@ const armsFor = (rows, detailById) => (url) => {
   return null;
 };
 const row = (over) => ({ projectKey: KEY, projectName: 'Proj', projectDir: '/x/proj', ...over });
-
-// ---------------------------------------------------------------------------
-// Row anatomy (a compact Runs row: the status dot + title + its one status line)
-// ---------------------------------------------------------------------------
 
 const histRows = (doc) => doc.querySelectorAll('#runs-list .runs-row[data-kind="hist"]');
 const ringOf = (r) => r.closest('.runs-item').querySelector(':scope > .runs-pick .status-ring');
@@ -143,11 +116,9 @@ test('Runs list rows: status ring + line + title per finished run; interrupted r
 
       const doc = ctx.window.document;
       assert.equal(histRows(doc).length, 2, 'two finished rows rendered');
-      // Recent lists newest first (the stopped run started later); read each row by its id.
       const rows = ['p-done', 'p-stop'].map((id) => doc.querySelector(`#runs-list .runs-row[data-pipeline-id="${id}"]`));
       assert.equal(doc.querySelectorAll('#runs-list li').length, 0, 'no <li> emitted');
 
-      // No status .badge pill: the one status dot (run model) carries the state, the line says it.
       assert.equal(doc.querySelectorAll('#runs-list .badge').length, 0, 'no status badge pill on a row');
       assert.equal(ringOf(rows[0]).dataset.form, 'finished', 'a done run with no PR is Ready: the finished ring');
       assert.match(rows[0].querySelector('.runs-row-sub').textContent, /^Ready to ship · /);
@@ -155,7 +126,6 @@ test('Runs list rows: status ring + line + title per finished run; interrupted r
       assert.match(rows[1].querySelector('.runs-row-sub').textContent, /^Stopped · /);
       assert.equal(rows[0].closest('.runs-item').querySelectorAll('.status-dot, .status-ring').length, 1, 'exactly one status mark per row');
 
-      // Titles surface in .runs-row-title.
       assert.equal(rows[0].querySelector('.runs-row-title').textContent, 'Done run');
       assert.equal(rows[1].querySelector('.runs-row-title').textContent, 'Stopped run');
     } },
@@ -167,9 +137,7 @@ test('Runs list rows: status ring + line + title per finished run; interrupted r
       await new Promise((r) => setTimeout(r, 0));
       const doc = ctx.window.document;
       const r = doc.querySelector('#runs-list .runs-row[data-kind="hist"]');
-      // An interrupted run can be resumed, so it reads Paused (run-model.mjs), never Failed.
       assert.equal(ringOf(r).dataset.form, 'paused');
-      // The ring names itself (how far the run is is in no word beside it); the line is in the row link's own text.
       assert.equal(ringOf(r).getAttribute('role'), 'img');
       assert.match(ringOf(r).getAttribute('aria-label'), /^Paused, \d+% of its steps done$/);
       assert.match(r.textContent, /interrupted/);
@@ -177,11 +145,6 @@ test('Runs list rows: status ring + line + title per finished run; interrupted r
     } },
   ]);
 });
-
-// ---------------------------------------------------------------------------
-// Navigation (the row is a link to #history/<projectKey>/<id>)
-// ---------------------------------------------------------------------------
-
 
 test('clicking the title opens the run page like the rest of the row (no viewer modal)', async () => {
   const ctx = await boot({

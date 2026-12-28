@@ -1,10 +1,3 @@
-// test/broker-github-paste-only.test.mjs
-// "Push as me" without a GitHub App or OAuth App (docs/credential-broker.md): in multi mode
-// the broker's `github` slot always exists. Without WORCA_BROKER_GITHUB_CLIENT_ID it is
-// paste-only: the key page takes a fine-grained token (checked with GET /user, sealed) and
-// has no sign-in flow; /internal/github-token hands the token to worca, and worca with
-// WORCA_GH_AS_PERSON=prefer uses it for a write. With a client ID the slot keeps its sign-in.
-// A fake GitHub stands in for github.com and api.github.com.
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -31,7 +24,6 @@ async function brokerWith(extraEnv = {}) {
     WORCA_BROKER_MODE: 'multi', WORCA_BROKER_SECRET: SECRET, WORCA_BROKER_HOST: '127.0.0.1', WORCA_BROKER_PORT: '0', WORCA_BROKER_UI_PORT: '0',
     WORCA_BROKER_VAULT_KEY: randomBytes(32).toString('base64'), WORCA_BROKER_PUBLIC_URL: PUBLIC,
     WORCA_IDENTITY_HEADER: 'x-email', WORCA_IDENTITY_TRUSTED_PROXIES: '127.0.0.1',
-    // Point the built-in github slot at the fake GitHub; everything else is the real wiring.
     WORCA_BROKER_SLOTS_FILE: join(dir, 'slots.json'),
     ...extraEnv,
   };
@@ -45,7 +37,6 @@ async function brokerWith(extraEnv = {}) {
     const res = await fetch(`${priv}${path}`, { method, headers: { authorization: `Bearer ${SECRET}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, body: await res.json() };
   };
-  // The key page, as `email` behind the trusted identity proxy.
   const page = async (email) => {
     const me = await fetch(`${ui}/api/me`, { headers: { 'x-email': email } });
     const body = await me.json();
@@ -98,7 +89,6 @@ test('builtinSlots: github in multi mode without a client id is paste-only; with
   const signIn = builtinSlots({ multi: true, github: { clientId: 'Iv23liTestClient', scope: 'repo' } }).find((s) => s.id === 'github');
   assert.equal(signIn.signIn, 'github-device');
   assert.equal(signIn.clientId, 'Iv23liTestClient');
-  // A slots file cannot give the paste-only slot a sign-in (it would run on Copilot's app).
   const forced = mergeSlots(builtinSlots({ multi: true }), [{ id: 'github', signIn: 'github-device' }]).find((s) => s.id === 'github');
   assert.equal(forced.signIn, undefined);
 });
@@ -111,7 +101,6 @@ test('no client id: the key page takes a pasted token, has no sign-in, and worca
   assert.equal(row.signIn, undefined, 'no "Sign in with GitHub"');
   assert.equal(row.state, 'missing');
 
-  // The device sign-in answers as for a slot with no sign-in flow, and never reaches GitHub.
   const before = ghCalls.length;
   const dev = await ada.send('POST', '/api/slots/github/device');
   assert.equal(dev.status, 404);
@@ -132,7 +121,6 @@ test('no client id: the key page takes a pasted token, has no sign-in, and worca
   const none = await internal('POST', '/internal/github-token', { person: 'bob@acme.dev' });
   assert.equal(none.body.code, 'not_connected');
 
-  // worca with WORCA_GH_AS_PERSON=prefer: Ada's write goes out with her pasted token.
   process.env.WORCA_BROKER_URL = priv;
   process.env.WORCA_BROKER_SECRET = SECRET;
   resetBrokerClient();
@@ -148,7 +136,6 @@ test('no client id: the key page takes a pasted token, has no sign-in, and worca
 
 test('no client id: a sign-in\'s token due for renewal answers as expired, without calling GitHub', async () => {
   const { broker, internal } = await brokerWith();
-  // Left over from when the broker had a client id: a GitHub App user token with its refresh token.
   const nearly = githubSecretOf({ token: GHU, refreshToken: 'ghr_1', expiresIn: 60 });
   assert.equal((await broker.service.saveCredential('cy@acme.dev', 'github', nearly)).ok, true);
   const before = ghCalls.length;

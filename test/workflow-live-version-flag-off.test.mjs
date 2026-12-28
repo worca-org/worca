@@ -1,4 +1,3 @@
-// test/workflow-live-version-flag-off.test.mjs — D9: with workflowTests off, runs ignore live_version_no.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

@@ -1,7 +1,3 @@
-// test/skills-host.test.mjs
-// Skills registry §4.1 host gates: the managed settings path per platform, `disableSideloadFlags` (managed file +
-// drop-ins), the installed Claude Code plugin names a set's generated plugin must not shadow, and the CLI capability
-// probe's `pluginDir`.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, chmodSync, rmSync, symlinkSync } from 'node:fs';
@@ -79,7 +75,7 @@ test('skillHostFacts.installedPluginNames: enabledPlugins keys before "@", skill
       assert.deepEqual(skillHostFacts({ env: env(), platform: 'linux', home }).installedPluginNames, ['shop', 'shop-tools']);
     } },
     { name: 'a skills-dir plugin linked into the skills folder counts too', run: () => {
-      if (process.platform === 'win32') return;   // symlinks need privileges on Windows
+      if (process.platform === 'win32') return;
       const home = tmp(); const real = tmp();
       put(join(real, '.claude-plugin', 'plugin.json'), '{"name":"linked-tools"}');
       mkdirSync(join(home, '.claude', 'skills'), { recursive: true });
@@ -109,7 +105,6 @@ test('SIDELOAD_REFUSAL_RE: the CLI\'s refusals of --plugin-dir, never an unrelat
     "error: unknown option '--plugin-dir'",
   ];
   const no = ['Not logged in · Please run /login', 'Invalid --agents configuration', 'spawn claude ENOENT', 'API Error: 529 overloaded',
-    // a path that merely holds the words: a run titled "…sideload…", a checkout named vite-plugin-dir-tree
     "claude exited with code 1: EACCES: permission denied, open '/w/store/p/pipelines/07-10-26-support-apk-sideload-ab12cd34/skills/billing/.claude-plugin/plugin.json'",
     "claude exited with code 1: ENOENT: no such file or directory, scandir '/home/u/code/vite-plugin-dir-tree/.claude'"];
   await checkRows([
@@ -118,7 +113,6 @@ test('SIDELOAD_REFUSAL_RE: the CLI\'s refusals of --plugin-dir, never an unrelat
   ]);
 });
 
-// ── the CLI capability probe (skills registry §4.1): pluginDir ──────────────────────────────────────
 import { probeClaudeCapabilities } from '../src/core/preflight.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -131,6 +125,6 @@ test('probeClaudeCapabilities: pluginDir is whether --help advertises --plugin-d
   };
   const withFlag = await probeClaudeCapabilities(fake('  --mcp-config <configs...>\n  --plugin-dir <path>  Load a plugin'));
   const without = await probeClaudeCapabilities(fake('  --mcp-config <configs...>'));
-  assert.deepEqual(withFlag, { mcpConfig: true, pluginDir: true, version: '2.1.291', forwardSubagentText: false, agentsFile: true, thinkingDisplay: true });
-  assert.deepEqual(without, { mcpConfig: true, pluginDir: false, version: '2.1.291', forwardSubagentText: false, agentsFile: true, thinkingDisplay: true });
+  assert.deepEqual(withFlag, { mcpConfig: true, pluginDir: true, version: '2.1.291', forwardSubagentText: false, agentsFile: true, thinkingDisplay: true, subagentPromptFile: true });
+  assert.deepEqual(without, { mcpConfig: true, pluginDir: false, version: '2.1.291', forwardSubagentText: false, agentsFile: true, thinkingDisplay: true, subagentPromptFile: true });
 });

@@ -1,6 +1,3 @@
-// plugins/pr-review/scripts/pr-review-reply-assemble.mjs — the `prReviewReplyAssemble` script:
-// turn the reply agent's verdict into the reply posted in the thread. The template is reply.md from
-// the BASE branch (never the pull request's own copy); the text is cleaned like any model text.
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,7 +23,6 @@ function readText(inputs, id) {
   try { return readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
-// reply.md from the base branch; the plugin's default when the base, the file or its content is unusable.
 function loadTemplate({ ctx, params, taskText }) {
   const defaultText = readFileSync(join(DEFAULTS_DIR, 'reply.md'), 'utf8');
   const fallback = (warning) => ({ text: defaultText, source: 'default', warning });

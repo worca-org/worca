@@ -1,28 +1,17 @@
-// test/api-chat-home-pins.test.mjs — GET/PUT /api/chat-home/pins: the Chat home's pinned workflows, one ordered list
-// per person in settings.json (src/shared/home-pins.mjs, src/core/settings.mjs chatHomePinsFor).
-//
-// SANDBOX: HOME/USERPROFILE point at a temp dir and WORCA_HOME is removed, so the settings file is never the real
-// ~/.worca-cc one; WORCA_TEST_ALLOW_HOME_FALLBACK lets the settings readers see that sandboxed file (same boot as
-// test/settings-api.test.mjs).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { rm } from 'node:fs/promises';
-import { _resetForTests } from '../src/core/db.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-let home, srv, base, prev;
+useTempHome(after, 'worca-cc-pinsapi-');
+let srv, base, prev;
 
 before(async () => {
-  home = tmpDir('worca-cc-pinsapi-');
   prev = {};
-  for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK',
-    'WORCA_PROJECTS_ROOT', 'WORCA_IDENTITY_HEADER']) prev[k] = process.env[k];
-  process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_HOME;
+  for (const k of ['WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT', 'WORCA_IDENTITY_HEADER']) prev[k] = process.env[k];
   delete process.env.WORCA_PROJECTS_ROOT;
   delete process.env.WORCA_IDENTITY_HEADER;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-  _resetForTests();
   const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -31,11 +20,9 @@ before(async () => {
 
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
-  _resetForTests();
   for (const [k, v] of Object.entries(prev)) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
-  await rm(home, { recursive: true, force: true });
 });
 
 const pins = (headers = {}) => fetch(`${base}/api/chat-home/pins`, { headers }).then((r) => r.json());
@@ -65,7 +52,7 @@ test('PUT rejects a non-list with 400 and writes nothing', async () => {
 
 test('per person: two signed-in people keep separate lists; the local list is untouched', async () => {
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   try {
     await put({ pins: ['wf_a'] }, { 'x-test-user': 'Ada@example.com' });
     await put({ pins: [] }, { 'x-test-user': 'bob@example.com' });

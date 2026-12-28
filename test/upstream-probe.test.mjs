@@ -17,7 +17,7 @@ const deps = (over = {}) => ({
 test('default: the Anthropic API; an ambient ANTHROPIC_BASE_URL is used as its ORIGIN only', () => {
   assert.deepEqual(probeTargetForModel(null, { env: {}, deps: deps() }), { origin: ANTHROPIC_API, via: 'default' });
   assert.deepEqual(probeTargetForModel(null, { env: { ANTHROPIC_BASE_URL: 'https://user:pw@gw.example.com/v1?key=s3cret' }, deps: deps() }),
-    { origin: 'https://gw.example.com', via: 'ambient' });
+    { origin: 'https://gw.example.com', via: 'ambient', variable: 'ANTHROPIC_BASE_URL' });
 });
 
 test('Bedrock / Vertex / Foundry provider modes are not probed (the CLI picks its own host)', () => {
@@ -89,4 +89,25 @@ test('bridged copilot with the broker on probes the broker\'s Copilot slot, neve
     providerConfig: () => ({ accountType: 'individual' }), cachedBrokerInfo: () => info, ...over });
   assert.deepEqual(probeTargetForModel('m', { env: {}, deps: viaBroker() }), { origin: 'https://copilot-api.acme.ghe.com', via: 'broker' });
   assert.equal(probeTargetForModel('m', { env: {}, deps: viaBroker({ cachedBrokerInfo: () => null }) }), null);
+});
+
+test("the settings file's ANTHROPIC_BASE_URL wins and is named by file; CLAUDE_CONFIG_DIR gives a name, not a path", () => {
+  const d = deps({ userEnv: () => ({ ANTHROPIC_BASE_URL: 'https://file.example.com/x' }) });
+  assert.deepEqual(probeTargetForModel(null, { env: { ANTHROPIC_BASE_URL: 'https://proc.example.com' }, deps: d }),
+    { origin: 'https://file.example.com', via: 'ambient', variable: 'ANTHROPIC_BASE_URL', file: '~/.claude/settings.json' });
+  assert.equal(probeTargetForModel(null, { env: { CLAUDE_CONFIG_DIR: '/p/q' }, deps: d }).file, 'settings.json in CLAUDE_CONFIG_DIR');
+});
+
+test('a provider mode in the settings env gives no target; deps without userEnv behave as before', () => {
+  assert.equal(probeTargetForModel(null, { env: {}, deps: deps({ userEnv: () => ({ CLAUDE_CODE_USE_VERTEX: '1' }) }) }), null);
+  assert.deepEqual(probeTargetForModel(null, { env: {}, deps: deps({ userEnv: undefined }) }), { origin: ANTHROPIC_API, via: 'default' });
+});
+
+test('ANTHROPIC_BASE_URL set to Claude\'s own address counts as default, from env or settings file', () => {
+  const dflt = { origin: ANTHROPIC_API, via: 'default' };
+  for (const value of ['https://api.anthropic.com', 'https://api.anthropic.com/v1/', 'https://api.anthropic.com:443']) {
+    assert.deepEqual(probeTargetForModel(null, { env: { ANTHROPIC_BASE_URL: value }, deps: deps() }), dflt, value);
+    assert.deepEqual(probeTargetForModel(null, { env: {}, deps: deps({ userEnv: () => ({ ANTHROPIC_BASE_URL: value }) }) }), dflt, `file ${value}`);
+  }
+  assert.equal(probeTargetForModel(null, { env: { ANTHROPIC_BASE_URL: 'http://api.anthropic.com' }, deps: deps() }).via, 'ambient');
 });

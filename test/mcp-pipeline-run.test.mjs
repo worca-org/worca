@@ -1,7 +1,3 @@
-// test/mcp-pipeline-run.test.mjs — MCP registry design §6: the registry layer in a pipeline run.
-// Mock runs through the real dispatcher with custom runners (they receive the full _execCtx, the
-// orchestrator-guardrails pattern), detached run roots, and a registry built through the real store
-// API under a temp WORCA_HOME. No claude spawn anywhere.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -25,14 +21,11 @@ import { keepListNames } from '../src/core/mcp/keep-list.mjs';
 import { bridgedModelInfo } from '../src/core/config.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);   // detached run roots are the default
+useTempHome(after);
 
 const PG_SECRET = 'pg-secret-value-1';
 const SENTRY_SECRET = 'sntrys_token_value_2';
 
-/** The catalog every test shares (a name is added once per WORCA_HOME): a stdio `pg`, an http
- *  `sentry` and the installed policy server `acme/platform/github`. DEF holds the stored
- *  definitions (putMember takes the server's definition). */
 const DEF = {};
 let catalogReady = null;
 const ensureCatalog = () => (catalogReady ||= (async () => {
@@ -48,7 +41,6 @@ const ensureCatalog = () => (catalogReady ||= (async () => {
 })());
 const rand = () => Math.random().toString(36).slice(2, 7);
 
-/** A project whose own Billing set holds `pg` and `sentry`, both with their secrets set. */
 async function fixture() {
   await ensureCatalog();
   const dir = gitDir('mcp-run');
@@ -59,9 +51,6 @@ async function fixture() {
   return { dir, set };
 }
 
-/** producer/verifier runners that record every ctx with its mcp.json text (the run root is
- *  torn down after the run); the first producer call can park the run, after emitting a
- *  system/init frame and an error result. */
 function runners(seen, { pauseFirst = null, init = null, result = null } = {}) {
   let hang = !!pauseFirst;
   const record = (ctx) => seen.push({ ctx, file: ctx.mcpConfigPath ? readFileSync(ctx.mcpConfigPath, 'utf8') : null });
@@ -104,7 +93,6 @@ test('a run gets its target\'s registry copies; a deny rule reaches them and cou
   const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, runners: runners(seen), guardrailsId: gr.id });
   assert.equal((await orch.run()).status, 'done');
   assert.deepEqual(serversOf(seen[0]), [`pg_${set.slug}`, `sentry_${set.slug}`]);
-  // gateRules: the set's own rules, without the secret-file floor every set with rules also carries.
   assert.deepEqual(gateRules(orch.guardrailPermissionRules).deny, ['mcp__pg__query', `mcp__pg_${set.slug}__query`]);
   assert.equal('mcpOptOut' in orch._buildResumePoint(null), false, 'no opt-out (propose_run, chains, CLI): none rides the resume point');
   const manifest = await readRunManifest(join(orch.getState().pipelineDir));
@@ -119,11 +107,10 @@ test('a run gets its target\'s registry copies; a deny rule reaches them and cou
 
 test('deviations: from the run policy\'s Team set, persisted even after an earlier persist, re-appended after a resume with the policy\'s own codes kept; resume re-resolves minus the stored opt-out', async () => {
   const { dir, set } = await fixture();
-  // github is installed (a consented copy was never taken: needs consent ⇒ off); linear is not.
   const required = [{ name: 'github', type: 'http', url: 'https://gh.example.com/mcp' }, { name: 'linear', type: 'http', url: 'https://mcp.linear.app' }];
   const policy = (persisted, own = []) => async function () {
     this.policyRun = { home: 'acme/platform', homeDir: dir, sha: 'abc1234', fields: { 'mcp.required': { kind: 'soft', value: required } }, deviations: [...own], unattended: true };
-    this._policyPersisted = persisted;             // true: as if an Auto classifier spawn persisted first
+    this._policyPersisted = persisted;
     this._policyWarned = new Set();
   };
   const run1 = [];
@@ -136,27 +123,29 @@ test('deviations: from the run policy\'s Team set, persisted even after an earli
     result: 'API Error: 400 {"message":"tools.3.custom.name: String should have at most 128 characters"}',
   }) });
   box.orch = orch1;
+  const frames = [];
+  for (const event of ['state', 'exec', 'log', 'done']) orch1.on(event, (e) => frames.push(JSON.stringify(e)));
   orch1._resolvePolicy = policy(true);
   assert.equal((await orch1.run()).status, 'paused');
-  const m1 = await readRunManifest(orch1.runRoot);   // no wait on the chain here: the pause drains it
+  const m1 = await readRunManifest(orch1.runRoot);
   assert.deepEqual(m1.mcpStatus, { [`sentry_${slug}`]: 'failed' });
   assert.ok(m1.warnings.includes(named), 'the 400 names the untested copy and its set');
   assert.ok((await readFile(join(orch1.getState().pipelineDir, 'live-log.ndjson'), 'utf8')).includes(failed), 'the warning reached the run log before it closed');
-  // An agent still streaming after the pause: its init writes nothing (the pause closed the chain).
   orch1._onAgentEvent('planner', { type: 'system', raw: { type: 'system', subtype: 'init', model: 'm', mcp_servers: [{ name: `sentry_${slug}`, status: 'disabled' }] } });
-  await orch1._mcpTail;
+  await orch1._manifestWrites;
   assert.deepEqual((await readRunManifest(orch1.runRoot)).mcpStatus, { [`sentry_${slug}`]: 'failed' }, 'a late init after the pause writes nothing');
   assert.deepEqual(serversOf(run1[0]), [`sentry_${slug}`], 'the opted-out membership does not start');
   assert.deepEqual(readPolicyState(orch1.state.id).deviations, ['mcp-off:github', 'mcp-missing:linear'], 'persisted as a patch');
   const saved = readPipelineForResume(orch1.state.id);
+  assert.ok(orch1.mcpLayer.redact.includes(SENTRY_SECRET), 'the run holds the secret');
+  for (const [where, text] of [['an event', frames.join('\n')], ['the row', JSON.stringify(saved.row)], ['run.json', JSON.stringify(m1)]]) assert.ok(!text.includes(SENTRY_SECRET), `the secret is in ${where}`);
   assert.deepEqual(JSON.parse(saved.row.resume_point).mcpOptOut, [`${set.id}|manual:pg`], 'the opt-out rides the resume point');
 
-  // While paused: a new member joins the set; resume picks it up, the opt-out still holds.
   const docs = await addManualServer('docs', { type: 'http', url: 'https://docs.example.com/mcp', fields: [], description: 'Docs' });
   await putMember(set.id, 'manual:docs', { enabled: true, values: {} }, { def: docs });
   const run2 = [];
   const orch2 = createOrchestrator({ projectDir: dir, auto: true, claude: { mock: true }, runners: runners(run2), resume: saved });
-  orch2._resolvePolicy = policy(false, ['guardrails-minimum']);   // a saved workflow: nothing persisted before the assembly
+  orch2._resolvePolicy = policy(false, ['guardrails-minimum']);
   const logs = [];
   orch2.on('log', (l) => logs.push(l));
   assert.equal((await orch2.resume()).status, 'done');
@@ -215,6 +204,27 @@ test('the capability path that drops --mcp-config drops the registry layer too',
   assert.equal(orch.mcpLayer, null);
 });
 
+test('the sub-agent-prompt-file capability is probed without a run root, and a legacy run probes it', async () => {
+  const bare = createOrchestrator({ projectDir: gitDir('mcp-cap-legacy'), claude: { bin: '/opt/claude' } });
+  bare.runRoot = null;
+  bare._harnessPlan = () => ({ engines: ['claude'], steps: new Map() });
+  bare._claudeCaps = async () => ({ version: '2.1.346', subagentPromptFile: true });
+  await bare._recordCapabilities();
+  assert.equal(bare._subagentPromptFile, true, 'set even when there is no manifest to write');
+
+  const { dir } = await fixture();
+  const seen = [];
+  let probes = 0;
+  process.env.WORCA_RUN_ROOT = 'legacy';
+  try {
+    const run = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, runners: runners(seen) });
+    const orig = run._recordCapabilities.bind(run);
+    run._recordCapabilities = async () => { probes += 1; return orig(); };
+    assert.equal((await run.run()).status, 'done');
+  } finally { delete process.env.WORCA_RUN_ROOT; }
+  assert.equal(probes, 1, 'a legacy setup probes the spawn capability too');
+});
+
 test('the capability probe runs when any step is on Claude Code, and asks Claude Code\'s binary, never the run\'s other-harness bin', async () => {
   const { DEFAULT_BIN } = await import('../src/core/engines/claude.mjs');
   const probe = async (engines) => {
@@ -261,8 +271,6 @@ test('agent isolation: the agent user\'s ~/.claude.json is not worca\'s, so its 
     [`pg_${set.slug}`, `sentry_${set.slug}`], 'under isolation no user-scope names are added');
 });
 
-// ── env threading (§6.1 Env, §5.5.1) ─────────────────────────────────────────
-
 const RO = { role: 'planner', prompt: 'p', systemPrompt: '', allowedTools: ['Read'] };
 
 test('runOpts: no registry layer ⇒ spawnEnv / redactValues / disallowedTools stay absent (byte-identical spawn)', () => {
@@ -284,14 +292,11 @@ test('runOpts: the registry env joins the fan-out env; redaction values and with
   assert.deepEqual(o.disallowedTools, ['mcp__pg_billing__a_very_long_tool']);
 });
 
-// Also: pipelines give registry servers 2 minutes to start, so every dispatch with the
-// config gets MCP_TIMEOUT 120000, and worca's own MCP_TIMEOUT wins. The scrub guardrail
-// only sets claudeOpts.envAllowlist, so it leaves spawnEnv.MCP_TIMEOUT alone.
 test('every dispatch whose mcp.json carries a ${MCPSECRET_…} ref gets its env and MCP_TIMEOUT 120000 (worca\'s own wins); a scrubbed spawn with a stdio copy keeps the launcher keep-list', async () => {
   const { dir, set } = await fixture();
   const gr = await writeGuardrailSet({ name: `Scrub ${set.id}`, settings: { honorProjectSettings: true, envScrub: true, envAllowlist: ['NPM_TOKEN'], protectedPaths: [], deny: [] } });
   const seen = [];
-  await withEnv({ MCP_TIMEOUT: undefined }, async () => {   // a worca spawn may set it
+  await withEnv({ MCP_TIMEOUT: undefined }, async () => {
     const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, runners: runners(seen), guardrailsId: gr.id });
     assert.equal((await orch.run()).status, 'done');
   });
@@ -340,8 +345,6 @@ test('runOpts: a bridged model keeps its own withheld tools beside the registry 
   assert.deepEqual(o.disallowedTools, [...excl, 'mcp__pg_billing__x']);
 }));
 
-// ── connection problems at spawn time (§10) ─────────────────────────────────────
-
 const init = (servers) => ({ type: 'system', raw: { type: 'system', subtype: 'init', model: 'm', mcp_servers: servers } });
 
 test('§10: init statuses become one warning per copy and status, kept in run.json.mcpStatus; concurrent inits lose no key', async () => {
@@ -354,13 +357,13 @@ test('§10: init statuses become one warning per copy and status, kept in run.js
   ] };
   const logs = [];
   orch.on('log', (l) => logs.push(l));
-  orch._onAgentEvent('planner', { type: 'system', raw: { type: 'system', subtype: 'init', model: 'm' } });   // no mcp_servers: says nothing
+  orch._onAgentEvent('planner', { type: 'system', raw: { type: 'system', subtype: 'init', model: 'm' } });
   orch._onAgentEvent('planner', init([{ name: 'sentry_billing', status: 'failed' }, { name: 'pg_billing', status: 'pending' }, { name: 'jira', status: 'connected' }]));
   orch._onAgentEvent('reviewer', init([{ name: 'sentry_billing', status: 'pending' }, { name: 'pg_billing', status: 'needs-auth' }, { name: 'jira', status: 'connected' }]));
   orch._onAgentEvent('planner', init([{ name: 'sentry_billing', status: 'failed' }, { name: 'pg_billing', status: 'disabled' }]));
   orch._onAgentEvent('reviewer', init([{ name: 'sentry_billing', status: 'connected' }, { name: 'pg_billing', status: 'disabled' }]));
   orch._onAgentEvent('planner', init([{ name: 'sentry_billing', status: 'failed' }, { name: 'pg_billing', status: 'disabled' }]));
-  await orch._mcpTail;
+  await orch._manifestWrites;
   const m = await readRunManifest(orch.runRoot);
   assert.deepEqual(m.mcpStatus, { sentry_billing: 'failed', pg_billing: 'disabled', jira: 'absent' });
   assert.deepEqual(m.warnings, [
@@ -371,20 +374,17 @@ test('§10: init statuses become one warning per copy and status, kept in run.js
   ], 'a repeated (or flapping) sentry failure is not warned twice; pending is not a warning');
   assert.ok(logs.some((l) => l.level === 'debug' && l.text === 'pg_billing: MCP server still starting (pending)'));
 
-  // A long error text of near misses costs the server process nothing (the check runs on every error result).
   const t0 = Date.now();
   orch._onAgentEvent('planner', { type: 'result', raw: { type: 'result', is_error: true, result: `${'tools.1 name '.repeat(1000)}at most` } });
   assert.ok(Date.now() - t0 < 1000, `the tool-name check took ${Date.now() - t0} ms`);
-  // A result error on an over-long tool name: one warning, naming the untested copies and their sets.
   const bad = { type: 'result', raw: { type: 'result', is_error: true, result: 'API Error: 400 {"message":"tools.12.custom.name: String should have at most 128 characters"}' } };
   orch._onAgentEvent('planner', bad);
   orch._onAgentEvent('reviewer', bad);
-  await orch._mcpTail;
+  await orch._manifestWrites;
   assert.deepEqual((await readRunManifest(orch.runRoot)).warnings.slice(4), [
     'an MCP tool name is too long for this model; Test the servers in Billing, General (pg_billing, jira)',
   ]);
 
-  // §5.5.3: a run warning is redacted with the layer's secret values.
   orch.mcpLayer.redact = [SENTRY_SECRET];
   await orch._recordRunWarning(`sentry_billing: upstream said ${SENTRY_SECRET}`);
   assert.equal((await readRunManifest(orch.runRoot)).warnings.at(-1), 'sentry_billing: upstream said [redacted]');
@@ -394,15 +394,12 @@ test('§10: a run.json write still queued on the MCP chain when the run ends lan
   const { dir } = await fixture();
   const base = runners([]);
   let orch = null;
-  // The queued write is held until the run's teardown reads the chain's tail to drain it: it is
-  // still on the chain when the run ends, and a teardown that copied run.json without draining
-  // would leave it out (never a timer: a short one can land before the end and prove nothing).
   let release;
   const drained = new Promise((r) => { release = r; });
   const late = {
     ...base,
     verifier: async (ctx) => {
-      orch._mcpChain(() => drained.then(() => orch._recordRunWarning('late MCP line')));
+      orch._queueManifestWrite(() => drained.then(() => orch._recordRunWarning('late MCP line')));
       return base.verifier(ctx);
     },
   };
@@ -410,16 +407,15 @@ test('§10: a run.json write still queued on the MCP chain when the run ends lan
   const teardown = orch._teardownRunRoot.bind(orch);
   let tearingDown = false;
   orch._teardownRunRoot = (...a) => { tearingDown = true; return teardown(...a); };
-  let tail = orch._mcpTail;
-  Object.defineProperty(orch, '_mcpTail', {
+  let tail = orch._manifestWrites;
+  Object.defineProperty(orch, '_manifestWrites', {
     configurable: true, enumerable: true,
     get: () => { if (tearingDown) release(); return tail; },
     set: (v) => { tail = v; },
   });
   assert.equal((await orch.run()).status, 'done');
   assert.ok((await readRunManifest(orch.getState().pipelineDir)).warnings.includes('late MCP line'), 'teardown waited for the chain');
-  // A late init (a sibling still streaming after the run ended): the closed chain writes nothing.
   orch._onAgentEvent('planner', init([{ name: orch.mcpLayer.copies[0].name, status: 'failed' }]));
-  await orch._mcpTail;
+  await orch._manifestWrites;
   assert.equal(existsSync(orch.runRoot), false, 'the removed run root is never recreated');
 });

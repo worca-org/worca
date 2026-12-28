@@ -25,9 +25,6 @@ test('every subagent_type dispatched in SKILL.md has a matching agent .md whose 
   }
 });
 
-// REGRESSION GUARD (#6): a node that declares ONLY AskUserQuestion must NOT be refused. That
-// tool is compatible-via-hoist (the ask-user hoist), not a dropped subagent-incompatible tool,
-// so it must be excluded from the "all tools stripped" refusal — the agent inherits all tools.
 test('an ask-only node (declares only AskUserQuestion) exports and inherits tools', async () => {
   const dest = await tmp();
   await createV2Agent({
@@ -36,13 +33,10 @@ test('an ask-only node (declares only AskUserQuestion) exports and inherits tool
   });
   const tpl = await writeKeyGraph({ name: 'Ask Only Flow', keys: ['askOnlyExp', 'planner'] });
   await applyExport({ workflowId: tpl.id, destination: 'project', projectDir: dest, onConflict: 'overwrite' });
-  const md = await readFile(join(dest, '.claude/agents/askOnlyExp.md'), 'utf8');   // stem = key (store-owned)
+  const md = await readFile(join(dest, '.claude/agents/askOnlyExp.md'), 'utf8');
   assert.doesNotMatch(md, /^tools:/m, 'no tools: line → inherits all tools (declared none but the hoisted ask tool)');
 });
 
-// REGRESSION GUARD (#1): a node declaring AskUserQuestion ALONGSIDE another subagent-incompatible
-// tool (e.g. Workflow) must be treated like an ask-only node — AskUserQuestion is compatible-via-
-// hoist, so the export must not abort. The other stripped tool is warned about, not fatal.
 test('a node declaring AskUserQuestion + another stripped tool exports (does not abort)', async () => {
   const dest = await tmp();
   await createV2Agent({
@@ -69,22 +63,19 @@ test('model baked to frontmatter; effort as prose and never without a model', as
   await applyExport({ workflowId: tpl.id, destination: 'project', projectDir: dest, onConflict: 'overwrite' });
 
   const planner = await readFile(join(dest, '.claude/agents/worca-cc-planner.md'), 'utf8');
-  assert.match(planner, /^model: opus$/m);                       // model baked
-  assert.match(planner, /Work at \*\*high\*\* effort\./);        // effort as prose
+  assert.match(planner, /^model: opus$/m);
+  assert.match(planner, /Work at \*\*high\*\* effort\./);
 
   const impl = await readFile(join(dest, '.claude/agents/worca-cc-implementer.md'), 'utf8');
-  assert.doesNotMatch(impl, /^model:/m);                          // no model line
-  assert.doesNotMatch(impl, /Work at \*\*high\*\* effort\./);     // effort-without-model dropped
+  assert.doesNotMatch(impl, /^model:/m);
+  assert.doesNotMatch(impl, /Work at \*\*high\*\* effort\./);
 
-  // SKILL.md mirrors: planner gets a Model + Effort line; implementer neither.
   const skill = await readFile(join(dest, '.claude/skills/model-effort/SKILL.md'), 'utf8');
   const plannerBlock = skill.slice(skill.indexOf('Dispatch `worca-cc-planner`'), skill.indexOf('Dispatch `worca-cc-implementer`'));
   assert.match(plannerBlock, /Model: dispatch with `model: opus`/);
   assert.match(plannerBlock, /Effort: instruct the subagent to work at \*\*high\*\*/);
 });
 
-// #1450: a node nobody gave a model resolves to Worca's fallback ('worca-default'). The export
-// must not pin that fallback as if someone had chosen it.
 test('a node nobody gave a model exports none: no frontmatter model, no effort, no SKILL.md Model line', async () => {
   const dest = await tmp();
   const tpl = await writeKeyGraph({

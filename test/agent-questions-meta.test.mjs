@@ -1,6 +1,3 @@
-// test/agent-questions-meta.test.mjs
-// Manifest schema for the per-agent user-questions feature (spec 2026-07-11):
-// asksQuestions / questionsLocked / questionsDefault normalization + builtin pins.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeMeta, loadAgentRegistry } from '../src/core/agent-registry.mjs';

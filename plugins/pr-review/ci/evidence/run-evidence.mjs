@@ -1,11 +1,8 @@
-// The Evidence job's one step: build and run the pull request's code with no secrets, run the browser
-// checks, and write evidence.json (see format.mjs) plus screenshots. A problem with the evidence is
-// reported in the file; the script itself always exits 0 once the arguments are good.
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findChrome as realFindChrome, launchChrome as realLaunchChrome, connect as realConnect } from './cdp.mjs';
 import { checkNonFunctional, checkPerformance, checkRoute } from './checks.mjs';
@@ -13,7 +10,6 @@ import { loadEvidenceConfig } from './config.mjs';
 import { MAX_CHECKS, MAX_SCREENSHOTS, parseEvidenceText, statusOfChecks, checkError, EVIDENCE_VERSION } from './format.mjs';
 import { liveCheckOf } from '../../gate/scan-checkout.mjs';
 
-// The gate's rule for a base ref (scripts/pr-review-gate.mjs).
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
 const HEAD = /^[0-9a-f]{40}$/;
 const LOG_KEEP = 200 * 1024;
@@ -51,19 +47,13 @@ function tailLog(file) {
     if (statSync(file).size <= LOG_KEEP) return;
     const buf = readFileSync(file);
     writeFileSync(file, buf.subarray(buf.length - LOG_KEEP));
-  } catch { /* no log */ }
+  } catch {}
 }
 
 const cleanText = (s, n = 200) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n);
 const cleanName = (s) => String(s).replace(/[^A-Za-z0-9 ._:/#()-]/g, '_').slice(0, 80) || 'Check';
 const cleanRoute = (s) => String(s).replace(/[^A-Za-z0-9/#?=&._-]/g, '_').slice(0, 200);
 
-/**
- * The checks as they are written: one per id (of two with one id, a failing one wins, in the first one's place); a
- * check that does not validate becomes a failed check of its own, so it
- * never takes the others with it. `status` counts every check. Past MAX_CHECKS the list is cut for display: failing
- * checks are kept first, and a last check says how many were cut and how many of those failed.
- */
 export function settleChecks(all) {
   const settle = (c, i) => {
     const err = checkError(c, i);
@@ -148,7 +138,6 @@ export async function main(argv, deps = {}) {
 
   const env = (extra = {}) => ({ PATH: process.env.PATH ?? '', LANG: process.env.LANG ?? 'C.UTF-8', CI: 'true', HOME: home, TMPDIR: tmp, ...extra });
 
-  // Runs `sh -c cmd`; resolves { code, timedOut } (the group is killed on a timeout).
   const runCommand = (cmd, cwd, childEnv, logFile, timeoutMs) => new Promise((resolve) => {
     const fd = openSync(logFile, 'a');
     const child = d.spawn('sh', ['-c', cmd], { cwd, env: childEnv, detached: true, stdio: ['ignore', fd, fd] });
@@ -159,7 +148,7 @@ export async function main(argv, deps = {}) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      try { closeSync(fd); } catch { /* closed */ }
+      try { closeSync(fd); } catch {}
       tailLog(logFile);
       resolve(r);
     };
@@ -169,16 +158,15 @@ export async function main(argv, deps = {}) {
   });
 
   function stopGroup(child) {
-    try { d.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
+    try { d.kill(-child.pid, 'SIGKILL'); } catch {}
   }
 
-  // Starts the app in its own process group and waits until it answers.
   async function startApp(config, cwd, logName) {
     const port = await freePort();
     const base = config.url.replace('{port}', String(port));
     const fd = openSync(join(out, logName), 'a');
     const child = d.spawn('sh', ['-c', config.start], { cwd, env: env({ PORT: String(port) }), detached: true, stdio: ['ignore', fd, fd] });
-    try { closeSync(fd); } catch { /* closed */ }
+    try { closeSync(fd); } catch {}
     groups.push(child);
     let exited = false;
     child.on('exit', () => { exited = true; });
@@ -191,7 +179,7 @@ export async function main(argv, deps = {}) {
       try {
         const res = await d.fetch(readyUrl, { signal: AbortSignal.timeout(2000) });
         if (res.status >= 200 && res.status < 400) return { base };
-      } catch { /* not up yet */ }
+      } catch {}
       await sleep(Math.min(500, Math.max(0, until - Date.now())));
     }
     return { reason: exited ? 'start-failed' : 'not-ready' };
@@ -245,7 +233,6 @@ export async function main(argv, deps = {}) {
       } finally { clearTimeout(timer); }
     };
 
-    // Each unit is { id, kind, name, route, run }; a unit that did not run becomes a not-run check.
     const units = [];
     config.routes.forEach((r, i) => units.push({
       id: `route-${i + 1}`, kind: 'functional', name: `Route ${r.path}`, route: r.path,
@@ -295,7 +282,7 @@ export async function main(argv, deps = {}) {
           try {
             return await checkPerformance(session, { baseUrl: app.base, routes: config.performance.routes, reps: config.performance.reps, compareBaseUrl });
           } finally {
-            if (baseDir) { try { d.exec(['worktree', 'remove', '--force', baseDir], checkout); } catch { /* already gone */ } }
+            if (baseDir) { try { d.exec(['worktree', 'remove', '--force', baseDir], checkout); } catch {} }
           }
         },
       });
@@ -303,7 +290,7 @@ export async function main(argv, deps = {}) {
 
     function commandChecks(file, code) {
       let text = null;
-      try { text = readFileSync(file, 'utf8'); } catch { /* no file */ }
+      try { text = readFileSync(file, 'utf8'); } catch {}
       if (text === null) {
         return code === 0 ? [] : [{ id: 'cmd-exit', kind: 'functional', name: 'Project checks', status: 'fail', detail: `the command exited with code ${code} and wrote no checks` }];
       }
@@ -325,7 +312,6 @@ export async function main(argv, deps = {}) {
           kept.push(c);
         }
       }
-      // The project's share is fixed so its output cannot push the runner's own checks past MAX_CHECKS.
       const share = MAX_CHECKS - 40;
       if (kept.length > share) {
         kept.length = share - 1;
@@ -358,13 +344,13 @@ export async function main(argv, deps = {}) {
     return 0;
   } catch (e) {
     console.log(`pr-review evidence: ${cleanText(e.message, 300)}`);
-    try { write('error', 'command-failed'); } catch { /* nothing more to do */ }
+    try { write('error', 'command-failed'); } catch {}
     return 0;
   } finally {
-    try { session?.close?.(); } catch { /* closed */ }
-    try { chrome?.close?.(); } catch { /* closed */ }
+    try { session?.close?.(); } catch {}
+    try { chrome?.close?.(); } catch {}
     for (const g of groups) stopGroup(g);
-    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
+    try { rmSync(tmp, { recursive: true, force: true }); } catch {}
   }
 }
 

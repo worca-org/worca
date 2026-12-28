@@ -23,7 +23,6 @@ const CONFIG = {
 const git = (cwd, ...args) =>
   execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
 
-// base commit (carries the config, when given) as origin/main, then a head commit that changes `headFile`.
 function repo({ config = CONFIG, headFile = 'site/index.html' } = {}) {
   const dir = gitDir('evidence-runner');
   if (config) {
@@ -41,7 +40,6 @@ function repo({ config = CONFIG, headFile = 'site/index.html' } = {}) {
   return { dir, head: git(dir, 'rev-parse', 'HEAD') };
 }
 
-// A fake spawn: `exits` maps a command to an exit code; a command not in it keeps running (an app).
 function harness({ exits = {}, onSpawn } = {}) {
   const spawned = [];
   const killed = [];
@@ -135,7 +133,6 @@ test('runner: an invalid config gives error invalid-config', async () => {
 });
 
 test('runner: setup failure, start failure and not-ready give their reasons, and every started process group is killed', async () => {
-  // setup fails
   let r = repo();
   let h = harness({ exits: { 'npm ci': 1 } });
   let res = await run(r, h);
@@ -143,14 +140,12 @@ test('runner: setup failure, start failure and not-ready give their reasons, and
   assert.equal(readEvidence(res.out).reason, 'setup-failed');
   assert.equal(h.spawned.length, 1);
 
-  // start exits before it is ready
   r = repo();
   h = harness({ exits: { 'npm ci': 0, 'npm start': 1 } });
   res = await run(r, h);
   assert.equal(readEvidence(res.out).reason, 'start-failed');
   assert.equal(h.chromeCalls.launched, 0);
 
-  // start runs but never answers
   r = repo();
   h = harness({ exits: { 'npm ci': 0 } });
   h.deps.fetch = async () => { throw new Error('refused'); };
@@ -160,7 +155,6 @@ test('runner: setup failure, start failure and not-ready give their reasons, and
   assert.equal(start.opts.detached, true);
   assert.ok(h.killed.some(([p]) => p === -start.pid), 'the app process group is killed');
 
-  // no browser
   r = repo();
   h = harness({ exits: { 'npm ci': 0 } });
   h.deps.findChrome = () => null;
@@ -212,7 +206,6 @@ test("runner: the project's command checks are validated and prefixed; an invali
   assert.equal(e.checks.find((c) => c.id === 'cmd-invalid').status, 'fail');
   assert.equal(e.status, 'failed');
 
-  // non-zero exit with no file
   r = repo({ config });
   h = harness({ exits: { 'npm ci': 0, 'node checks.js': 3 } });
   res = await run(r, h);
@@ -225,7 +218,6 @@ test('runner: a timeout keeps finished checks and marks the rest not-run', async
   const r = repo({ config });
   const h = harness({ exits: { 'npm ci': 0 } });
   let calls = 0;
-  // the deadline is read once, then every later read is past it
   const now = () => (++calls <= 2 ? 0 : 100000);
   const { out } = await run(r, h, { now });
   const e = readEvidence(out);
@@ -247,7 +239,6 @@ test('runner: the written file always re-validates, and the script exits 0', asy
   assert.equal(parsed.evidence.status, 'passed');
   for (const s of parsed.evidence.screenshots) assert.ok(existsSync(join(out, s)));
 
-  // an unexpected failure still leaves a valid file and exit 0
   const r2 = repo();
   const h2 = harness({ exits: { 'npm ci': 0 } });
   h2.deps.connect = async () => { throw new Error('boom'); };
@@ -312,7 +303,6 @@ test("runner: a project command's 120 passing checks are capped and cannot push 
 });
 
 test('runner: a performance metric the page breaks does not discard the other checks', async () => {
-  // the fake page answers every evaluate with 'ok', so no timing metric is a number
   const r = repo({ config: { ...CONFIG, performance: { enabled: true, reps: 1 } } });
   const h = harness({ exits: { 'npm ci': 0 } });
   const { out } = await run(r, h);

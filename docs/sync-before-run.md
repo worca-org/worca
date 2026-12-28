@@ -15,6 +15,9 @@ Each project in the Projects list shows how its source branch compares with the 
 - **Can’t reach origin**: the remote could not be reached, so Worca uses the last fetch. The row says when that
   was (**Last fetched …**) and offers **Retry**.
 - **Not on origin yet**: the branch exists only on your machine, so a run uses your local copy.
+- **Status unknown**: git gave no answer (it was too slow, for example). Nothing is moved. A run starts from your local
+  copy, and its Sync log says that it may be behind. But if git still gives no answer while Worca sets up a run that is
+  to be synced, the run can end and ask you to start it again.
 
 A project with uncommitted changes also says so. Runs use committed code only, so those changes are not part of the run.
 

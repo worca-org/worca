@@ -1,10 +1,3 @@
-// test/wsmap-alias-tiers.test.mjs — spec §6.3 step 3 (M7): an alias several members claim names the member
-// whose claim is strongest — identity (the member's key and name) > deploy service / host names > manifest
-// names and origin-remote names > survey aliases — and is ambiguous only among its strongest claimants.
-// Members are keyed as a scan keys them: key = projectKey(dir) (`<slug>-<8hex>`), name = the checkout's
-// basename. An npm scope tail (`billing` of `@acme/billing`) is a guess like a survey alias: the two tie.
-// A fixture whose key equals its dir name passes even when an SDK's package tail knocks out the
-// member's name: the key claim alone would hide the bug.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rename, rm } from 'node:fs/promises';
@@ -19,13 +12,11 @@ import { makeWorkspace } from './helpers/wsmap-fixtures.mjs';
 const J = (o) => JSON.stringify(o, null, 2) + '\n';
 const byStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The members as a scan run sees them: key = projectKey(dir), name = basename(dir), sorted by key. */
 function scanMembers(members) {
   return members.map((m) => ({ key: projectKey(m.dir), name: basename(m.dir), dir: m.dir, projectDir: m.dir }))
     .sort((a, b) => byStr(a.key, b.key));
 }
 
-/** extract → catalog → join over production-shaped members. → { K: name → key, N: key → name, extract, catalog, map, edges } */
 async function scan(members, survey = null) {
   const ms = scanMembers(members);
   for (const m of ms) assert.match(m.key, PROJECT_KEY_RE);
@@ -181,7 +172,6 @@ test('extraction failed: every member\'s key and name still claim first — a su
     const extract = failedExtract({ name: 'W', members: ms, error: 'extraction did not finish' });
     assert.deepEqual(Object.values(extract.members).map((m) => m.aliases), [[], []], 'a failed extract carries no alias at all');
     const survey = { version: 1, members: {
-      // billing reports its own name too: a weaker claim of a member never lowers its stronger one.
       [K.billing]: { status: 'investigated', role: '', aliases: ['billing'], provides: [], consumes: [] },
       [K.legacy]: { status: 'investigated', role: '', aliases: ['billing', 'ledger'], provides: [], consumes: [] },
     } };
@@ -221,7 +211,7 @@ test('one member\'s extract failed (checkout unreadable): its name still claims 
   try {
     const ms = scanMembers(ws.members);
     const K = Object.fromEntries(ms.map((m) => [m.name, m.key]));
-    await rm(ms.find((m) => m.name === 'billing').dir, { recursive: true, force: true });   // its checkout is unreadable now
+    await rm(ms.find((m) => m.name === 'billing').dir, { recursive: true, force: true });
     const extract = await extractWorkspace({ name: 'W', members: ms });
     assert.deepEqual([extract.members[K.billing].aliases, extract.members[K.billing].errors], [[], ['checkout unreadable']], 'precondition');
     const catalog = await buildCatalog({ extract, survey: null });
@@ -234,7 +224,6 @@ test('one member\'s extract failed (checkout unreadable): its name still claims 
 test('a code-less deploy repo\'s own name for a workload no member builds never outranks a service\'s package name: http://billing reaches the service', async () => {
   const K8S = 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: billing\nspec:\n  selector:\n    matchLabels:\n      app: billing\n  template:\n    metadata:\n      labels:\n        app: billing\n    spec:\n      containers:\n        - name: app\n          image: registry.acme.io/acme/invoicing-svc:1.2\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: billing\nspec:\n  selector:\n    app: billing\n  ports:\n    - port: 8080\n';
   const ws = await makeWorkspace({
-    // a kustomize patch (no image) that sorts before its base takes the base's guess (op 3.15)
     deploy: { 'deploy/overlays/prod/billing-patch.yaml': 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: billing\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          env:\n            - { name: LOG_LEVEL, value: "debug" }\n', 'k8s/billing.yaml': K8S },
     'payments-api': { 'package.json': J({ name: 'billing', dependencies: { express: '^4' } }), 'src/app.js': "const app = require('express')();\napp.get('/invoices/:id', (req, res) => res.json({}));\n" },
     web: { 'package.json': J({ name: 'web' }), 'src/a.js': "export const inv = (id) => fetch('http://billing:8080/invoices/' + id);\n" },
@@ -289,7 +278,6 @@ test('a service repo\'s local-dev stub of a peer never takes the peer\'s host: h
     orders: {
       'package.json': J({ name: 'orders', dependencies: { express: '^4' } }),
       'src/app.js': "const app = require('express')();\napp.get('/orders/:id', (req, res) => res.json({}));\nexport const inv = (id) => fetch('http://billing:8080/invoices/' + id);\n",
-      // Tilt / Skaffold dev stack: its own API, and a WireMock answering as `billing`
       'k8s/dev/orders-api.yaml': K8S('orders-api', 'ghcr.io/acme/orders-api:dev'),
       'k8s/dev/billing.yaml': K8S('billing', 'wiremock/wiremock:3.3.1'),
     },
@@ -377,7 +365,6 @@ test('a service repo\'s dev-stack stub built per service from its root never tak
     orders: {
       'package.json': J({ name: 'orders', dependencies: { express: '^4' } }),
       'src/app.js': "const app = require('express')();\napp.get('/orders/:id', (req, res) => res.json({}));\nexport const inv = (id) => fetch('http://billing:8080/invoices/' + id);\n",
-      // its own API built from the root, and a WireMock answering as `billing`, built from the root with its own dockerfile
       'docker-compose.yml': 'services:\n  orders-api:\n    build: .\n  billing:\n    build:\n      context: .\n      dockerfile: stubs/billing.Dockerfile\n',
       'stubs/billing.Dockerfile': 'FROM wiremock/wiremock:3\n',
     },
@@ -400,9 +387,7 @@ test('a service repo\'s dev-stack stub built per service from its root never tak
 test('a monorepo\'s own service named like a peer\'s deploy name keeps the monorepo\'s calls to it: no edge to the peer, as at 15486564', async () => {
   const K8S = (name, image) => `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: ${name}\nspec:\n  selector:\n    matchLabels:\n      app: ${name}\n  template:\n    metadata:\n      labels:\n        app: ${name}\n    spec:\n      containers:\n        - name: app\n          image: ${image}\n`;
   for (const [label, deploy] of [
-    // the Turborepo with-docker layout: every app built from the root with its own Dockerfile (op 3.20's per-service clause)
     ['compose, per service from the root', { 'docker-compose.yml': 'services:\n  api:\n    build:\n      context: .\n      dockerfile: apps/api/Dockerfile\n  web:\n    build:\n      context: .\n      dockerfile: apps/web/Dockerfile\n    depends_on:\n      - api\n' }],
-    // its own manifests run images named after the app, not the repository (op 3.14's code-member clause)
     ['k8s, an image named after the app', { 'k8s/api.yaml': K8S('api', 'ghcr.io/acme/api:1.4.0') }],
   ]) {
     const ws = await makeWorkspace({
@@ -433,8 +418,6 @@ test('a monorepo\'s own service named like a peer\'s deploy name keeps the monor
 
 test('a member that also names itself its own default deploy name at the manifest tier (or by a scope tail) still ties with a peer\'s deploy name: extract carries the self-guess through its dedupe', async () => {
   const K8S = (name, image) => `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: ${name}\nspec:\n  selector:\n    matchLabels:\n      app: ${name}\n  template:\n    metadata:\n      labels:\n        app: ${name}\n    spec:\n      containers:\n        - name: app\n          image: ${image}\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: ${name}\nspec:\n  selector:\n    app: ${name}\n  ports:\n    - port: 8080\n`;
-  // a Python service whose pyproject name equals its own k8s workload (an image that names no member: a guess), beside
-  // a peer whose compose builds a `billing` from its root: at 15486564 the two tied and the path found the service
   const ws = await makeWorkspace({
     'billing-service': {
       'pyproject.toml': '[project]\nname = "billing"\nversion = "1"\ndependencies = ["flask"]\n',
@@ -456,8 +439,6 @@ test('a member that also names itself its own default deploy name at the manifes
   } finally {
     await ws.cleanup();
   }
-  // the pinned monorepo layouts, once the monorepo also names itself `api` at the manifest tier (a root go.mod) or by a
-  // scope tail (read in detect(), before deploy-k8s's finish() emits its guess: on equal tiers the first read is kept)
   const compose = { 'docker-compose.yml': 'services:\n  api:\n    build:\n      context: .\n      dockerfile: apps/api/Dockerfile\n  web:\n    build:\n      context: .\n      dockerfile: apps/web/Dockerfile\n    depends_on:\n      - api\n' };
   const k8s = { 'k8s/api.yaml': K8S('api', 'ghcr.io/acme/api:1.4.0') };
   const goMod = { 'go.mod': 'module github.com/acme/api\n' };

@@ -1,7 +1,6 @@
-// ui/public/tool-files.mjs — the Files tool (issue 1064): a read-only browser of the tab's folder (a project's own, a run
-// member's, a chat's). One folder level at a time and one file as text; nothing here writes. The server keeps every
-// path inside the folder (src/core/tool-folder.mjs) and resolves the folder from the tab's ids.
+import { button, h as el } from './dom.mjs';
 import { icon } from './icons.mjs';
+import { jsonFetch } from './http.mjs';
 import { scopeQuery } from './tool-tabs.mjs';
 import { previewKindFor } from './artifacts/common.mjs';
 import { loadPreview, NO_PREVIEW } from './artifacts/stage.mjs';
@@ -16,8 +15,6 @@ export const fmtSize = (n) => {
 };
 const last = (p) => String(p || '').split('/').filter(Boolean).at(-1) || '';
 
-/** The shared viewer's URL set over the tool folder routes (artifacts/stage.mjs loadPreview). The raw route takes the
- *  scope as ONE path segment, so a framed deck's relative assets resolve under the same folder. */
 export function toolFileUrls(scope, member = '', root = '') {
   const seg = encodeURIComponent(scopeQuery(scope, { member, root }));
   const rawOf = (rel, q = '') => `/api/tools/raw/${seg}/${String(rel).split('/').filter(Boolean).map(encodeURIComponent).join('/')}${q}`;
@@ -29,8 +26,6 @@ export function toolFileUrls(scope, member = '', root = '') {
   };
 }
 
-/** Marks `line` (and the end of a range) in the code view's <pre>: a zero-width anchor at the line's start, a band over
- *  the range, and scrolls it into the middle. A line past the end marks the last line. → the anchor, or null. */
 export function markLine(stage, line, endLine = null) {
   const pre = stage.querySelector('pre');
   if (!pre || !Number.isInteger(line) || line < 1) return null;
@@ -66,8 +61,8 @@ export function markLine(stage, line, endLine = null) {
   band.dataset.start = String(first);
   band.dataset.end = String(last);
   const lh = parseFloat(doc.defaultView?.getComputedStyle?.(pre).lineHeight) || 18;
-  pre.style.position = 'relative';   // FIRST: the marks' offsetTop must be measured against the <pre> (jsdom reads 0 either way)
-  pre.style.isolation = 'isolate';   // the band's z-index:-1 paints above the <pre>'s background but under its text
+  pre.style.position = 'relative';
+  pre.style.isolation = 'isolate';
   band.style.top = `${mark.offsetTop}px`;
   band.style.height = `${(end ? end.offsetTop - mark.offsetTop : 0) + lh}px`;
   pre.append(band);
@@ -76,19 +71,10 @@ export function markLine(stage, line, endLine = null) {
 }
 
 export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const button = (cls, text) => { const b = make('button', cls, text); b.type = 'button'; return b; };
-  const epochs = new Map();     // tab id → draw number: a later draw (or the tab leaving) wins over an answer in flight
-  async function getJson(url) {
-    const r = await fetch(url);
-    let j = null;
-    try { j = await r.json(); } catch { j = null; }
-    if (!r.ok) throw Object.assign(new Error((j && j.error) || `HTTP ${r.status}`), { status: r.status, code: j && j.code });
-    return j;
-  }
+  const make = (tag, cls, text) => el(doc, tag, cls, text);
+  const epochs = new Map();
+  const getJson = (url) => jsonFetch('GET', url, null, { fetch });
 
-  /** `focus`: a step the user took (a row, a crumb, Back, the member pick) — the redraw replaces the focused control, so
-   *  the focus waits on the tool while it loads and then lands on the first row (or Back), never on <body>. */
   async function draw(tab, host, api, { focus = false } = {}) {
     const epoch = (epochs.get(tab.id) || 0) + 1;
     epochs.set(tab.id, epoch);
@@ -109,7 +95,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     if (focus) main.focus();
     if (typeof tab.state.att === 'string' && tab.state.att) {
       const scope = api.scopeFor(tab);
-      const urls = fileViewerUrls(scope.id);   // ./chat/files-card.mjs: the same raw/download/text/pdf URLs the card's viewer uses
+      const urls = fileViewerUrls(scope.id);
       const name = typeof tab.state.attName === 'string' ? tab.state.attName : 'file';
       const out = { path: `${tab.state.att}/${name}`, size: Number(tab.state.attBytes) || 0, truncated: false, text: undefined, binary: undefined };
       crumbs.replaceChildren(make('span', 'tool-file-copy', 'Chat copy'));
@@ -144,7 +130,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     nav.replaceChildren();
     const parts = path ? path.split('/') : [];
     const crumb = (text, rel, current) => {
-      const b = button('tool-crumb', text);
+      const b = button(doc, text, { cls: 'tool-crumb' });
       if (current) b.setAttribute('aria-current', 'location');
       else b.addEventListener('click', () => go({ path: rel || undefined, file: undefined, line: undefined, endLine: undefined }));
       return b;
@@ -168,7 +154,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     const list = make('ul', 'tool-files-list');
     if (path) {
       const li = make('li', 'tool-files-item');
-      const up = button('tool-files-row is-up');
+      const up = button(doc, null, { cls: 'tool-files-row is-up' });
       up.append(icon(doc, 'arrow-up', 14), make('span', 'tool-files-name', 'Up one folder'));
       up.addEventListener('click', () => go({ path: path.split('/').slice(0, -1).join('/') || undefined }));
       li.append(up);
@@ -178,7 +164,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
       const isDir = e.type === 'dir' || (e.type === 'link' && e.target === 'dir');
       const isFile = e.type === 'file' || (e.type === 'link' && e.target === 'file');
       const li = make('li', 'tool-files-item');
-      const b = button(`tool-files-row is-${e.type}`);
+      const b = button(doc, null, { cls: `tool-files-row is-${e.type}` });
       b.disabled = !isDir && !isFile;
       if (e.type === 'link' && !e.target) b.title = 'This link leads outside the folder';
       b.append(icon(doc, isDir ? 'folder' : 'file', 14), make('span', 'tool-files-name', e.name));
@@ -194,13 +180,11 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     return box;
   }
 
-  /** One file in the shared viewer (artifacts/stage.mjs): the head (Folder, path, size and, for markdown, Preview /
-   *  Source), the stage, and the cut note. → { el, ready } — `ready` settles once the first preview has rendered. */
   function fileView(out, back, { tab, api, urls, live, copy = null }) {
     const v = make('div', 'tool-file');
     const head = make('div', 'tool-file-head');
     if (back) {
-      const b = button('btn btn-sm btn-quiet tool-file-back');
+      const b = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'tool-file-back' });
       b.append(icon(doc, 'chevron-left', 14), make('span', null, 'Folder'));
       b.addEventListener('click', back);
       head.append(b);
@@ -218,7 +202,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
       toggle.setAttribute('role', 'group');
       toggle.setAttribute('aria-label', 'Markdown view');
       for (const [mode, label] of [['preview', 'Preview'], ['source', 'Source']]) {
-        const m = button(null, label);
+        const m = button(doc, label);
         m.dataset.mode = mode;
         toggle.append(m);
       }
@@ -227,16 +211,14 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     head.append(make('span', 'tool-files-size', fmtSize(out.size)));
     let seq = 0;
     let stage = make('div', 'tool-file-stage artifact-view');
-    stage.tabIndex = 0;                                   // keyboard scrolling
+    stage.tabIndex = 0;
     v.append(head, stage);
     if (out.truncated) v.append(make('p', 'tool-note', `Showing the first ${fmtSize(out.shown)} of ${fmtSize(out.size)}.`));
     const paint = async () => {
       const mine = ++seq;
-      const ok = () => live() && mine === seq;            // a later toggle (or draw) wins over a load in flight
+      const ok = () => live() && mine === seq;
       const source = isMd && (tab.state.mdView === 'source' || (Number.isInteger(tab.state.line) && tab.state.mdView !== 'preview'));
       if (toggle) for (const m of toggle.children) m.setAttribute('aria-pressed', String((m.dataset.mode === 'source') === source));
-      // A fresh stage per paint (as the popup's show()): renderPreview never re-checks `live`, so a load still in flight
-      // must render into a detached node, never over a newer view.
       const s = make('div', 'tool-file-stage artifact-view');
       s.tabIndex = 0;
       s.append(make('p', 'tool-note', 'Loading…'));
@@ -255,7 +237,6 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
         res.media.addEventListener('error', dead, { once: true });
         if (res.media.error) dead();
       }
-      // Rendered markdown has no line map: mark only a code or text view (else the first fenced block's <pre> took it).
       if (line && !(isMd && !source) && res.state !== 'info' && res.state !== 'error') markLine(s, line, endLine);
     };
     if (toggle) toggle.addEventListener('click', (e) => {
@@ -267,11 +248,10 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     return { el: v, ready: paint() };
   }
 
-  /** No preview here: why, and Download (the viewer's probe-then-save: a 404 is never saved as the file). */
   function infoBox(reason, rel, urls) {
     const box = make('div', 'tool-file-info');
     box.append(make('p', 'tool-note', reason));
-    const dl = button('btn btn-sm', 'Download');
+    const dl = button(doc, 'Download', { size: 'sm' });
     const msg = make('p', 'tool-note tool-error');
     msg.hidden = true;
     dl.addEventListener('click', async () => {

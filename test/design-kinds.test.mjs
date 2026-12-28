@@ -1,5 +1,3 @@
-// test/design-kinds.test.mjs — Design P7 Task 1: the kind predicates and the build-mode board style.
-// The board style's real behaviour in browsers is R8's probe (tools/spikes/design-board-r8/probe.mjs), run by hand.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -13,8 +11,6 @@ test('kinds', () => {
   assert.deepEqual(kitScriptNames('web'), []);
   assert.deepEqual(kitScriptNames('pitch'), ['deck-stage.js', 'deck-pipeline.js', 'deck-enhance.js']);
   assert.deepEqual(kitScriptNames('video'), ['gsap.min.js', 'film.js']);
-  // What the kit stager and the assembler lean on: presentation inlines the pitch scripts, anything else has no folder
-  // and no scripts, and one caller's list is not the next caller's.
   assert.deepEqual(kitScriptNames('presentation'), kitScriptNames('pitch'));
   assert.deepEqual([null, undefined, '../design-kit/web', '__proto__'].map(kitFolder), [null, null, null, null]);
   assert.deepEqual([null, undefined, 'deck'].map(isBoardKind), [false, false, false]);

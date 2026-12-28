@@ -1,9 +1,6 @@
-// test/design-export-routes.test.mjs — Design P6 Task 5: `POST /api/design/:id/export` on a bare Express app over the
-// real store. The `design` gate (the route is outside DESIGN_ROUTES, so this file walks its gate), each format's answer,
-// refusals as JSON the dialog can show, a stopped round refusing every format, the PDF at the queue's front, and a
-// closed connection stopping the zip and the print.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import http from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import express from 'express';
 import { useDesignEnv, waitUntil } from './helpers/design-fixture.mjs';
+import { leaveWhileOpening } from './helpers/early-leave.mjs';
 import { exportApp, PLAN, SHELL, seedDone } from './helpers/design-export-seed.mjs';
 import { assembleDesign, BRIDGE_MARKER } from '../src/core/design/assemble.mjs';
 import { ExportRefusal, zipDist } from '../src/core/design/export.mjs';
@@ -30,7 +28,6 @@ after(async () => {
 });
 const home = useDesignEnv(after);
 
-/** A rig built with `over`, listening on 127.0.0.1. */
 async function listen(over = {}) {
   const srv = exportApp(over).listen(0, '127.0.0.1');
   await new Promise((r) => srv.once('listening', r));
@@ -43,11 +40,10 @@ async function postTo(port, id, body) {
   });
   const buf = Buffer.from(await r.arrayBuffer());
   let json = null;
-  try { json = JSON.parse(buf.toString()); } catch { /* a file, not JSON */ }
+  try { json = JSON.parse(buf.toString()); } catch {}
   return { status: r.status, headers: r.headers, buf, json };
 }
 let rig = null;
-/** One shared rig, so a second copy into `p1` meets the first. */
 async function post(id, body) {
   rig ??= await listen();
   return postTo(rig.port, id, body);
@@ -87,7 +83,6 @@ test('project: copies to design/<stem> by default; refusals are JSON the dialog 
   assert.equal((await post(d.id, { format: 'project', projectKey: 'nope' })).json.code, 'no-project');
   assert.equal((await post(d.id, { format: 'project', projectKey: 'p1', subdir: '.git/x' })).json.code, 'git-folder');
 });
-// Review cycle 2, C1: Replace these files replaces only the list the person was shown.
 test('project: overwrite replaces only the collisions it was shown; a list that grew is a new 409 and writes nothing', async () => {
   const d = seedDone(); const proj = mkdtempSync(join(home, 'proj-')); const t = join(proj, 'design/ship-radar');
   const { port } = await listen({ listProjects: async () => [{ key: 'p1', name: 'One', path: proj, exists: true }] });
@@ -95,7 +90,7 @@ test('project: overwrite replaces only the collisions it was shown; a list that 
   const first = await postTo(port, d.id, { format: 'project', projectKey: 'p1' });
   assert.deepEqual([first.status, first.json.code, first.json.collisions, first.json.total], [409, 'exists', ['index.html'], 1]);
   assert.match(first.json.collisionsKey, /^[0-9a-f]{64}$/);
-  mkdirSync(join(t, 'assets')); writeFileSync(join(t, 'assets/logo.png'), 'MINE TOO');   // collides now, never listed
+  mkdirSync(join(t, 'assets')); writeFileSync(join(t, 'assets/logo.png'), 'MINE TOO');
   const grown = await postTo(port, d.id, { format: 'project', projectKey: 'p1', overwrite: true, collisionsKey: first.json.collisionsKey });
   assert.deepEqual([grown.status, grown.json.code, grown.json.collisions, grown.json.total], [409, 'exists', ['assets/logo.png', 'index.html'], 2]);
   assert.notEqual(grown.json.collisionsKey, first.json.collisionsKey);
@@ -147,7 +142,6 @@ test('a closed connection stops the zip and the print', async () => {
   await waitUntil(() => seen.cleaned);
 });
 
-// Beyond the plan's rows: each pins a part of the route the rows above leave open (the mutation check).
 test('html: the download is never sniffed or cached', async () => {
   const r = await post(seedDone().id, { format: 'html' });
   assert.equal(r.headers.get('content-type'), 'text/html; charset=utf-8');
@@ -191,7 +185,6 @@ test('bad input: the 400s say what is wrong; a body-less request is a format 400
 test('a person leaving ends the zip (a destroyed socket never drains) and is not logged as a failure', async () => {
   const seen = {}; const logged = []; const orig = console.error; console.error = (...a) => { logged.push(a.join(' ')); };
   try {
-    // 1 MiB writes back to back: every write waits on `drain`, so the socket closes during that wait.
     const big = new Uint8Array(1024 * 1024);
     const srv = await listen({
       zip: async (o) => { try { for (let i = 0; i < 64; i += 1) await o.write(big); } finally { seen.zipEnded = true; } },
@@ -235,7 +228,6 @@ test('in the real registration: the same gate, designFor and the real project li
   assert.equal((await at(d.id, { format: 'project', projectKey: 'nope' })).json.code, 'no-project');
   assert.equal((await at(d.id, { format: 'html' })).status, 200);
 });
-// Review cycle 1, M4 and M6: a round, a restore or a hand-off that begins while an export waits or reads.
 test('a print checks the round again when its turn in the queue comes, and prints nothing for a changed one', async () => {
   let release = null;
   const queue = { run: (fn) => new Promise((ok, no) => { release = () => { try { Promise.resolve(fn()).then(ok, no); } catch (e) { no(e); } }; }) };
@@ -270,7 +262,6 @@ test('a print whose person left while it waited in the queue never starts', asyn
   const queue = { run: (fn) => new Promise((ok, no) => { release = () => { try { Promise.resolve(fn()).then(ok, no); } catch (e) { no(e); } }; }) };
   const srv = exportApp({ queue, print: async () => { printed += 1; throw new ExportRefusal(422, 'no-chrome', 'x'); } }).listen(0, '127.0.0.1');
   await new Promise((r) => srv.once('listening', r)); servers.push(srv);
-  // Registered after the server's own: when it runs, the response has closed and the request's signal is aborted.
   srv.on('connection', (sock) => sock.on('close', () => { closed = true; }));
   const req = http.request({ host: '127.0.0.1', port: srv.address().port, path: `/api/design/${seedDone().id}/export`, method: 'POST', headers: { 'content-type': 'application/json' } });
   req.on('error', () => {}); req.end(JSON.stringify({ format: 'pdf' }));
@@ -339,7 +330,6 @@ test('an unexpected failure is a 500 with words; the log keeps the message', asy
   } finally { console.error = orig; }
   assert.ok(logged.some((l) => l.includes('EACCES /srv/secret')), logged.join('\n'));
 });
-// Review M10: a deck from before P7 has no work/.kit, so exportHtml rejects: the route answers its 422 `kit` as JSON.
 test('html: a deck whose kit is gone is a 422 kit with words, not a download', async () => {
   const DECK = { v: 1, kind: 'pitch', title: 'T', canvas: { w: 1920, h: 1080 }, notes: '', sections: [{ id: 's1', job: 'One', brief: 'b', parts: ['html'] }] };
   const d = createDesign({ kind: 'pitch', title: 'Old deck' }, { by: 'local' }); const w = designWorkDir(d.id);
@@ -348,7 +338,6 @@ test('html: a deck whose kit is gone is a 422 kit with words, not a download', a
   for (const name of ['deck-stage.js', 'deck-pipeline.js', 'deck-enhance.js']) put(`.kit/${name}`, '');
   assembleDesign({ workDir: w, plan: DECK, mode: 'dist' }); updateDesign(d.id, { status: 'done' });
   rmSync(kitDir(d.id), { recursive: true, force: true });
-  // Bounded: an export route that loses the rejection never answers.
   rig ??= await listen();
   const r = await fetch(`http://127.0.0.1:${rig.port}/api/design/${d.id}/export`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: 'html' }), signal: AbortSignal.timeout(5000) });
   assert.deepEqual([r.status, await r.json(), r.headers.get('content-disposition')],
@@ -356,7 +345,6 @@ test('html: a deck whose kit is gone is a 422 kit with words, not a download', a
 });
 
 test('the route prints through printDesignPdf: a document gets its PDF, a web page the pdf-kinds refusal', { skip: process.platform === 'win32' ? 'a shebang fake Chrome' : false }, async () => {
-  // A fake Chrome: it writes a two-page PDF where --print-to-pdf points, as the real one does.
   const bin = join(mkdtempSync(join(home, 'chrome-')), 'chrome');
   writeFileSync(bin, `#!${process.execPath}\nconst a = process.argv.find((x) => x.startsWith('--print-to-pdf='));\nrequire('node:fs').writeFileSync(a.slice(15), '%PDF-1.7\\n<< /Type /Page >>\\n<< /Type /Page >>\\n');\n`, { mode: 0o755 });
   const doc = seedDone({ 'sections/hero/index.html': '<section data-section="hero"><h2 id="hero-title">Hero</h2></section>' }, { kind: 'document' });
@@ -369,11 +357,8 @@ test('the route prints through printDesignPdf: a document gets its PDF, a web pa
   assert.deepEqual([web.status, web.json?.code, web.json?.error], [422, 'pdf-kinds', 'PDF is for decks and documents.']);
 });
 
-// A video exports as an MP4 (film-mp4.mjs): a render takes about as long as the film runs, so the route starts a job
-// and answers its status; the dialog asks again until the file is ready, then fetches it by the round's key.
 const FILM_PLAN = { v: 1, kind: 'video', title: 'F', canvas: { w: 1920, h: 1080, fps: 60 }, notes: '',
   sections: [{ id: 'a', job: 'a', brief: 'b', parts: ['html', 'css', 'js'], duration: 2 }] };
-/** A finished video titled `Clay Day`: one scene, `dist/` assembled. */
 async function seedFilm() {
   const d = createDesign({ kind: 'video', title: 'Clay Day' }, { by: 'local' }); const w = designWorkDir(d.id);
   writeFileSync(join(w, 'plan.json'), JSON.stringify(FILM_PLAN)); writeFileSync(join(w, 'shell.html'), SHELL);
@@ -382,7 +367,6 @@ async function seedFilm() {
   assembleDesign({ workDir: w, plan: FILM_PLAN, mode: 'dist' });
   return updateDesign(d.id, { status: 'done' });
 }
-/** The jobs as the route sees them, recorded: `over` replaces any answer. */
 function fakeFilms(over = {}) {
   const calls = [];
   const films = {
@@ -442,6 +426,20 @@ test('mp4: status, stop and the file each go to the design\'s own job', async ()
   assert.deepEqual([stopped.status, await stopped.json()], [200, { state: 'none' }]);
   assert.deepEqual(calls, [['status', d.id], ['file', d.id, 'k1'], ['file', d.id, 'other'], ['file', d.id, undefined], ['stop', d.id]]);
 });
+test('a person who leaves while a picture or a video opens leaves no open file behind', async () => {
+  const d = await seedFilm();
+  const kept = join(mkdtempSync(join(home, 'film-')), 'film.mp4');
+  writeFileSync(kept, 'MP4 BYTES');
+  writeFileSync(thumbFile(d.id), 'PNG');
+  const srv = exportApp({ films: fakeFilms({ file: () => ({ path: kept, bytes: 9, name: 'clay-day.mp4' }) }).films }).listen(0, '127.0.0.1');
+  servers.push(srv);
+  await once(srv, 'listening');
+  const left = [];
+  for (const [path, file] of [[`/api/design/${d.id}/export/mp4/file?key=k1`, kept], [`/api/design/${d.id}/thumb`, thumbFile(d.id)]]) {
+    left.push(await leaveWhileOpening(srv, path, (f) => f === file));
+  }
+  assert.deepEqual(left, [{ opened: 1, leftOpen: 0 }, { opened: 1, leftOpen: 0 }]);
+});
 test('mp4: the new routes sit behind the gate and the design\'s owner check', async () => {
   const d = await seedFilm(); const { films, calls } = fakeFilms(); const { port } = await listen({ films });
   const each = [[mp4Url(port, d.id), 'GET'], [mp4Url(port, d.id, '/file?key=k1'), 'GET'], [mp4Url(port, d.id), 'DELETE']];
@@ -467,7 +465,7 @@ test('mp4, end to end over the real jobs: start, ask until ready, fetch the file
 });
 test('in the real registration: the MP4 routes and the design\'s delete share the jobs; a delete stops the render before the folder goes', async () => {
   const d = await seedFilm(); const { films, calls } = fakeFilms();
-  films.forget = async (id) => { calls.push(['forget', id, existsSync(designWorkDir(id))]); };
+  films.forget = async (id) => { await new Promise((r) => { setImmediate(r); }); calls.push(['forget', id, existsSync(designWorkDir(id))]); };
   const app = express(); app.use(express.json());
   registerDesignRoutes(app, { deps: { designBuilds: { restoring: () => false, starting: () => false }, films } });
   const srv = app.listen(0, '127.0.0.1'); await new Promise((r) => srv.once('listening', r)); servers.push(srv);

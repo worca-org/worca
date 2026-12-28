@@ -1,6 +1,3 @@
-// test/issuer-jwt.test.mjs
-// createIssuerVerifier (W1): ES256 tokens from a configured issuer, checked against its JWKS with
-// the instance host as audience. Mirrors test/cf-access.test.mjs for the Access verifier.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
@@ -94,6 +91,23 @@ test('keys are cached; an unknown kid refetches at most once per 30 s (rotation)
 
   const down = make({ keys: [key], down: true });
   await assert.rejects(down.verify(signIssuerJwt(key)));
+});
+
+test('a malformed key in the issuer\'s list does not stop the good ones', async () => {
+  const { verify } = make({ keys: [{ jwk: { ...key.jwk, kid: 'es-0', x: 'AA' } }, key] });
+  assert.equal((await verify(signIssuerJwt(key))).sub, 'usr_ada');
+});
+
+test('while the issuer is down, the keys at hand stay good past their cache time', async () => {
+  const keysRef = { keys: [key] };
+  let t = Date.now();
+  const { verify, fetchImpl } = make(keysRef, { now: () => t });
+  const token = signIssuerJwt(key, { exp: Math.floor(t / 1000) + 3600 });
+  await verify(token);
+  keysRef.down = true;
+  t += 601_000;
+  assert.equal((await verify(token)).sub, 'usr_ada');
+  assert.equal(fetchImpl.calls, 2, 'it did ask again');
 });
 
 test('audience matching is case-insensitive and accepts a list', async () => {

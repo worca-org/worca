@@ -1,14 +1,12 @@
-// test/chat-source-branch.test.mjs — the "Chat runs: source branch" shared module (src/shared/chat-source-branch.mjs):
-// its modes, labels and every sentence the card, the settings pages and the proposal check show, plus the one
-// named copy of the labels in src/core/ask/tools.mjs (no imports there) and the empty settings.html shell.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { isSafeBranchName } from '../src/core/git-sync.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
+import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import {
   CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_MODES, DEFAULT_CHAT_SOURCE_BRANCH,
   CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_ROW, CHAT_SOURCE_BRANCH_INFO, normalizeChatSourceBranch,
-  currentBranchLabel, fixedBranchLabel, isFixedBranchName, SOURCE_BRANCH_TEXT, proposalSourceRequired, proposalSourceRequiredMembers,
+  currentBranchLabel, fixedBranchLabel, SOURCE_BRANCH_TEXT, proposalSourceRequired, proposalSourceRequiredMembers,
   fixedBranchMissing, fixedBranchUnchecked, proposalFixedMissing, proposalFixedMissingMembers, CHAT_SOURCE_BRANCH_FIXED_ID,
 } from '../src/shared/chat-source-branch.mjs';
 
@@ -83,20 +81,16 @@ test('a crafted name stays data: one line, only inside its JSON quotes', () => {
   }
 });
 
-test('R-arch-10/11: tools.mjs has no import and carries each label; settings.html carries none', () => {
-  const tools = read('src/core/ask/tools.mjs');
-  assert.doesNotMatch(tools, /^\s*import\s/m);
-  for (const label of Object.values(CHAT_SOURCE_BRANCH_LABELS)) assert.ok(tools.includes(label), `tools.mjs names "${label}"`);
+test('R-arch-10/11: the chat tools name each label as the settings do; settings.html carries none', () => {
+  const tools = JSON.stringify(createAskTools({ limits: ASK_LIMITS, redact: (s) => s }).list());
+  for (const label of Object.values(CHAT_SOURCE_BRANCH_LABELS)) assert.ok(tools.includes(label), `a tool names "${label}"`);
   const html = read('ui/public/settings/settings.html');
   for (const text of [...Object.values(CHAT_SOURCE_BRANCH_LABELS), CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_ROW]) {
     assert.ok(!html.includes(text), `settings.html does not hard-code "${text}"`);
   }
 });
 
-test('Fixed branch: name rule parity with isSafeBranchName, and the sentences name the branch and the setting', () => {
-  const samples = ['main', 'release/1.0', 'feat/x_y-z', '', '-x', '/x', 'x/', 'x.', 'x.lock', 'a..b', 'a//b', 'a/.b', 'a/b.lock/c', 'a b', 'é', 'x'.repeat(256),
-    'a'.repeat(40), '0123456789abcdef0123456789abcdef01234567', null, 5, undefined];
-  for (const s of samples) assert.equal(isFixedBranchName(s), isSafeBranchName(s), String(s));
+test('Fixed branch: the sentences name the branch and the setting', () => {
   assert.equal(CHAT_SOURCE_BRANCH_FIXED_ID, 'chat.sourceBranchFixed');
   assert.equal(SOURCE_BRANCH_TEXT.fixedNeedsBranch, "Fixed branch needs a branch. Set in this project's Settings › Chat › Chat runs: source branch.");
   for (const k of ['fixedNeedsBranch', 'fixedNeedsName', 'fixedBadName', 'failedList']) assert.doesNotMatch(SOURCE_BRANCH_TEXT[k], /chat\.\w+/, `${k} shows no setting id`);

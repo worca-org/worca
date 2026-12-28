@@ -148,10 +148,11 @@ containers, not assumed from the files:
 | Allow-list on, no route out | every network of Worca's container is internal, the sidecar runs in allow-list mode, and Worca points at it |
 | No host project mount | the mounts of Worca's container: volumes only, plus the CA file read-only |
 
-A line that is off says how to fix it. A rejected proxy login that the operator manages says the operator must
-replace the login file, not `worca container proxy login`. `--json` prints the same as one JSON object, for a script. The exit code is
-0 when every line is on, 1 when one is off or unknown, and 3 when the box is not running. When Worca refused to
-start, the report shows its reason from the logs.
+A line that is off says how to fix it. When the sidecar cannot tell which proxy to use because its own settings file is
+damaged, the proxy login line is off and names that file. A rejected proxy login that the operator manages says the
+operator must replace the login file, not `worca container proxy login`. `--json` prints the same as one JSON object,
+for a script. The exit code is 0 when every line is on, 1 when one is off or unknown, and 3 when the box is not running.
+When Worca refused to start, the report shows its reason from the logs.
 
 ```text
 Hardened box  running (compose project worca-hardened)

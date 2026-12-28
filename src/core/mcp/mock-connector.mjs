@@ -1,9 +1,3 @@
-// src/core/mcp/mock-connector.mjs
-// The stand-in a pretend workflow-test try loads for each connector (plans/workflow-tests-part2-plan.md D35): a stdio MCP
-// server under the connector's own name, offering the tools its last passing Test recorded. Every call is written to the
-// try's connector-calls.ndjson and answered "Not sent: this is a test." Nothing else is read, written or sent.
-// Started as: node mock-connector.mjs --server <name> --tools <tools.json> --log <connector-calls.ndjson>
-// The pattern of src/core/engines/chat-probe-mcp.mjs: newline-delimited JSON-RPC on stdio, no SDK.
 import { appendFileSync, readFileSync, realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +6,6 @@ export const MOCK_CONNECTOR_PATH = fileURLToPath(import.meta.url);
 export const NOT_SENT = 'Not sent: this is a test.';
 const PROTOCOLS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
 
-/** A stored tool (a name, or { name, description?, inputSchema?, annotations? }) as tools/list offers it. */
 export function listedTool(t) {
   const name = typeof t === 'string' ? t : String((t && t.name) || '');
   const out = {
@@ -24,16 +17,12 @@ export function listedTool(t) {
   return out;
 }
 
-/**
- * The JSON-RPC handler: one message in, its answer out (null for a notification). `log(entry)` gets every call.
- * @param {{server: string, tools: Array, log: (entry: object) => void, now?: () => string}} o
- */
 export function createConnectorHandler({ server, tools, log, now = () => new Date().toISOString() }) {
   const list = (Array.isArray(tools) ? tools : []).map(listedTool).filter((t) => t.name);
   const byName = new Map(list.map((t) => [t.name, t]));
   return (m) => {
     if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.method !== 'string') return null;
-    if (m.id === undefined || m.id === null) return null;   // notifications/* are never answered
+    if (m.id === undefined || m.id === null) return null;
     const ok = (result) => ({ jsonrpc: '2.0', id: m.id, result });
     if (m.method === 'initialize') {
       const asked = m.params && typeof m.params.protocolVersion === 'string' ? m.params.protocolVersion : '';
@@ -47,7 +36,7 @@ export function createConnectorHandler({ server, tools, log, now = () => new Dat
       if (!tool) return { jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `unknown tool ${JSON.stringify(name)}` } };
       const a = m.params.arguments;
       const args = a && typeof a === 'object' && !Array.isArray(a) ? a : {};
-      try { log({ ts: now(), server, tool: name, arguments: args, readOnly: tool.annotations?.readOnlyHint === true }); } catch { /* answered either way */ }
+      try { log({ ts: now(), server, tool: name, arguments: args, readOnly: tool.annotations?.readOnlyHint === true }); } catch {}
       return ok({ content: [{ type: 'text', text: NOT_SENT }] });
     }
     return { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: `method not found: ${m.method}` } };

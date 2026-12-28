@@ -1,4 +1,3 @@
-// Headless Chrome over raw CDP, with Node's global WebSocket: no browser library, no dependency.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +6,6 @@ import { join } from 'node:path';
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const LINUX_CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
 
-// CHROME_BIN first, then the Linux paths, then the macOS app path.
 export function chromeCandidates(env = process.env, platform = process.platform) {
   const list = [...(env.CHROME_BIN ? [env.CHROME_BIN] : []), ...LINUX_CHROME, MAC_CHROME];
   return platform === 'linux' ? list.filter((p) => p !== MAC_CHROME || env.CHROME_BIN === p) : list;
@@ -32,7 +30,7 @@ export async function launchChrome({ chrome, spawn = nodeSpawn, userDataDir, env
   const dir = userDataDir ?? mkdtempSync(join(tmpdir(), 'pr-review-chrome-'));
   const child = spawn(chrome, chromeArgs({ userDataDir: dir, uid, env }), { stdio: 'ignore' });
   const close = () => {
-    try { child.kill?.('SIGKILL'); } catch { /* already gone */ }
+    try { child.kill?.('SIGKILL'); } catch {}
     if (!userDataDir) rmSync(dir, { recursive: true, force: true });
   };
   const until = Date.now() + timeoutMs;
@@ -40,7 +38,7 @@ export async function launchChrome({ chrome, spawn = nodeSpawn, userDataDir, env
     try {
       const [port, path] = readFileSync(join(dir, 'DevToolsActivePort'), 'utf8').split('\n');
       if (/^\d+$/.test(port) && path) return { wsUrl: `ws://127.0.0.1:${port}${path.trim()}`, close };
-    } catch { /* not written yet */ }
+    } catch {}
     await sleep(50);
   }
   close();
@@ -89,7 +87,7 @@ export async function connect(wsUrl, { WebSocketImpl = globalThis.WebSocket, sen
     close() {
       for (const p of pending.values()) clearTimeout(p.timer);
       pending.clear();
-      try { ws.close(); } catch { /* closed */ }
+      try { ws.close(); } catch {}
     },
   };
 }

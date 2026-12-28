@@ -1,17 +1,17 @@
-// test/memory-proposals.test.mjs — #943: an ordinary run's memory is FROZEN at its start (memory-loaded), and what its
-// agents write into the writable copy becomes PROPOSALS a person approves or rejects; nothing reaches the store on its
-// own. Pure over temp dirs: the store root, the frozen set, the writable copy and the rules copy are all injected.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, readFile, writeFile, mkdir, unlink, readdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmod, rename, rm, readFile, writeFile, mkdir, symlink, unlink, readdir } from 'node:fs/promises';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { existsSync, realpathSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { mountMemory, readFrozenSet, frozenManifest, writeFrozenCopies, renderRoleNotes, syncHash } from '../src/core/memory-sync.mjs';
 import { captureProposals, listProposals, approveProposal, rejectProposal, proposalsDir } from '../src/core/memory-proposals.mjs';
 import { writeMemory, readMemory, listMemory, GLOBAL_SCOPE, projectScope } from '../src/core/memory-store.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { patchFs, withUnopenable } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 const cleanup = [];
@@ -33,8 +33,6 @@ async function tmp(prefix) {
   return d;
 }
 
-/** A store with global/testing + project/lesson, frozen at "run start" exactly as the harness does it: mountMemory
- *  into memory-loaded, then the writable + rules copies from readFrozenSet. */
 async function fixture() {
   const base = await tmp('worca-prop-');
   const root = join(base, 'store');
@@ -51,8 +49,6 @@ async function fixture() {
   return { root, loaded, mount, rules, entries, baseline, frozenText, capture };
 }
 
-// ── captureProposals ──────────────────────────────────────────────────────────
-
 test('captureProposals: a new note and an edit become write proposals; the store is untouched; the writable copy goes back to the frozen set', async () => {
   const { root, mount, frozenText, capture } = await fixture();
   await writeFile(join(mount, 'project', 'ci-trap.md'), 'Pin TZ=UTC in CI.\n');
@@ -60,13 +56,10 @@ test('captureProposals: a new note and an edit become write proposals; the store
   const r = await capture();
   assert.deepEqual(refs(r.proposed), ['global/testing:write', 'project/ci-trap:write']);
   assert.deepEqual(r.rejected, []);
-  // The store never sees them.
   assert.equal(await readMemory(root, projectScope(PK), 'ci-trap'), null);
   assert.equal((await readMemory(root, GLOBAL_SCOPE, 'testing')).text, frozenText('global/testing.md'));
-  // Back to the frozen set.
   assert.equal(existsSync(join(mount, 'project', 'ci-trap.md')), false, 'a new file goes');
   assert.equal(await readFile(join(mount, 'global', 'testing.md'), 'utf8'), frozenText('global/testing.md'), 'an edit gets its frozen text back');
-  // The pending proposals.
   assert.ok(existsSync(join(proposalsDir(root), `${RUN}.json`)));
   const items = await listProposals(root, { runId: RUN });
   assert.equal(items.length, 2);
@@ -95,6 +88,27 @@ test('captureProposals: an EMPTIED note and a DELETED file are delete proposals,
   assert.ok(items.every((i) => i.kind === 'delete' && i.text === null), JSON.stringify(items));
 });
 
+test('captureProposals: a note that is there but cannot be read is no deletion proposal and stays as the agent left it; the other notes are proposed', async () => {
+  const noModes = process.platform === 'win32' || process.getuid?.() === 0;
+  await checkRows([
+    { name: 'no read permission', skip: noModes, hide: (note) => chmod(note, 0o000), back: (note) => chmod(note, 0o644) },
+    { name: 'a folder at its name', hide: async (note, aside) => { await rename(note, aside); await mkdir(note); },
+      back: async (note, aside) => { await rm(note, { recursive: true }); await rename(aside, note); } },
+  ].filter((r) => !r.skip).map(({ name, hide, back }) => ({ name, run: async () => {
+    const { mount, capture } = await fixture();
+    const note = join(mount, 'global', 'testing.md'), aside = join(mount, '..', 'aside.md');
+    await writeFile(note, 'How the suite runs, with npm ci.\n');
+    await writeFile(join(mount, 'project', 'fresh.md'), 'New.\n');
+    await hide(note, aside);
+    const warned = [];
+    let r;
+    try { r = await capture({ onWarn: (w) => warned.push(w) }); } finally { await back(note, aside); }
+    assert.deepEqual(refs(r.proposed), ['project/fresh:write']);
+    assert.match(warned.join('\n'), /global\/testing\.md is there but could not be read/);
+    assert.deepEqual(refs((await capture()).proposed), ['global/testing:write'], 'the next step proposes the edit');
+  } })));
+});
+
 test('captureProposals: a new EMPTY file is ignored and removed; an unchanged copy proposes nothing and writes no file', async () => {
   const { root, mount, capture } = await fixture();
   await writeFile(join(mount, 'project', 'blank.md'), '\n   \n');
@@ -104,6 +118,74 @@ test('captureProposals: a new EMPTY file is ignored and removed; an unchanged co
   assert.equal(existsSync(join(mount, 'project', 'blank.md')), false);
   assert.equal(existsSync(join(proposalsDir(root), `${RUN}.json`)), false, 'nothing proposed, no proposals file');
   assert.deepEqual(await listProposals(root), []);
+});
+
+test('captureProposals: over a proposal file that cannot be read it stops before the copy is touched; corrected, both are there', async () => {
+  const { root, mount, capture } = await fixture();
+  await writeFile(join(mount, 'global', 'testing.md'), 'First change.\n');
+  await capture();
+  const file = join(proposalsDir(root), `${RUN}.json`);
+  const good = await readFile(file, 'utf8');
+  await writeFile(file, good.slice(0, -4));
+  await writeFile(join(mount, 'project', 'lesson.md'), 'Second change.\n');
+  await assert.rejects(capture(), { code: 'JSON_UNREADABLE' });
+  assert.equal(await readFile(file, 'utf8'), good.slice(0, -4));
+  assert.equal(await readFile(join(mount, 'project', 'lesson.md'), 'utf8'), 'Second change.\n', 'the next sync finds it');
+  assert.deepEqual(await listProposals(root), [], 'the list reads on');
+  await writeFile(file, good);
+  await capture();
+  assert.deepEqual((await listProposals(root)).map((i) => i.name).sort(), ['lesson', 'testing']);
+});
+
+test('captureProposals: a scope folder or a note swapped for a link is neither read nor written through, and nothing in it counts as deleted', { skip: process.platform === 'win32' }, async () => {
+  for (const [what, swap] of [
+    ['the scope folder', async (mount, away) => { await rm(join(mount, 'global'), { recursive: true }); await symlink(away, join(mount, 'global')); }],
+    ['the writable copy', async (mount, away) => { await rm(mount, { recursive: true }); await mkdir(join(away, 'global')); await symlink(away, mount); }],
+    ['the note', async (mount, away) => { await unlink(join(mount, 'global', 'testing.md')); await symlink(join(away, 'testing.md'), join(mount, 'global', 'testing.md')); }],
+  ]) {
+    const { mount, capture, frozenText } = await fixture();
+    const away = await tmp('worca-prop-away-');
+    await writeFile(join(away, 'testing.md'), 'theirs');
+    await swap(mount, away);
+    const warned = [];
+    const res = await capture({ onWarn: (w) => warned.push(w) });
+    assert.equal(await readFile(join(away, 'testing.md'), 'utf8'), 'theirs', what);
+    assert.equal(existsSync(join(away, 'global', 'testing.md')), false, `${what}: nothing made behind it`);
+    if (what === 'the note') {
+      assert.deepEqual(refs(res.proposed), ['global/testing:delete']);
+      assert.equal(await readFile(join(mount, 'global', 'testing.md'), 'utf8'), frozenText('global/testing.md'));
+    } else {
+      assert.deepEqual(res.proposed, [], what);
+      assert.match(warned.join('\n'), /mount dir global is missing/, what);
+    }
+  }
+});
+
+test('captureProposals: a scope folder swapped for a link while it is listed: no note behind the link is proposed or deleted', { skip: process.platform === 'win32' }, async () => {
+  const { mount, capture } = await fixture();
+  const away = await tmp('worca-prop-away-');
+  await writeFile(join(away, 'theirs.md'), 'Not of this run.\n');
+  const folder = join(mount, 'global');
+  const real = realpathSync(folder);
+  let swapped = false;
+  const restore = patchFs('readdir', (orig) => async (p, ...a) => {
+    if (!swapped && realpathSync(String(p)) === real) { swapped = true; await rename(folder, join(mount, '..', 'moved')); await symlink(away, folder); }
+    return orig(p, ...a);
+  });
+  const warned = [];
+  let res;
+  try { res = await capture({ onWarn: (w) => warned.push(w) }); } finally { restore(); }
+  assert.deepEqual(res.proposed, []);
+  assert.deepEqual(await readdir(away), ['theirs.md']);
+  assert.match(warned.join('\n'), /mount dir global changed while it was read/);
+});
+
+test('captureProposals: a folder that cannot be opened becomes no deletion, and the warning does not call it missing', async () => {
+  const { capture } = await fixture();
+  const warned = [];
+  const res = await withUnopenable((n) => n === 'global', () => capture({ onWarn: (w) => warned.push(w) }));
+  assert.deepEqual(res.proposed, []);
+  assert.deepEqual(warned, ['memory: mount dir global could not be read (EMFILE); nothing in it became a proposal']);
 });
 
 test('captureProposals: a file whose name is not a memory name is rejected, removed and never proposed', async () => {
@@ -131,7 +213,6 @@ test('captureProposals: a later step\'s change to the same note REPLACES the ear
   assert.equal(items[0].id, first.id, 'the same id: run + scope + name');
   assert.equal(items[0].text, 'v2\n');
   assert.equal(items[0].executionId, 'x:implementer:2');
-  // An edit that later turns into an emptying replaces it as a deletion of a NEW note → ignored as a new empty file.
   await writeFile(join(mount, 'project', 'ci-trap.md'), '');
   const r = await capture({ executionId: 'x:implementer:3' });
   assert.deepEqual(r.proposed, [], 'a new note emptied again is a new empty file, not a deletion');
@@ -148,8 +229,6 @@ test('listProposals: every run without runId, one run with it, oldest first', as
   assert.deepEqual((await listProposals(root, { runId: 'run-0002' })).map((i) => i.name), ['b']);
   assert.deepEqual(await listProposals(root, { runId: 'run-none' }), []);
 });
-
-// ── approve / reject ─────────────────────────────────────────────────────────
 
 test('approveProposal: writes the store with source run:<runId>, drops the proposal (the file goes with the last one)', async () => {
   const { root, mount, capture } = await fixture();
@@ -214,12 +293,9 @@ test('stale: true once the store copy changed since the run started (an edit, a 
   assert.equal(by.testing.stale, true); assert.match(by.testing.current, /Changed in Chat mid-run\./);
   assert.equal(by['ci-trap'].stale, true);
   assert.equal(by.lesson.stale, true); assert.equal(by.lesson.current, null);
-  // Approving a stale one still applies it: the person decided.
   await approveProposal(root, by.testing.id, { now: NOW });
   assert.match((await readMemory(root, GLOBAL_SCOPE, 'testing')).body, /The run's version\./);
 });
-
-// ── the frozen set ───────────────────────────────────────────────────────────
 
 async function frozenDir() {
   const dir = join(await tmp('worca-frozen-'), 'memory-loaded');
@@ -248,6 +324,59 @@ test('readFrozenSet: every note under a scope folder, sorted by path, with sha25
   assert.equal(by.p.alwaysOn, false, 'a paths note is not always on');
   assert.equal(by.t.rel, 'team');
   assert.deepEqual(await readFrozenSet(join(dir, 'missing')), []);
+});
+
+test('readFrozenSet: a link an agent put in place of the set, or of a folder in it, brings no other note into the run', { skip: process.platform === 'win32' }, async () => {
+  const theirs = await frozenDir();
+  const run = tmpDir('worca-frozen-link-');
+  const seen = [];
+  const read = () => readFrozenSet(join(run, 'memory-loaded'), { onError: (p, err) => seen.push([p, err.code]) });
+  await symlink(theirs, join(run, 'memory-loaded'));
+  assert.deepEqual(await read(), []);
+  assert.deepEqual(seen, [[join(run, 'memory-loaded'), 'ENOTDIR']], 'and the run says so');
+  await unlink(join(run, 'memory-loaded'));
+  await mkdir(join(run, 'memory-loaded'));
+  await symlink(join(theirs, 'global'), join(run, 'memory-loaded', 'global'));
+  assert.deepEqual(await read(), []);
+});
+
+test('readFrozenSet: a folder that cannot be opened is reported, and the rest of the set is read', async () => {
+  const dir = await frozenDir();
+  const seen = [];
+  const read = (name) => withUnopenable((n) => n === name, () => readFrozenSet(dir, { onError: (p, err) => seen.push([p, err.code]) }));
+  const all = (await readFrozenSet(dir)).map((e) => e.path);
+  assert.deepEqual((await read('global')).map((e) => e.path), all.filter((p) => !p.startsWith('global/')));
+  assert.deepEqual(await read(basename(dir)), []);
+  assert.deepEqual(seen, [[join(dir, 'global'), 'EMFILE'], [dir, 'EMFILE']]);
+});
+
+test('readFrozenSet: a workspace run\'s notes, two folders down, are in the set; nothing deeper is', async () => {
+  const dir = join(await tmp('worca-frozen-ws-'), 'memory-loaded');
+  for (const rel of ['projects/shop-0000000a/p.md', 'team/shop-0000000a/t.md', 'team/shop-0000000a/deep/x.md', 'global/deep/er/x.md']) {
+    await mkdir(join(dir, ...rel.split('/').slice(0, -1)), { recursive: true });
+    await writeFile(join(dir, ...rel.split('/')), `Rule ${rel}.\n`);
+  }
+  const set = await readFrozenSet(dir);
+  assert.deepEqual(set.map((e) => [e.path, e.rel]), [['projects/shop-0000000a/p.md', 'projects/shop-0000000a'], ['team/shop-0000000a/t.md', 'team/shop-0000000a']]);
+});
+
+test('readFrozenSet: a note swapped for a link after the folder was listed is not read', { skip: process.platform === 'win32' }, async () => {
+  const dir = await frozenDir();
+  const secret = join(await tmp('worca-frozen-secret-'), 'credentials.json');
+  await writeFile(secret, 'canary');
+  const note = join(dir, 'global', 'a.md');
+  const fsp = createRequire(import.meta.url)('node:fs/promises');
+  const real = fsp.readdir;
+  fsp.readdir = async (...a) => {
+    const out = await real(...a);
+    if (out.some((e) => e.name === 'a.md')) { await unlink(note); await symlink(secret, note); }
+    return out;
+  };
+  syncBuiltinESMExports();
+  const seen = [];
+  let set;
+  try { set = await readFrozenSet(dir, { onError: (p) => seen.push(p) }); } finally { fsp.readdir = real; syncBuiltinESMExports(); }
+  assert.deepEqual([set.map((e) => e.path), seen], [['global/r.md', 'project/p.md', 'team/t.md'], [note]]);
 });
 
 test('frozenManifest: the set hash is stable for identical input and changes with any file; roles ride only the role notes', async () => {
@@ -285,7 +414,6 @@ test('writeFrozenCopies: the writable copy holds the local notes (role notes inc
   assert.deepEqual(await readdir(join(rules, 'global')), ['a.md'], 'the role note stays out of the rules copy');
   assert.deepEqual(await readdir(join(rules, 'project')), ['p.md']);
   assert.deepEqual(await readdir(join(rules, 'team')), ['t.md']);
-  // A scope with no note still exists in both copies, empty (as mountMemory makes them).
   const only = await writeFrozenCopies({ entries: entries.filter((e) => e.rel !== 'project'), mount, rules, dirs: DIRS });
   assert.deepEqual(await readdir(join(mount, 'project')), []);
   assert.deepEqual(await readdir(join(rules, 'project')), []);
@@ -311,7 +439,6 @@ test('writeFrozenCopies with mount: null (a resume that keeps its writable copy)
   assert.deepEqual(await readdir(join(rules, 'project')), ['p.md']);
   assert.deepEqual(await readdir(join(rules, 'team')), ['t.md']);
   assert.equal(await readFile(join(rules, 'global', 'a.md'), 'utf8'), entries.find((e) => e.name === 'a').text);
-  // A scope with no note still exists, empty.
   assert.deepEqual(await writeFrozenCopies({ entries: entries.filter((e) => e.rel !== 'project'), mount: null, rules, dirs: DIRS }), {});
   assert.deepEqual(await readdir(join(rules, 'project')), []);
 });

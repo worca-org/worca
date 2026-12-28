@@ -21,12 +21,10 @@ test('slug traversal is rejected', async () => {
   );
 });
 
-// REGRESSION GUARD (#9): a valid export writes strictly under <dest>/.claude — the safeJoin
-// containment check enforces dest/.claude (per its doc), not merely dest.
 test('every written path is under <dest>/.claude', async () => {
   const dest = await tmp();
   const applied = await applyExport({ workflowId: 'wf_default', destination: 'project', projectDir: dest, onConflict: 'overwrite' });
-  const root = join(dest, '.claude') + sep;   // platform separator: written paths use sep on Windows
+  const root = join(dest, '.claude') + sep;
   assert.ok(applied.written.length > 0);
   for (const p of applied.written) assert.ok(p.startsWith(root), `${p} must be under ${root}`);
 });
@@ -47,8 +45,8 @@ test('decomposer node gets the fan-out workaround (Agent tool + clause)', async 
   const dispatch = skill.match(/Dispatch `([^`]*decomposer[^`]*)`/);
   assert.ok(dispatch, 'decomposer is dispatched');
   const agentMd = await readFile(join(dest, `.claude/agents/${dispatch[1]}.md`), 'utf8');
-  assert.match(agentMd, /^tools:.*\bAgent\b/m);                       // fan-out tool added
-  assert.match(agentMd, /parallel READ-ONLY research subagents/);    // fan-out clause in preamble
+  assert.match(agentMd, /^tools:.*\bAgent\b/m);
+  assert.match(agentMd, /parallel READ-ONLY research subagents/);
 });
 
 test('a template with script nodes cannot be exported to Claude Code yet: UNSUPPORTED naming the nodes', async () => {

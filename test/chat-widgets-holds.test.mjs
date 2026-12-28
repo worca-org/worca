@@ -1,5 +1,3 @@
-// test/chat-widgets-holds.test.mjs — the press rows and the two hold hooks (plan 01 C10, README S11, S12). A real thread
-// on a temp home; the hooks act on the card block they are handed. Neutral fixtures.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -53,11 +51,9 @@ test('the table of C10', () => {
   widgetCardFlipped(thread, block('started'));
   widgetCardFlipped(thread, block('failed'));
   assert.equal(holdOf(thread), undefined, 'failed while starting: ready');
-  // A proposed card of this button while another card holds it: the other hold stays.
   holdButton(thread, 'plans', 'build-all', 'card_99999999');
   assert.deepEqual(widgetCardFlipped(thread, block('proposed')), { changed: false, rev: readWidgetDoc(thread).rev });
   assert.deepEqual(holdOf(thread), { card: 'card_99999999', state: 'waiting' });
-  // started with a sequence: the button is gone, a live row of the sequence after the last row.
   holdButton(thread, 'plans', 'build-all', CARD);
   out = widgetCardFlipped(thread, block('started', { sequenceId: 'seq_0123456789ab' }));
   assert.equal(out.changed, true);
@@ -70,15 +66,12 @@ test('the table of C10', () => {
 });
 
 test('chat flow C4: a proposed card Worca is starting holds its button as starting, never as waiting for an answer', () => {
-  // No hold yet (the button was rewritten): the button holds for the card, starting.
   let out = widgetCardFlipped(thread, block('proposed', { starting: true }));
   assert.equal(out.changed, true);
   assert.deepEqual(holdOf(thread), { card: CARD, state: 'starting' });
-  // The start was refused (held, `starting` cleared): the card waits for the person, and so does the button.
   out = widgetCardFlipped(thread, block('proposed', { starting: null, held: { code: 'refused', why: 'x' } }));
   assert.equal(out.changed, true);
   assert.deepEqual(holdOf(thread), { card: CARD, state: 'waiting' });
-  // Undo of a card Worca starts again: its own hold goes back to starting.
   widgetCardFlipped(thread, block('proposed', { starting: true }));
   assert.deepEqual(holdOf(thread), { card: CARD, state: 'starting' });
 });
@@ -103,7 +96,6 @@ test("the run's id swaps the button for a live row", () => {
   assert.deepEqual(doc.holds, {});
   assert.deepEqual(doc.widgets[0].buttons, []);
   assert.deepEqual(doc.widgets[0].rows.at(-1), { bind: { run: '3f9a1c2e' }, label: 'Build all in a row' });
-  // An unknown card: unchanged, and the column is never read (rev null).
   assert.deepEqual(widgetRunKnown(thread, 'card_00000000', '3f9a1c2e'), { changed: false, rev: null });
   assert.deepEqual(widgetRunKnown(thread, null, '3f9a1c2e'), { changed: false, rev: null });
   assert.equal(readWidgetDoc(thread).rev, doc.rev);
@@ -120,12 +112,10 @@ test('a hidden widget: the run swaps the button in the copy kept for Undo (M12)'
   assert.deepEqual(doc.holds, {});
   assert.deepEqual(doc.widgets, [], 'still hidden');
   assert.deepEqual(doc.hidden[0].was.buttons, []);
-  // Undo: the run row is back, no ready button for a card that already started.
   setWidgetHidden(thread, 'plans', false, { tierOf: tier3 });
   doc = readWidgetDoc(thread);
   assert.deepEqual(doc.widgets[0].buttons, []);
   assert.deepEqual(doc.widgets[0].rows.at(-1), { bind: { run: '3f9a1c2e' }, label: 'Build all in a row' });
-  // A sequence start on a hidden widget takes the same path.
   writeWidgetList(thread, canon({ ...P, id: 'notes', title: 'Notes' }), { tierOf: tier3 });
   holdButton(thread, 'notes', 'build-all', 'card_77777777');
   setWidgetHidden(thread, 'notes', true, { tierOf: tier3 });
@@ -138,7 +128,6 @@ test('a hidden widget: the run swaps the button in the copy kept for Undo (M12)'
 
 test('a gone widget or button: nothing happens', () => {
   holdButton(thread, 'plans', 'build-all', CARD);
-  // The button is gone: its hold went with it; the card moving changes nothing.
   writeWidgetList(thread, canon({ ...P, buttons: [] }), { tierOf: tier3 });
   const rev = readWidgetDoc(thread).rev;
   for (const state of ['started', 'scheduled', 'dismissed', 'proposed']) {
@@ -146,7 +135,6 @@ test('a gone widget or button: nothing happens', () => {
   }
   assert.equal(widgetCardFlipped(thread, block('started', { sequenceId: 'seq_0123456789ab' })).changed, false);
   assert.deepEqual(widgetRunKnown(thread, CARD, '3f9a1c2e'), { changed: false, rev: null });
-  // The widget is gone.
   writeWidgetList(thread, [], { tierOf: tier3 });
   assert.equal(widgetCardFlipped(thread, block('proposed')).changed, false);
   const doc = readWidgetDoc(thread);
@@ -178,8 +166,6 @@ test('postPressRows posts You pressed and the card; openCardsOfButton reads them
   assert.equal(out.assistant.text, '');
   assert.equal(out.assistant.status, 'done');
   assert.deepEqual(out.assistant.blocks, [{ kind: 'card', id: CARD, state: 'proposed', card, from: FROM }]);
-  // Another button's card, and a card with no from, are not this button's.
-  // In one message with this button's card, so the SQL filter selects it and only the exact match tells them apart.
   appendMessage(thread, { role: 'assistant', text: '', status: 'done', blocks: [
     { kind: 'card', id: 'card_22222222', state: 'proposed', card, from: { widget: 'plans', button: 'other' } },
     { kind: 'card', id: 'card_33333333', state: 'proposed', card },
@@ -208,7 +194,6 @@ test('chat flow C5: postPressRows builds the card with the verdict\'s key; openC
     { id: 'card_44444444', state: 'proposed', starting: false },
     { id: 'card_77777777', state: 'proposed', starting: false },
   ]);
-  // A cleared starting stays in the block as null: it reads as not starting.
   updateCardBlock(thread, CARD, { starting: null });
   assert.equal(openCardsOfButton(thread, 'plans', 'build-all')[0].starting, false);
 });
@@ -224,9 +209,7 @@ test('D20: postPressRows stamps the button\'s proposal; spentCardOfButton names 
   assert.equal(spentCardOfButton(thread, 'plans', 'build-all', propose), CARD, 'Worca is starting it');
   updateCardBlock(thread, CARD, { starting: null, state: 'started' });
   assert.equal(spentCardOfButton(thread, 'plans', 'build-all', propose), CARD, 'started');
-  // The same proposal spelled another way (keys in another order, a blank key, spaces): the same card.
   assert.equal(spentCardOfButton(thread, 'plans', 'build-all', { input: { brief: '', title: ' Build all ' }, tool: 'propose_run' }), CARD);
-  // Another proposal on the same button is a new offer; another button, another chat: nothing.
   assert.equal(spentCardOfButton(thread, 'plans', 'build-all', { tool: 'propose_run', input: { title: 'Build all again' } }), null);
   assert.equal(spentCardOfButton(thread, 'plans', 'nope', propose), null);
   assert.equal(spentCardOfButton(thread, 'notes', 'build-all', propose), null);
@@ -237,25 +220,21 @@ test('D20: postPressRows stamps the button\'s proposal; spentCardOfButton names 
     updateCardBlock(thread, CARD, { state });
     assert.equal(spentCardOfButton(thread, 'plans', 'build-all', propose), null, state);
   }
-  // A card posted before the stamp counts as this proposal: the press opens it rather than risk a second run.
   appendMessage(thread, { role: 'assistant', text: '', status: 'done', blocks: [
     { kind: 'card', id: 'card_55555555', state: 'started', card, from: FROM },
     { kind: 'card', id: 'card_66666666', state: 'started', card, from: { widget: 'plans', button: 'other' } },
   ] });
   assert.equal(spentCardOfButton(thread, 'plans', 'build-all', { tool: 'propose_run', input: { title: 'Anything' } }), 'card_55555555');
-  // The newest such card is named.
   postPressRows({ threadId: thread, label: 'Build all in a row', card, cardId: 'card_44444444', widgetId: 'plans', buttonId: 'build-all', propose, starting: true });
   assert.equal(spentCardOfButton(thread, 'plans', 'build-all', propose), 'card_44444444');
 });
 
 test('Undo holds the button again only while its proposal is still the card\'s (review m1)', () => {
   const stamped = block('proposed', { fromProposal: proposalHash(BUTTON.propose) });
-  // Declined, then the turn wrote a new proposal on the same button: Undo leaves the new offer ready.
   writeWidgetList(thread, canon({ ...P, buttons: [{ ...BUTTON, propose: { tool: 'propose_run', input: { title: 'Build all, v2' } } }] }), { tierOf: tier3 });
   assert.deepEqual(widgetCardFlipped(thread, stamped), { changed: false, rev: readWidgetDoc(thread).rev });
   assert.equal(holdOf(thread), undefined);
   assert.equal(holdButton(thread, 'plans', 'build-all', CARD, 'waiting', { proposal: proposalHash(BUTTON.propose) }), null);
-  // The same proposal spelled another way: the button holds for the card.
   writeWidgetList(thread, canon({ ...P, buttons: [{ ...BUTTON, propose: { input: { title: 'Build all ' }, tool: 'propose_run' } }] }), { tierOf: tier3 });
   assert.equal(widgetCardFlipped(thread, stamped).changed, true);
   assert.deepEqual(holdOf(thread), { card: CARD, state: 'waiting' });

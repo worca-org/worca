@@ -1,24 +1,21 @@
-// ui/public/run-needs.mjs — the row that needs you (run page restyle plan 2, C3): ONE arbiter over what a run needs from
-// the person, most urgent first (D1). The Progress card paints the first case and nothing else; the others wait and show
-// when it clears (Q3). Pure, no DOM: the input is plain data (the page fills it, run 7), every field may be missing, the
-// input is not changed and no clock is read (every HH:MM comes in formatted).
 import { canResolvePr } from './run-head.mjs';
 import { scopeSummaryText } from './graph/run-decor.mjs';
 import { normalizeLevel } from './ui-level.mjs';
-import { WATCH_WHY } from '../../src/shared/run-model.mjs';
+import { watchWhy } from '../../src/shared/run-model.mjs';
+import { ENDED_SET } from '../../src/shared/run-status.mjs';
+import { plural, stopAfter } from '../../src/shared/text.mjs';
 import { awayAnswersSummary } from '../../src/shared/away-mode/labels.mjs';
+import { reviewerStopSentence as reviewerStop } from '../../src/shared/reviewer-stop-words.mjs';
+import { pauseNoteOf } from '../../src/shared/cli-finding.mjs';
 import { prWatchWaiting, prWatchReasonText } from './chat/pr-watch-words.mjs';
 
-/** The case ids, most urgent first. */
 export const NEED_ORDER = Object.freeze(['question', 'kept', 'cost', 'usage-limit', 'error-pause', 'paused', 'failed', 'stopped',
   'watch-stopped', 'fixing', 'conflicts', 'checks-failing', 'sandbox-review', 'network', 'away', 'warnings', 'scope']);
 
 const PARKED = new Set(['paused', 'pausing', 'interrupted']);
-const ENDED = new Set(['done', 'stopped', 'error']);
 const WATCH_FIXING = new Set(['starting', 'fixing', 'publishing']);
 const QUOTE_MAX = 140;
 const KEPT_WORDS = 'The changes could not be committed.';
-// Kept work the run's steps never write (the head's not-written line, run-head.mjs): no commit failed.
 const NOT_WRITTEN_WORDS = "The changes were left uncommitted: this run's steps do not change the project.";
 const FIX_IN_TERMINAL = Object.freeze({ id: 'base-terminal', label: 'Fix in terminal', icon: 'terminal', minLevel: 'advanced' });
 const COST_ACTIONS = Object.freeze({
@@ -30,16 +27,12 @@ const COST_ACTIONS = Object.freeze({
     ['past-team-cap', 'button', 'Continue past team cap', 'Continue past team cap (this period)']],
 });
 
-/** A whole finite count of at least 0, else 0. */
 const countOf = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
 const str = (v) => (v == null ? '' : String(v));
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const cap = (s) => (s ? `${s.charAt(0).toUpperCase()}${s.slice(1)}` : s);
 const obj = (v) => (v && typeof v === 'object' ? v : null);
 const list = (v) => (Array.isArray(v) ? v : []);
 
-/** A question's raw text on one line, cut to QUOTE_MAX characters with "…" (I14). Characters are code points, so the cut
- *  never leaves half of an emoji. */
 function oneLine(s) {
   const t = [...str(s).replace(/\s+/g, ' ').trim()];
   return t.length > QUOTE_MAX ? `${t.slice(0, QUOTE_MAX - 1).join('')}…` : t.join('');
@@ -52,7 +45,7 @@ function action(id, kind, label, more = {}) {
 function need(id, icon, text, more = {}) {
   return { id, icon, text, more: '', title: '', oneLine: false, actions: [], details: null, custom: '', ...more };
 }
-const finishedAt = (end) => (end && end.at ? ` Finished at ${str(end.at)}.` : '');
+const finishedAt = (end) => (end && end.at ? ` Finished at ${str(end.at)}${stopAfter(str(end.at))}` : '');
 const openLogs = (x) => action('open-logs', 'chev', 'Open logs', { minLevel: str(x.logsLevel) });
 
 function question(x) {
@@ -100,10 +93,10 @@ function cost(x, pause) {
   return words ? need('cost', 'warn', str(words.title), { title: str(words.text), actions }) : need('cost', 'warn', str(pause.line), { actions });
 }
 
-/** Case 9's words: how many fix runs, and why the watch stopped. */
 function watchStopped(x, watch) {
   const n = countOf(watch.fixRuns);
-  const why = Object.hasOwn(WATCH_WHY, watch.reason) ? cap(WATCH_WHY[watch.reason]) : 'It needs a person';
+  const words = watchWhy(watch.reason);
+  const why = words ? cap(words) : 'It needs a person';
   const chat = x.chat;
   const more = chat === undefined ? { disabled: true } : chat ? { title: "Opens the run's chat" } : { disabled: true, title: 'No chat follows this run' };
   return need('watch-stopped', 'warn', n ? `Watch stopped after ${plural(n, 'fix run')}. ${why}.` : `Watch stopped. ${why}.`,
@@ -131,7 +124,6 @@ function conflicts(x, pr, watch, base, adv) {
     return need('conflicts', 'warn', `This branch conflicts with ${where}. The pull request cannot merge until that is fixed.`,
       { actions: canResolvePr(watch) ? [fix('fix-conflicts', 'Merge the base branch into this pull request in a fix run, then push')] : [] });
   }
-  // Issue 1741: while its fix run holds the branch, Fix conflicts is not offered again (Re-check finishes it).
   if (base && base.fixing) return need('conflicts', 'warn', `This branch conflicts with ${where}. A fix run is merging it in.`);
   return need('conflicts', 'warn', `This branch conflicts with ${where}.`,
     { actions: [fix('base-pipeline', 'Merge the base branch into this branch in a fix run', { minLevel: 'advanced' })] });
@@ -155,16 +147,11 @@ function sandboxReview(review) {
       details: { kind: 'list', items: files.map((f) => `${str(f && f.path)}: ${str(f && f.why)}`) } });
 }
 
-/**
- * Every case that is true for the run `x`, in NEED_ORDER (C3's table): `{ id, icon, text, more, title, oneLine, actions,
- * details, custom }`. A run with a question is case 1 while it has not ended; kept work outranks a failure and carries
- * its words; the pull request cases need an open pull request.
- */
 export function runNeeds(input) {
   const x = obj(input) || {};
   const status = str(x.status);
   const parked = PARKED.has(status);
-  const ended = ENDED.has(status);
+  const ended = ENDED_SET.has(status);
   const adv = normalizeLevel(x.level) !== 'simple';
   const pause = obj(x.pause) || {};
   const reason = str(pause.reason);
@@ -178,12 +165,19 @@ export function runNeeds(input) {
   if (obj(x.kept)) out.push(kept(x));
   if (parked && reason.startsWith('cost_')) out.push(cost(x, pause));
   if (parked && reason === 'usage_limit') out.push(need('usage-limit', 'warn', str(pause.line), { custom: 'limit' }));
-  if (parked && (reason === 'error' || reason === 'recoverable')) out.push(need('error-pause', 'alert', str(pause.line)));
+  if (parked && (reason === 'error' || reason === 'recoverable')) {
+    const note = pauseNoteOf(str(pause.detail));
+    out.push(need('error-pause', 'alert', str(pause.line), note ? { note: { cause: note.cause, fix: note.fix } } : {}));
+  }
   if (parked && str(pause.line)) out.push(need('paused', 'pause', str(pause.line)));
   if (status === 'error') {
     out.push(need('failed', 'alert', `${end.step ? `${str(end.step)} failed.` : 'The run failed.'}${finishedAt(end)}`, { actions: [openLogs(x)] }));
   }
-  if (status === 'stopped') out.push(need('stopped', 'stop', `${end.by ? `Stopped by ${str(end.by)}.` : 'Stopped.'}${finishedAt(end)}`));
+  if (status === 'stopped') {
+    const byReviewer = !!str(end.reviewStop);
+    out.push(need('stopped', 'stop', `${byReviewer ? reviewerStop(end.reviewStop) : end.by ? `Stopped by ${str(end.by)}.` : 'Stopped.'}${finishedAt(end)}`,
+      byReviewer ? { title: `${reviewerStop(end.reviewStop, { max: Infinity })}${finishedAt(end)}` } : {}));
+  }
   if (open && watch && watch.status === 'needs-person' && status === 'done' && !x.round) out.push(watchStopped(x, watch));
   if (open && watch && WATCH_FIXING.has(watch.status)) out.push(fixing(pr, watch));
   if ((open && pr.problem === 'conflicts') || (!open && !(base && base.prOpen) && base && base.canResolve && adv)) {
@@ -194,7 +188,7 @@ export function runNeeds(input) {
   if (review && list(review.files).length) out.push(sandboxReview(review));
   const network = obj(x.network);
   if (network && !parked) {
-    out.push(need('network', 'live', `Waiting for the network. ${str(network.host)} is unreachable; Worca retries the step by itself until ${str(network.until)}.`));
+    out.push(need('network', 'live', `Waiting for the network. ${str(network.host)} is unreachable; Worca retries the step by itself until ${str(network.until)}${stopAfter(str(network.until))}`));
   }
   const away = obj(x.away);
   if (away && countOf(away.answers) > 0) {
@@ -219,5 +213,4 @@ export function runNeeds(input) {
   return out;
 }
 
-/** The case the Progress card paints, or null. */
 export const runNeed = (x) => runNeeds(x)[0] || null;

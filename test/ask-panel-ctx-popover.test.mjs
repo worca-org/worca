@@ -1,4 +1,3 @@
-// test/ask-panel-ctx-popover.test.mjs — the composer's context popover: window fill + the chat's topics.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fmtShare, ctxBreakdown, groupContexts } from '../ui/public/ask-panel.mjs';
@@ -36,7 +35,6 @@ test('pure: groupContexts, fmtShare and ctxBreakdown', async () => {
   ]);
 });
 
-// ── the trigger and the popover ──────────────────────────────────────────────
 const TID = 'ask_0000c0de';
 const T = (over) => ({ costUsd: 0.1, input: 1, output: 1, cacheRead: 0, cacheCreation: 0, turns: 1, agents: 0, ...over });
 const thread = (over = {}) => ({
@@ -137,7 +135,6 @@ test('popover: follows the streaming fill without reopening', async () => {
   ctx.panel.destroy();
 });
 
-// ── the one Context renderer (issue 1064 Overview, D4) ───────────────────────────────────────────────────────
 test('renderContextDetails menu:false: same stats, no menuitems, topic → actions', async () => {
   const { JSDOM } = await import('jsdom');
   const { renderContextDetails } = await import('../ui/public/ask-context-view.mjs');
@@ -169,11 +166,13 @@ test('renderContextDetails menu:false: same stats, no menuitems, topic → actio
   assert.equal(off.querySelector('.ask-ctx-worktrees'), null);
 });
 
-test('no context DOM literals left in ask-panel.mjs (one renderer, no copy)', async () => {
+test('no context DOM literals left in ask-panel.mjs or its parts in chat/ (one renderer, no copy)', async () => {
   const { readFileSync } = await import('node:fs');
-  const src = readFileSync(new URL('../ui/public/ask-panel.mjs', import.meta.url), 'utf8');
-  for (const lit of ['ask-ctx-bar', 'ask-ctx-stat', 'ask-ctx-topic', 'ask-ctx-agents', 'ask-ctx-worktrees', 'ask-wt-row', 'ask-ctx-ring-arc']) {
-    assert.equal(src.includes(lit), false, lit);
+  for (const file of ['ask-panel', 'chat/scroll-pin', 'chat/mcp-picker', 'chat/scope-menu', 'chat/model-menu', 'chat/queue', 'chat/stream', 'chat/transcript']) {
+    const src = readFileSync(new URL(`../ui/public/${file}.mjs`, import.meta.url), 'utf8');
+    for (const lit of ['ask-ctx-bar', 'ask-ctx-stat', 'ask-ctx-topic', 'ask-ctx-agents', 'ask-ctx-worktrees', 'ask-wt-row', 'ask-ctx-ring-arc']) {
+      assert.equal(src.includes(lit), false, `${file}: ${lit}`);
+    }
   }
 });
 

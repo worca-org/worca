@@ -1,10 +1,3 @@
-// test/ask-api-design-chat.test.mjs
-// Design P5 Task 6: the message route and turn starter of a chat with a design ("a design chat is a normal chat": a
-// plain thread its design points at, designs.thread_id). The `design` payload is optional, checked and stored when
-// present, the [design chat] block reaches the mock's design arm, the turn is a normal Ask turn with the design rules
-// appended, it titles and suggests as any chat, and the scope is the chat's own. Task 7 Step 5: a "Build it" turn hands
-// over to the engine and lands a design-round card. One in-process server on the mock engine
-// (test/helpers/design-chat-boot.mjs).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
@@ -49,7 +42,7 @@ test('titles and suggestions as any chat: a chat with a design gets its first-tu
     'the mock names nothing: the design\'s title is the fallback, not the prompt');
   const titled = await designThread('Kept title');
   const { setThreadTitle } = await import('../src/core/ask/store.mjs');
-  setThreadTitle(titled.threadId, 'Kept title');                      // a chat titled before its first message
+  setThreadTitle(titled.threadId, 'Kept title');
   assert.equal((await call('POST', `/api/ask/threads/${titled.threadId}/messages`, { text: 'MOCK_DESIGN_CHAT hi', ...MODEL })).status, 202);
   const snap = await replyOf(titled.threadId);
   const turn = mod._testing.askJobs.get(titled.threadId)?.turn;
@@ -76,11 +69,10 @@ test('a "Build it" message on a fresh design hands over to the engine and lands 
   assert.equal(cards[0].card.designId, d.design.id);
   const { getBuild } = await import('../src/core/design/store.mjs');
   assert.equal(getBuild(cards[0].card.buildId).createdBy, 'local', 'billed to the chat\'s person: local on a single-person install');
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
 });
 test('the turn is a normal Ask turn: the Ask system prompt with the design rules last, MCP servers, a suggestion, the [design chat] block', async () => {
   const { DESIGN_CHAT_RULES } = await import('../src/core/ask/prompt.mjs');
-  // A General server every Ask turn gets (test/ask-api-mcp.test.mjs): a chat with a design gets it too.
   const { addManualServer, putMember } = await import('../src/core/mcp/store.mjs');
   const def = await addManualServer('docs', { type: 'http', url: 'https://docs.example.com/mcp', fields: [], description: 'Team docs' });
   await putMember('general', 'manual:docs', { enabled: true, values: {} }, { def });
@@ -130,7 +122,6 @@ test('M6: a refusal that lands after the route\'s awaits leaves the pins and the
   const stateOf = (id) => listMessages(tid).flatMap((m) => m.blocks || []).find((b) => b.id === id)?.state;
   const pinsNow = () => getThread(tid).composer.pins.map((p) => p.text);
   const post = () => call('POST', `/api/ask/threads/${tid}/messages`, { text: 'MOCK_DESIGN_CHAT two', ...MODEL, design: { designId: d.design.id, pins: [pin('P2')] } });
-  // A job that reads as done at the route's first check and running after: another tab's turn started during the awaits.
   const lateJob = () => { let reads = 0; return { turn: null, messageId: null, get status() { reads += 1; return reads === 1 ? 'done' : 'running'; } }; };
   const jobs = mod._testing.askJobs;
   const planted = [[tid, lateJob()]];
@@ -147,6 +138,24 @@ test('M6: a refusal that lands after the route\'s awaits leaves the pins and the
   } finally { for (const [k, v] of others) if (jobs.get(k) === v) jobs.delete(k); }
   assert.deepEqual([pinsNow(), stateOf('card_0000a001')], [['P1'], 'asking'], 'the cap filled meanwhile: nothing written');
 });
+test('a message that passed its last check holds the chat at once, so another tab\'s turn cannot get in before it', async (t) => {
+  const d = await designThread('One go');
+  const tid = d.threadId;
+  const { appendMessage } = await import('../src/core/ask/store.mjs');
+  appendMessage(tid, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: 'card_0000c001', state: 'asking', card: { type: 'design-questions', heading: 'Pick', questions: [], summary: 'Pick' } }] });
+  const { ctx, askJobs } = mod._testing;
+  const count = ctx.askRunningCount;
+  let looks = 0;
+  t.mock.method(ctx, 'askRunningCount', () => {
+    if (++looks === 2) queueMicrotask(() => { if (!askJobs.has(tid)) askJobs.set(tid, { status: 'running', turn: null, messageId: null }); });
+    return count();
+  });
+  const r = await call('POST', `/api/ask/threads/${tid}/messages`, { text: 'MOCK_DESIGN_CHAT go', ...MODEL });
+  if (r.status !== 202) askJobs.delete(tid);
+  assert.equal(r.status, 202, JSON.stringify(r.body));
+  assert.ok(looks >= 2);
+  await replyOf(tid);
+});
 test('a design message whose supersede cannot apply is refused 409 by the pre-check and leaves the pins and the open card', async () => {
   const d = await designThread('Supersede');
   const tid = d.threadId;
@@ -158,7 +167,6 @@ test('a design message whose supersede cannot apply is refused 409 by the pre-ch
   const stateOf = (id) => listMessages(tid).flatMap((m) => m.blocks || []).find((b) => b.id === id)?.state;
   const pinsNow = () => getThread(tid).composer.pins.map((p) => p.text);
   const r = await call('POST', `/api/ask/threads/${tid}/messages`, { text: 'MOCK_DESIGN_CHAT two', ...MODEL, design: { designId: d.design.id, pins: [pin('P2')] }, supersedes: 'askm_00000001' });
-  // A chat with a design is a plain chat: the read-only pre-check refuses the supersede before the pins are written.
   assert.deepEqual([r.status, r.body.code], [409, 'supersede-refused'], JSON.stringify(r.body));
   assert.deepEqual([pinsNow(), stateOf('card_0000b001')], [['P1'], 'asking'], 'a refused supersede writes nothing');
 });
@@ -175,11 +183,11 @@ test('the server hand-off: a build that ends before its card is stored still lan
   const { join } = await import('node:path');
   const { designWorkDir } = await import('../src/core/design/paths.mjs');
   const d = await designThread('Direct');
-  const r = await mod.designChatActions.apply({ kind: 'design-start', brief: 'A landing page' }, { threadId: d.threadId, by: 'local' });
+  const r = await mod._testing.ctx.designChatActions.apply({ kind: 'design-start', brief: 'A landing page' }, { threadId: d.threadId, by: 'local' });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.match(r.block.id, /^card_[0-9a-f]{8}$/);
   assert.equal(existsSync(join(designWorkDir(d.design.id), '.kit', 'CONTRACT.md')), true, 'the web kit is staged before the build');
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
   r.posted(false);
   const snap = (await call('GET', `/api/ask/threads/${d.threadId}`)).body;
   const row = snap.messages.find((m) => (m.blocks || []).some((b) => b.id === r.block.id));
@@ -196,7 +204,7 @@ test('while the design flag is off, a chat with a design is a plain chat: its me
     const turn = mod._testing.askJobs.get(d.threadId)?.turn;
     assert.equal(turn.design, false);
     assert.doesNotMatch(turn.prompt, /^\[design chat\]$/m);
-    assert.deepEqual(await mod.designChatActions.apply({ kind: 'design-start', brief: 'x' }, { threadId: d.threadId, by: 'local' }),
+    assert.deepEqual(await mod._testing.ctx.designChatActions.apply({ kind: 'design-start', brief: 'x' }, { threadId: d.threadId, by: 'local' }),
       { ok: false, notice: 'Design is switched off.' }, 'an event turn\'s hand-off reads the flag too');
   } finally {
     process.env.WORCA_FLAGS = 'design';
@@ -225,7 +233,6 @@ test('in the chat (docs/design.md): a chat with a design is a plain chat in ever
   }
 });
 
-// Several designs per chat: a message's design payload may name any design of the chat.
 async function twoDesignChat(title) {
   const d = await designThread(title);
   const { createDesign } = await import('../src/core/design/store.mjs');
@@ -233,7 +240,7 @@ async function twoDesignChat(title) {
   const { setActiveDesign } = await import('../src/core/ask/store.mjs');
   const other = createDesign({ kind: 'web', title: `${title} two` }, { by: 'local' });
   attachDesignToThread(other.id, d.threadId);
-  setActiveDesign(d.threadId, d.design.id);   // the first is active; the other is the one the tab shows
+  setActiveDesign(d.threadId, d.design.id);
   return { d, other };
 }
 test('a payload naming another chat\'s design is refused 400 and changes nothing', async () => {
@@ -268,8 +275,6 @@ test('a payload naming the chat\'s other design makes it active before the turn,
     await waitFor(() => frames.find((f) => f.type === 'design-attached' && f.threadId === d.threadId && f.designId === other.id));
   } finally { ws.close(); }
 });
-// Another tab switches (or deletes) a design of the chat while the route awaits (the model check, the credential gate):
-// a job whose status getter runs `fn` once, at the route's first check, after the route read the active design.
 const duringAwaits = (threadId, fn) => {
   let ran = false;
   const job = { turn: null, messageId: null, get status() { if (!ran) { ran = true; fn(); } return 'done'; } };
@@ -329,7 +334,6 @@ test('a payload naming a design deleted during the route\'s awaits switches noth
 test('a payload of the other design refused 409 because a turn is in flight leaves the pick', async () => {
   const { d, other } = await twoDesignChat('Late other');
   const { getThread } = await import('../src/core/ask/store.mjs');
-  // A job that reads as done at the route's first check and running after: another tab's turn started during the awaits.
   let reads = 0;
   const job = { turn: null, messageId: null, get status() { reads += 1; return reads === 1 ? 'done' : 'running'; } };
   mod._testing.askJobs.set(d.threadId, job);

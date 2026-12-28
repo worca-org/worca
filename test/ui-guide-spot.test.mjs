@@ -1,7 +1,3 @@
-// test/ui-guide-spot.test.mjs
-// ui/public/guide-spot.mjs — the spotlight guide in jsdom: attach + elevation,
-// the balloon's copy, every exit (target click, Esc, Skip, vanished target,
-// never-found target) and a clean teardown.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,7 +5,7 @@ import { createGuideSpot } from '../ui/public/guide-spot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const open = [];
-after(() => { for (const w of open) { try { w.close(); } catch { /* closed */ } } });
+after(() => { for (const w of open) { try { w.close(); } catch {} } });
 
 function page() {
   const dom = new JSDOM(`<!doctype html><body>
@@ -18,7 +14,6 @@ function page() {
   </body>`, { url: 'http://localhost/', pretendToBeVisual: true });
   const { window } = dom;
   const doc = window.document;
-  // jsdom lays nothing out: give the controls a box so `visible()` sees them.
   const box = (el, r) => { el.getBoundingClientRect = () => ({ ...r, right: r.left + r.width, bottom: r.top + r.height }); };
   box(doc.getElementById('go'), { left: 300, top: 400, width: 120, height: 44 });
   box(doc.getElementById('pill'), { left: 500, top: 700, width: 90, height: 40 });
@@ -72,6 +67,20 @@ test('the target\'s real click hands over (after the control\'s own handler) and
 
 test('Skip and Esc dismiss exactly once; Next (only with onNext) advances without dismissing', async () => {
   await checkRows([
+    { name: 'an Esc that a pop-up above took is not the guide\'s', run: async () => {
+      const { window, doc } = page();
+      let dismissed = 0;
+      const spot = createGuideSpot({ doc, win: window, target: '#go', text: 't', onDismiss: () => dismissed++, onTargetClick() {} });
+      await frames(window);
+      const esc = () => new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      window.addEventListener('keydown', (e) => e.preventDefault(), { capture: true, once: true });
+      doc.dispatchEvent(esc());
+      assert.equal(dismissed, 0);
+      assert.ok(doc.querySelector('.guide-layer'));
+      doc.dispatchEvent(esc());
+      assert.equal(dismissed, 1);
+      spot.destroy();
+    } },
     { name: 'Skip and Esc each dismiss exactly once; a second exit is a no-op', run: async () => {
       for (const exit of ['skip', 'esc']) {
         const { window, doc } = page();
@@ -99,7 +108,6 @@ test('Skip and Esc dismiss exactly once; Next (only with onNext) advances withou
       assert.equal(nexts, 1);
       assert.equal(dismissed, 0, 'Next is the caller\'s: nothing is dismissed here');
       assert.ok(doc.querySelector('.guide-layer'), 'the layer stays until the caller replaces it');
-      // jsdom computes no position for #go: it counts as static and gets the relative box.
       const go = doc.getElementById('go');
       assert.ok(go.classList.contains('guide-target-static'), 'a static control is positioned for the elevation');
       spot.destroy();
@@ -142,7 +150,6 @@ test('target resolution: the first fallback selector that shows wins; hidden cou
       go.hidden = false;
       await frames(window, 3);
       assert.equal(go.classList.contains('guide-target'), true, 'attached once visible');
-      // A repainted list: the control is replaced by an equivalent one a frame later.
       const twin = go.cloneNode(true);
       twin.getBoundingClientRect = go.getBoundingClientRect;
       go.replaceWith(twin);
@@ -184,4 +191,17 @@ test('target resolution: the first fallback selector that shows wins; hidden cou
       spot.destroy();
     } },
   ]);
+});
+
+test('the balloon stays inside the window for a control taller than it, and for one scrolled out above or below', async () => {
+  const { window, doc } = page();
+  const go = doc.getElementById('go');
+  window.Element.prototype.getBoundingClientRect = function () { return { left: 0, top: 0, width: 260, height: this.classList.contains('guide-balloon') ? 90 : 0 }; };
+  for (const [name, top, height] of [['taller than the window', -200, 1400], ['out above', -300, 44], ['out below', 1000, 44]]) {
+    go.getBoundingClientRect = () => ({ left: 300, top, width: 120, height, right: 420, bottom: top + height });
+    const spot = createGuideSpot({ doc, win: window, target: '#go', text: 't', onDismiss() {}, onTargetClick() {} });
+    const at = parseFloat(spot.layer.querySelector('.guide-balloon').style.top);
+    assert.ok(at >= 0 && at + 90 <= window.innerHeight, `${name}: Skip and Next at ${at}`);
+    spot.destroy();
+  }
 });

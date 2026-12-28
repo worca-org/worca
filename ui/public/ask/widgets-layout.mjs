@@ -1,10 +1,3 @@
-// ui/public/ask/widgets-layout.mjs
-// The LAYOUT half of the ask widget catalog v1 (ask-forms design §6.1). A
-// container draws its children through ctx.render(items), which is the SAME
-// entry point the top-level layout goes through — so `when`, the error slots and
-// disposal keep working at any depth. Chrome only: a container contributes no
-// field, and hiding a tab does NOT hide its fields from the answer (that is what
-// `when` is for).
 import { h } from './dom.mjs';
 
 function groupWidget(item, ctx) {

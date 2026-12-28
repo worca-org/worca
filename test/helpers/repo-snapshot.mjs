@@ -1,7 +1,3 @@
-// test/helpers/repo-snapshot.mjs — workflow tests 3a ("the person's repository is only read"): everything git keeps for a
-// repository, as one string. Compare it before and after: a new ref, worktree entry, object, config line, reflog line or
-// working-tree change shows up. The index is left out: git refreshes its stat cache on reads (GIT_OPTIONAL_LOCKS=0 keeps
-// this helper from doing it, but other reads may).
 import { execFileSync } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

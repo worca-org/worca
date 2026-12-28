@@ -1,6 +1,3 @@
-// test/workflow-test-project-runner.test.mjs — workflow tests 3a, Task 7 (D55, D60, D61, D62): the runner with examples that
-// work on a project. A try runs in the copy and is cleaned up however it ends; a failed setup stops the test without failing
-// a try; readiness and disk refuse a start with their sentences; the progress page can see each try's phase.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -83,7 +80,7 @@ test('a workflow that needs a project is testable; an example without one is lef
 test('the disk sentences (boards 34, 39)', () => {
   const GB = 2 ** 30;
   assert.equal(fmtGb(1.2 * GB), '1.2 GB');
-  assert.equal(diskRow(1.2 * GB, 48 * GB), 'Needs about 1.2 GB free while it runs · 48 GB free');   // boards 34, 35: whole GB from 10 up
+  assert.equal(diskRow(1.2 * GB, 48 * GB), 'Needs about 1.2 GB free while it runs · 48 GB free');
   assert.deepEqual([fmtGb(9.9 * GB), fmtGb(9.96 * GB), fmtGb(12.4 * GB), fmtGb(0)], ['9.9 GB', '10 GB', '12 GB', '0.1 GB']);
   assert.equal(diskRefusalText(1.2 * GB, 0.9 * GB), 'Not enough free disk to start. This test needs about 1.2 GB free, and this computer has 0.9 GB free. Free up at least 0.3 GB, or pick fewer examples.');
   assert.equal(diskRefusalOnceText(0.4 * GB, 0.2 * GB), 'One try needs about 0.4 GB free, and this computer has 0.2 GB free. Free up at least 0.2 GB and try again. Nothing was tried and nothing was charged.');
@@ -102,6 +99,13 @@ test('a project try runs in the copy, records what it changed, and is cleaned up
   assert.equal('paths' in t.changes, false, 'the stored list has no second copy of the paths');
   assert.deepEqual(h.prepared, [ex.id]);
   assert.deepEqual(h.cleaned, [t.pipelineId], 'removed after its checks');
+});
+
+test('a try that cannot be cleaned up keeps its result, and the test goes on', async () => {
+  const runner = createTestRunner({ ...harness().deps, cleanupTry: async () => { throw new Error('EBUSY: the folder is in use'); } });
+  const run = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [example().id], tries: 2 });
+  await runner.idle(run.id);
+  assert.deepEqual([store.readTestRun(run.id).status, store.triesOfRun(run.id).map((t) => t.status)], ['done', ['passed', 'passed']]);
 });
 
 test('a setup that fails stops the test; the try is not a failed try (D55)', async () => {
@@ -165,7 +169,6 @@ test('a restart stops a paused or interrupted test row, so its run folder is rec
   assert.deepEqual([st('feed0002'), st('feed0003'), st('feed0004')], ['stopped', 'stopped', 'paused'], 'never a normal run');
 });
 
-// Review fixes (Task 7 Fix 1).
 const GB = 2 ** 30;
 const waitFor = async (fn) => { for (let i = 0; i < 400; i += 1) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } throw new Error('timed out'); };
 
@@ -228,7 +231,6 @@ test('phaseOf never says waiting: a try being prepared is preparing, and so is t
   let release;
   const gate = new Promise((r) => { release = r; });
   const h = harness({ hold: true });
-  // The start reads the fingerprint once; the try reads it again (D27) before it prepares the copy: held there.
   let fpCalls = 0;
   const runner = createTestRunner({ ...h.deps, fingerprintOf: async (_wf, use) => { fpCalls += 1; if (fpCalls > 1) await gate; return `fp-${store.useRef(use)}`; } });
   const run = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [example().id], tries: 1 });
@@ -238,7 +240,7 @@ test('phaseOf never says waiting: a try being prepared is preparing, and so is t
   const t = await waitFor(() => { const x = store.triesOfRun(run.id)[0]; return x.runKey ? x : null; });
   h.entries.get(t.runKey).orch.state.setupStage = WORKTREE_STAGE;
   assert.equal(runner.phaseOf(run.id, t.id).phase, 'preparing');
-  h.entries.get(t.runKey).orch.state.setupStage = PLUGINS_OFF_STAGE;   // 3b (D72): switching the project's hooks off
+  h.entries.get(t.runKey).orch.state.setupStage = PLUGINS_OFF_STAGE;
   assert.equal(runner.phaseOf(run.id, t.id).phase, 'preparing');
   h.entries.get(t.runKey).orch.state.setupStage = null;
   assert.equal(runner.phaseOf(run.id, t.id).phase, 'working');
@@ -252,26 +254,21 @@ test('diskPlanOf (D60): the 3 largest tries at once x 1.2, measured before estim
   const sizes = { 1: 101, 2: 200, 3: 300, 4: 50 };
   const trees = [];
   const base = { projects, measuredOf: (id) => sizes[id] ?? null, treeSize: async (a) => { trees.push(a); return 1000; }, freeDisk: async () => 10 * GB };
-  // The 3 largest of [101, 200, 300, 50], summed, x DISK_MARGIN, rounded up.
   const four = [ex(1, 'a-11111111'), ex(2, 'a-11111111'), ex(3, 'b-22222222'), ex(4, 'b-22222222')];
   let p = await diskPlanOf(four, { ...base, tries: 1 });
   assert.equal(DISK_MARGIN, 1.2);
   assert.deepEqual([p.needBytes, p.freeBytes, p.enough, p.text, p.once], [722, 10 * GB, true, null, null], 'ceil(1.2 x 601)');
   assert.deepEqual(trees, [], 'a measured checkout is never estimated');
-  // One example: its tries x sides, at most 3 at once; `counts` (Finish the rest) replaces tries x sides.
   assert.equal((await diskPlanOf([ex(1, 'a-11111111')], { ...base, tries: 3, sides: 2 })).needBytes, Math.ceil(1.2 * 303));
   assert.equal((await diskPlanOf([ex(1, 'a-11111111')], { ...base, tries: 1, sides: 2 })).needBytes, Math.ceil(1.2 * 202));
   assert.equal((await diskPlanOf([ex(1, 'a-11111111')], { ...base, tries: 3, sides: 2, counts: { 1: 1 } })).needBytes, Math.ceil(1.2 * 101));
-  // Not measured yet: the start tree plus the patch; a project that is not there (missing, not registered) counts 0.
   p = await diskPlanOf([ex(9, 'b-22222222', { changesBytes: 24 })], { ...base, tries: 1 });
   assert.deepEqual([p.needBytes, trees], [Math.ceil(1.2 * 1024), [{ projectDir: '/b-22222222', sha: SHA }]]);
   assert.equal((await diskPlanOf([ex(9, 'c-33333333'), ex(8, 'z-99999999')], { ...base, tries: 1 })).needBytes, 0);
-  // Free disk unknown: never a refusal. Too little: both sentences, from the same numbers.
   p = await diskPlanOf(four, { ...base, tries: 1, freeDisk: async () => null });
   assert.deepEqual([p.enough, p.freeBytes, p.text], [true, null, null]);
   p = await diskPlanOf(four, { ...base, tries: 1, freeDisk: async () => 700 });
   assert.deepEqual([p.enough, p.text, p.once], [false, diskRefusalText(722, 700), diskRefusalOnceText(722, 700)]);
-  // No example with a project: no plan.
   assert.equal(await diskPlanOf([{ id: 5, project: null }], base), null);
 });
 
@@ -301,11 +298,10 @@ test('final review: the runner takes WORKTREE_STAGE from a leaf module, not the 
   assert.equal(leaf.WORKTREE_STAGE, WORKTREE_STAGE, 'the harness re-exports the same constant');
 });
 
-// U-T1 (F1): a try holds Worca's copy from its start (ensureStartCommit) until its cleanup; one that never got it holds nothing.
 test('a try and the quick check release the copy they held once cleaned up; a try that never got its copy releases nothing', async () => {
   const ex = example();
   const h = harness();
-  const prepareProject = async (e) => { holdCopy(e.project.key); return h.deps.prepareProject(e); };   // as ensureStartCommit does
+  const prepareProject = async (e) => { holdCopy(e.project.key); return h.deps.prepareProject(e); };
   const runner = createTestRunner({ ...h.deps, prepareProject });
   const run = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [ex.id], tries: 2, quickCheck: true });
   await runner.idle(run.id);
@@ -313,7 +309,7 @@ test('a try and the quick check release the copy they held once cleaned up; a tr
   assert.equal(h.prepared.length, 3, 'the quick check and two tries got the copy');
   assert.equal(copyTesting.copyBusy(pin.key), false, 'every hold was released');
 
-  holdCopy(pin.key);   // another try of the project is live
+  holdCopy(pin.key);
   try {
     const refused = createTestRunner({ ...h.deps, prepareProject: async () => { throw Object.assign(new Error('The project folder is missing'), { code: 'NOT_READY' }); } });
     const r2 = await refused.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [example().id], tries: 1 });

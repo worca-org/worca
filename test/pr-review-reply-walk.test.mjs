@@ -1,8 +1,3 @@
-// test/pr-review-reply-walk.test.mjs
-// The plugin's reply workflow walked through the real orchestrator in mock mode on a two-commit
-// repo: task -> gate -> agent -> assemble -> or -> End. A thread with an issue reaches End through
-// the assemble script and stores a verdict core turns into a reply; a task with no thread reaches
-// End through the gate's skip note and stores none.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
@@ -14,7 +9,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readReviewVerdict } from '../src/core/artifacts.mjs';
-import { threadText, replyFromVerdict } from '../src/core/automations.mjs';
+import { threadText, replyFromVerdict } from '../src/core/automation-reviews.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';

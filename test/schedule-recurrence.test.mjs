@@ -1,6 +1,3 @@
-// test/schedule-recurrence.test.mjs
-// The shared recurrence module: timezone maths across DST edges, rule validation,
-// next-occurrence selection, the sentence builder, and the CLI parsers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -23,9 +20,7 @@ test('zoned time: zonedToUtc (plain/gap/fold) and zonedParts/localDate read wall
   await checkRows([
     { name: 'zonedToUtc: plain, gap (spring forward) and fold (autumn) in Europe/Berlin', run: () => {
       assert.equal(zonedToUtc({ y: 2026, m: 9, d: 19, hh: 2, mm: 0 }, BERLIN), Z('2026-09-19T00:00:00Z'));
-      // 2027-03-28 02:30 does not exist: it lands the same distance past the gap (03:30 CEST).
       assert.equal(zonedToUtc({ y: 2027, m: 3, d: 28, hh: 2, mm: 30 }, BERLIN), Z('2027-03-28T01:30:00Z'));
-      // 2026-10-25 02:30 happens twice: the FIRST one (still CEST) wins.
       assert.equal(zonedToUtc({ y: 2026, m: 10, d: 25, hh: 2, mm: 30 }, BERLIN), Z('2026-10-25T00:30:00Z'));
     } },
     { name: 'zonedParts and localDate read wall-clock time in the zone', run: () => {
@@ -41,9 +36,9 @@ test('a nightly rule keeps its wall-clock time across a DST change', () => {
   const r = rule({ freq: 'daily', time: '02:00' }, '2026-10-23');
   const got = previewOccurrences(r, Z('2026-10-23T12:00:00Z'), 4).map((t) => new Date(t).toISOString());
   assert.deepEqual(got, [
-    '2026-10-24T00:00:00.000Z', // CEST, UTC+2
-    '2026-10-25T00:00:00.000Z', // the fold night fires ONCE
-    '2026-10-26T01:00:00.000Z', // CET, UTC+1
+    '2026-10-24T00:00:00.000Z',
+    '2026-10-25T00:00:00.000Z',
+    '2026-10-26T01:00:00.000Z',
     '2026-10-27T01:00:00.000Z',
   ]);
 });
@@ -55,7 +50,7 @@ test('rule kinds: weekday, interval, monthly clamp/last and end conditions produ
       assert.equal(r.time, '02:00');
       assert.deepEqual(r.weekdays, ['mo', 'tu', 'we', 'th', 'fr']);
       assert.equal(describeRule(r), 'Every weekday at 02:00');
-      const now = Z('2026-09-18T16:48:00Z'); // Friday evening
+      const now = Z('2026-09-18T16:48:00Z');
       assert.deepEqual(previewOccurrences(r, now, 3).map((t) => formatInstant(t, BERLIN)),
         ['Mon Sep 21, 02:00', 'Tue Sep 22, 02:00', 'Wed Sep 23, 02:00']);
     } },
@@ -126,10 +121,10 @@ test('parseCron translates what a rule can express and refuses the rest', () => 
 test('parseAt reads local/relative/ISO forms; parseScheduledFor demands an offset', async () => {
   await checkRows([
     { name: 'parseAt reads local forms in the given zone and absolute ISO as-is', run: () => {
-      const nowMs = Z('2026-09-18T16:48:00Z'); // 18:48 in Berlin
+      const nowMs = Z('2026-09-18T16:48:00Z');
       const at = (s) => { const r = parseAt(s, { nowMs, tz: BERLIN }); assert.equal(r.ok, true, r.error); return new Date(r.ms).toISOString(); };
-      assert.equal(at('02:00'), '2026-09-19T00:00:00.000Z');       // next 02:00
-      assert.equal(at('22:00'), '2026-09-18T20:00:00.000Z');       // later today
+      assert.equal(at('02:00'), '2026-09-19T00:00:00.000Z');
+      assert.equal(at('22:00'), '2026-09-18T20:00:00.000Z');
       assert.equal(at('tomorrow 02:00'), '2026-09-19T00:00:00.000Z');
       assert.equal(at('+90m'), '2026-09-18T18:18:00.000Z');
       assert.equal(at('+2h'), '2026-09-18T18:48:00.000Z');
@@ -138,6 +133,34 @@ test('parseAt reads local/relative/ISO forms; parseScheduledFor demands an offse
       assert.equal(at('2026-09-19T02:00:00Z'), '2026-09-19T02:00:00.000Z');
       assert.equal(parseAt('next week', { nowMs, tz: BERLIN }).ok, false);
       assert.equal(parseAt('26:00', { nowMs, tz: BERLIN }).ok, false);
+    } },
+    { name: 'parseAt refuses a date that does not exist', run: () => {
+      const nowMs = Z('2026-09-18T16:48:00Z');
+      const err = (s) => { const r = parseAt(s, { nowMs, tz: BERLIN }); assert.equal(r.ok, false, s); return r.error; };
+      for (const [s, d] of [['2026-02-30 02:00', '2026-02-30'], ['2026-02-30T02:00', '2026-02-30'], ['2026-04-31 02:00', '2026-04-31'],
+        ['2026-00-10 02:00', '2026-00-10'], ['2026-13-01 02:00', '2026-13-01'], ['2026-02-29 02:00', '2026-02-29'],
+        ['2026-02-30T02:00:00Z', '2026-02-30'], ['2026-02-29T02:00+01:00', '2026-02-29'], ['2026-02-30 25:00', '2026-02-30'],
+        ['2026-02-32T00:00:00Z', '2026-02-32']]) {
+        assert.equal(err(s), `--at: "${d}" is not a valid date`, s);
+      }
+      assert.equal(parseAt('2028-02-29 02:00', { nowMs, tz: BERLIN }).ms, Z('2028-02-29T01:00:00Z'));
+      assert.equal(parseAt('2028-02-29T02:00:00Z', { nowMs, tz: BERLIN }).ms, Z('2028-02-29T02:00:00Z'));
+    } },
+    { name: 'parseAt keeps a real date whose clock time daylight saving skips', run: () => {
+      const r = parseAt('2027-03-28 02:30', { nowMs: Z('2026-09-18T16:48:00Z'), tz: BERLIN });
+      assert.equal(r.ms, Z('2027-03-28T01:30:00Z'));
+    } },
+    { name: 'parseScheduledFor refuses a date that does not exist', run: () => {
+      assert.equal(parseScheduledFor('2026-02-30T02:00:00Z').error, 'scheduledFor is not a valid date');
+      assert.equal(parseScheduledFor('2027-02-29T02:00:00+01:00').error, 'scheduledFor is not a valid date');
+      assert.equal(parseScheduledFor('2028-02-29T02:00:00Z').ok, true);
+    } },
+    { name: 'normalizeRule refuses an until or anchor that does not exist', run: () => {
+      const n = (extra) => normalizeRule({ tz: BERLIN, freq: 'daily', time: '02:00', ...extra }, { todayLocal: '2026-09-18' });
+      assert.equal(n({ end: { type: 'until', until: '2026-02-30' } }).error, 'rule.end.until: "2026-02-30" is not a valid date');
+      assert.equal(n({ anchor: '2026-02-30' }).error, 'rule.anchor: "2026-02-30" is not a valid date');
+      assert.equal(n({ end: { type: 'until', until: '2028-02-29' } }).ok, true);
+      assert.equal(n({ anchor: 'junk' }).rule.anchor, '2026-09-18', 'a malformed anchor still falls back to today');
     } },
     { name: 'parseScheduledFor demands an offset', run: () => {
       assert.equal(parseScheduledFor('2026-09-19T02:00:00+02:00').ms, Z('2026-09-19T00:00:00Z'));
@@ -170,7 +193,7 @@ test('sub-daily: every N minutes in a time range on weekdays', () => {
   assert.equal('time' in r, false);
   assert.equal(isSubDaily(r), true);
   assert.equal(describeRule(r), 'Every 15 minutes, 09:00–18:00, weekdays');
-  const now = Z('2026-09-18T15:40:00Z'); // Friday 17:40 Berlin
+  const now = Z('2026-09-18T15:40:00Z');
   assert.deepEqual(previewOccurrences(r, now, 4).map((t) => formatInstant(t, BERLIN)),
     ['Fri Sep 18, 17:45', 'Fri Sep 18, 18:00', 'Mon Sep 21, 09:00', 'Mon Sep 21, 09:15']);
 });
@@ -198,9 +221,9 @@ test('runs closer than 15 minutes are refused, across midnight too', () => {
   refused({ freq: 'daily', times: ['09:00', '09:10'] }, /09:00 and 09:10 are 10 minutes apart/);
   refused({ freq: 'daily', step: { minutes: 17 } }, /23:48 and 00:00 the next day are 12 minutes apart/);
   refused({ freq: 'daily', times: ['00:05', '23:55'] }, /23:55 and 00:05 the next day are 10 minutes apart/);
-  rule({ freq: 'weekly', weekdays: ['mo', 'we'], step: { minutes: 17 } });           // never two days in a row
-  refused({ freq: 'weekly', weekdays: ['mo', 'su'], step: { minutes: 17 } }, /next day/); // Sunday -> Monday
-  rule({ freq: 'weekly', interval: 2, weekdays: ['mo', 'su'], step: { minutes: 17 } }); // that Monday is skipped
+  rule({ freq: 'weekly', weekdays: ['mo', 'we'], step: { minutes: 17 } });
+  refused({ freq: 'weekly', weekdays: ['mo', 'su'], step: { minutes: 17 } }, /next day/);
+  rule({ freq: 'weekly', interval: 2, weekdays: ['mo', 'su'], step: { minutes: 17 } });
   rule({ freq: 'daily', interval: 2, step: { minutes: 17 } });
   refused({ freq: 'daily', time: '02:00', step: { minutes: 15 } }, /one of time, times or step/);
   refused({ freq: 'daily', step: { minutes: 30, from: '18:00', to: '09:00' } }, /cross midnight/);
@@ -214,19 +237,25 @@ test('sub-daily slots are wall-clock across DST: the spring gap has no run, the 
     ['Sun Mar 28, 01:00', 'Sun Mar 28, 01:30', 'Sun Mar 28, 03:00', 'Sun Mar 28, 03:30', 'Sun Mar 28, 04:00']);
   const autumn = rule({ freq: 'daily', step: { minutes: 30, from: '01:30', to: '03:30' } }, '2026-10-24');
   assert.deepEqual(previewOccurrences(autumn, Z('2026-10-24T22:00:00Z'), 5).map(iso), [
-    '2026-10-24T23:30:00.000Z', // 01:30 CEST
-    '2026-10-25T00:00:00.000Z', // 02:00 CEST (the first 02:00 only)
-    '2026-10-25T00:30:00.000Z', // 02:30 CEST
-    '2026-10-25T02:00:00.000Z', // 03:00 CET — the repeated hour does not run again
+    '2026-10-24T23:30:00.000Z',
+    '2026-10-25T00:00:00.000Z',
+    '2026-10-25T00:30:00.000Z',
+    '2026-10-25T02:00:00.000Z',
     '2026-10-25T02:30:00.000Z',
   ]);
-  // A classic one-time rule keeps moving past the gap, as before.
   assert.equal(iso(nextOccurrence(rule({ freq: 'daily', time: '02:30' }, '2027-03-27'), Z('2027-03-27T12:00:00Z'))), '2027-03-28T01:30:00.000Z');
+});
+
+test('a time in the hour the spring clock skips has no run, and the later times of that day keep theirs', () => {
+  const r = rule({ freq: 'daily', times: ['02:15', '03:00'] }, '2027-03-27');
+  const from = Z('2027-03-27T12:00:00Z');
+  assert.equal(formatInstant(nextOccurrence(r, from), BERLIN), 'Sun Mar 28, 03:00');
+  assert.equal(countOccurrences(r, from, Z('2027-03-28T12:00:00Z')).count, 1);
 });
 
 test('until and count keep working with sub-daily rules', () => {
   const u = rule({ freq: 'daily', step: { minutes: 60, from: '09:00', to: '11:00' }, end: { type: 'until', until: '2026-09-19' } });
-  assert.equal(previewOccurrences(u, Z('2026-09-18T00:00:00Z'), 20).length, 6); // 3 a day, 2 days
+  assert.equal(previewOccurrences(u, Z('2026-09-18T00:00:00Z'), 20).length, 6);
   const c = rule({ freq: 'daily', times: ['09:00', '17:00'], end: { type: 'count', count: 3 } });
   assert.equal(previewOccurrences(c, Z('2026-09-18T00:00:00Z'), 20).length, 3);
   assert.equal(nextOccurrence(c, 0, { firedCount: 3 }), null);
@@ -240,7 +269,6 @@ test('countOccurrences and occurrenceStamp', () => {
   assert.equal(countOccurrences(r, a, a + 7 * 86400_000).count, 672);
   assert.equal(occurrenceStamp(Z('2026-09-18T07:15:00Z'), r), '20260918-0915');
   assert.equal(occurrenceStamp(Z('2026-09-18T22:30:00Z'), rule({ freq: 'daily', time: '00:30' })), '20260919');
-  // A Run now extra (#1486): the time to the second, so it never meets a slot's stamp (date, or date-HHMM).
   assert.equal(occurrenceStamp(Z('2026-09-18T22:30:07Z'), rule({ freq: 'daily', time: '00:30' }), { extra: true }), '20260919-003007');
   assert.equal(occurrenceStamp(Z('2026-09-18T07:15:00Z'), r, { extra: true }), '20260918-091500');
 });

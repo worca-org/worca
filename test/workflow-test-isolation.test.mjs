@@ -1,5 +1,3 @@
-// test/workflow-test-isolation.test.mjs — D21/D22: a test try is marked once and every reader leaves it out, except the
-// spending limit. Also the D20 seam (try-body.mjs).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -16,7 +14,7 @@ import { projectKey } from '../src/core/store.mjs';
 import { testTargetOf, tryRunBody, tryTitle } from '../src/core/workflow-tests/try-body.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-delete process.env.WORCA_MOCK;   // isMockRun would answer 'mock' before the test check
+delete process.env.WORCA_MOCK;
 const homes = [];
 let projectDir;
 beforeEach(async () => {
@@ -29,7 +27,6 @@ after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await Promi
 async function seed({ isTest = false, by = null, usd = 0 } = {}) {
   const { id, dir } = await createPipeline(projectDir, { prompt: 'p', title: isTest ? 'Test: x · try 1' : 'normal', startedBy: by, isTest });
   const now = new Date().toISOString();
-  // projectKey binds the NOT NULL column on the INSERT arm of writeState's upsert (test/helpers/db-seed.mjs).
   await writeState(dir, { projectKey: projectKey(projectDir), id, status: 'done', startedAt: now, updatedAt: now, totalCostUsd: usd, steps: [] });
   if (usd) recordCostDelta({ pipelineId: id, amountUsd: usd });
   return id;

@@ -1,4 +1,3 @@
-// test/skills-inject.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm, access } from 'node:fs/promises';
@@ -14,12 +13,11 @@ after(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, f
 test('injectSkills copies a bundle skill into each TARGET .claude/skills (creating parents)', async () => {
   const repoRoot = await tmp();
   const projectDir = await tmp();
-  // seed bundle: repoRoot/skills/imagegen/{SKILL.md,scripts/generate_image.py}
   await mkdir(join(repoRoot, 'skills', 'imagegen', 'scripts'), { recursive: true });
   await writeFile(join(repoRoot, 'skills', 'imagegen', 'SKILL.md'), '# imagegen\n');
   await writeFile(join(repoRoot, 'skills', 'imagegen', 'scripts', 'generate_image.py'), 'print("x")\n');
 
-  const wtA = await tmp(); // fresh dirs with NO .claude/ — cp recursive must create it
+  const wtA = await tmp();
   const wtB = await tmp();
   const resolved = validateSkills(
     [{ skill: 'imagegen', requiredBy: ['artDirector'] }],
@@ -38,14 +36,13 @@ test('injectSkills skips global/project sources (nothing to copy)', async () => 
   const repoRoot = await tmp();
   const projectDir = await tmp();
   const homeDir = await tmp();
-  // seed ONLY a global skill
   await mkdir(join(homeDir, '.claude', 'skills', 'imagegen'), { recursive: true });
   await writeFile(join(homeDir, '.claude', 'skills', 'imagegen', 'SKILL.md'), '# imagegen\n');
   const resolved = validateSkills([{ skill: 'imagegen', requiredBy: ['artDirector'] }], { repoRoot, projectDir, homeDir });
   const wt = await tmp();
   const injected = await injectSkills(resolved, { targets: [wt] });
-  assert.deepEqual(injected, []); // global already on scan path
-  await assert.rejects(access(join(wt, '.claude', 'skills', 'imagegen'))); // nothing copied
+  assert.deepEqual(injected, []);
+  await assert.rejects(access(join(wt, '.claude', 'skills', 'imagegen')));
 });
 
 test('injectSkills with no targets copies nothing but still reports what WOULD be injected', async () => {
@@ -56,21 +53,9 @@ test('injectSkills with no targets copies nothing but still reports what WOULD b
     [{ skill: 'imagegen', requiredBy: ['artDirector'] }],
     { repoRoot, projectDir: await tmp(), homeDir: await tmp() },
   );
-  // The legacy call site filters out projectDir, so an empty list is reachable
-  // (a run whose workDir IS the projectDir) and must not throw.
   assert.deepEqual(await injectSkills(resolved, { targets: [] }), ['imagegen']);
   assert.deepEqual(await injectSkills(resolved, {}), ['imagegen']);
 });
-
-// ── S2: the skill-name shape guard ──────────────────────────────────────────
-// A skill name becomes a PATH SEGMENT twice — `injectSkills`' `join(t, '.claude',
-// 'skills', skill)` and `assembleSkills`' `join(target, effective)` — and it arrives
-// from agent frontmatter (`requiresSkills`) or, on resume, from a disk-read
-// `run.json.skillResolutions`. `createWorktree` already guards its two path segments
-// (pipelineId, checkoutName) with exactly this regex plus the dot cases; this is the
-// same standard applied at the declared-skill choke point. LOUD here (preflight,
-// before any node runs) is right: a traversing name in an agent's frontmatter is an
-// authoring bug the user must see, not something to quietly drop.
 
 test('S2: validateSkills REJECTS a traversing / dotted / empty skill name, loudly', async () => {
   const ctx = { repoRoot: await tmp(), projectDir: await tmp(), homeDir: await tmp() };
@@ -98,8 +83,6 @@ test('S2: the invalid-name abort names every offender and its agents, and wins o
       assert.match(err.message, /\.\.\/escape/);
       assert.match(err.message, /artDirector/);
       assert.match(err.message, /planner, zed/);
-      // The shape guard runs BEFORE the unresolvable check, so a traversal is always
-      // reported as a traversal and never masked by a "not found" listing.
       assert.doesNotMatch(err.message, /Searched:/);
     } },
     { name: 'S2: an invalid name is rejected even when an UNRESOLVABLE name is also present', run: async () => {

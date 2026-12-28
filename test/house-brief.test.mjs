@@ -1,16 +1,18 @@
-// test/house-brief.test.mjs — the deterministic house brief (slice 2): sources, word budget, pins, hash gate.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { memoryRoot, projectScope, writeMemory } from '../src/core/memory-store.mjs';
 import { projectStorePath } from '../src/core/store.mjs';
 import { proseWords } from '../src/shared/human-estimate.mjs';
 import {
-  ensureHouseBrief, renderHouseBrief, isKnownBugMemory, endpointLines, tokenLines, planLine, claudeMdLines,
+  collectHouseBriefSources, ensureHouseBrief, renderHouseBrief, isKnownBugMemory, endpointLines, tokenLines, planLine, claudeMdLines,
   componentLine, cardTypeNames, workflowLines, normalisePins, writeHouseBriefPins, HOUSE_BRIEF_WORD_BUDGET, HOUSE_BRIEF_FILE,
 } from '../src/core/house-brief.mjs';
+import { PROPOSAL_CARD_TYPES } from '../src/shared/chat-card-types.mjs';
+import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -132,11 +134,56 @@ test('extractors: tokens only from bare :root, endpoints skip body parsers, clos
   assert.deepEqual(claudeMdLines('# T\n```\ncode\n```\n- keep me'), ['T', 'keep me']);
 });
 
+test('a component file with nothing to say about itself is listed by its bare path', () => {
+  const bare = [
+    'import a from "a";\n', '', '//\n// \nexport {};', '// ui/public/x.mjs\nexport {};', '// ui/public/x.mjs —\nexport {};',
+    '// ----------\n// ==========\nexport {};', '// @ts-check\nexport {};', '// eslint-disable-next-line no-control-regex\nconst R = /x/;',
+  ];
+  for (const text of bare) assert.equal(componentLine('ui/public/x.mjs', text), 'ui/public/x.mjs', JSON.stringify(text));
+  assert.equal(componentLine('ui/public/x.mjs', '// @ts-check\n// The x view. More.\nexport {};'), 'ui/public/x.mjs — The x view.');
+});
+
+test('a route is listed by method and path from the code; only a real note above it adds words', () => {
+  const route = "app.get('/api/foo-bar', h);";
+  const bare = ['', '// GET /api/foo-bar\n', '// GET /api/foo-bar —\n', '// GET /api/foo-bar — \n', '// GET /api/foo-bar -> \n', '// the foo\n'];
+  for (const above of bare) assert.deepEqual(endpointLines(above + route), ['GET /api/foo-bar'], JSON.stringify(above));
+  for (const dash of [' — ', '—', ' - ', ' -> ']) assert.deepEqual(endpointLines(`// GET /api/foo-bar${dash}List the foo. More.\n${route}`), ['GET /api/foo-bar — List the foo.'], dash);
+});
+
+test('the brief of a project without comments lists its component files and routes and has no loose dash', async () => {
+  const dir = tmpDir('worca-cc-house-brief-bare-');
+  put(dir, 'ui/public/shape/check-row.mjs', "registerChatCard('receipt', build);\n");
+  put(dir, 'ui/public/shape/fit-row.mjs', 'export const fit = 1;\n');
+  put(dir, 'ui/server.mjs', "app.get('/api/things', h);\napp.post('/api/run', h);\n");
+  const { lines } = await collectHouseBriefSources({ projectKey: null, projectDir: dir });
+  assert.deepEqual(lines.components, ['ui/public/shape/check-row.mjs', 'ui/public/shape/fit-row.mjs']);
+  assert.deepEqual(lines.endpoints, ['GET /api/things', 'POST /api/run']);
+  assert.doesNotMatch(renderHouseBrief(lines).text, /—\s*$/m);
+});
+
 test('extractors: components, card types, workflows', () => {
   assert.equal(componentLine('ui/public/x.mjs', '// ui/public/x.mjs\n// the x view. More.\nexport {};'), 'ui/public/x.mjs — the x view.');
   assert.equal(componentLine('ui/public/y.mjs', 'import a from "a";'), 'ui/public/y.mjs');
   assert.deepEqual(cardTypeNames("const ASK_COMPOSER_CARD_TYPES = ['agent-draft','script-draft'];\nif (card.type === 'web') {}"), ['web', 'agent-draft', 'script-draft']);
+  assert.deepEqual(cardTypeNames("export const CARD_TYPES = new Set([\n  'metrics', 'policy',\n  // a composer card's line\n  'canvas-edit',\n]);"),
+    ['metrics', 'policy', 'canvas-edit'], 'a Set of types counts like a list');
+  assert.deepEqual(cardTypeNames("const A_CARD_TYPES = Object.freeze(['x-one']);\nconst B_CARD_TYPE = 'x-two';"), ['x-one', 'x-two']);
+  assert.deepEqual(cardTypeNames("export const X_CARD_BUILDERS = Object.freeze({\n  one: buildOne,\n  'two-b': (b) => build(b),\n});\nconst other = { three: 3 };"), ['one', 'two-b'],
+    'a table from type to builder counts by its keys');
   assert.deepEqual(workflowLines('wf.mjs', "deepFreeze({ id: 'wf_default', name: 'Default', nodes: [] })"), ['wf_default — Default (wf.mjs)']);
+});
+
+test('a broken workflow file costs the brief that file only', async () => {
+  const dir = tmpDir('worca-cc-house-brief-');
+  put(dir, 'workflows/a.json', '{ "id": "wf_a", ');
+  put(dir, 'workflows/b.json', '{ "id": "wf_b", "name": "B", "nodes": [] }');
+  const { lines } = await collectHouseBriefSources({ projectKey: null, projectDir: dir });
+  assert.deepEqual(lines.workflows, ['wf_b — B (workflows/b.json)']);
+});
+
+test('the brief of this repository names every settings card the chat can propose', async () => {
+  const { lines } = await collectHouseBriefSources({ projectKey: null, projectDir: fileURLToPath(new URL('..', import.meta.url)) });
+  assert.deepEqual([...PROPOSAL_CARD_TYPES].filter((type) => !lines['card-types'].some((l) => l.startsWith(`${type} (`))), []);
 });
 
 test('pins: blank dropped, duplicates collapsed, limits rejected', () => {
@@ -150,4 +197,13 @@ test('pins: blank dropped, duplicates collapsed, limits rejected', () => {
 test('renderHouseBrief is deterministic', () => {
   const lines = { memory: ['a — b'], endpoints: ['GET /x'] };
   assert.equal(renderHouseBrief(lines, ['p']).text, renderHouseBrief(lines, ['p']).text);
+});
+
+test('a review of a project whose brief cannot be made goes on without one', async () => {
+  const { key, dir } = await fixture();
+  mkdirSync(join(projectStorePath(key), HOUSE_BRIEF_FILE), { recursive: true });
+  const orch = createOrchestrator({ projectDir: dir, claude: { mock: true } });
+  orch.members = [{ projectKey: key, projectDir: dir }];
+  await assert.rejects(ensureHouseBrief({ projectKey: key, projectDir: dir }));
+  assert.equal(await orch._fitHouseBrief(), '');
 });

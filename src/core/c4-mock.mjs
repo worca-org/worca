@@ -1,11 +1,6 @@
-// src/core/c4-mock.mjs — the offline stand-in for the Architecture (C4) architect (mockRole
-// `c4-architect`). It honours the person's setup answers exactly as the real agent must: a new
-// file at `newPath` with the chosen bands (a preset, or "My own" lines with their criteria), or an
-// in-place edit of the chosen file. The file it writes is a small but real LikeC4 model, so the
-// deterministic cards after it (c4Check, c4Render) run for real on a mock run and the Artifacts
-// tab has a genuine .c4 to open.
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
+import { readJsonFileSync } from './json-file.mjs';
 
 export const C4_SETUP_FILE = 'c4-setup.json';
 export const C4_FOUND_FILE = 'c4-found.json';
@@ -29,7 +24,6 @@ const PRESETS = {
 const slug = (s, i) => (String(s).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'b$1') || `band${i + 1}`);
 const q = (s) => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
-/** "Name — criteria" lines (two-space indent = a frame in the band above) → bands. Exported for tests. */
 export function parseBandLines(text) {
   const bands = [];
   for (const raw of String(text || '').split(/\r?\n/)) {
@@ -50,7 +44,6 @@ export function bandsFor(values = {}) {
   return preset.map(([id, title, criteria]) => ({ id, title, criteria, frames: [] }));
 }
 
-/** The mock model: one system with an app and a store, every band holding one tile. */
 export function mockC4Source(bands, { title = 'Mock system' } = {}) {
   const leaves = ['user', 'app', 'store', 'api'];
   const lines = [
@@ -82,17 +75,10 @@ export function mockC4Source(bands, { title = 'Mock system' } = {}) {
   return lines.join('\n');
 }
 
-function readJson(p) { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } }
-
-/**
- * Write the mock model and the envelope. `modelPath` is the architect's `model` port path (in the
- * pipeline dir, where the setup answers and discovery result also live); `cwd` the run's checkout;
- * `members` the workspace members' checkouts ({ key, dir }) when the run spans several.
- */
 export function writeMockC4({ modelPath, cwd, members = [] }) {
   const pdir = dirname(modelPath);
-  const values = (readJson(join(pdir, C4_SETUP_FILE)) || {}).values || {};
-  const found = readJson(join(pdir, C4_FOUND_FILE)) || { files: [] };
+  const values = (readJsonFileSync(join(pdir, C4_SETUP_FILE), null) || {}).values || {};
+  const found = readJsonFileSync(join(pdir, C4_FOUND_FILE), null) || { files: [] };
   const listed = Array.isArray(found.rootDirs) ? found.rootDirs.filter((r) => r && r.dir) : [];
   const roots = listed.length > 1 ? listed : members.length ? members : [{ key: listed[0]?.key ?? null, dir: cwd }];
   const workspace = roots.length > 1;

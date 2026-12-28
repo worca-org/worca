@@ -1,7 +1,3 @@
-// test/ui-design-hud-model.test.mjs — the Design stage model's HUD, agent rows and plan rows
-// (ui/public/design/stage-model.mjs): `selectHud`, `selectAgentRows`, `selectPlanRows` and their string helpers, the
-// plain objects hud.mjs, agents-panel.mjs and plan-list.mjs paint. Frames come from
-// test/helpers/design-stage-frames.mjs, shaped as P2 sends them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

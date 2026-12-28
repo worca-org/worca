@@ -1,19 +1,9 @@
-// src/core/exec-env/docker-egress-relay.mjs
-// The in-sandbox half of the Local sandbox (Docker) network relay (docs/local-sandbox.md "Network"). The container has
-// no network at all (`--network none`); this listens on 127.0.0.1:<port> inside it, where HTTPS_PROXY points, and
-// carries each accepted connection over its own stdin/stdout to Worca on the host, which applies the project's network
-// policy and dials out (backends/docker-egress.mjs). It decides nothing: whatever it sends, the host checks.
-// Node built-ins only: Worca uploads this one file into each container (/run/worca) and runs it as uid 990, so the
-// agents (uid 1000) can neither stop it nor read its memory.
-//
-// Frames are JSON lines. To the host: {ready: port}, {o: id} opened, {d: id, b: base64} data, {e: id} the agent's side
-// ended, {c: id} closed, {p: id} / {r: id} pause / resume the host side of id. From the host: d, e, c, p and r for id.
 import net from 'node:net';
 
 const port = Number(process.argv[2]) || 0;
 const MAX_CONNS = 256;
 const MAX_LINE = 8 * 1024 * 1024;
-const MAX_PENDING = 16 * 1024 * 1024;   // bytes queued to one agent socket before the host is asked to pause
+const MAX_PENDING = 16 * 1024 * 1024;
 
 const conns = new Map();
 let seq = 0; let stalled = false;
@@ -68,5 +58,4 @@ process.stdin.on('data', (d) => {
   }
   if (buf.length > MAX_LINE) { process.stderr.write('egress relay: a frame from the host is too long\n'); process.exit(3); }
 });
-// The host went away (Worca stopped, or the exec stream dropped): nothing can be relayed any more.
 process.stdin.on('end', () => process.exit(0));

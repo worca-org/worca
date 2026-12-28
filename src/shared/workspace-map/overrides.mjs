@@ -1,9 +1,3 @@
-// src/shared/workspace-map/overrides.mjs
-// Human review of a map (spec §5.9 as amended by the plan index): confirm / reject an edge by
-// its stable id, add / remove manual edges. Overrides live apart from the map, so a re-scan
-// replaces the map and the overrides still apply — the edge id hashes (from, to, kind, norm),
-// never a file or line. Every function returns a NEW doc; the input is never mutated.
-
 import { MAP_VERSION } from './limits.mjs';
 import { KINDS, checkOverrides } from './schema.mjs';
 import { manualEdgeId } from './ids.mjs';
@@ -11,30 +5,18 @@ import { normBody, normKey } from './keys.mjs';
 
 const byStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const clean = (overrides) => checkOverrides(overrides ?? emptyOverrides()).value;
-/** A map value shown as text: a corrupt map_json may hold an object there (`{"toString": null}`),
- *  whose String() throws. */
 const text = (v) => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
 
 export function emptyOverrides() {
   return { version: MAP_VERSION, edges: {}, manual: [] };
 }
 
-/** A manual edge is a person's assertion: no scan measured it, so its confidence is null. A
- *  missing edge was confirmed by a person on an earlier scan: 'verified'. A stale review (a
- *  rejection whose edge is gone) asserts no edge at all: null. */
 const synthetic = (o, state, extra) => ({
   id: o.id, from: o.from, to: o.to, kind: o.kind, norm: null, display: o.display, label: null,
   detail: o.detail ?? '', confidence: state === 'missing' ? 'verified' : null, sources: [state === 'manual' ? 'manual' : 'override'],
   evidence: { from: [], to: [] }, ...extra, state,
 });
 
-/** map.edges merged with overrides. Each returned edge = the map edge (or manual/missing/stale
- *  synthetic edge) + { state }. auto: no override; confirmed/rejected: override on a present
- *  edge; manual: overrides.manual (synthetic edge, confidence null, no evidence); missing: a
- *  CONFIRMED override whose id is absent from map.edges (synthetic edge from the snapshot,
- *  confidence 'verified', no evidence); stale: a REJECTED override whose id is absent (synthetic
- *  edge from the snapshot, confidence null, no evidence) — a review to clear, never an edge.
- *  Synthetic edges carry norm: null. Sorted by from, to, kind, display. map may be null. */
 export function effectiveEdges(map, overrides) {
   const ov = clean(overrides);
   const edges = Array.isArray(map?.edges)
@@ -50,12 +32,7 @@ export function effectiveEdges(map, overrides) {
     || byStr(text(a.display), text(b.display)) || byStr(a.id, b.id));
 }
 
-/** state: 'confirmed'|'rejected'|null → new doc (null clears). `edge` needs id, from, to, kind,
- *  display (the snapshot; display clipped to 300 chars so the stored doc stays valid). Throws only
- *  on a programmer error (bad state or no edge id). */
 export function setEdgeState(overrides, edge, state, at) {
-  // C4: only a scanned edge (x_…) carries a state — any other id would be stored, then dropped by
-  // the next clean() (and '__proto__' would re-parent the edges object).
   if (!edge || typeof edge.id !== 'string' || !/^x_[0-9a-f]{12}$/.test(edge.id)) throw new TypeError('setEdgeState: edge.id must be an x_ edge id');
   if (state !== null && state !== 'confirmed' && state !== 'rejected') throw new TypeError(`setEdgeState: bad state ${state}`);
   const next = clean(overrides);
@@ -64,15 +41,12 @@ export function setEdgeState(overrides, edge, state, at) {
   return next;
 }
 
-/** → { overrides, edge } — or { overrides (unchanged copy), edge: null, error } when the input
- *  is not a valid manual edge (so an API route can answer 400 without a try/catch). */
 export function addManualEdge(overrides, input, at) {
   const { from, to, kind, display, detail: rawDetail } = input && typeof input === 'object' ? input : {};
-  const detail = rawDetail ?? ''; // a JSON body's `"detail": null` means no detail, like an absent one
+  const detail = rawDetail ?? '';
   const next = clean(overrides);
   const d = typeof display === 'string' ? display.trim() : '';
   let error = null;
-  // The same rules checkOverrides applies on every later read: an edge it would drop is refused here.
   if (typeof from !== 'string' || !from.trim() || typeof to !== 'string' || !to.trim()) error = 'from and to must be member keys';
   else if (from === to) error = 'from and to must differ';
   else if (!KINDS.includes(kind)) error = `kind must be one of ${KINDS.join(', ')}`;
@@ -88,19 +62,14 @@ export function addManualEdge(overrides, input, at) {
   return { overrides: next, edge };
 }
 
-/** → new doc (unknown id → unchanged copy) */
 export function removeManualEdge(overrides, id) {
   const next = clean(overrides);
   next.manual = next.manual.filter((m) => m.id !== id);
   return next;
 }
 
-/** Separates the parts of a match key: no member key, kind or soft key holds a NUL. */
 const SEP = String.fromCharCode(0);
 
-/** What an agent may reword while the relation stays the same (M14): the key read from the display (for
- *  `other` its folded label), for http the path without its method; a display its kind cannot key is folded
- *  as text. null for an empty display, which never matches. */
 function softKey(kind, display) {
   const d = text(display).replace(/\s+/g, ' ').trim();
   if (!d) return null;
@@ -111,19 +80,11 @@ function softKey(kind, display) {
   return `http:${body.slice(body.indexOf(' ') + 1)}`;
 }
 
-/** The method an http display names ('*' when it names none; '*' for every other kind). */
 function methodOf(kind, display) {
   const body = kind === 'http' ? normBody(normKey('http', text(display))) : '';
   return body ? body.slice(0, body.indexOf(' ')) : '*';
 }
 
-/** Finalize (D7, M14): an override whose edge id the new map lacks (an orphan) moves onto the map edge an
- *  agent reworded it into, only on a UNIQUE match both ways: exactly one orphan and exactly one map edge
- *  marked `agentKeyed` share (from, to, kind, soft key) — a reviewed one counts — that edge carries no
- *  override of its own, and for http their methods agree (the same, or either one unnamed). The moved override
- *  keeps its state and `at` and takes the edge's snapshot. Every other orphan stays under its old id: never
- *  dropped, never applied to another edge. → a new doc, or `overrides` itself when nothing moves (the input is never mutated).
- *  Never throws: finalize runs it inside its write transaction. */
 export function rekeyOverrides(overrides, map) {
   const ov = clean(overrides);
   const edges = Array.isArray(map?.edges)
@@ -140,7 +101,6 @@ export function rekeyOverrides(overrides, map) {
   let moved = false;
   for (const [k, ids] of orphans) {
     const hits = targets.get(k) || [];
-    // a reviewed edge of the same soft key counts too: beside it, the unreviewed one is no unique match
     if (ids.length !== 1 || hits.length !== 1 || Object.hasOwn(ov.edges, hits[0].id)) continue;
     const o = ov.edges[ids[0]];
     const e = hits[0];
@@ -154,10 +114,5 @@ export function rekeyOverrides(overrides, map) {
   return moved ? ov : overrides;
 }
 
-/** M15: the edges a review leaves standing — `edges` with the workspace's overrides applied: first moved
- *  onto an edge an agent reworded this scan (rekeyOverrides, as finalize will), then merged
- *  (effectiveEdges). A rejected edge and a confirmed one the scan no longer finds are gone, a manual edge
- *  is in. An allowlist: any other state (stale, or a later one) never orders or briefs anything. The scan
- *  orders the map by them (join.mjs), and so does a member's removal (workspaces.mjs). */
 const LIVE_STATES = Object.freeze(['auto', 'confirmed', 'manual']);
 export const liveEdges = (edges, overrides) => effectiveEdges({ edges }, rekeyOverrides(overrides, { edges })).filter((e) => LIVE_STATES.includes(e.state));

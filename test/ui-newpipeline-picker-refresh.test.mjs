@@ -1,8 +1,3 @@
-// test/ui-newpipeline-picker-refresh.test.mjs
-// Re-entering the New Pipeline view must re-fill the workflow + guardrail
-// pickers: a workflow saved in Composer (or a guardrail set created in
-// Guardrails) only appeared after a full page reload, and a workflow re-saved
-// with a new topology kept painting the cached one.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -21,8 +15,6 @@ const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () =
 
 const WF_A = { id: 'wf_a', name: 'Alpha', steps: [[{ id: 's0_0', key: 'planner' }]], feedbacks: [] };
 const WF_A2 = { ...WF_A, steps: [[{ id: 's0_0', key: 'planner' }], [{ id: 's1_0', key: 'reviewer' }]] };
-// The server's list carries the FULL built-in template first (Composer's list
-// renders its topology too).
 const WF_DEFAULT = {
   id: 'wf_default', name: 'Default',
   steps: [[{ id: 's_clarify', key: 'clarify' }], [{ id: 's0_0', key: 'planner' }], [{ id: 's3_0', key: 'reviewer' }]],
@@ -39,7 +31,6 @@ async function boot() {
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
-  // Composer's paintWires schedules through rAF; jsdom has none.
   window.requestAnimationFrame = globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
   window.cancelAnimationFrame = globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
   window.fetch = (url) => {
@@ -47,7 +38,6 @@ async function boot() {
     server.calls.push(u);
     if (u.includes('/api/projects')) return json({ projects: [{ name: 'proj', path: '/tmp/proj', exists: true }] });
     if (u.endsWith('/api/workflows')) return json({ workflows: [WF_DEFAULT, ...server.workflows] });
-    // New run reads ?use=live (what a run uses, plans/workflow-tests-plan.md D15).
     const m = u.match(/\/api\/workflows\/([^/?]+)(?:\?.*)?$/);
     if (m) {
       const wf = server.workflows.find((w) => w.id === decodeURIComponent(m[1]));
@@ -60,7 +50,7 @@ async function boot() {
     return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'HTMLInputElement', 'HTMLSelectElement']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -79,8 +69,6 @@ const optionIds = (sel) => [...sel.options].map((o) => o.value);
 test('workflows and guardrail sets created while away show in the pickers on returning to New Pipeline, and boot fetches the workflow list once per owner', async () => {
   const { window, server } = await boot();
   await checkRows([
-    // First: the count is of the boot's own fetches, before any re-entry re-fetches the list.
-    // Run presets are always on: loadPresets reads the list for the presets' workflow names, besides loadConfig's fill.
     { name: 'boot itself does not double-fetch the workflow list (loadConfig owns the picker\'s first fill, loadPresets the preset names)', run: async () => {
       const listCalls = server.calls.filter((u) => u.endsWith('/api/workflows')).length;
       assert.equal(listCalls, 2);
@@ -90,7 +78,7 @@ test('workflows and guardrail sets created while away show in the pickers on ret
       assert.deepEqual(optionIds(sel), ['wf_auto', 'wf_default'], 'boot: Auto + Default only');
 
       await go(window, 'workflows');
-      server.workflows.push(WF_A);                       // what Composer's save does server-side
+      server.workflows.push(WF_A);
       await go(window, 'new');
       assert.deepEqual(optionIds(sel), ['wf_auto', 'wf_default', 'wf_a'], 'picker re-fetched on re-entry');
       assert.equal(sel.value, 'wf_default', 'active selection preserved');
@@ -119,7 +107,7 @@ test('re-entry drops the per-id memo so a re-saved workflow repaints with its ne
   assert.deepEqual(rows(), ['s0_0'], 'one node before the re-save');
 
   await go(window, 'workflows');
-  server.workflows.splice(0, 1, WF_A2);              // same id, new topology
+  server.workflows.splice(0, 1, WF_A2);
   await go(window, 'new');
   assert.equal(sel.value, 'wf_a', 'selection kept across the refresh');
   assert.deepEqual(rows(), ['s0_0', 's1_0'], 'accordion painted from the re-fetched topology');
@@ -134,7 +122,6 @@ test('Simple lists Auto, Default and the workflows saved from chat (origin auto)
   );
   const doc = window.document;
   const sel = doc.getElementById('workflowSelect');
-  // As ui-level.mjs dispatches it (test/ui-run-presets-form.test.mjs): onLevelChange → refreshNewPipelinePickers.
   const setLevel = async (level, previous) => {
     doc.documentElement.dataset.level = level;
     doc.dispatchEvent(new window.CustomEvent('worca:level', { detail: { level, previous } }));
@@ -145,7 +132,6 @@ test('Simple lists Auto, Default and the workflows saved from chat (origin auto)
   assert.equal(sel.value, 'wf_default', 'the selection is kept');
   await setLevel('advanced', 'simple');
   assert.deepEqual(optionIds(sel), ['wf_auto', 'wf_default', 'wf_chat', 'wf_mine', 'wf_plug'], 'Advanced: every saved workflow');
-  // The workflow already wanted stays listed in Simple whatever it is: a non-default value is never hidden from its run.
   sel.value = 'wf_mine';
   sel.dispatchEvent(new window.Event('change'));
   await tick(10);

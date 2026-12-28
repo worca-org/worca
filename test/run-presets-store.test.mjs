@@ -1,5 +1,3 @@
-// test/run-presets-store.test.mjs — run presets in SQLite (src/core/run-presets-store.mjs): a preset keeps the run's
-// choices and never its task, names are unique per owner, and one owner never sees another's.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -46,10 +44,8 @@ test('update renames and re-scopes; a global scope drops branch names; bad input
 const FULL = { workflowId: 'wf_default', guardrailsId: 'normal', sourceBranch: 'main', sameAsSource: true, mock: true,
   overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5', effort: 'medium', fanOut: false },
     n_impl: { model: 'claude-opus-5-5', effort: 'high', fanOut: true } }, wires: { w5: { maxCycles: 2 } } } };
-// What POST /api/run carries besides the picks: never part of a setup.
 const TASK = { prompt: 'fix login', title: 'Fix login', promptMarkdown: '# x', extras: ['a.md'], featureBranch: 'feat/x',
   allowUnguardedEngine: true, pastTeamCap: true, policyReason: 'r', scheduledFor: '2026-10-18T10:00:00.000Z', projectDir: '/tmp/api' };
-// The start path's capture (ui/server.mjs runSetupOf), minus snapshotFor: the run's own target kind keeps branch names.
 const runSetupOfBody = (body) => setupFromBody(body, { scope: 'project' });
 const seedRun = (id, runSetup, { target = 'project', ws = null } = {}) => getDb()
   .prepare('INSERT INTO pipelines (id, project_key, workspace_key, target, run_setup) VALUES (?, ?, ?, ?, ?)')
@@ -96,7 +92,6 @@ test('a preset saved from a run equals the preset saved from the same picks in N
   seedRun('runeq001', stored);
   const scope = { kind: 'project', ref: 'api-12345678' };
   const fromRun = createPresetFromRun('runeq001', { name: 'From run', scope });
-  // New run's Save current setup…: presetSetupFromForm → setupFromBody(draft, { scope: 'project' }) → createPreset.
   const byHand = createPreset({ name: 'By hand', scope, setup: setupFromBody({ ...FULL, title: 'other', prompt: 'other' }, { scope: 'project' }) });
   assert.deepEqual(fromRun.setup, byHand.setup);
   assert.deepEqual(fromRun.scope, byHand.scope);

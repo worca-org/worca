@@ -1,4 +1,3 @@
-// test/graph-isomorphic.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isomorphic, nodeLabel, wireLabel } from '../src/shared/graph/isomorphic.mjs';
@@ -7,9 +6,6 @@ import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs'
 import { checkRows } from './helpers/rows.mjs';
 
 const seed = (id) => SEED_TEMPLATES.find((t) => t.id === id);
-/** The same graph with every id renamed, positions moved and tunables added. The
- *  seeds are deep-frozen, so every wire's `config` is COPIED (a shallow spread would
- *  keep the frozen object and a later `maxCycles = 5` would throw). */
 function disguise(tpl) {
   const map = new Map(tpl.nodes.map((n, i) => [n.id, `z_${i}`]));
   return {
@@ -34,15 +30,12 @@ test('nodeLabel/wireLabel: tunables and positions invisible; topology config, lo
     { name: 'the agent key and awaitAll are part of the label', run: () => {
       assert.notEqual(nodeLabel({ kind: 'agent', key: 'planner', config: {} }), nodeLabel({ kind: 'agent', key: 'implementer', config: {} }));
       assert.notEqual(nodeLabel({ kind: 'agent', key: 'reviewer', config: { awaitAll: true } }), nodeLabel({ kind: 'agent', key: 'reviewer', config: {} }));
-      // Two agents with IDENTICAL ports (reviewer / workspaceReviewer) must not match:
-      // Auto must never reuse a workspace-only pipeline for a project run.
       const swap = (tpl, from, to) => ({ ...tpl, nodes: tpl.nodes.map((n) => (n.key === from ? { ...n, key: to } : { ...n })) });
       assert.equal(isomorphic(seed('wf_quick-fix'), swap(seed('wf_quick-fix'), 'reviewer', 'workspaceReviewer')), null);
     } },
     { name: 'a script node is identified by its key, like an agent node', run: () => {
       assert.notEqual(nodeLabel({ kind: 'script', key: 'shell', config: {} }), nodeLabel({ kind: 'script', key: 'gitDiff', config: {} }));
       assert.notEqual(nodeLabel({ kind: 'script', key: 'shell', config: {} }), nodeLabel({ kind: 'agent', key: 'shell', config: {} }));
-      // v2 R7: what a script card RUNS is topology, not tuning — a different command is a different graph.
       assert.notEqual(nodeLabel({ kind: 'script', key: 'shell', config: { params: { command: 'npm test' } } }),
         nodeLabel({ kind: 'script', key: 'shell', config: { params: { command: 'rm -rf build' } } }));
       assert.notEqual(nodeLabel({ kind: 'script', key: 'shell', config: {} }), nodeLabel({ kind: 'script', key: 'shell', config: { awaitAll: true } }));
@@ -69,7 +62,7 @@ test('one agent more or less, or a different loop budget, is not a match', () =>
   assert.equal(isomorphic(seed('wf_quick-fix'), budget), null);
   const rewired = disguise(seed('wf_quick-fix'));
   const w = rewired.wires.find((x) => x.to.port === 'done');
-  w.to.port = 'await';                       // same nodes, one wire lands elsewhere
+  w.to.port = 'await';
   assert.equal(isomorphic(seed('wf_quick-fix'), rewired), null);
 });
 

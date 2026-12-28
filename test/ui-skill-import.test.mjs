@@ -1,8 +1,3 @@
-// test/ui-skill-import.test.mjs — the Import skill modal (skills registry spec §6.4, §5, §2b-8): the four sources and the
-// source each builds (Paste's Name optional), Browse, a git repository's skill folders offered as a pick, the preview step
-// (the name from SKILL.md, read-only; file tree with sizes and flags; summary, limits; the consent with its shell-block and
-// hooks lines), Import, Back/Cancel discarding the stage, refusals in the modal, problems blocking Import, the hosted
-// sources; and the Skills view's Import skill button.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -30,13 +25,11 @@ const INS = {
     { path: 'references/example.env', kind: 'token', text: 'text shaped like an API token' },
     { path: 'references/example.env', kind: 'token', text: 'text shaped like an API token' }],
 };
-// An escaping symlink is a problem as well as a finding: never copied, and Import is blocked.
 const LINKED = { ...INS, problems: ['references/schema.sql: a link that leaves the skill folder'],
   findings: [...INS.findings, { path: 'references/schema.sql', kind: 'symlink', text: '→ ../../db/schema.sql leaves the folder' }] };
 const STAGE = '0123456789abcdef';
 
-// `shows`: the fake modal answers app.js's `shows(node)` (is this node in the open dialog?), as the real shell does.
-function harness({ over = {}, home = [{ name: 'graphify', description: 'Any input to a knowledge graph' }], folderImports, shows = false } = {}) {
+function harness({ over = {}, onRefused, home = [{ name: 'graphify', description: 'Any input to a knowledge graph' }], folderImports, shows = false } = {}) {
   const calls = [];
   const done = [];
   const modal = { opened: null, open(title, body, actions) { this.opened = { title, body, actions }; }, close() { this.opened = null; },
@@ -51,7 +44,7 @@ function harness({ over = {}, home = [{ name: 'graphify', description: 'Any inpu
     if (key === 'GET /api/skills/home') return { ok: true, status: 200, data: { skills: home } };
     return { ok: true, status: 200, data: { ok: true } };
   };
-  openSkillImport({ api, modal, doc, onDone: (x) => { done.push(x); }, ...(folderImports === undefined ? {} : { folderImports }) });
+  openSkillImport({ api, modal, doc, onDone: (x) => { done.push(x); }, onRefused, ...(folderImports === undefined ? {} : { folderImports }) });
   return { modal, calls, done, posts: () => calls.filter(([m]) => m !== 'GET') };
 }
 const body = (m) => m.opened.body;
@@ -141,7 +134,6 @@ test('Git URL, Paste and your Claude Code skills build their sources; Paste\'s N
   const p2 = harness();
   click(body(p2.modal).querySelector('[data-imp-src="paste"]'));
   type(body(p2.modal).querySelector('[data-imp="pname"]'), ' notes ');
-  // A SKILL.md with frontmatter but no name: (P1 refuses one with no frontmatter at all, so the Name never rescues that).
   type(body(p2.modal).querySelector('[data-imp="content"]'), '---\ndescription: Notes\n---\nPlain instructions.\n');
   await act(p2.modal, 'Preview');
   assert.deepEqual(sourceSent(p2), { source: { kind: 'paste', content: '---\ndescription: Notes\n---\nPlain instructions.\n', name: 'notes' } });
@@ -279,7 +271,7 @@ test('a preview that lands after Cancel, after another source was picked or afte
   const x = harness({ shows: true, over: { 'POST /api/skills/import/preview': () => d.answer } });
   type(body(x.modal).querySelector('[data-imp="path"]'), '/src/db-migrations');
   reading = act(x.modal, 'Preview');
-  x.modal.opened = null;   // the shell's own Close: no Cancel runs
+  x.modal.opened = null;
   d.land();
   await reading;
   await settle();
@@ -313,6 +305,48 @@ test('a preview that lands after Cancel, after another source was picked or afte
   assert.deepEqual([i.modal.opened, i.done.length], [null, 1]);
 });
 
+test('an Import that lands after its dialog was closed leaves the dialog opened since', async () => {
+  let land;
+  const m = harness({ shows: true, over: { 'POST /api/skills/import': () => new Promise((r) => { land = () => r({ ok: true, status: 200, data: { ok: true, id: 'skill:library:db-migrations' } }); }) } });
+  type(body(m.modal).querySelector('[data-imp="path"]'), '/src/db-migrations');
+  await act(m.modal, 'Preview');
+  const importing = act(m.modal, 'Import');
+  m.modal.open('New set', doc.createElement('form'), []);
+  land();
+  await importing;
+  assert.equal(m.modal.opened?.title, 'New set');
+  assert.equal(m.done.length, 1, 'the import itself is done');
+});
+
+test('Cancel while Back still discards the stage leaves the dialog closed', async () => {
+  let gone;
+  const m = harness({ over: { [`DELETE /api/skills/import/${STAGE}`]: () => new Promise((r) => { gone = () => r({ ok: true, status: 200, data: { ok: true } }); }) } });
+  type(body(m.modal).querySelector('[data-imp="path"]'), '/src/db-migrations');
+  await act(m.modal, 'Preview');
+  const back = act(m.modal, 'Back');
+  void act(m.modal, 'Cancel');
+  gone();
+  await back;
+  assert.equal(m.modal.opened, null);
+});
+
+test('an Import refused after its dialog was closed says so on the page and drops the stage; one refused in it keeps the stage for a retry', async () => {
+  for (const closes of [true, false]) {
+    let answer;
+    const said = [];
+    const x = harness({ shows: true, onRefused: (text) => said.push(text), over: { 'POST /api/skills/import': () => new Promise((r) => { answer = () => r({ ok: false, status: 500, data: { error: 'disk full' } }); }) } });
+    type(body(x.modal).querySelector('[data-imp="path"]'), '/src/db-migrations');
+    await act(x.modal, 'Preview');
+    const importing = act(x.modal, 'Import');
+    if (closes) x.modal.opened = null;
+    answer();
+    await importing;
+    await settle();
+    assert.deepEqual([said, x.calls.filter(([m]) => m === 'DELETE').length], closes ? [['disk full'], 1] : [[], 0]);
+    if (!closes) assert.equal(msgOf(x.modal).textContent, 'disk full');
+  }
+});
+
 test('a hosted Worca: only Git URL and Paste; the summary counts only the finding kinds present; a link inside the folder is copied', () => {
   const m = harness({ folderImports: false });
   assert.deepEqual([...body(m.modal).querySelectorAll('[data-imp-src]')].map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
@@ -321,13 +355,11 @@ test('a hosted Worca: only Git URL and Paste; the summary counts only the findin
   assert.match(body(m.modal).textContent, /Folder and Claude Code imports need a local Worca\./);
   assert.equal(inspectionSummary({ files: [{ path: 'SKILL.md', bytes: 1024 }], bytes: 1024, scripts: [], shellBlocks: 0, findings: [] }),
     '1 file · 1.0 kB · 0 scripts · 0 shell blocks');
-  // P1 reports a link that stays inside the folder as a `symlink` finding AND lists it among the files (imported as a copy).
   const inside = { files: [{ path: 'SKILL.md', bytes: 1024 }, { path: 'docs/link.md', bytes: 10 }], bytes: 1034, scripts: [], shellBlocks: 0,
     findings: [{ path: 'docs/link.md', kind: 'symlink', text: 'symlink inside the skill folder (imported as a copy)' }] };
   assert.equal(inspectionSummary(inside), '2 files · 1.0 kB · 0 scripts · 0 shell blocks', 'a copied link is not counted as a dropped one');
   const link = [...fileTree(doc, inside).querySelectorAll('.sk-tree-row')].find((r) => r.querySelector('.mono').textContent === 'docs/link.md');
   assert.deepEqual([...link.querySelectorAll('.sk-flag')].map((f) => `${f.className}|${f.textContent}`), ['badge amber sk-flag|symlink · imported as a copy']);
-  // P1 lists at most 50 findings of a kind, then one "… and N more": the summary counts the rest too.
   const many = Array.from({ length: 50 }, () => ({ path: 'SKILL.md', kind: 'expansion', text: '${HOME}' }));
   assert.equal(inspectionSummary({ files: [{ path: 'SKILL.md', bytes: 1024 }], bytes: 1024, scripts: [], shellBlocks: 0,
     findings: [...many, { path: 'SKILL.md', kind: 'expansion', text: '… and 70 more' }] }), '1 file · 1.0 kB · 0 scripts · 0 shell blocks · 120 ${…} references');
@@ -336,21 +368,23 @@ test('a hosted Worca: only Git URL and Paste; the summary counts only the findin
 test('Connectors › Skills: Import skill opens the modal (hosted: Git URL and Paste only); a finished import reloads the catalog', async () => {
   const boot = async (folderImports) => {
     const calls = [];
+    const nav = [];
     const modal = { opened: null, open(title, b, actions) { this.opened = { title, body: b, actions }; }, close() { this.opened = null; } };
     const api = async (method, path, b) => {
       calls.push([method, path, b]);
       if (path === '/api/skills') return { ok: true, status: 200, data: { newer: false, folderImports, skills: [] } };
       if (path === '/api/mcp/sets') return { ok: true, status: 200, data: { newer: false, sets: [] } };
+      if (path === '/api/mcp/sets/general') return { ok: true, status: 200, data: { set: { id: 'general', name: 'General', group: 'general', usedBy: [] }, members: [] } };
       if (path === '/api/skills/import/preview') return { ok: true, status: 200, data: { stage: STAGE, name: 'db-migrations', inspection: INS } };
       if (path === '/api/skills/import') return { ok: true, status: 200, data: { ok: true, id: 'skill:library:db-migrations' } };
       return { ok: true, status: 200, data: {} };
     };
     const host = doc.createElement('section');
     doc.body.replaceChildren(host);
-    const ctl = createMcpView({ host, api, navigate: () => {}, confirm: async () => true, modal, doc });
+    const ctl = createMcpView({ host, api, navigate: (h) => nav.push(h), confirm: async () => true, modal, doc });
     await ctl.show('skills');
     click(host.querySelector('[data-act="import-skill"]'));
-    return { calls, modal, host };
+    return { calls, modal, host, ctl, nav };
   };
   const hosted = await boot(false);
   assert.deepEqual([...hosted.modal.opened.body.querySelectorAll('[data-imp-src]')].map((b) => b.textContent), ['Git URL', 'Paste']);
@@ -362,4 +396,13 @@ test('Connectors › Skills: Import skill opens the modal (hosted: Git URL and P
   await settle();
   assert.equal(calls.filter(([m, p]) => m === 'GET' && p === '/api/skills').length, 2, 'the catalog is read again');
   assert.equal(host.querySelector('.form-msg').textContent, 'Imported db-migrations');
+  const left = await boot(true);
+  type(left.modal.opened.body.querySelector('[data-imp="path"]'), '/src/db-migrations');
+  await left.modal.opened.actions.find(([l]) => l === 'Preview')[2]();
+  const done = left.modal.opened.actions.find(([l]) => l === 'Import')[2]();
+  await left.ctl.show('sets/general');
+  await done;
+  await settle();
+  assert.deepEqual(left.nav, [], 'an import that ends once the person is on another view leaves them there');
+  assert.equal(left.calls.filter(([m, p]) => m === 'GET' && p === '/api/skills').length, 2, 'with the skills read again for its count');
 });

@@ -1,8 +1,3 @@
-// test/ask-clone-card.test.mjs
-// Ask Worca's clone card (src/core/ask/clone-proposal.mjs + the card route in ui/server.mjs):
-// the validator the MCP child and the parent share, the event/notice text, and the route over
-// WORCA_MOCK — decline, a refusal known up front (the folder exists), and a job followed to
-// done / error (a fake job object; no network clone), plus the restart sweep.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir } from 'node:fs/promises';
@@ -15,8 +10,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-
-// ── the validator (pure) ─────────────────────────────────────────────────────
 
 const ROOT = tmpDir('worca-clone-root-');
 const validator = (extra = {}) => createCloneValidator({
@@ -84,8 +77,6 @@ test('event and notice text: applied names the project, failed carries the code,
   assert.equal(cloneNoticeText({ state: 'failed', card, result: { error: 'nope' } }), 'Could not clone (Clone acme/api as project api): nope');
 });
 
-// ── the route, over the real server (WORCA_MOCK) ─────────────────────────────
-
 let homeDir, prevHome, prevRoot, srv, base, mod, store, projectsRoot;
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
@@ -116,7 +107,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -130,10 +121,8 @@ after(async () => {
   for (const d of [homeDir, projectsRoot, ROOT]) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
 
-/** A thread with one assistant message holding a proposed clone card for `name`. */
 async function seedCard(name, { state = 'proposed' } = {}) {
   const thread = (await (await post('/api/ask/threads', {})).json()).thread;
-  // The thread needs a model for its event turn: one ordinary (mock) turn sets it.
   await post(`/api/ask/threads/${thread.id}/messages`, { text: 'hello', model: 'claude-opus-5-5', effort: 'high' });
   await waitFor(async () => (await snapshot(thread.id)).messages.some((m) => m.role === 'assistant' && m.status === 'done'));
   const cardId = `card_${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`;
@@ -249,6 +238,5 @@ test('the parent validator (clone-deps) names the Bitbucket token for a Bitbucke
 test('push as me: the clone card says the person\'s own GitHub is used when they connected it', () => {
   assert.match(hostCredentialLabel('none', { asPerson: 'prefer' }), /^your own GitHub account if you connected it on the key page \(the clone is then visible to everyone on this worca\); otherwise none: public repositories only$/);
   assert.match(hostCredentialLabel('app', { asPerson: 'required', appId: '9' }), /your own GitHub account.*otherwise GitHub App 9/);
-  // Other hosts are unaffected.
   assert.match(hostCredentialLabel('none', { host: 'dev.azure.com', asPerson: 'prefer' }), /Azure DevOps/);
 });

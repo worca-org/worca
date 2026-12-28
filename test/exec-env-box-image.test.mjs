@@ -1,6 +1,3 @@
-// test/exec-env-box-image.test.mjs — the box image's pure parts (src/core/exec-env/box-image.mjs): the base setting,
-// the union of specs and its conflict refusal, the Dockerfile and tag, the check of a built image, current or stale,
-// and the .env line. No Docker, no DB.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeEnvSpec } from '../src/core/exec-env/env-spec.mjs';

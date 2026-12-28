@@ -1,7 +1,3 @@
-// test/live/profiles/copilot.mjs
-// The GitHub Copilot CLI harness profile. Same shape as profiles/claude.mjs.
-// Not yet exercised live (no copilot binary on the machine that built the suite):
-// run with `--engine copilot` and adjust parseWire to the real stream first.
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import claude from './claude.mjs';
@@ -32,7 +28,6 @@ export default {
     return { ok: true, version: v.stdout.trim(), auth: 'unchecked', bin };
   },
 
-  // Copilot's JSON stream is close to Claude's stream-json; start from Claude's parser.
   parseWire: (text) => claude.parseWire(text),
   isProbe(rec) { const a = rec.args; return a[0] === '--version' || a[0] === '--help' || a.length === 0; },
   callSite(rec) {

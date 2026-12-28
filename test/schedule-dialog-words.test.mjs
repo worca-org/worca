@@ -1,5 +1,3 @@
-// test/schedule-dialog-words.test.mjs
-// Every word the New schedule dialog shows, as pure functions at the boards' now (Fri Dec 11 2026 16:20, Europe/Sofia).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zonedToUtc, normalizeRule } from '../src/shared/schedule/recurrence.mjs';
@@ -119,7 +117,6 @@ test('agoWords: just now, 5 min ago, 1 hour ago, 2 hours ago, yesterday, 3 days 
   assert.equal(agoWords(now - 23 * H, now), '23 hours ago');
   assert.equal(agoWords(L(10, 9), now, tz), 'yesterday');
   assert.equal(agoWords(L(8, 18), now, tz), '3 days ago');
-  // Without a zone a day is 24 hours.
   assert.equal(agoWords(now - 30 * H, now), 'yesterday');
   assert.equal(agoWords(now - 3 * 24 * H, now), '3 days ago');
 });
@@ -131,21 +128,15 @@ test('quickPicks: Fri 16:20 gives 17:20, Sat 02:00, Sat 09:00, Mon 09:00; on a S
     { id: 'tomorrow', label: 'Tomorrow at 09:00', at: L(12, 9) },
     { id: 'monday', label: 'Monday at 09:00', at: L(14, 9) },
   ]);
-  // Rounded up to the minute.
   assert.equal(quickPicks(now + 15_000, tz)[0].at, L(11, 17, 21));
-  // Sunday: tomorrow at 09:00 IS Monday at 09:00.
   assert.deepEqual(quickPicks(L(13, 10), tz).map((p) => [p.id, p.at]), [
     ['hour', L(13, 11)], ['tonight', L(14, 2)], ['tomorrow', L(14, 9)],
   ]);
-  // A Monday's Monday is a week ahead.
   assert.equal(quickPicks(L(14, 10), tz).find((p) => p.id === 'monday').at, L(21, 9));
-  // 01:30: Tonight is today's 02:00, which sorts before In 1 hour (02:30).
   assert.deepEqual(quickPicks(L(12, 1, 30), tz).map((p) => [p.id, p.at]), [
     ['tonight', L(12, 2)], ['hour', L(12, 2, 30)], ['tomorrow', L(13, 9)], ['monday', L(14, 9)],
   ]);
-  // 01:00: In 1 hour is 02:00 too, so Tonight is dropped as a duplicate.
   assert.deepEqual(quickPicks(L(12, 1), tz).map((p) => p.id), ['hour', 'tomorrow', 'monday']);
-  // Every pick is in the future, soonest first, no instant twice: every 7 minutes over 8 days.
   for (let t = L(7, 0); t < L(15, 0); t += 7 * MIN) {
     const ats = quickPicks(t, tz).map((p) => p.at);
     assert.ok(ats.every((a) => a > t), `all ahead at ${iso(t)}`);
@@ -190,7 +181,6 @@ test('presetOf and ruleOfPreset round-trip each preset, keep a stored interval a
   assert.equal(ruleOfPreset('once', { time: '02:00', tz }), null);
   assert.equal(ruleOfPreset('after', { time: '02:00', tz }), null);
 
-  // Round trip: each preset's rule normalizes and reads as the same preset.
   for (const p of ['daily', 'weekdays', 'weekly', 'monthly']) {
     const built = ruleOfPreset(p, { time: '02:00', days: ['mo', 'we'], monthDay: '1', tz });
     const n = normalizeRule(built, { todayLocal: '2026-12-11' });
@@ -198,16 +188,13 @@ test('presetOf and ruleOfPreset round-trip each preset, keep a stored interval a
     assert.equal(presetOf(n.rule), p);
   }
 
-  // Editing a stored rule: the same preset keeps its interval, end and anchor.
   const keep = rule({ freq: 'weekly', interval: 2, weekdays: ['mo', 'we'], time: '02:00', anchor: '2026-11-02', end: { type: 'count', count: 9 } });
   assert.deepEqual(ruleOfPreset('weekly', { time: '03:00', days: ['mo', 'we', 'fr'], tz, keep }),
     { freq: 'weekly', interval: 2, weekdays: ['mo', 'we', 'fr'], time: '03:00', tz, anchor: '2026-11-02', end: { type: 'count', count: 9 } });
-  // A preset change resets the interval to 1 and keeps the end.
   assert.deepEqual(ruleOfPreset('daily', { time: '03:00', tz, keep }),
     { freq: 'daily', interval: 1, time: '03:00', tz, end: { type: 'count', count: 9 } });
   assert.deepEqual(ruleOfPreset('weekdays', { time: '03:00', tz, keep }),
     { freq: 'weekly', interval: 1, weekdays: ['mo', 'tu', 'we', 'th', 'fr'], time: '03:00', tz, end: { type: 'count', count: 9 } });
-  // A stored weekdays rule edited as weekdays keeps its interval.
   const keepWd = rule({ freq: 'weekly', interval: 3, weekdays: ['mo', 'tu', 'we', 'th', 'fr'], time: '02:00', anchor: '2026-11-02' });
   assert.equal(ruleOfPreset('weekdays', { time: '02:00', tz, keep: keepWd }).interval, 3);
   assert.equal(ruleOfPreset('weekly', { time: '02:00', days: ['mo'], tz, keep: keepWd }).interval, 1);

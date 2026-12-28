@@ -1,8 +1,3 @@
-// test/step-questions-forms.test.mjs
-// Spec §9: a form ask persists as the FULL RESOLVED SNAPSHOT into the same
-// schemaless JSON TEXT columns the legacy Q&A uses — no migration, and every
-// legacy reader keeps working on a form row (E13). WORCA_HOME is mandatory:
-// getDb() migrates whatever home it finds.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -14,8 +9,6 @@ import {
 
 useTempHome(after);
 
-/** The pipelines row every clarify / step_questions write needs (FK): the same raw
- *  insert the clarify and delete fixtures use (db-seed.mjs), keyed on a caller-chosen id. */
 function pipeline(id) { seedPipelineRow({ id, projectKey: 'demo-00000001' }); return id; }
 
 const ASK = {

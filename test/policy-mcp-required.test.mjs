@@ -1,5 +1,3 @@
-// test/policy-mcp-required.test.mjs — the `mcp.required` policy field (MCP registry spec §11.1):
-// per-entry normalizer, cross-field rule, workspaceRuns refusal.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fieldMeta, normalizePolicyDoc, normalizeEntry, validateValue } from '../src/core/policy/registry.mjs';
@@ -26,7 +24,6 @@ test('valid entries normalise (defaults filled, empty values dropped) and surviv
 });
 
 test('each bad entry is dropped with its own warning; the valid ones stay (not the whole field)', () => {
-  // P1's validator words its own errors; this table pins the label, the place and "— entry dropped".
   const bad = [
     [{ ...GITHUB, name: 'rel', command: './run.sh' }, /^mcp\.required: rel: .+; entry dropped$/],
     [{ ...GITHUB, name: 'dollar', values: { host: '${HOME}' } }, /^mcp\.required: dollar: values\.host: .+; entry dropped$/],
@@ -36,7 +33,6 @@ test('each bad entry is dropped with its own warning; the valid ones stay (not t
     [{ plugin: 'acme-tools', server: 'jira', values: { org: 'ghp_abcdefghijklmnopqrstuvwxyz0123' } }, /^mcp\.required: acme-tools\/jira: values\.org: .+; entry dropped$/],
     [{ ...GITHUB }, /^mcp\.required: github: listed twice; entry dropped$/],
     ['nope', /^mcp\.required: entry 10: must be an object; entry dropped$/],
-    // Valid JSON whose `toString` is no function: shown as JSON (String() of it would throw out of normalizePolicyDoc).
     [{ plugin: 'acme-tools', server: { toString: 0 } }, /^mcp\.required: acme-tools\/\{"toString":0\}: server "\{"toString":0\}" is not a valid server name; entry dropped$/],
   ];
   const { doc, warnings } = normalizePolicyDoc(docWith([GITHUB, SENTRY, ...bad.map(([e]) => e)]));
@@ -83,7 +79,6 @@ test('mcpListComplete: false while an entry or the field was dropped; a hard kin
   assert.equal(mcpListComplete(hardBad.warnings), false, 'a hard kind never hides an entry this build dropped');
 });
 
-// ---- display and the Ask policy card (Task 2) ------------------------------------------------
 import { fmtValue } from '../src/core/policy/effective.mjs';
 import { createPolicyChangeValidator, normalizeEditOps, describeEntry } from '../src/core/ask/policy-proposal.mjs';
 
@@ -105,7 +100,6 @@ test('normalizeEditOps refuses mcp.required for workspace runs and names every d
     ['mcp.required cannot be set for workspace runs — a workspace run uses its policy home\'s Team set']);
   assert.deepEqual(normalizeEditOps({ set: [{ key: 'mcp.required', value: [GITHUB, { plugin: 'acme-tools', server: 'Bad' }] }] }, doc).errors,
     ['mcp.required: acme-tools/Bad: server "Bad" is not a valid server name; entry dropped']);
-  // Any entry warning refuses its op, never drops it silently (an attribute warning too).
   assert.deepEqual(normalizeEditOps({ set: [{ key: 'cost.pipelineLimitUsd', kind: 'soft', value: 25, onBreach: 'explode' }] }, doc).errors,
     ['cost.pipelineLimitUsd: onBreach must be pause | warn (ignored)']);
 });
@@ -121,7 +115,6 @@ test('an Ask policy-proposal edit of mcp.required validates; the cross-field rul
   assert.equal(ok.ok, true, JSON.stringify(ok));
   assert.equal(ok.card.changes[0].label, 'Required MCP servers');
   assert.equal(ok.card.changes[0].afterValue, 'sentry (acme-tools)');
-  // Unsetting plugins.required leaves sentry's plugin reference dangling: refused, never published half-applied.
   const bad = await validate({ kind: 'edit', projectKey: 'gw-00000001', unset: ['plugins.required'] });
   assert.equal(bad.ok, false);
   assert.deepEqual(bad.errors, ['mcp.required: acme-tools/sentry: plugin acme-tools is not in plugins.required; entry dropped']);

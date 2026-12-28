@@ -1,6 +1,3 @@
-// test/ui-scan-engine-picks.test.mjs — the workspace scan pickers' engine rules (ui/public/scan-engine-picks.mjs): the
-// Engine select's options, which engine it shows, the models an engine runs, the start model off Claude, the refusal's
-// engine name, the pick a surface sends and the note line. In-process, no DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

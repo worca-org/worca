@@ -1,7 +1,3 @@
-// test/skills-pipeline-resume.test.mjs — skills registry design §4.3 / §2b-15: resume re-resolves the
-// set skills and re-materializes the mount before the first resumed spawn (a missing --plugin-dir
-// path is silently ignored by the CLI), minus the stored opt-out — on detached and legacy runs —
-// and does not repeat a warning the run already reported. Mock runs, custom runners, temp WORCA_HOME.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -17,7 +13,6 @@ import { skillSkipMessage } from '../src/core/skills-registry/texts.mjs';
 
 useTempHome(after);
 
-/** Producer/verifier runners that record each dispatch at spawn time; the first producer call can park the run. */
 function runners(seen, box = null) {
   let hang = !!box;
   return {
@@ -37,7 +32,6 @@ function runners(seen, box = null) {
   };
 }
 
-/** A problem skip the real resolution does not produce (a membership whose skill left the catalog). */
 const GHOST = { setId: 'general', setName: 'General', skillId: 'skill:library:ghost', name: 'ghost', reason: 'missing-skill' };
 const withGhost = (orch) => { orch._skillRegistry = async (opts) => { const r = await resolveSkillRegistry(opts); return { ...r, skipped: [...r.skipped, GHOST] }; }; };
 
@@ -53,7 +47,6 @@ test('detached resume: the mount is rebuilt from the live set before the first r
   const pdir = orch1.getState().pipelineDir;
   const plugin = join(pdir, 'skills', set.slug);
   assert.deepEqual(run1[0].skills, [['deploy-checklist']]);
-  // While paused: the mount is lost and a skill joins the set.
   await rm(join(pdir, 'skills'), { recursive: true, force: true });
   await addSkills(set.id, ['incident-triage']);
   const run2 = [];

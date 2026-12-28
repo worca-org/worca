@@ -1,4 +1,3 @@
-// test/split-catch-up-fixture.test.mjs — the fixture "old" PR: three edits at mapped anchors, and where they must land.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
@@ -14,7 +13,7 @@ test('the route goes before the settings GET, the rule right under the Settings 
   const e = fixtureEdits(SRC);
   assert.ok(e.server.includes(`${FIXTURE_ROUTE}\napp.get('/api/settings', `));
   assert.ok(e.css.includes(`/* ---------- Settings cards ---------- */\n${FIXTURE_CSS}\n.settings-card`));
-  assert.ok(e.css.endsWith('.z{}\n'));   // the file's last rule stays last (style.css keeps a rule that must stay LAST)
+  assert.ok(e.css.endsWith('.z{}\n'));
   assert.ok(e.html.includes(`role="status"></div>\n${FIXTURE_HTML}\n<script`));
 });
 test('a missing anchor is an error naming it, never a silent no-op', () => {
@@ -22,7 +21,6 @@ test('a missing anchor is an error naming it, never a silent no-op', () => {
   assert.throws(() => fixtureEdits({ ...SRC, css: '.a{}\n' }), /no CSS anchor/);
   assert.throws(() => fixtureEdits({ ...SRC, html: '<main></main>' }), /no markup anchor/);
 });
-// only an unsplit tree has the monoliths: after the migration (ui/public/parts.json) the fixture's base is pre-split dev
 const SPLIT = existsSync(new URL('../ui/public/parts.json', import.meta.url));
 test('the real monoliths carry all three anchors, each exactly once', { skip: SPLIT && 'this tree is split: no monoliths' }, async () => {
   const { readFileSync } = await import('node:fs');

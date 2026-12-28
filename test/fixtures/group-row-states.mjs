@@ -20,7 +20,7 @@ export const GROUP_ROW_STATES = [
   make('asks', 5, 'asks', { lead: 'Run 2 asks you', rest: ['Should anchors keep their old ids?'] }),
   make('failed', 5, 'failed', { lead: 'Run 3 failed', rest: [W, ROW_TIME] }),
   make('stopped', 5, 'stopped', { lead: 'Run 3 was stopped', rest: [W, ROW_TIME] }),
-  make('paused', 5, 'paused', { lead: 'Paused at run 3', rest: ['usage limit, goes on at 18:00'] }),
+  make('paused', 5, 'paused', { lead: 'Paused at run 3', rest: ['usage limit, resets 18:00'] }),
   make('ready', 5, 'ready', { lead: '5 runs done', rest: ['Ready to ship', ROW_TIME] }),
   make('in-review', 5, 'in-review', { lead: '5 runs done', rest: ['PR #1812 in review'] }),
   make('merged', 5, 'merged', { lead: '5 runs done', rest: ['Merged', ROW_TIME] }),
@@ -33,5 +33,5 @@ export const GROUP_ROW_STATES = [
   make('asks-user', 5, 'asks-user', { lead: 'Run 2 asks you', rest: ['Should anchors keep their old ids?'] }),
   make('ready-user', 5, 'ready-user', { lead: '3 runs done', rest: ['Ready to ship', ROW_TIME] }),
   make('ready-sequence', 5, 'ready-sequence', { lead: '5 runs done', rest: ['Ready to ship', ROW_TIME] }),
-  make('paused-sequence', 5, 'paused-sequence', { lead: 'Paused at run 3', rest: ['usage limit, goes on at 18:00'] }),
+  make('paused-sequence', 5, 'paused-sequence', { lead: 'Paused at run 3', rest: ['usage limit, resets 18:00'] }),
 ];

@@ -1,8 +1,3 @@
-// test/ui-ask-proxy-card.test.mjs
-// The corporate proxy card in the Ask panel (propose_network_proxy_change / propose_corporate_proxy_on): the title,
-// one line per change "Label: before → after", "New connections use it now.", Keep as is / Apply; the applied state
-// reads the result's detail and links to the setting; a declined card is a one-line stub. A card stored before the
-// proxy left Labs (kind 'flag') renders as the enable card: no Labs, no restart.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -19,7 +14,6 @@ const PROXY_CARD = { type: 'proxy', kind: 'settings', patch: { upstream: 'proxy2
   summary: 'Proxy: proxy2.acme.test:3128', upstreamChanged: true, restartNote: 'New connections use it now.', note: 'new office' };
 const ENABLE_CARD = { type: 'proxy', kind: 'enable', patch: { enabled: true }, restartNote: 'New connections use it now.',
   changes: [{ field: 'enabled', label: 'Network proxy', before: 'Off', after: 'On' }], summary: 'Network proxy: On', note: '' };
-/** As stored by an older Worca. */
 const FLAG_CARD = { type: 'proxy', kind: 'flag', set: { corporateProxy: true }, changes: [{ field: 'corporateProxy', label: 'Corporate proxy (Labs)', before: 'Off', after: 'On' }],
   summary: 'Corporate proxy (Labs): On', restartNote: 'Restart Worca to apply.', note: '' };
 
@@ -95,20 +89,20 @@ test('proxy card: proposed / applied / failed / declined', async () => {
       await ctx.tick(); await ctx.tick();
       assert.deepEqual(rec.cardBodies, [{ state: 'declined' }]);
     } },
-    { name: 'applied settings: the detail and a link to Settings › Runs › Network proxy; no buttons', run: async () => {
+    { name: 'applied settings: the detail and a link to Settings › General › Network proxy; no buttons', run: async () => {
       const ctx = await openWith({ kind: 'card', id: CARD_ID, state: 'applied', card: { ...PROXY_CARD, result: { ok: true, detail: 'Saved. New connections use it now.' } } });
       const el = ctx.doc.querySelector('.ask-card.ask-pxcard');
       assert.equal(el.querySelector('.ask-awcard-saved').textContent, 'Saved. New connections use it now.');
-      assert.equal(el.querySelector('a.ask-card-sched-link').getAttribute('href'), '#settings/runs/network-proxy');
-      assert.equal(el.querySelector('a.ask-card-sched-link').textContent, 'Open Settings › Runs › Network proxy');
+      assert.equal(el.querySelector('a.ask-card-sched-link').getAttribute('href'), '#settings/general/network-proxy');
+      assert.equal(el.querySelector('a.ask-card-sched-link').textContent, 'Open Settings › General › Network proxy');
       assert.equal(el.querySelector('[data-ask-px-apply]'), null, 'no buttons once applied');
     } },
-    { name: 'applied enable and flag: the link goes to Settings › Runs › Network proxy; no Labs, no restart', run: async () => {
+    { name: 'applied enable and flag: the link goes to Settings › General › Network proxy; no Labs, no restart', run: async () => {
       for (const card of [ENABLE_CARD, FLAG_CARD]) {
         const ctx = await openWith({ kind: 'card', id: CARD_ID, state: 'applied', card: { ...card, result: { ok: true, detail: 'Saved. New connections use it now.' } } });
         const el = ctx.doc.querySelector('.ask-pxcard');
-        assert.equal(el.querySelector('a.ask-card-sched-link').getAttribute('href'), '#settings/runs/network-proxy');
-        assert.equal(el.querySelector('a.ask-card-sched-link').textContent, 'Open Settings › Runs › Network proxy');
+        assert.equal(el.querySelector('a.ask-card-sched-link').getAttribute('href'), '#settings/general/network-proxy');
+        assert.equal(el.querySelector('a.ask-card-sched-link').textContent, 'Open Settings › General › Network proxy');
         assert.doesNotMatch(el.textContent, /Restart Worca|Labs/);
       }
     } },

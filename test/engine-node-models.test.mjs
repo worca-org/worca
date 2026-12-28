@@ -1,19 +1,12 @@
-// test/engine-node-models.test.mjs — a node keeps its model only on the engine that owns it, and a
-// dropped model takes its effort with it (cascading-settings-design.md §4.2, Review Focus 2).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { setStep, addCustomModel } from '../src/core/config.mjs';
 
 useTempHome(after);
-
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 
 function recording(seen) {
   const note = (ctx) => seen.push({ engine: ctx.claudeOpts?.engine ?? null, model: ctx.claudeOpts?.model ?? null, effort: ctx.claudeOpts?.effort ?? null });
@@ -35,7 +28,7 @@ test('a codex run over Claude step picks spawns no Claude id and no Claude effor
   assert.ok(seen.length > 0);
   for (const s of seen) {
     assert.equal(s.engine, 'codex');
-    assert.match(s.model || '', /^gpt-/, JSON.stringify(seen));   // #1450: the dropped Claude pick falls to Worca's Codex default
+    assert.match(s.model || '', /^gpt-/, JSON.stringify(seen));
     assert.equal(s.effort, null, JSON.stringify(seen));
   }
 });
@@ -59,5 +52,5 @@ test('a codex run drops a legacy project custom model (Review Focus 9)', async (
   const res = await orch.run();
   assert.equal(res.status, 'done', res.error);
   assert.ok(seen.length > 0);
-  assert.ok(seen.every((s) => /^gpt-/.test(s.model || '') && s.effort === null), JSON.stringify(seen));   // #1450: Worca's Codex default
+  assert.ok(seen.every((s) => /^gpt-/.test(s.model || '') && s.effort === null), JSON.stringify(seen));
 });

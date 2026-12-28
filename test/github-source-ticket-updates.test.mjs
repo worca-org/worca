@@ -1,6 +1,3 @@
-// test/github-source-ticket-updates.test.mjs — github-source's Ticket updates (plans/ticket-updates-design.md D1, D4, D6, D9,
-// D11, §3; plans/ticket-updates-pr2-plan.md decisions 1, 2 and 4) against a fake GitHub Issues API: the capability, the repos
-// as projects, the old setting, the three statuses, the ticket's project, and (Task 5) reportResult with a move.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -58,10 +55,8 @@ test("getTask: meta.project is the issue's repository as GitHub names it, whatev
   assert.deepEqual(t.meta, { repo: 'acme/api', project: 'Acme/API', number: 7, labels: [], assignee: null });
 });
 
-// ---- reportResult with a move (Task 5) ----
 const RESULT = { status: 'completed', summary: 'All done', links: [{ title: 'PR', url: 'https://github.com/Acme/API/pull/9' }] };
 const BODY = 'All done\n\n- [PR](https://github.com/Acme/API/pull/9)\n';
-/** One report against a fresh fake holding Acme/API#7 in `state` (closed with `reason`). */
 async function report(move, { state = 'open', reason = null, ...more } = {}) {
   const s = site({ issues: [{ repo: 'Acme/API', number: 7, state, state_reason: reason }], ...more });
   const out = await s.src.reportResult('Acme/API#7', { ...RESULT, move });

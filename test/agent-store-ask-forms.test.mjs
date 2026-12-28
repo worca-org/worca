@@ -1,7 +1,3 @@
-// test/agent-store-ask-forms.test.mjs
-// A USER agent's ask forms (spec §11): the sidecar round-trips them, a complete
-// v2 PUT can REMOVE them, and gate 1 runs on every write with every failed rule
-// named. Nothing is written when the gate fails.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -93,7 +89,7 @@ test('single-issue ASK_FORM refusals: a bad form id, a non-object ask block', as
 
 test('an update that breaks a form leaves the stored sidecar untouched', async () => {
   await createAgent({ meta: META({ key: 'askKeep', ask: { forms: { 'pick-one': FORM } } }), markdown: '# a\n' });
-  const bad = { ...FORM, example: { summary: 42 } };   // example must validate against `data`
+  const bad = { ...FORM, example: { summary: 42 } };
   await assert.rejects(
     async () => updateAgent('askKeep', { meta: META({ key: 'askKeep', ask: { forms: { 'pick-one': bad } } }) }),
     (e) => e.code === 'ASK_FORM',

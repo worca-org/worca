@@ -1,4 +1,3 @@
-// test/review-verdict-fields.test.mjs — a review's optional verdict word and score reach readPipelineExtras.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

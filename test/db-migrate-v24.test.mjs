@@ -1,6 +1,3 @@
-// test/db-migrate-v24.test.mjs
-// V24 = the v2 break (spec §10.2). Reversible by construction: rows are archived,
-// never deleted, and a physical .pre-v24.bak is taken before the transaction.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -14,7 +11,7 @@ useTempHome(after);
 
 test('V24 archives every live v1 template row and stamps the version', () => {
   const fx = buildResidueDb();
-  const db = getDb();                                   // triggers migrate() 23 → 24
+  const db = getDb();
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
   assert.ok(SCHEMA_VERSION >= 24, 'the v24 break is on the ladder');
   const live = db.prepare('SELECT id FROM workflows WHERE version = 1 AND archived_at IS NULL').all();
@@ -62,67 +59,46 @@ test('the alias folds first and wins, overlays remap, budgets copy to wires, arc
   const db = getDb();
   const nodeRows = db.prepare('SELECT workflow_id, node_id, model FROM config_workflow_nodes ORDER BY workflow_id, node_id').all();
 
-  // the seven orphaned n_impl overlays now address REAL rows
   for (const t of SEED_TEMPLATES) {
     assert.ok(nodeRows.some((r) => r.workflow_id === t.id && r.node_id === 'n_impl'),
       `${t.id} keeps its n_impl overlay`);
     assert.ok(db.prepare('SELECT 1 FROM workflows WHERE id = ?').get(t.id), `${t.id} row exists`);
   }
 
-  // COLLISION (a), at REMAP time: the wf_default_v2 overlay is NEWER than the
-  // v1-era wf_default/s0_0 one that NODE_ID_MAP renames onto the same id — the
-  // alias value must WIN, and the displaced v1-era row must be audited, never
-  // dropped in silence.
   const dflt = nodeRows.filter((r) => r.workflow_id === 'wf_default' && r.node_id === 'n_plan');
   assert.equal(dflt.length, 1, 'exactly one wf_default/n_plan overlay survives');
   assert.equal(dflt[0].model, 'claude-sonnet-4-8', 'the wf_default_v2 (v2-era) value wins over the v1-era one');
   assert.ok(warnings.includes('[worca] V24: wf_default: dropped 1 stale "s0_0" overlay row(s); "n_plan" already carries a newer value'),
     `expected the displaced-row audit line, got: ${JSON.stringify(warnings.filter((w) => w.includes('stale')))}`);
 
-  // COLLISION (b), at FOLD time: an alias row landing on an EXISTING wf_default
-  // row must REPLACE it (the alias value is the newer, deliberate one), audited.
   const refine = nodeRows.filter((r) => r.workflow_id === 'wf_default' && r.node_id === 'n_refine');
   assert.equal(refine.length, 1, 'exactly one wf_default/n_refine overlay survives');
   assert.equal(refine[0].model, 'claude-sonnet-4-8', 'INSERT OR REPLACE: the alias row overwrites the older wf_default value');
   assert.ok(warnings.includes('[worca] V24: config_workflow_nodes: 1 wf_default overlay row(s) replaced by the newer wf_default_v2 value'),
     `expected the fold displacement audit line, got: ${JSON.stringify(warnings.filter((w) => w.includes('replaced')))}`);
 
-  // a clean v1-era overlay on a seed id is renamed by NODE_ID_MAP
   assert.ok(nodeRows.some((r) => r.workflow_id === 'wf_quick-fix' && r.node_id === 'n_plan' && r.model === 'claude-haiku-4-8'),
     's0_0 → n_plan (NODE_ID_MAP)');
   assert.equal(nodeRows.some((r) => r.node_id === 's0_0'), false, 'no v1 step id survives');
   assert.equal(nodeRows.some((r) => r.workflow_id === 'wf_default_v2'), false, 'the alias is gone');
 
-  // FB_WIRE_MAP copies wf_no-clarify fb_0/fb_1 = 6 onto w3/w10.
-  // node:sqlite returns NULL-PROTOTYPE rows — deepEqual (strict) compares
-  // prototypes, so map every row through an object literal before asserting.
   const wires = db.prepare('SELECT wire_id, max_cycles FROM config_workflow_wires WHERE workflow_id = ? ORDER BY wire_id')
     .all('wf_no-clarify').map((r) => ({ wire_id: r.wire_id, max_cycles: r.max_cycles }));
   assert.deepEqual(wires, [{ wire_id: 'w10', max_cycles: 6 }, { wire_id: 'w3', max_cycles: 6 }]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM config_workflow_feedbacks').get().n, 2,
     'the source rows are COPIED, never deleted');
 
-  // a v2 resume point on the alias is remapped; a v1 one is swept, never remapped
   const rp = JSON.parse(db.prepare('SELECT resume_point FROM pipelines WHERE id = ?').get(fx.v2RunId).resume_point);
   assert.equal(rp.workflowId, 'wf_default', 'a v2 resume point on the alias is remapped');
   assert.equal(db.prepare('SELECT resume_point FROM pipelines WHERE id = ?').get(fx.v1AliasRunId).resume_point, null,
     'a v1 point naming the alias is SWEPT, not remapped');
 
-  // V24: an active workflow that was archived falls back to the graph default, and
-  // one pointing at a LIVE seed is left alone — pinned through V24's own report
-  // (activeReset, below). The COLUMN then takes the V28 one-time flip to the Auto
-  // entry (auto-workflow spec D16), so after the full ladder every project reads wf_auto.
   for (const key of [fx.projectKey, fx.projectKeyLive]) {
     assert.equal(db.prepare('SELECT active_workflow_id FROM project_config WHERE project_key = ?')
       .get(key).active_workflow_id, 'wf_auto');
   }
   const report = JSON.parse(db.prepare("SELECT data FROM store_meta WHERE key = 'migration:v24'").get().data);
   assert.deepEqual(report.activeReset, [fx.projectKey], 'only the stranded project is reset');
-  // The counters are the only place the `version = 2` filter on the json_set arm
-  // is observable: the run it must skip (`run-v1a`) is NULLed by sweepV1Runs a
-  // moment later either way, so the resume_point assertion above cannot see the
-  // difference. 3 = two folded wf_default overlay rows + the ONE v2 resume point;
-  // without the filter the v1 point is remapped too and this reads 4.
   assert.equal(report.aliasRemapped, 3, 'the alias fold touches the v2 point only');
   assert.equal(report.overlayNodes, 1, 'one clean NODE_ID_MAP rename (wf_quick-fix/s0_0)');
   assert.equal(report.overlaysDisplaced, 1, 'one stale v1-keyed overlay dropped by the remap');
@@ -149,17 +125,13 @@ test('v1 resume points are swept: status interrupted, resume_point NULL, event l
 
 test('sweepV1Runs also runs on a DIVERGENTLY-stamped DB (boot path) and is idempotent', () => {
   buildResidueDb();
-  const db = getDb();                                   // V24 already swept
+  const db = getDb();
   db.prepare("UPDATE pipelines SET status = 'paused', resume_point = ? WHERE id = 'run-p1'")
     .run(JSON.stringify({ version: 1, kind: 'boundary' }));
   assert.deepEqual(sweepV1Runs(db), ['run-p1']);
   assert.equal(db.prepare("SELECT status FROM pipelines WHERE id = 'run-p1'").get().status, 'interrupted');
   assert.deepEqual(sweepV1Runs(db), [], 'idempotent: a second sweep finds nothing');
 
-  // Both schema probes, each on a handle where ONLY IT applies. Measured: on the
-  // hand-seeded ladder fixtures (migrate-v20, db-migrate-v23) both conditions
-  // hold at once, so the probes SHADOW each other and either one can be deleted
-  // with the suite still green. These two scratch handles separate them.
   const noCols = new DatabaseSync(':memory:');
   try {
     noCols.exec('CREATE TABLE pipelines (id TEXT PRIMARY KEY);'
@@ -177,8 +149,6 @@ test('sweepV1Runs also runs on a DIVERGENTLY-stamped DB (boot path) and is idemp
   } finally { noEvents.close(); }
 });
 
-// Nothing else covers the json_valid guard, and without it a corrupt blob makes
-// json_extract throw INSIDE the migration transaction.
 test('a CORRUPT resume-point blob is swept too (json_valid guard), never thrown on', () => {
   buildResidueDb();
   const db = getDb();
@@ -188,7 +158,6 @@ test('a CORRUPT resume-point blob is swept too (json_valid guard), never thrown 
   assert.equal(db.prepare("SELECT resume_point FROM pipelines WHERE id = 'run-p2'").get().resume_point, null);
 });
 
-// The snapshot V24 must reproduce byte-for-byte on a second run.
 function snapshot(db) {
   return JSON.stringify({
     workflows: db.prepare('SELECT id, name, version, domain, origin, steps, feedbacks, graph, created_at, updated_at, archived_at FROM workflows ORDER BY id').all(),
@@ -197,7 +166,6 @@ function snapshot(db) {
     feedbacks: db.prepare('SELECT * FROM config_workflow_feedbacks ORDER BY project_key, workflow_id, fb_id').all(),
     config: db.prepare('SELECT project_key, active_workflow_id FROM project_config ORDER BY project_key').all(),
     runs: db.prepare('SELECT id, status, resume_point FROM pipelines ORDER BY id').all(),
-    // scoped to the break's own key: the fs-import pass writes its own row
     meta: db.prepare("SELECT data FROM store_meta WHERE key = 'migration:v24'").all(),
   });
 }
@@ -206,7 +174,7 @@ test('V24 is idempotent: re-running it leaves a byte-identical snapshot', () => 
   buildResidueDb();
   const first = snapshot(getDb());
   const db = getDb();
-  db.exec('PRAGMA user_version = 23');          // force the ladder to replay V24
+  db.exec('PRAGMA user_version = 23');
   _resetForTests();
   const second = snapshot(getDb());
   assert.equal(second, first, 'the second V24 pass changed nothing');

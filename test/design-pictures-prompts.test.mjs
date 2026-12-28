@@ -1,6 +1,3 @@
-// test/design-pictures-prompts.test.mjs — Design pictures P2 Task B4: the lead's Made pictures rules (SPEC §7, D11)
-// come last in a lead's system prompt only with pictures on, the `Picture kit:` line only when a kit is given, and
-// spawn options change nothing but that lead's system prompt (no env, no setting). Builders' text never changes.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

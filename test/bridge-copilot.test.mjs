@@ -1,8 +1,3 @@
-// test/bridge-copilot.test.mjs
-// The GitHub Copilot provider against a stubbed fetch (model-bridge-design.md
-// §7): device flow state machine, token exchange + expiry refresh, the
-// header set (X-Initiator / vision), models-list normalization and the
-// import shape, the quota snapshot.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -71,8 +66,8 @@ test('login + token exchange: cached until near expiry, refreshed after, invalid
   assert.equal(await githubLogin('gho_x', { fetch: f }), 'octocat');
   const a = await copilotToken('gho_x', { fetch: f, now: () => now });
   assert.deepEqual(a, { token: 'cp_1', apiHost: 'https://api.individual.githubcopilot.com' });
-  assert.equal((await copilotToken('gho_x', { fetch: f, now: () => now + 60_000 })).token, 'cp_1');   // cached
-  now += 1790 * 1000;                                                                                  // inside the refresh margin
+  assert.equal((await copilotToken('gho_x', { fetch: f, now: () => now + 60_000 })).token, 'cp_1');
+  now += 1790 * 1000;
   assert.equal((await copilotToken('gho_x', { fetch: f, now: () => now })).token, 'cp_2');
   invalidateCopilotToken('gho_x');
   assert.equal((await copilotToken('gho_x', { fetch: f, now: () => now })).token, 'cp_3');
@@ -120,10 +115,8 @@ test('initiator + vision detection from a Messages body, incl. trailing system r
       const call = { role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 's' }, { type: 'tool_use', id: 't1', name: 'Read', input: {} }] };
       const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] };
       const reminder = { role: 'system', content: [{ type: 'text', text: '<total_tokens>14999970 tokens left</total_tokens>' }] };
-      // The shape of both captured CLI continuations: … assistant > user(tool_result) > system.
       assert.equal(requestInitiator({ messages: [{ role: 'user', content: 'go' }, { role: 'system', content: 'deferred tools' }, call, result, reminder] }), 'agent');
       assert.equal(requestInitiator({ messages: [{ role: 'user', content: 'go' }, call, reminder, { role: 'system', content: 'more' }] }), 'agent');
-      // A new prompt stays a user turn, with or without a reminder after it.
       assert.equal(requestInitiator({ messages: [{ role: 'user', content: 'go' }, reminder] }), 'user');
       assert.equal(requestInitiator({ messages: [reminder] }), 'user');
     } },
@@ -179,16 +172,16 @@ test('usage: the premium-request snapshot, or null without one', async () => {
 
 test('models: supported_endpoints and effort lists drive the api, the reasoning flag and the efforts', () => {
   const astra = normalizeCopilotModel({ id: 'gpt-6-astra', name: 'GPT-6 Astra', vendor: 'OpenAI', supported_endpoints: ['/responses', 'ws:/responses'], capabilities: { type: 'chat', supports: { tool_calls: true, vision: true, reasoning_effort: ['low', 'medium', 'high', 'xhigh', 'max'] }, limits: { max_prompt_tokens: 272000, max_output_tokens: 128000 } } });
-  assert.equal(astra.reasoning, true);                         // the id regex misses gpt-6; the list says so
+  assert.equal(astra.reasoning, true);
   assert.deepEqual(astra.reasoningEfforts, ['low', 'medium', 'high', 'xhigh', 'max']);
   assert.deepEqual(astra.endpoints, ['/responses', 'ws:/responses']);
   assert.equal(copilotApiFor(astra), 'openai-responses');
   const ea = catalogEntryForCopilotModel(astra);
-  assert.equal(ea.efforts, undefined);                         // every Worca effort is listed
+  assert.equal(ea.efforts, undefined);
   assert.deepEqual(ea.upstream, { provider: 'copilot', api: 'openai-responses', model: 'gpt-6-astra', capabilities: { toolCalls: true, vision: true, reasoning: true, maxPromptTokens: 272000, maxOutputTokens: 128000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] } });
 
   const both = normalizeCopilotModel({ id: 'gpt-5.4', name: 'GPT-5.4', vendor: 'OpenAI', supported_endpoints: ['/responses', '/chat/completions', 'ws:/responses'], capabilities: { type: 'chat', supports: { reasoning_effort: ['none', 'low', 'medium', 'high', 'xhigh'] } } });
-  assert.equal(copilotApiFor(both), 'openai-responses');       // an OpenAI model goes to Responses whenever it is served there
+  assert.equal(copilotApiFor(both), 'openai-responses');
   assert.deepEqual(catalogEntryForCopilotModel(both).efforts, ['medium', 'high', 'xhigh']);
   assert.equal(copilotApiFor({ ...both, vendor: 'Azure OpenAI' }), 'openai-responses');
 
@@ -198,13 +191,13 @@ test('models: supported_endpoints and effort lists drive the api, the reasoning 
   assert.deepEqual(catalogEntryForCopilotModel(gem).efforts, ['medium', 'high']);
   assert.deepEqual(catalogEntryForCopilotModel(gem).upstream.capabilities.reasoningEfforts, ['low', 'medium', 'high']);
 
-  assert.equal(copilotApiFor({ id: 'grok', vendor: 'xAI', endpoints: ['/responses', '/chat/completions'] }), 'openai-chat');   // other vendors keep chat when it is served
-  assert.equal(copilotApiFor({ id: 'grok', vendor: 'xAI', endpoints: ['/responses'] }), 'openai-responses');                  // …unless only Responses is
-  assert.equal(copilotApiFor({ id: 'gpt-4o', vendor: 'Azure OpenAI', endpoints: null }), 'openai-chat');                       // legacy: no list
+  assert.equal(copilotApiFor({ id: 'grok', vendor: 'xAI', endpoints: ['/responses', '/chat/completions'] }), 'openai-chat');
+  assert.equal(copilotApiFor({ id: 'grok', vendor: 'xAI', endpoints: ['/responses'] }), 'openai-responses');
+  assert.equal(copilotApiFor({ id: 'gpt-4o', vendor: 'Azure OpenAI', endpoints: null }), 'openai-chat');
   assert.equal(copilotApiFor({ id: 'claude-x', vendor: 'Anthropic', endpoints: ['/v1/messages', '/chat/completions'] }), 'anthropic');
 
   const lowOnly = normalizeCopilotModel({ id: 'tiny', name: 'tiny', vendor: 'OpenAI', capabilities: { type: 'chat', supports: { reasoning_effort: ['low'] } } });
-  assert.deepEqual(catalogEntryForCopilotModel(lowOnly).efforts, ['medium']);   // nothing in common: medium, mapped down to low per request
+  assert.deepEqual(catalogEntryForCopilotModel(lowOnly).efforts, ['medium']);
   const noneOnly = normalizeCopilotModel({ id: 'plain', name: 'plain', vendor: 'OpenAI', capabilities: { type: 'chat', supports: { reasoning_effort: ['none'] } } });
   assert.equal(noneOnly.reasoning, false);
   assert.deepEqual(catalogEntryForCopilotModel(noneOnly).efforts, ['medium']);
@@ -213,10 +206,8 @@ test('models: supported_endpoints and effort lists drive the api, the reasoning 
   assert.equal(legacy.reasoningEfforts, null);
   assert.equal('reasoningEfforts' in catalogEntryForCopilotModel(legacy).upstream.capabilities, false);
   const claude = normalizeCopilotModel({ id: 'claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'Anthropic', capabilities: { type: 'chat', supports: { reasoning_effort: ['low', 'high'] } } });
-  assert.equal('reasoningEfforts' in catalogEntryForCopilotModel(claude).upstream.capabilities, false);   // passthrough: the CLI speaks effort itself
+  assert.equal('reasoningEfforts' in catalogEntryForCopilotModel(claude).upstream.capabilities, false);
 });
-
-// ── GHE.com tenant (data residency) ──────────────────────────────────────────
 
 const TENANT = 'acme.ghe.com';
 
@@ -275,11 +266,11 @@ test('token cache is keyed by host: the same token on github.com and a tenant ex
   const f = stub([[/v2\/token$/, () => { n += 1; return jsonRes(200, { token: `cp_${n}`, expires_at: Math.floor(Date.now() / 1000) + 1800 }); }]]);
   assert.equal((await copilotToken('same', { fetch: f })).token, 'cp_1');
   assert.equal((await copilotToken('same', { fetch: f, enterpriseHost: TENANT })).token, 'cp_2');
-  assert.equal((await copilotToken('same', { fetch: f })).token, 'cp_1');                                  // both cached
+  assert.equal((await copilotToken('same', { fetch: f })).token, 'cp_1');
   assert.equal((await copilotToken('same', { fetch: f, enterpriseHost: TENANT })).token, 'cp_2');
   invalidateCopilotToken('same', { enterpriseHost: TENANT });
-  assert.equal((await copilotToken('same', { fetch: f })).token, 'cp_1');                                  // github.com kept
-  assert.equal((await copilotToken('same', { fetch: f, enterpriseHost: TENANT })).token, 'cp_3');          // tenant re-exchanged
+  assert.equal((await copilotToken('same', { fetch: f })).token, 'cp_1');
+  assert.equal((await copilotToken('same', { fetch: f, enterpriseHost: TENANT })).token, 'cp_3');
   invalidateCopilotToken('same');
   assert.equal((await copilotToken('same', { fetch: f })).token, 'cp_4');
 });
@@ -351,7 +342,6 @@ test('copilot entry on a tenant: exchange on api.acme.ghe.com, request to the tr
     assert.deepEqual(trusted.urls, ['https://api.acme.ghe.com/copilot_internal/v2/token', 'https://copilot-api.acme.ghe.com/v1/messages']);
     const untrusted = await run('https://evil.example');
     assert.deepEqual(untrusted.urls, ['https://api.acme.ghe.com/copilot_internal/v2/token', 'https://copilot-api.acme.ghe.com/v1/messages']);
-    // Hand-edited ghe-com without a host: the bridge's upstream error, and nothing is fetched.
     const file = settingsFile();
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, JSON.stringify({ providers: { copilot: { accountType: 'ghe-com', githubToken: 'gho_t' } } }));
@@ -367,8 +357,6 @@ test('copilot entry on a tenant: exchange on api.acme.ghe.com, request to the tr
     await rm(home, { recursive: true, force: true });
   }
 });
-
-// ── GitHub's refusal on the token exchange ───────────────────────────────────
 
 const refusalRes = (status, body, headers = {}) => ({
   ok: false, status, json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),

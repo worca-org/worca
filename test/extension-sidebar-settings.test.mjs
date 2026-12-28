@@ -1,5 +1,3 @@
-// test/extension-sidebar-settings.test.mjs — the sidebar's Settings (the real sidebar.mjs in jsdom): retries
-// and phase changes never reset the panel; only Save does. The theme selector is gone: the sidebar follows the browser.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootSidebar, stopSidebar, ok, OFFLINE } from './helpers/sidebar-harness.mjs';
@@ -8,7 +6,6 @@ afterEach(stopSidebar);
 const DEAD = 'http://127.0.0.1:4999';
 const hellos = (h) => h.paths().filter((p) => p === '/api/extension/hello').length;
 
-/** Open the panel, type an address, focus the input with the caret inside it. */
 function typeInto(h, text, caret) {
   const details = h.$('details.wx-settings');
   details.open = true;

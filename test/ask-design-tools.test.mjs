@@ -1,10 +1,8 @@
-// test/ask-design-tools.test.mjs — a chat with a design (P5 Task 4): its full Ask toolset plus the design kit
-// (design-deps.mjs), the design rules appended to its system prompt (DESIGN_CHAT_RULES) and the labels.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
-import { defaultDesignDeps, designPromptBlock } from '../src/core/ask/design-deps.mjs';
+import { defaultDesignDeps, designPromptBlock } from '../src/core/design/chat/design-deps.mjs';
 import { defaultComposerDeps } from '../src/core/ask/composer-deps.mjs';
 import { buildSystemPrompt, DESIGN_CHAT_RULES, DESIGN_LOCKED_FILES } from '../src/core/ask/prompt.mjs';
 import { labelForTool } from '../src/core/ask/events.mjs';
@@ -16,11 +14,10 @@ import { designWorkDir } from '../src/core/design/paths.mjs';
 import { createAskToolServer } from '../src/core/ask/mcp-stdio.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 
-useTempHome(after, 'worca-design-tools-');   // the real-io row writes a design, a thread and a plan
+useTempHome(after, 'worca-design-tools-');
 
 const D = { id: 'd_0123456789ab', title: 'ShipRadar', kind: 'web', status: 'empty', version: 0, fast: false, projectKey: null };
 const PLAN = { sections: [{ id: 'hero', job: 'Hero', parts: ['html', 'css'] }, { id: 'pricing', job: 'Pricing', parts: ['html'] }] };
-/** The kit's target rule (design/chat-thread.mjs selectThreadDesign) over the fake's own list and active design. */
 function fakeSelect(o, threadId, designId) {
   if (designId === undefined || designId === null || designId === '') {
     const id = o.designIdForThread(threadId);
@@ -37,7 +34,6 @@ const io = (over = {}) => {
   if (!over.selectThreadDesign) o.selectThreadDesign = (tid, id) => fakeSelect(o, tid, id);
   return o;
 };
-/** change_design's decision step: the kind asked for and the model's verdict (a change of the same kind passes). */
 const OK = { verdict: 'change', reason: 'same page' };
 const C = { kind: 'web', decision: OK };
 const tools = (over, more = {}) => createAskTools({ limits: ASK_LIMITS, redact: (s) => s, ...more, ...defaultDesignDeps({ threadId: 'ask_00000001', io: io(over) }) });
@@ -50,7 +46,6 @@ test('a chat with a design keeps its whole Ask toolset and gains the four design
   assert.deepEqual(names.filter((n) => !ask.includes(n)).sort(), DESIGN_FOUR, 'only the design tools are added');
   assert.deepEqual(ask.filter((n) => !names.includes(n)), [], 'nothing of the Ask toolset is taken away');
   for (const n of ['propose_run', 'list_projects', 'read_attachment', 'remember', 'web_fetch', 'web_search']) assert.ok(names.includes(n), n);
-  // An Ask tool runs there as in any chat: no "not available in the Design chat" refusal any more.
   await assert.rejects(() => tools().call('propose_run', { brief: 'x' }), (e) => !/Design chat/.test(e.message));
 });
 test('composer-deps: a chat with a design is an Ask chat (no askMode, the Ask drafts kit without canvas); an unreadable row stays closed', () => {
@@ -107,9 +102,6 @@ test('the system prompt is the chat\'s own Ask prompt with the design rules appe
   assert.match(DESIGN_CHAT_RULES, /runs, schedules, settings, memory, MCP servers, skills\) stays as it is/);
   assert.doesNotMatch(buildSystemPrompt(CATALOG, { web }), /## The design in this chat/, 'a chat with no design has no design rules');
 });
-// p7t1 live proof (plan Task 15 Step 5, Chat row): Opus 5.5 answered in long paragraphs after a build or change. The
-// reply is capped, also on a resumed chat: two short sentences (2026-11-10: one read as silence next to a 13-minute
-// build; the chat speaks in sentences, and its tool calls fold away).
 test('rule D7 caps the reply after a build tool at two short sentences; D1 acts on the active design; D6 is one build per chat; D10 keeps the code out', () => {
   const rule = (n) => DESIGN_CHAT_RULES.split('\n').find((l) => l.startsWith(`D${n}. `)) || '';
   assert.deepEqual(DESIGN_CHAT_RULES.split('\n').filter((l) => /^D\d+\. /.test(l)).map((l) => l.split('.')[0]),
@@ -130,7 +122,6 @@ test('rule D7 caps the reply after a build tool at two short sentences; D1 acts 
   assert.match(rule(10), /^D10\. Never write the design's HTML, CSS or JavaScript into the chat: the Design tab shows the work\./);
   assert.doesNotMatch(DESIGN_CHAT_RULES, /one or two sentences/);
 });
-// Design sound P3 Task C1: the sound card is worca's (SPEC D1), so the model is only told it may come (SPEC §7).
 const RULE_D11 = 'D11. A video can have sound: worca asks the user about it with its own card when the first build of a video starts, and starts the build when they answer. Never ask about sound, a key, a voice or music yourself. To change the voice or the music later, the user opens the composer\'s settings and presses Change beside Sound. Put what the user said about the voice\'s tone and the script into your brief.';
 const NOTE_ACT = 'worca starts it right after this call and puts a receipt in the chat (for a new video it may first show the user a card about sound, and starts when they answer), or a notice says why not: never say it started or finished. Your reply after this call is at most TWO short sentences, 40 words in all (rule D7).';
 test('rule D11: worca asks about sound itself; the start and change notes say a sound card may come first', async () => {
@@ -145,8 +136,6 @@ test('labels', () => {
   assert.equal(labelForTool('mcp__worca__design_questions', {}), 'Asking you');
 });
 
-// Rows beyond the plan's: the guards its cases leave open (questions, a lost design, a finished build, the thread
-// check), the block every turn starts with, and the real io the MCP child reads through.
 test('design_questions: the card comes back for the parent, checked first; every design tool needs its design and its chat', async () => {
   const q = { heading: 'Tone', questions: [{ id: 'tone', text: 'Which tone?', options: [{ label: 'Plain', value: 'plain' }, { label: 'Playful', value: 'playful', recommended: true }] }] };
   const r = await tools().call('design_questions', q);
@@ -159,8 +148,6 @@ test('design_questions: the card comes back for the parent, checked first; every
   await assert.rejects(() => tools(lost).call('change_design', { instruction: 'x' }), /change_design: this chat has no design/);
   assert.deepEqual(await tools(lost).call('get_design', {}), { ok: false, error: 'this chat has no design' });
   await assert.rejects(() => createAskTools({ limits: ASK_LIMITS, redact: (s) => s }).call('get_design', {}), /get_design: only a chat with a design builds a design/);
-  // The kit is what makes a chat a design's: deps.design present means the design tools run (design-deps.mjs gives it
-  // only to a plain chat a design points at).
   let ran = 0;
   const kit = { getDesign: () => D, readPlan: () => null, latestBuild: () => null, start: async () => { ran += 1; return { ok: true }; } };
   assert.equal(createAskTools({ limits: ASK_LIMITS, redact: (s) => s, design: kit }).list().some((x) => x.name === 'start_design_build'), true);
@@ -188,6 +175,21 @@ test('designPromptBlock: the design, its sections, the open build only and the p
   assert.match(block, /^- pin 1: section "hero" tag "h1"/m);
   assert.match(await designPromptBlock(thread, io({ latestBuild: () => ({ id: 'b_1', round: 3, status: 'done' }) })), /^build: none running$/m);
   assert.equal(await designPromptBlock(thread, io({ getDesign: () => null })), '[design chat]\n(this chat has no design)\n[/design chat]');
+});
+test('designPromptBlock redacts the stored text it shows: titles, a section, a pin', async () => {
+  const LOGIN = 'https://svc:q0pw@git.example.test/r';
+  const thread = { id: 'ask_00000001', mode: null, composer: { designId: D.id, pins: [{ id: 'hero', path: 'sections/hero/index.html', tag: 'h1', text: LOGIN, html: `<h1>${LOGIN}</h1>` }] } };
+  const block = await designPromptBlock(thread, io({ getDesign: () => ({ ...D, title: `Site for ${LOGIN}` }), readPlan: () => PLAN }));
+  assert.equal(block.includes('q0pw'), false, block);
+  assert.match(block, /^design: d_0123456789ab "Site for https:\/\/\*\*\*@git/m);
+});
+test('designPromptBlock shows no part of a secret that the cut of a title or a pin goes through', async () => {
+  const token = ['ghp', 'A1b2C3d4E5'.repeat(4)].join('_');
+  const across = (max) => `${'x'.repeat(max - 13)} ${token}`;
+  const thread = { id: 'ask_00000001', mode: null, composer: { designId: D.id, pins: [{ id: 'hero', path: across(512), tag: 'h1', text: across(200), html: across(2048) }] } };
+  const block = await designPromptBlock(thread, io({ getDesign: () => ({ ...D, title: across(120) }), readPlan: () => PLAN }));
+  assert.equal(block.match(/x ghp_/g).length, 4, 'the title, the path, the text and the html reach their cut');
+  assert.doesNotMatch(block, /A1b2/);
 });
 test('designPromptBlock lists the other designs of a two-design chat and only them', async () => {
   const thread = { id: 'ask_00000001', mode: null, composer: null };
@@ -250,7 +252,6 @@ test('the MCP tool server (classic child and relay) serves a chat with a design 
   await rpc.feed(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })); await rpc.idle();
   const served = JSON.parse(out.join('').trim()).result.tools.map((x) => x.name);
   for (const n of [...DESIGN_FOUR, 'list_projects', 'read_attachment', 'propose_run']) assert.ok(served.includes(n), n);
-  // A plain chat no design points at is served no design tool.
   const plainOut = [];
   const plain = createAskToolServer({ threadId: createThread({ title: 'Plain' }).id, env: { ...process.env, WORCA_ASK_WEB: '', WORCA_ASK_COMMANDS: '', ASK_COMMAND_TOKEN: '' }, write: (s) => plainOut.push(s), log: () => {} });
   await plain.feed(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })); await plain.idle();
@@ -267,7 +268,6 @@ test('rule D12 (last): a request that needs a made picture while pictures are no
   assert.match(d12, /never for a request that needs no picture/);
 });
 
-// Several designs per chat: the tools act on the active design, or on the one designId names (of this chat only).
 const D2 = { id: 'd_0123456789ac', title: 'Launch deck', kind: 'presentation', status: 'done', version: 2, fast: false, projectKey: null };
 const PLAN2 = { sections: [{ id: 'intro', job: 'Intro', parts: ['html'] }] };
 const TWO = { designsForThread: () => [{ id: D.id, title: D.title, kind: D.kind }, { id: D2.id, title: D2.title, kind: D2.kind }],
@@ -279,7 +279,7 @@ test('start_design_build and change_design act on the active design, or on the o
   assert.equal((await tools(noPlan).call('start_design_build', { brief: 'x' })).requested.designId, D.id, 'none named: the active one');
   assert.equal((await tools(noPlan).call('start_design_build', { brief: 'x', designId: D2.id })).requested.designId, D2.id);
   assert.equal((await tools(TWO).call('change_design', { instruction: 'x', ...C })).requested.designId, D.id);
-  const C2 = { kind: 'presentation', decision: OK };   // D2 is a presentation: the same kind
+  const C2 = { kind: 'presentation', decision: OK };
   assert.deepEqual((await tools(TWO).call('change_design', { instruction: 'x', sections: ['intro'], designId: D2.id, ...C2 })).requested,
     { kind: 'design-change', instruction: 'x', sections: ['intro'], needsLead: true, designId: D2.id }, 'the target\'s own plan');
   await assert.rejects(() => tools(TWO).call('change_design', { instruction: 'x', sections: ['hero'], designId: D2.id, ...C2 }), /unknown section "hero"/);
@@ -296,7 +296,7 @@ test('a designId of another chat, a malformed one and none at all', async () => 
     assert.equal((await outcome({ designId: 'd_00000000ffff' })).error, 'design d_00000000ffff is not a design of this chat', name);
     assert.equal((await outcome({ designId: 'x' })).error, 'designId must be a design id (d_ and 12 hex digits)', name);
     assert.equal((await outcome({ designId: 42 })).error, 'designId must be a design id (d_ and 12 hex digits)', name);
-    let gone = false;   // the kit is made while the chat has its design; then the design leaves
+    let gone = false;
     const none = tools({ designIdForThread: () => (gone ? null : D.id), designsForThread: () => [] });
     gone = true;
     let r;
@@ -349,8 +349,6 @@ test('the four schemas take an optional designId and still require only what the
   for (const n of ['start_design_build', 'change_design']) assert.match(desc(n), /a build is running on any design of this chat/, n);
 });
 
-// The "new or change" decision step (design-payload.mjs decideDesignTask): change_design states the kind asked for and
-// a verdict; a different kind is always a new design, and a verdict of "new" names start_design.
 test('change_design: a different kind is always new; a "new" verdict redirects to start_design; the decision and kind are checked', async () => {
   const on = { readPlan: () => PLAN };
   const err = async (input) => {
@@ -368,7 +366,6 @@ test('change_design: a different kind is always new; a "new" verdict redirects t
   assert.equal(await err({ decision: OK }), 'kind is one of web, presentation, pitch, video, document');
   const r = await tools(on).call('change_design', { instruction: 'x', sections: ['hero'], ...C });
   assert.deepEqual(r.requested, { kind: 'design-change', instruction: 'x', sections: ['hero'], needsLead: true, designId: D.id }, 'no decision or kind reaches the parent');
-  // The build and busy refusals come first: a running build says so whatever the decision.
   await assert.rejects(() => tools({ ...on, latestBuild: () => ({ id: 'b_1', round: 3, status: 'building' }) }).call('change_design', { instruction: 'x' }), /a build is running \(round 3\)/);
 });
 

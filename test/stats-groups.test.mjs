@@ -1,5 +1,3 @@
-// test/stats-groups.test.mjs — Statistics allocation (#718 slice 2): ranges, filters, group-by,
-// ledger-exact money across month boundaries, retagging.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -10,6 +8,7 @@ import { getStats } from '../src/core/stats.mjs';
 import { recordCostDelta, recordAskCostDelta, roundUsd } from '../src/core/cost-budget.mjs';
 import { insertRunTags, editRunTags } from '../src/core/run-tags-store.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 let sandboxHome; const prevEnv = {};
@@ -22,7 +21,7 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-const NOW = new Date(2026, 8, 10, 12);                   // Thu 2026-09-10 local → lastMonth = August
+const NOW = new Date(2026, 8, 10, 12);
 const at = (m, d, hh = 12) => +new Date(2026, m - 1, d, hh);
 const iso = (m, d, hh = 12) => new Date(2026, m - 1, d, hh).toISOString();
 const setRun = (id, startedIso, by = null) =>
@@ -43,8 +42,8 @@ before(async () => {
   recordCostDelta({ pipelineId: acme, amountUsd: 1.25, tsMs: at(8, 3) });
   recordCostDelta({ pipelineId: globex, amountUsd: 2, tsMs: at(8, 5) });
   recordCostDelta({ pipelineId: untagged, amountUsd: 0.5, tsMs: at(8, 7) });
-  recordCostDelta({ pipelineId: straddle, amountUsd: 1, tsMs: at(8, 31, 22) });   // August
-  recordCostDelta({ pipelineId: straddle, amountUsd: 3, tsMs: at(9, 1, 2) });     // September
+  recordCostDelta({ pipelineId: straddle, amountUsd: 1, tsMs: at(8, 31, 22) });
+  recordCostDelta({ pipelineId: straddle, amountUsd: 3, tsMs: at(9, 1, 2) });
   recordAskCostDelta({ threadId: 't1', messageId: 'm1', amountUsd: 0.75, tokens: 10, model: 'x', tsMs: at(8, 20) });
 });
 
@@ -54,15 +53,15 @@ test('lastMonth is the previous calendar month with day buckets through its last
   assert.equal(s.windowEndMs, +new Date(2026, 8, 1));
   assert.equal(s.bucket, 'day');
   assert.equal(s.series.length, 31);
-  assert.equal(s.totals.spentUsd, 5.5);                  // 1.25 + 2 + 0.5 + 1 (Aug part only) + 0.75 ask
+  assert.equal(s.totals.spentUsd, 5.5);
 });
 
 test('a run straddling the month boundary contributes only in-range ledger spend', () => {
   const aug = getStats({ range: 'lastMonth', now: NOW, filter: { tags: ['client:acme'] } });
-  assert.equal(aug.totals.spentUsd, 2.25);                // 1.25 + 1, not + 3
+  assert.equal(aug.totals.spentUsd, 2.25);
   const sep = getStats({ range: 'month', now: NOW, filter: { tags: ['client:acme'] } });
   assert.equal(sep.totals.spentUsd, 3);
-  assert.equal(sep.totals.runs, 0);                        // cohort by start: started in August
+  assert.equal(sep.totals.runs, 0);
 });
 
 test('custom range is inclusive of `to`, picks day buckets up to 92 days, rejects bad input', () => {
@@ -71,7 +70,7 @@ test('custom range is inclusive of `to`, picks day buckets up to 92 days, reject
   assert.equal(s.windowEndMs, +new Date(2026, 7, 8));
   assert.equal(s.series.length, 3);
   assert.equal(s.totals.pipelineSpendUsd, 2.5);
-  assert.equal(s.prev.runs, 1);                            // Aug 2–4 holds acme
+  assert.equal(s.prev.runs, 1);
   assert.equal(getStats({ range: 'custom', from: '2026-01-01', to: '2026-08-31', now: NOW }).bucket, 'month');
   for (const [from, to] of [['2026-08-07', '2026-08-05'], ['2026-02-30', '2026-03-01'], [null, '2026-08-01'], ['2010-01-01', '2026-08-01']]) {
     assert.throws(() => getStats({ range: 'custom', from, to, now: NOW }), RangeError);
@@ -130,7 +129,7 @@ test('grouped by person: named rows, (unknown person), Chat, same total', () => 
 test('a plain tag groups as its own row; all-time grouping reconciles with fallback totals', () => {
   const plain = getStats({ range: 'lastMonth', now: NOW, groupBy: 'tag:spike' });
   assert.deepEqual(plain.groups.rows.map((r) => [r.label, r.spentUsd, r.runs]),
-    [['spike', 1.25, 1], ['(no spike)', 3.5, 3], ['Chat', 0.75, 0]]);   // kind order first, then spend
+    [['spike', 1.25, 1], ['(no spike)', 3.5, 3], ['Chat', 0.75, 0]]);
   const all = getStats({ range: 'all', now: NOW, groupBy: 'tag:client' });
   assert.equal(sum(all.groups.rows), all.totals.spentUsd);
 });
@@ -152,8 +151,8 @@ test('retagging a finished run moves its spend to the new row on the next call',
   const s = getStats({ range: 'lastMonth', now: NOW, groupBy: 'tag:client' });
   const row = (l) => s.groups.rows.find((r) => r.label === l);
   assert.equal(row('globex').spentUsd, 1.25);
-  assert.equal(row('acme').spentUsd, 3);                 // globex's old run (2) + straddle (1)
-  editRunTags(globex, ['client:globex']); editRunTags(acme, ['client:acme', 'spike']);   // restore
+  assert.equal(row('acme').spentUsd, 3);
+  editRunTags(globex, ['client:globex']); editRunTags(acme, ['client:acme', 'spike']);
 });
 
 test('malformed groupBy throws RangeError', () => {
@@ -196,7 +195,6 @@ test('report facts: every run the window counts, money reconciles with the Spent
   assert.equal(byId.get(globex).status, 'failed');
   assert.equal(byId.get(untagged).person, null);
   assert.equal(roundUsd(f.runs.reduce((a, x) => a + x.usd, 0)), s.totals.pipelineSpendUsd);
-  // Σ is true by construction (drift step); per-run money catches an attribution bug.
   assert.deepEqual([acme, globex, untagged, straddle].map((id) => byId.get(id).usd), [1.25, 2, 0.5, 1]);
   assert.equal(roundUsd(s.totals.pipelineSpendUsd + f.ask.spentUsd), s.totals.spentUsd);
   assert.deepEqual(byId.get(straddle).spend, [[30, 1]], 'only the August part, in the 31 August bucket');
@@ -216,3 +214,33 @@ test('report facts honour a tag filter and drop Ask Worca; no report key without
   assert.equal(s.report.ask, null);
   assert.equal('report' in getStats({ range: 'lastMonth', now: NOW }), false);
 });
+
+test('report facts: money of a deleted run stands on its own and is added to no other run', async () => {
+  const { id: kept } = await seedPipeline('/tmp/p', { status: 'done' });
+  const { id: gone } = await seedPipeline('/tmp/p', { status: 'done' });
+  setRun(kept, iso(5, 4)); setRun(gone, iso(5, 4));
+  recordCostDelta({ pipelineId: kept, amountUsd: 1, tsMs: at(5, 4) });
+  recordCostDelta({ pipelineId: gone, amountUsd: 2, tsMs: at(5, 4) });
+  getDb().prepare('DELETE FROM pipelines WHERE id = ?').run(gone);
+  const s = getStats({ range: 'custom', from: '2026-05-01', to: '2026-05-31', now: NOW, report: true });
+  assert.deepEqual(s.report.runs.map((x) => [x.id === kept, x.usd, x.spend]), [[true, 1, [[3, 1]]], [false, 2, [[3, 2]]]]);
+  assert.equal(s.totals.pipelineSpendUsd, 3);
+});
+
+test('a long custom range that starts and ends inside a month counts no money from outside it', () => {
+  recordCostDelta({ pipelineId: acme, amountUsd: 4, tsMs: at(1, 10) });
+  recordCostDelta({ pipelineId: acme, amountUsd: 0.25, tsMs: at(1, 20) });
+  const s = getStats({ range: 'custom', from: '2026-01-15', to: '2026-04-30', now: NOW });
+  assert.deepEqual(s.series.map((b) => b.spentUsd), [0.25, 0, 0, 0]);
+  const august = getStats({ range: 'custom', from: '2026-05-01', to: '2026-08-04', now: NOW });
+  assert.equal(august.bucket, 'month');
+  assert.equal(august.series.at(-1).spentUsd, 1.25, 'not the money of 5 August');
+});
+
+test('the days before a custom range are as many as in it, also when the clocks change inside it', () => withEnv({ TZ: 'Europe/Berlin' }, () => {
+  recordCostDelta({ pipelineId: acme, amountUsd: 8, tsMs: at(10, 12) });
+  recordCostDelta({ pipelineId: acme, amountUsd: 16, tsMs: at(10, 13) });
+  const s = getStats({ range: 'custom', from: '2026-10-20', to: '2026-10-26', now: new Date(2026, 10, 1) });
+  assert.equal(s.windowEndMs - s.windowStartMs, (7 * 24 + 1) * 3_600_000);
+  assert.equal(s.prev.spentUsd, 16, '13 to 19 October');
+}));

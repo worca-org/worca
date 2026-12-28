@@ -1,8 +1,3 @@
-// test/required-checks.test.mjs
-// docs/required-checks.md: the admin checklist that makes dev require the CI gate, parity and Firefox e2e.
-// A required check is matched by its job name, so a renamed job would leave dev waiting for a check that never
-// reports. The "Required checks" table is the one place the page cites the names; this file pins each cited name
-// to its workflow job, and pins the page's steps. The helpers are pure and exported by this file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -15,7 +10,6 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const clean = (cell) => cell.replace(/`/g, '').trim();
 const cellsOf = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 
-/** The body of `## TITLE` up to the next `## ` heading; '' when the heading is missing. */
 function section(md, title) {
   const m = new RegExp(`^## ${escapeRe(title)}[ \\t]*$`, 'm').exec(md);
   if (!m) return '';
@@ -24,12 +18,10 @@ function section(md, title) {
   return next ? rest.slice(0, next.index) : rest;
 }
 
-/** The data rows of the Markdown table in `body` (all `|` lines after the first two), each an array of raw cells. */
 function tableRows(body) {
   return body.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('|')).slice(2).map(cellsOf);
 }
 
-/** The data rows of the one table in `body` whose header cells are `head`. */
 function tableWithHead(body, head) {
   const blocks = body.match(/(?:^[ \t]*\|.*(?:\n|$))+/gm) || [];
   const found = blocks.filter((b) => cellsOf(b.split('\n')[0]).map(clean).join('|') === head.join('|'));
@@ -37,13 +29,11 @@ function tableWithHead(body, head) {
   return tableRows(found[0]);
 }
 
-/** The rows of the table under `## Required checks`. */
 export function citedChecks(markdown) {
   return tableRows(section(markdown, 'Required checks'))
     .map(([check = '', workflow = '', jobId = '']) => ({ check: clean(check), workflow: clean(workflow), jobId: clean(jobId) }));
 }
 
-/** One problem per cited row that the workflows (keyed by basename) would never report; each starts with the name. */
 export function checkNameProblems(cited, docsByFile) {
   const problems = [];
   for (const { check, workflow, jobId } of cited) {
@@ -70,7 +60,6 @@ const WORKFLOWS = new URL('.github/workflows/', ROOT);
 const realDocs = () => Object.fromEntries(readdirSync(WORKFLOWS).filter((n) => /\.ya?ml$/.test(n))
   .map((n) => [n, YAML.parse(readFileSync(new URL(n, WORKFLOWS), 'utf8'))]));
 
-/** Read per test, so a missing page fails each case on its own. */
 function page() {
   assert.ok(existsSync(new URL(PAGE, ROOT)), `${PAGE} does not exist`);
   return readFileSync(new URL(PAGE, ROOT), 'utf8');
@@ -82,7 +71,6 @@ const realCited = () => {
   return cited;
 };
 
-// Prose wraps, so phrases are looked up with every run of whitespace read as one space.
 const flat = (s) => s.replace(/\s+/g, ' ');
 const sectionText = (md, title) => {
   const body = section(md, title);
@@ -90,7 +78,6 @@ const sectionText = (md, title) => {
   return flat(body);
 };
 const has = (text, needle, where) => assert.ok(text.includes(needle), `${PAGE} ${where}: missing "${needle}"`);
-/** Every needle (string or regex) appears, each after the one before it. */
 const inOrder = (text, needles, where) => {
   let from = 0;
   for (const n of needles) {
@@ -110,8 +97,6 @@ const STEPS = [
 const [STEP1, STEP2, STEP3, STEP4] = STEPS.map((t, i) => `${i + 1}. ${t}`);
 const RED_LEG = 'A red leg that runs only on dev';
 
-// ── the cited names against the workflows ────────────────────────────────────────────────
-
 test('required checks: the page cites exactly the three CI gating jobs and the ticket check', () => {
   assert.deepEqual(realCited().map((r) => `${r.workflow} ${r.jobId}`).sort(), [
     '.github/workflows/ci.yml ci-gate',
@@ -126,7 +111,6 @@ test('required checks: the real workflows match the cited names', () => {
   assert.deepEqual(problems, [], problems.join('\n'));
 });
 
-// Each mutation starts from workflows that match the real page, so a case can't pass on an unrelated problem.
 const mutated = (fn) => {
   const cited = realCited();
   const docs = realDocs();
@@ -167,8 +151,6 @@ test('required checks: an expression job name is rejected', () => {
   oneProblem(p, 'CI gate', /name is an expression, so its check name changes per run/);
 });
 
-// ── the page's shape ─────────────────────────────────────────────────────────────────────
-
 test('required checks: the steps come in order', () => {
   const md = page();
   assert.match(md, /^# Requiring the CI checks on dev[ \t]*$/m);
@@ -191,7 +173,6 @@ test('required checks: step 1 links the prerequisite PRs and asks for 5 green de
     assert.equal(rows.length, 1, `${PAGE} step 1: one Prerequisite PRs row names "${name}" (slice ${slice})`);
     const m = link.exec(rows[0][1] ?? '');
     assert.ok(m, `${PAGE} step 1: no PR link for slice ${slice} in "${rows[0][1]}"`);
-    // Both forms pass; a search link still there is logged, to be swapped for /pull/N before the merge.
     if (m[1].startsWith('pulls')) t.diagnostic(`search link left in Prerequisite PRs: slice ${slice}`);
   }
 

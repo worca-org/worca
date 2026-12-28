@@ -1,5 +1,3 @@
-// test/requirements-view-imported.test.mjs — a feature that started from a ticket, in jsdom with a fake API (plans/requirements-a61-design.md
-// §7, D10, D11, D14, D19; boards 35, 36). No server, no tracker.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -180,7 +178,6 @@ test("board 18/36: the Build chip for a download that failed says it cannot go w
     dlFailed('ratt_000000000006', 'restart-cut.png', 'INTERRUPTED', 'Worca restarted before it got this file from Jira.'),
     file('ratt_000000000004', 'support-macro.txt', 'text', 4096, 'downloading')]));
   const bad = [...m.host.querySelectorAll('.req-build-files-bad')].map((l) => text(l));
-  // the reason alone, one colon (copy Q3); a file a restart cut off has no reason and keeps the server's sentence
   assert.deepEqual(bad, ['partial-cancel-flow.pdf cannot go with the run: it did not answer within 2 minutes.',
     'scan-notes.pdf cannot go with the run: it is already attached as call-notes.pdf.',
     'restart-cut.png cannot go with the run: Worca restarted before it got this file from Jira.']);
@@ -268,7 +265,6 @@ test('D11: Create a new ticket without a setup opens Set up export first, then t
   m.view.destroy();
 });
 
-// ── the review's fixes: the link, the copy, and a new ticket after a gone one ──
 const SETUP_URL = '/api/requirements/export-setup/project/shop-1';
 const SETUP_ROUTES = () => ({
   [`GET ${SETUP_URL}`]: { setup: null, trackers: [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', multiProfile: true, profiles: [{ id: 'acme', label: 'acme.atlassian.net (Cloud)' }] }],

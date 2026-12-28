@@ -1,5 +1,3 @@
-// test/extension-packaging.test.mjs — the @worca/app package carries the BUILT browser extension
-// (extension/dist/{chrome,edge,firefox}/) and nothing else of it: no source, no E2E suite, no *-test build, no zip.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,7 +12,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PKG = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const npm = (args, cwd) => {
-  const c = npmCommand(args);   // never an args array with shell true (Node DEP0190)
+  const c = npmCommand(args);
   return spawnSync(c.file, ...(c.args ? [c.args] : []), { cwd, encoding: 'utf8', shell: c.shell });
 };
 
@@ -36,8 +34,6 @@ test('checkPackFiles accepts the three builds and flags everything else', () => 
   assert.match(checkPackFiles(['src/x.mjs'], { requireExtension: true }).join('\n'), /missing extension\/dist\/chrome\/manifest\.json/);
 });
 
-// Hermetic: a throwaway package with this repo's real `files` list and .gitignore, and every kind of extension file.
-// Proves npm itself (not just our checker) packs the three builds despite .gitignore and leaves the rest out.
 const tmp = tmpDir('worca-pack-');
 after(() => rmSync(tmp, { recursive: true, force: true }));
 test('npm pack --dry-run, real files list: the three builds in, source / *-test / zips / e2e out', () => {
@@ -60,8 +56,6 @@ test('npm pack --dry-run, real files list: the three builds in, source / *-test 
 });
 
 test('this checkout: npm pack --dry-run carries no extension source, *-test build, zip or e2e file', () => {
-  // --ignore-scripts: no prepack build here (that is CI's and npm publish's job); whatever extension/dist holds
-  // locally — a chrome-test from e2e:extension, zips from ext:zip — must still stay out.
   const r = npm(['pack', '--dry-run', '--json', '--ignore-scripts'], ROOT);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(checkPackFiles(packJsonPaths(r.stdout)), []);
@@ -84,17 +78,12 @@ test('the Playwright image tag in CI and in update-linux equals the pinned @play
   const tag = `mcr.microsoft.com/playwright:v${v}-noble`;
   const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
   assert.ok(ci.includes(tag), 'ci.yml extension-e2e image');
-  // V22: a tag can be re-pushed; CI pulls the image by digest too (an @playwright/test bump fails the line above,
-  // so the tag and its digest move together, by hand: dependabot.yml's docker entry reads /docker only).
   assert.match(ci, new RegExp(`image: ${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@sha256:[0-9a-f]{64}\\s`), 'ci.yml pins the image by digest');
   assert.ok(PKG.scripts['e2e:extension:update-linux'].includes(tag), 'update-linux image');
-  // The quarantine workflow runs quarantined specs in the same image (the pixel baselines only hold there).
   const pin = ci.match(new RegExp(`image: ${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@sha256:[0-9a-f]{64}`))[0];
   assert.ok(readFileSync(join(ROOT, '.github/workflows/quarantine.yml'), 'utf8').includes(pin), 'quarantine.yml pins the same image tag and digest');
 });
 
-// The Firefox e2e suite runs in CI on Linux (D13): a required check, so it has its own workflow with no paths filter
-// (as parity-docker.yml), Playwright's Firefox with deps, the branch and the split tree.
 test('firefox-e2e: Playwright Firefox on Linux runs e2e:firefox-smoke on the branch and on the split tree', () => {
   const wf = readFileSync(join(ROOT, '.github/workflows/firefox-e2e.yml'), 'utf8');
   assert.equal(CI_ONLY['e2e:firefox-smoke'], FIREFOX_CI_JOB);

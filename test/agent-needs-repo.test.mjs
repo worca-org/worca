@@ -1,4 +1,3 @@
-// test/agent-needs-repo.test.mjs — P3 Task 8: which agents (and so which workflows) expect a code repository.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -15,7 +14,7 @@ useTempHome(after, 'worca-needs-repo-');
 let srv, base;
 before(async () => {
   process.env.WORCA_MOCK = '1';
-  const { app } = await import('../ui/server.mjs');   // imported => no port bind
+  const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;

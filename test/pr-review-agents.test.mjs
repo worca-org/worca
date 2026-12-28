@@ -1,5 +1,3 @@
-// test/pr-review-agents.test.mjs — the pr-review plugin's four reviewer agents and its challenge agent:
-// sidecars, briefs, and their place in the default workflow.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve, dirname, join } from 'node:path';
@@ -119,7 +117,6 @@ test('agents: the default workflow validates and routes gate, reviewers, challen
     const wires = into(id).map((w) => `${w.from.node}.${w.from.port}>${w.to.port}`).sort();
     assert.deepEqual(wires, ['n_hold.diff>diff', 'n_hold.scan>scan'], id);
   }
-  // No agent is wired from the gate: every one starts behind the hold step, which passes nothing on for a link out of the checkout.
   assert.deepEqual(graph.wires.filter((w) => w.from.node === 'n_gate' && node(w.to.node).kind === 'agent'), []);
   assert.equal(node('n_hold')?.key, 'prReviewHold');
   assert.deepEqual(into('n_hold').map((w) => `${w.from.node}.${w.from.port}>${w.to.port}`).sort(), ['n_gate.diff>diff', 'n_gate.scan>scan']);

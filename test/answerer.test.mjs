@@ -1,5 +1,3 @@
-// test/answerer.test.mjs — the answerer profile's words (src/shared/answerer.mjs): code tokens out for a
-// plain-register lead, the plain twin first, the fallback, and no change without a lead. Pure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ANSWERER_LEADS, isAnswererLead, plainWords, wordsFor } from '../src/shared/answerer.mjs';
@@ -90,7 +88,6 @@ test('wordsFor: Option n only when nothing is left', () => {
   assert.equal(wordsFor({ label: 'Use `--force`' }, 'label', lead, { strip: true, n: 2 }), 'Use');
 });
 
-// Plan 08 (08-12a): the small-runs flag is gone, and with it its Compliance lead. The six leads are the only ones.
 test('answererLeadKeys is ANSWERER_LEAD_KEYS; Compliance is no lead, even when asked under the old option, and reads its own words', async () => {
   const mod = await import('../src/shared/answerer.mjs');
   assert.equal('ANSWERER_FLAG_LEADS' in mod, false);

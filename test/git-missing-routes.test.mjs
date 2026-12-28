@@ -1,5 +1,3 @@
-// test/git-missing-routes.test.mjs — with git missing: every GIT_ONLY_ROUTES entry, the run start, resume, the
-// branch terminal and the workspace refusal answer 409 GIT_MISSING; every table entry shadows a real route.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
@@ -24,7 +22,7 @@ before(async () => {
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = join(home, 'worca-home');
   (await import('../src/core/db.mjs'))._resetForTests();
   ({ addProject } = await import('../src/core/projects.mjs'));
-  const mod = await import('../ui/server.mjs'); app = mod.app; srv = mod.server; T = mod._testing; runs = mod.runs;
+  const mod = await import('../ui/server.mjs'); app = mod.app; srv = mod.server; T = mod._testing; runs = mod._testing.ctx.runs;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
@@ -37,7 +35,6 @@ after(async () => {
 const send = (method, path, body = {}) => fetch(`${base}${path}`, { method: method.toUpperCase(),
   headers: { 'content-type': 'application/json' }, ...(method === 'get' ? {} : { body: JSON.stringify(body) }) });
 const fill = (route) => route.replace(':key', 'p0proj-00000001').replace(':id', 'deadbeef').replace(':actionId', 'dev').replace(':name', 'p0plugin');
-// The table entries that belong to the U2a features: checked in their own row below (S5).
 const U2A_TABLE = new Set(['post /api/plugins/install', 'post /api/plugins/:name/update', 'post /api/projects/:key/team-metrics/enable',
   'post /api/team-metrics/flush', 'post /api/team-metrics/discover', 'put /api/policy', 'post /api/policy/discover',
   'post /api/projects/:key/policy/enable', 'post /api/workspaces/metrics-scan', 'post /api/workspaces/:id/metrics-route',
@@ -59,7 +56,7 @@ test('routes while git is missing', async (t) => {
     { name: 'U2a routes: sources off GitHub still 409 without git', run: async () => {
       const off = 'https://gitlab.com/acme/plugins';
       writePluginsLock({ ...readPluginsLock(), p0plugin: { repo: off, subdir: '', pinnedSha: 'a'.repeat(40), version: '0.1.0', enabled: true } });
-      const team = await mkdtemp(join(home, 'worca-p0-team-'));   // under the file's root: removed in after()
+      const team = await mkdtemp(join(home, 'worca-p0-team-'));
       await mkdir(join(team, '.git'));
       await writeFile(join(team, '.git', 'config'), '[remote "origin"]\n\turl = https://gitlab.com/acme/team.git\n');
       const key = (await addProject({ name: 'p0gl', path: team })).find((x) => x.name === 'p0gl').key;
@@ -76,7 +73,7 @@ test('routes while git is missing', async (t) => {
     { name: 'U2a routes that are no longer git-only answer their own code, never GIT_MISSING', run: async () => {
       seedBuiltinMarketplace();
       const [market] = await refreshAllMarketplaces();
-      for (const [m, p, body, status, error] of [   // error: the start of the answer's error, null = none
+      for (const [m, p, body, status, error] of [
         ['post', `/api/marketplaces/${market.id}/refresh`, {}, 200, null],
         ['post', '/api/team-metrics/flush', {}, 200, null], ['post', '/api/team-metrics/discover', {}, 200, null],
         ['put', '/api/policy', {}, 400, 'scope must be project:'], ['post', '/api/policy/discover', {}, 200, null],
@@ -91,19 +88,19 @@ test('routes while git is missing', async (t) => {
     { name: 'POST /api/run (a project runs on a copy), a workspace start, resume, the branch terminal, a workspace with an unregistered member', run: async () => {
       const dir = gitDir('p0-run');
       const r = await send('post', '/api/run', { projectDir: dir, prompt: 'x', mock: true });
-      assert.equal(r.status, 200);                                            // P1: unregistered + git missing → a Folder run
+      assert.equal(r.status, 200);
       const { runId } = await r.json();
       assert.equal(runs.get(runId).orch.workMode, 'folder');
       assert.equal((await send('post', '/api/stop', { runId })).status, 200); await runs.get(runId).launch;
       const ws = await send('post', '/api/run', { workspaceId: 'wks-none-0000000b', prompt: 'x', mock: true });
-      assert.equal(ws.status, 404); assert.deepEqual(await ws.json(), { error: 'workspace not found' });   // P5: a workspace start needs no git
-      const { id: paused } = await seedPipeline(dir, { status: 'paused' });   // a git run: refused before (P0) and after (P1 S3) the row read
+      assert.equal(ws.status, 404); assert.deepEqual(await ws.json(), { error: 'workspace not found' });
+      const { id: paused } = await seedPipeline(dir, { status: 'paused' });
       await assert.rejects(T.resumeRun(paused, { mock: true }), (e) => e.status === 409 && e.body.code === 'GIT_MISSING');
       const rows = await addProject({ name: 'p0term', path: dir });
       const key = rows.find((p) => p.name === 'p0term').key;
       const term = await send('post', `/api/projects/${key}/terminal`, { branch: 'main' });
       assert.equal(term.status, 409); assert.deepEqual(await term.json(), BODY);
-      const loose = gitDir('p0-run2');                                        // P5: dir (registered p0term) is accepted
+      const loose = gitDir('p0-run2');
       const w = await send('post', '/api/workspaces', { name: 'W', projectPaths: [dir, loose] });
       assert.equal(w.status, 400); assert.deepEqual(await w.json(), { error: `member path is not a registered project: ${loose}` });
     } },
@@ -143,8 +140,6 @@ test('routes while git is missing', async (t) => {
   ]);
 });
 
-// The table-driven rows iterate GIT_ONLY_ROUTES itself, so a dropped entry passes them. Pinned here: the entries no later
-// plan removes (P5 drops the two scan entries, P6 the nine team and two plugin entries — this row survives both).
 test('the git-only table keeps every route whose whole purpose is git', async () => {
   await checkRows([
     { name: 'GIT_ONLY_ROUTES holds the 25 non-U2a, non-scan entries', run: () => {
@@ -179,7 +174,6 @@ test('a chained schedule ticket while git is missing', async (t) => {
   ]);
 });
 
-// test/git-missing-routes.test.mjs — new test (v3). Uses the file's T, withNoGit, seedPipeline, mkdtemp, rm, tmpdir, join.
 test('P1 (S3): with git missing a paused Folder run is not refused for git; its deleted copy answers 400', async (t) => {
   withNoGit(t);
   const dir = tmpDir('worca-p1-folder-resume-');

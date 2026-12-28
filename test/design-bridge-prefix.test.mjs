@@ -17,7 +17,7 @@ test('safePrefix cuts only a trailing unfinished construct', () => {
   for (const [input, want] of PREFIX) assert.equal(safePrefix(input), want, input);
 });
 test('safePrefix is linear on a hostile tail', { timeout: 5000 }, () => {
-  assert.equal(safePrefix('<'.repeat(1_000_000)), '<'.repeat(999_999));   // `<<` is text; only the lone trailing `<` goes
+  assert.equal(safePrefix('<'.repeat(1_000_000)), '<'.repeat(999_999));
   assert.equal(safePrefix('<a '.repeat(300_000)), '');
 });
 const CSS = [
@@ -55,7 +55,6 @@ test('css with a bad file name is an err', () => {
   assert.equal(b.of('err')[0].code, 'bad-message');
 });
 
-// Rules beyond the plan's rows, each as the HTML tokenizer (parse5 in jsdom) or CSS tokenizer reads it.
 const PREFIX_EDGE = [
   ['<p>a<!-- x > y', '<p>a'], ['<p>a<!-->b', '<p>a<!-->b'], ['<p>a<!--->b', '<p>a<!--->b'],
   ['<p>a<!-- x --!>b', '<p>a<!-- x --!>b'], ['<p>a<!--!>b', '<p>a'], ['<p>a<!---!>b', '<p>a'],

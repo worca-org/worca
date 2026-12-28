@@ -1,4 +1,3 @@
-// test/readiness-gh.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -40,13 +39,15 @@ test('originMatches still accepts a clone whose origin names the repo before it 
     ['git@github.com:worca-org/worca-cc.git', false]]) assert.equal(originMatches(fakeRun({ origin: o }).run, '.'), ok, o);
 });
 
-test('refuses without gh auth, with a foreign origin, or with a home path, a token or an email in the body — and never comments', () => {
+test('refuses without gh auth, with a foreign origin, or with a home path, a token, an email, an internal host name or a private address in the body — and never comments', () => {
   for (const [opts, body, re] of [
     [{ auth: 1 }, marker, /not signed in/],
     [{ origin: 'git@github.com:x/y.git' }, marker, /origin is not/],
     [{}, `${marker}\nlog at /Users/jdoe/x.log`, /refusing to post: line 2: a home-directory path/],
     [{}, `${marker}\nGH_TOKEN=${token}`, /refusing to post: line 2: /],
-    [{}, `${marker}\nask jane@acme.io`, /refusing to post: line 2: an email address/]]) {
+    [{}, `${marker}\nask jane@acme.io`, /refusing to post: line 2: an email address/],
+    [{}, `${marker}\nfetched from https://ci.acme.internal/x`, /refusing to post: line 2: an internal host name/],
+    [{}, `${marker}\nserved by 10.1.2.3`, /refusing to post: line 2: a private network address/]]) {
     const f = fakeRun(opts);
     assert.throws(() => postReport({ run: f.run, root: '.', body, marker, file: file() }), re);
     assert.ok(!f.calls.some((c) => c.startsWith('gh issue comment')), JSON.stringify(f.calls));

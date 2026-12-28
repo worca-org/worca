@@ -1,12 +1,9 @@
-// plugins/pr-review/measure/set.mjs — the measurement set, the judgements file and the bar file, read as untrusted
-// JSON with strict keys and limits. Pure; no I/O.
-
 export const SET_VERSION = 1;
 export const MAX_CASES = 50;
 const MAX_BYTES = 1024 * 1024;
 const MAX_EXPECT = 20;
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const SAFE_REF = /^[A-Za-z0-9._/-]{1,200}$/;   // the rule of ci/review-task.mjs
+const SAFE_REF = /^[A-Za-z0-9._/-]{1,200}$/;
 const HEAD = /^[0-9a-f]{7,40}$/i;
 const ISSUE_ID = /^[0-9a-f]{12}$/;
 const WORKFLOW = /^[A-Za-z0-9_-]{1,100}$/;
@@ -26,7 +23,6 @@ const BAR_LIMITS = {
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isText = (v, max) => typeof v === 'string' && v.length <= max;
 
-/** Text → { obj } | { error }: a JSON object of version 1, at most 1 MiB. `what` names the file in the error. */
 function readObject(text, what) {
   const raw = String(text ?? '');
   if (Buffer.byteLength(raw, 'utf8') > MAX_BYTES) return { error: `the ${what} is larger than 1 MiB` };
@@ -76,7 +72,6 @@ function caseError(c) {
   return null;
 }
 
-/** Set text (untrusted) → { ok: true, set } | { ok: false, error }. A set may list no case: the command refuses to run none. */
 export function parseSetText(text) {
   const { obj, error } = readObject(text, 'set');
   if (error) return { ok: false, error };
@@ -103,7 +98,6 @@ export function parseSetText(text) {
   return { ok: true, set };
 }
 
-/** Judgements text (untrusted) → { ok: true, judgements } | { ok: false, error }. Keys are case ids, then issue marker ids. */
 export function parseJudgementsText(text) {
   const { obj, error } = readObject(text, 'judgements file');
   if (error) return { ok: false, error };
@@ -123,7 +117,6 @@ export function parseJudgementsText(text) {
   return { ok: true, judgements: { version: SET_VERSION, cases } };
 }
 
-/** Bar text (untrusted) → { ok: true, bar } | { ok: false, error }. At least one limit; a limit left out is not decided. */
 export function parseBarText(text) {
   const { obj, error } = readObject(text, 'bar');
   if (error) return { ok: false, error };

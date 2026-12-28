@@ -1,4 +1,3 @@
-// test/screensaver-settings.test.mjs — the Settings › Appearance screensaver setting { enabled, idleMinutes }.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

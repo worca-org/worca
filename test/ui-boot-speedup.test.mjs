@@ -1,8 +1,3 @@
-// test/ui-boot-speedup.test.mjs — tools/ui-boot-speedup.mjs: the summed per-file CI duration of the UI test files
-// moved onto the shared app boot, from 2 CI runs before and 2 after on one runner type, with the run links; and the
-// committed "before" snapshot (test/ui-boot-speedup.json), kept because CI drops timing artifacts after 14 days.
-// The pure parts on in-memory runs, readRun against a fake `gh`, the CLI in a throwaway copy of the repo with a fake
-// `gh` and `git` on PATH (no network, nothing written here).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -32,7 +27,6 @@ const refusal = (code, message) => (e) => {
   return true;
 };
 
-// ── parseRunIds ─────────────────────────────────────────────────────────────
 test('parseRunIds splits on commas', () => {
   assert.deepEqual(parseRunIds('45715697080,45678611999'), ['45715697080', '45678611999']);
 });
@@ -45,7 +39,6 @@ test('parseRunIds refuses a run listed twice (duplicate-run)', () => {
   assert.throws(() => parseRunIds('1,1'), refusal('duplicate-run', 'run 1 is listed twice'));
 });
 
-// ── buildRecord ─────────────────────────────────────────────────────────────
 test('buildRecord keeps the listed files, their seconds in each run, and the run facts', () => {
   const runs = [run('1', { [F('a')]: 10, [F('b')]: 20, [F('other')]: 99 }), run('2', { [F('a')]: 12, [F('b')]: 18, [F('other')]: 98 })];
   const r = buildRecord([F('a'), F('b')], runs);
@@ -81,9 +74,6 @@ test('buildRecord refuses fewer than 2 runs (too-few-runs) and the same run twic
   assert.throws(() => buildRecord([F('a')], [one, { ...one }]), refusal('duplicate-run', 'run 1 is listed twice'));
 });
 
-// ── the fake gh ─────────────────────────────────────────────────────────────
-// What `gh` answers for the runs in `data` (id -> {conclusion?, path?, name?, image?, seconds}), as raw API JSON.
-// Self-contained: the CLI tests write its source into a fake `gh` executable.
 function answerGh(args, data, fsx, pathx) {
   const joined = args.join(' ');
   if (args.includes('--jq') || args.includes('-q') || args.includes('--template')) throw new Error(`fake gh answers raw JSON only: ${joined}`);
@@ -93,7 +83,6 @@ function answerGh(args, data, fsx, pathx) {
     const at = args.findIndex((a) => a === '--dir' || a === '-D');
     if (!args.includes('test-timings-*') || at < 0) throw new Error(`fake gh: want --pattern 'test-timings-*' --dir DIR: ${joined}`);
     const entries = Object.entries(known(id).seconds);
-    // two fast shards and one slow shard, laid out as `gh run download` does: DIR/<artifact>/<file>.json
     [['test-timings-fast-1', 'fast-1.json'], ['test-timings-fast-2', 'fast-2.json'], ['test-timings-slow-1', 'slow-1.json']].forEach(([artifact, name], i) => {
       const folder = pathx.join(args[at + 1], artifact);
       fsx.mkdirSync(folder, { recursive: true });
@@ -101,7 +90,6 @@ function answerGh(args, data, fsx, pathx) {
     });
     return '';
   }
-  // Job ids are <run id> followed by 01 (Node 24, shard 1), 02 (Node 24, shard 2), 03 (Node 26), 04 (slow).
   const viewJob = args[0] === 'run' && args[1] === 'view' && args.includes('--job') ? args[args.indexOf('--job') + 1] : null;
   const logJob = viewJob ?? joined.match(/actions\/jobs\/(\d+)\/logs/)?.[1];
   if (logJob) {
@@ -143,7 +131,6 @@ function answerGh(args, data, fsx, pathx) {
   throw new Error(`fake gh: unhandled: ${joined}`);
 }
 
-// The exec readRun takes: the `gh` arguments in, its stdout (a string) out.
 const fakeExec = (data) => async (...received) => {
   const args = received.find(Array.isArray) ?? received.flat().filter((a) => typeof a === 'string');
   return answerGh(args[0] === 'gh' ? args.slice(1) : args, data, fs, path);
@@ -155,7 +142,6 @@ const tempDir = (t) => {
   return dir;
 };
 
-// ── readRun ─────────────────────────────────────────────────────────────────
 test('readRun reads the run, the Node 24 fast shards\' labels, the shard-1 image and every timing artifact', async (t) => {
   const seconds = { [F('a')]: 10.5, [F('b')]: 20, [F('c')]: 3, [F('d')]: 4 };
   const r = await readRun('101', { exec: fakeExec({ 101: { image: 'ubuntu-26.04', seconds } }), dir: tempDir(t) });
@@ -178,7 +164,6 @@ test('readRun refuses a run of another workflow (not-ci)', async (t) => {
   await assert.rejects(readRun('5', { exec, dir: tempDir(t) }), refusal('not-ci', /^run 5 is workflow .*quarantine.*, not ci\.yml$/i));
 });
 
-// ── convertedFiles and siblingsOf ───────────────────────────────────────────
 test('convertedFiles returns the record\'s files that left the offender list', () => {
   const rec = record([F('a'), F('b'), F('c')], []);
   assert.deepEqual(convertedFiles(rec, [F('b')], () => true), [F('a'), F('c')]);
@@ -200,7 +185,6 @@ test('siblingsOf counts a prefix-named file only when it boots through the share
   assert.deepEqual(siblingsOf(F('a-b'), converted, topLevel, shared, excluded), [F('a-b-c')]);
 });
 
-// ── speedupReport ───────────────────────────────────────────────────────────
 const small = () => {
   const files = [F('a'), F('b')];
   const rec = record(files, [run('A', { [F('a')]: 10, [F('b')]: 20 }), run('B', { [F('a')]: 12, [F('b')]: 18 })]);
@@ -220,7 +204,6 @@ test('speedupReport takes each file\'s mean of the 2 runs, adds its siblings aft
   assert.equal(r.headline, 'converted ui-* files: 30 s → 12 s (runs A, B → C, D)');
 });
 
-// R-qa-4's example, to the letter.
 const example = () => {
   const x = F('ui-running-detail');
   const y = F('ui-history');
@@ -281,7 +264,6 @@ test('speedupReport refuses after runs on another runner image than the before r
   });
 });
 
-// ── renderMarkdown ──────────────────────────────────────────────────────────
 test('renderMarkdown: headline, the 4 linked runs with their sums, the runner line, one row per converted file and the totals', () => {
   const { rec, after, files, siblings } = example();
   const report = speedupReport(rec, after, files, siblings);
@@ -294,7 +276,6 @@ test('renderMarkdown: headline, the 4 linked runs with their sums, the runner li
   };
   assert.ok(lines.find((l) => l.trim()).includes(report.headline), `the page opens with the headline:\n${md}`);
 
-  // each run: its link and, on the same line, the seconds that run took for the converted files (siblings included)
   const runLines = [['A', 2451], ['B', 2423], ['C', 894], ['D', 906]].map(([id, sum]) => at(
     new RegExp(`(?=.*${linkOf(id)}(?![\\w-]))(?=.*(?<![\\d.])${sum} s)`), `the link of run ${id} with its ${sum} s`));
   assert.deepEqual(runLines, [...runLines].sort((a, b) => a - b), 'before runs first, then after runs');
@@ -311,10 +292,8 @@ test('renderMarkdown: headline, the 4 linked runs with their sums, the runner li
   assert.match(body.find((l) => l.includes('ui-history')) ?? '', /\b1257 s\b.*\b498 s\b/);
 });
 
-// ── the CLI, in a throwaway copy of the repo ────────────────────────────────
 const skipCli = process.platform === 'win32' && 'the fake gh and git are shebang scripts';
 
-// A copy of the tool and its imports, a test/ of its own, and fake `gh` and `git` on PATH.
 function sandbox(t, { runs, files, listed = [], rec = null }) {
   const dir = tempDir(t);
   fs.cpSync(path.join(ROOT, 'tools'), path.join(dir, 'tools'), { recursive: true });
@@ -328,7 +307,7 @@ function sandbox(t, { runs, files, listed = [], rec = null }) {
   if (rec) fs.writeFileSync(path.join(dir, 'test', 'ui-boot-speedup.json'), JSON.stringify(rec));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'package.json'), '{"type":"commonjs"}');   // the fake gh and git use require()
+  fs.writeFileSync(path.join(bin, 'package.json'), '{"type":"commonjs"}');
   const script = (name, body) => fs.writeFileSync(path.join(bin, name), `#!${process.execPath}\n${body}\n`, { mode: 0o755 });
   script('gh', [
     "const fsx = require('node:fs'); const pathx = require('node:path');",
@@ -336,7 +315,6 @@ function sandbox(t, { runs, files, listed = [], rec = null }) {
     `try { process.stdout.write(answerGh(process.argv.slice(2), ${JSON.stringify(runs)}, fsx, pathx)); }`,
     'catch (e) { console.error(e.message); process.exit(1); }',
   ].join('\n'));
-  // slice 11's list, as `git show 54ae95625:test/suite-guard-offenders.json` prints it
   script('git', [
     'const a = process.argv.slice(2);',
     "if (a.includes('show') && a.some((x) => /^54ae95625[0-9a-f]*:test\\/suite-guard-offenders\\.json$/.test(x))) {",
@@ -443,9 +421,6 @@ test('the CLI exits 2 on a usage error', { skip: skipCli }, (t) => {
   }
 });
 
-// ── the committed before snapshot ───────────────────────────────────────────
-// sha256 of slice 11's 196 files (test/suite-guard-offenders.json at 54ae95625), joined with "\n". Pinned here
-// because CI checkouts are shallow and cannot read that commit.
 const SLICE_11_FILES = '164c72d018d425ae15585e1934e4058a7bd9550af72fee0dc42070f80aabb967';
 
 test('the committed test/ui-boot-speedup.json holds 2 green dev-push runs on one runner, with seconds for slice 11\'s 196 files', () => {

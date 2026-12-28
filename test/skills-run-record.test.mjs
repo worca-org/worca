@@ -1,5 +1,3 @@
-// test/skills-run-record.test.mjs — skills registry design §4.3 / §6 board 9: a finished run's History
-// detail carries its run.json.skillMount (the durable copy in the run dir), and null without one.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

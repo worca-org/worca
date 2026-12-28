@@ -1,6 +1,3 @@
-// src/core/exec-env/e2b-env.mjs
-// The e2b backend's RemoteExecEnv, built from an SDK + connection (tests, test/e2b-live.test.mjs).
-// The harness builds RemoteExecEnv through the registry instead.
 import { RemoteExecEnv, SCRIPT_SUPPORT_FILES } from './remote-env.mjs';
 import { e2bBackend, e2bClient } from './backends/e2b.mjs';
 

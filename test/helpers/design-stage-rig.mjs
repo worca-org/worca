@@ -1,12 +1,3 @@
-// A rig for the Design stage controller (ui/public/design/stage.mjs): a JSDOM page holding the view's
-// `section.dz-stage`, its window's timers, animation frames and `performance` on the shared fake clock
-// (test/helpers/design-clock.mjs), `matchMedia` answering the reduced-motion query, a fake `fetch` by route table, and
-// spies for the socket, the prompt, the chat's pins and the Plan list's rows. `rig` opens the stage on `detail` and paints once.
-//
-//   readyFrame(mode)   the newest iframe says `ready`; what the stage posts to it from then on lands in `sent()`
-//   fireMsg(t, fields) a C-6 message from the frame host's current frame (the one that is not `.is-next`)
-//   paint()            one animation frame, or 500 ms of the clock under reduced motion (the stage paints at 2 Hz)
-//   tick()             flushes microtasks (a fetch, a mint)
 import { JSDOM } from 'jsdom';
 import { fakeClock } from './design-clock.mjs';
 import { createStage } from '../../ui/public/design/stage.mjs';
@@ -22,27 +13,15 @@ function reply(status, body) {
   return { ok: status >= 200 && status < 300, status, json: async () => JSON.parse(text), text: async () => text };
 }
 
-/**
- * @param {object} detail `GET /api/design/:id`'s answer
- * @param {{size?: number[], reduced?: boolean, files?: Record<string, string>,
- *   answers?: Record<string, [number, object]>, epoch?: number, pictures?: object|null}} [o] `size` is the `.dz-wrap`'s
- *   `[clientWidth, clientHeight]`; `files` maps GET paths to the text served there; `answers` maps a POST path to the
- *   status and body it gets instead of its route's success; `epoch` is the page's `performance.timeOrigin`, so the
- *   mint's `expiresAt` is epoch ms as P3's is; `pictures` is the design's picture log (`createPictureLog`), handed to
- *   the stage as is
- */
 export async function rig(detail, { size = [1096, 900], reduced = false, files = {}, answers = {}, epoch = 0, pictures = null } = {}) {
   const clock = fakeClock();
   const dom = new JSDOM('<!doctype html><html><body><section class="dz-stage"></section></body></html>', { url: 'http://localhost/' });
   const win = dom.window;
   const doc = win.document;
-  // JSDOM has no scrollIntoView (the Agents popover scrolls its picked row into view).
   win.Element.prototype.scrollIntoView = function scrollIntoView() {};
   Object.assign(win, {
     setTimeout: clock.set, clearTimeout: clock.clear, requestAnimationFrame: clock.raf, cancelAnimationFrame: clock.cancelRaf,
   });
-  // The page starts at the fake clock's 0, so its wall clock (`timeOrigin + now()`) is `epoch + clock.now`, the clock the
-  // mint's `expiresAt` below is in.
   Object.defineProperty(win, 'performance', { configurable: true, value: { now: () => clock.now, timeOrigin: epoch } });
   win.matchMedia = (query) => ({
     matches: reduced && /prefers-reduced-motion:\s*reduce/.test(query), media: query,

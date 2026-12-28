@@ -1,5 +1,3 @@
-// test/design-spawn-options.test.mjs — Design P2 Task 6: every agent prompt string (src/core/design/prompts.mjs) and the
-// spawn recipe, model, deny-rule and builder-cap resolution (src/core/design/spawn-options.mjs). SPEC C-2, C-3, M5, M13.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,20 +11,21 @@ import {
   leadPlanPrompt, leadSystemPrompt, leadTarget, noMoreQuestionsPrompt, pinsBlock, planFixPrompt, reworkPrompt, roundFixPrompt,
 } from '../src/core/design/prompts.mjs';
 import {
-  DESIGN_MAX_TURNS, DESIGN_TOOLS, designDenyRules, designSpawnOptions, resolveDesignModel,
+  DESIGN_MAX_TURNS, DESIGN_TOOLS, designDenyRules, designRoleRefusal, designSpawnOptions, resolveDesignModel,
 } from '../src/core/design/spawn-options.mjs';
 import { ASK_DENY_RULES } from '../src/core/ask/deny-rules.mjs';
 import { readGuardrailSet } from '../src/core/guardrail-store.mjs';
 import { guardrailsToPermissionRules } from '../src/core/guardrails.mjs';
 import { GUARDRAILS_DEFAULT_META_KEY, prepare } from '../src/core/db.mjs';
-import { resolveModelEnv } from '../src/core/config.mjs';
+import { _resetRoleAuthForTests, resolveModelEnv } from '../src/core/config.mjs';
+import { CLAUDE_AUTH_ENV_FLAGS, CLAUDE_AUTH_ENV_KEYS, clearClaudeAuthCache, probeClaudeAuth } from '../src/core/preflight.mjs';
 import { addGlobalModel, updateProvider } from '../src/core/settings.mjs';
 import { stopBridge } from '../src/core/bridge/server.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 const D = 'd_0123456789ab'; const W = () => designWorkDir(D);
-/** C1: every instruction file under the design library, as the CLI matches it (forward slashes, picomatch). */
 const EXCLUDES = () => [`${designRoot().replaceAll('\\', '/')}/**`];
 const base = { engine: 'claude', agentId: 'a_11111111', buildId: 'b_111111111111', designId: D, prompt: 'P', model: 'claude-sonnet-5-5', effort: 'medium', maxBudgetUsd: 3, denyRules: ['Read(//**/.env*)'], signal: new AbortController().signal, onEvent: () => {} };
 
@@ -78,6 +77,16 @@ test('every agent may read the project; only the lead may write all of work/', (
 test('maxTurns follows C-3', () => {
   assert.deepEqual(DESIGN_MAX_TURNS, { 'lead:plan': 150, 'builder:first': 60, 'lead:integrate': 120, 'lead:change': 100, 'builder:change': 50 });
 });
+test('with no sign-in known yet, a design asks for it first: signed out and with no role set, it is refused', async () => {
+  _resetRoleAuthForTests();
+  clearClaudeAuthCache();
+  await probeClaudeAuth({ env: {}, run: async () => ({ code: 1, out: '{"loggedIn": false}' }) });
+  try {
+    await withEnv(Object.fromEntries(['WORCA_MOCK', 'WORCA_BROKER_URL', ...CLAUDE_AUTH_ENV_KEYS, ...CLAUDE_AUTH_ENV_FLAGS].map((k) => [k, undefined])), async () => {
+      assert.equal((await designRoleRefusal())?.code, 'model-role-unset');
+    });
+  } finally { _resetRoleAuthForTests(); clearClaudeAuthCache(); }
+});
 test('an engine Design refuses is refused at the spawn too', () => {
   assert.throws(() => designSpawnOptions({ ...base, engine: 'goose', role: 'lead', stage: 'plan' }), /engine goose/);
 });
@@ -105,7 +114,7 @@ test('M5: the lead targets, in plan order, with shell slots and bands', () => {
   assert.match(leadTarget({ kind: 'web', fast: true }), /16 to 32 sections/);
   assert.match(leadTarget({ kind: 'web', fast: false }), /4 to 8 sections/);
   for (const kind of ['presentation', 'pitch']) assert.match(leadTarget({ kind, fast: true }), /one section per slide/);
-  assert.match(leadTarget({ kind: 'video', fast: true }), /one section per scene/);
+  assert.equal(leadTarget({ kind: 'video', fast: true }), 'one section per scene, at most 40');
   const s = leadSystemPrompt();
   for (const re of [/smallest piece one agent can write alone/i, /hero-copy/, /data-worca-slot/, /band/, /top to bottom/i, /at most 40/, /plan\.json last/i, /<!--worca:head-->/, /<!--worca:sections-->/, /<!--worca:foot-->/, /<head>/, /absolute path/i]) assert.match(s, re);
   const on = leadPlanPrompt({ brief: 'B', kind: 'web', fast: true, questionFile: '/q', planFile: '/p' });
@@ -143,7 +152,6 @@ test('deny rules: Ask read denies always; no write-tool denies', async () => {
   assert.ok(!d.includes('Write') && !d.includes('Edit'));
 });
 
-// ── Rows beyond the plan ────────────────────────────────────────────────────────────────────────────────────────────
 test('the spawn passes engine claude, the model pair and the session; a null resume id is left out', () => {
   const o = designSpawnOptions({ ...base, role: 'builder', stage: 'first', sectionId: 'hero', resumeSessionId: null });
   assert.equal(o.engine, 'claude');
@@ -202,8 +210,6 @@ test('model roles: a set slot gives its model and effort, an unset effort the ro
   const env = designSpawnOptions({ ...base, role: 'builder', stage: 'first', sectionId: 'hero', model: 'gw-model-1' }).modelEnv;
   assert.equal(env?.ANTHROPIC_BASE_URL, 'http://127.0.0.1:9');
   assert.deepEqual(env, resolveModelEnv('gw-model-1', { tag: base.agentId }));
-  // A bridged model: the loopback bridge books its calls under the agent id, and a provider that is not ready throws
-  // `auth` out of designSpawnOptions (Task 10's _spawnOnce turns it into the outcome's error). Fixture as bridge-server's.
   await updateProvider('openai', { apiKey: 'sk-design-test', baseUrl: 'https://gateway.example.com/v1' });
   await addGlobalModel({ id: 'gw-bridged', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-x', apiKey: '${WORCA_DESIGN_TEST_UNSET_KEY}' } });
   const bridged = () => designSpawnOptions({ ...base, role: 'builder', stage: 'first', sectionId: 'hero', model: 'gw-bridged' });

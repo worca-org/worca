@@ -1,4 +1,3 @@
-// test/cost-tracking.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -10,7 +9,7 @@ test('a result event books its cost on the executing step and the total: costUsd
   await checkRows([
     { name: 'a result event attributes total_cost_usd to the executing step and the total', run: () => {
       const orch = fresh();
-      orch._phase('plan', 0, 'start'); // step key = "plan"
+      orch._phase('plan', 0, 'start');
       orch._onAgentEvent('planner', { type: 'result', costUsd: 0.0731, raw: { type: 'result' } });
       const st = orch.getState();
       assert.equal(st.steps.find((s) => s.key === 'plan').costUsd, 0.0731);
@@ -25,7 +24,6 @@ test('a result event books its cost on the executing step and the total: costUsd
     { name: 'cost fallback also reads the legacy raw.cost_usd spelling', run: () => {
       const orch = fresh();
       orch._phase('plan', 0, 'start');
-      // event with NO top-level costUsd and only the legacy raw.cost_usd field
       orch._onAgentEvent('planner', { type: 'result', raw: { type: 'result', cost_usd: 0.04 } });
       assert.equal(orch.getState().totalCostUsd, 0.04);
     } },
@@ -33,15 +31,13 @@ test('a result event books its cost on the executing step and the total: costUsd
 });
 
 test('a real (non-mock) result with no cost warns once; mock stays silent', () => {
-  // real orchestrator (fresh() leaves claude.mock false)
   const real = fresh();
   real._phase('plan', 0, 'start');
   const realLogs = [];
   real.on('log', (l) => realLogs.push(l));
-  real._onAgentEvent('planner', { type: 'result', raw: { type: 'result' } }); // no cost anywhere
+  real._onAgentEvent('planner', { type: 'result', raw: { type: 'result' } });
   assert.equal(realLogs.filter((l) => l.level === 'warn').length, 1, 'real run warns about the missing cost estimate');
 
-  // mock orchestrator stays silent (claude.mock === true)
   const mock = createOrchestrator({ projectDir: '/tmp/proj', claude: { mock: true } });
   mock._phase('plan', 0, 'start');
   const mockLogs = [];
@@ -64,7 +60,7 @@ test('costs accumulate per step (re-entered cycles) and across phases into the t
       assert.equal(st.steps.find((s) => s.key === 'clarify#1').costUsd, 0.01);
       assert.equal(st.steps.find((s) => s.key === 'plan').costUsd, 0.02);
       assert.equal(st.steps.find((s) => s.key === 'refine#1').costUsd, 0.03);
-      assert.equal(st.totalCostUsd, 0.06); // roundUsd keeps this exact (no float drift)
+      assert.equal(st.totalCostUsd, 0.06);
     } },
     { name: 'repeated result events on one step accumulate (e.g. a re-entered clarify cycle)', run: () => {
       const orch = fresh();

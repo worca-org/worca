@@ -1,10 +1,9 @@
-// test/workflow-live-version.test.mjs — D2: once a workflow has versions, new runs use the version in use.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { tmpDir } from './helpers/tmp.mjs';
 
-process.env.WORCA_FLAGS = 'workflowTests';          // before the flag module is first read
+process.env.WORCA_FLAGS = 'workflowTests';
 const { writeGraphWorkflow, readRunnableWorkflow, readRunTemplate, assertRunnableWorkflow, resolveGraph } = await import('../src/core/workflows.mjs');
 const { insertVersionTx, setLiveVersionTx } = await import('../src/core/workflow-revisions.mjs');
 const { getDb, tx, _resetForTests } = await import('../src/core/db.mjs');
@@ -63,8 +62,6 @@ test('resolveGraph resolves the version in use and reports its number', async ()
   assert.equal(live.versionNo, 1);
   assert.equal(live.template.name, 'Live test');
   const draft = await resolveGraph(null, 'wf_live', registry, undefined, { use: 'draft' });
-  // The draft (the row itself) adds no versionNo key: a graph without a version resolves exactly as before versions
-  // existed (test/wf-default-snapshot.test.mjs compares the built-ins' resolved graphs key by key).
   assert.equal('versionNo' in draft, false);
 });
 

@@ -3,7 +3,6 @@ const HEADER = /^diff --git a\/(.+)$/;
 const HEADER_QUOTED = /^diff --git "a\/(?:[^"\\]|\\.)*" "b\/((?:[^"\\]|\\.)*)"$/;
 const ESCAPES = { t: '\t', n: '\n', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v', '"': '"', '\\': '\\' };
 
-// Undo git's C-style quoting of a path (a name with a quote, backslash, tab or newline).
 function unquote(s) {
   const bytes = [];
   for (let i = 0; i < s.length; i++) {
@@ -23,8 +22,6 @@ function unquote(s) {
   return Buffer.from(bytes).toString('utf8');
 }
 
-// Path of an unquoted header, or null when it is ambiguous (a name holding " b/", renamed or copied).
-// "a/P b/P" splits at its exact middle; a header with a single " b/" is unambiguous.
 function plainPath(rest) {
   const mid = (rest.length - 3) / 2;
   if (Number.isInteger(mid) && rest.slice(mid, mid + 3) === ' b/' && rest.slice(0, mid) === rest.slice(mid + 3)) {
@@ -34,9 +31,6 @@ function plainPath(rest) {
   return parts.length === 2 ? parts[1] : null;
 }
 
-// A header is never merged into the previous file: a form that is not understood becomes its own
-// file, keyed by the raw header text (until a rename/+++ line names it), so its lines are still
-// scanned (and counted as code).
 function headerPath(line) {
   const q = HEADER_QUOTED.exec(line);
   if (q) return { key: unquote(q[1]), ambiguous: false };
@@ -49,9 +43,6 @@ function headerPath(line) {
 }
 const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)/;
 
-/** The new path of every changed file, in diff order, from `git diff --name-status -z` output: NUL-separated, so
- *  no path text can be read as anything else. A rename or copy lists its old path first; the new one is taken.
- *  One entry per section of the diff: a type change (T) is printed as a deletion and a creation, so its path is listed twice. */
 export function parseNameStatus(text) {
   const parts = String(text).split('\0');
   const paths = [];
@@ -64,8 +55,6 @@ export function parseNameStatus(text) {
   return paths;
 }
 
-// Parse a unified diff into per-file added/removed lines, keyed by the new path. With `paths` (parseNameStatus),
-// the i-th file is keyed by paths[i] and the header text is not read for it; every given path is in the result.
 export function parseUnifiedDiff(text, paths = null) {
   const entries = [];
   let cur = null;
@@ -76,11 +65,9 @@ export function parseUnifiedDiff(text, paths = null) {
   for (const raw of String(text).split('\n')) {
     const line = raw.length > MAX_LINE + 1 ? raw.slice(0, MAX_LINE + 1) : raw;
     if (line.startsWith('diff --git ')) {
-      // More files than given paths: that file keeps its raw header as the key, which matches no docs or skip path.
       const h = paths ? { key: paths[sections] ?? line.slice('diff --git '.length), ambiguous: false } : headerPath(line);
       sections += 1;
       inHunk = false;
-      // A type change is two sections of one path (a deletion, then a creation): both land in one file.
       const twin = paths && sections > 1 && paths[sections - 2] === h.key ? entries[entries.length - 1] : null;
       merged = !!twin;
       if (twin) {
@@ -101,7 +88,6 @@ export function parseUnifiedDiff(text, paths = null) {
     }
     if (!inHunk) {
       const entry = entries[entries.length - 1];
-      // A rename or copy line names the new path outright; the header of a rename can read as another path.
       const moved = paths ? null : /^(?:rename to |copy to )(.+)$/.exec(line);
       const named = moved || /^\+\+\+ b\/(.+)$/.exec(line);
       if (named && (moved || entry.ambiguous)) {

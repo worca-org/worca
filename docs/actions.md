@@ -58,6 +58,13 @@ else (usually your own clone), Check out cannot make a copy, so the card shows t
 - Setup does not run there by itself. **Run setup** on the card runs it when you want.
 - **Unlink** stops using the folder. It stays exactly as it is.
 
+A folder that has the branch and that you deleted by hand does not count: Check out frees the branch from it. When Worca
+cannot tell that it was deleted, Check out is refused and names the folder. That is so when its disk may only be away (the
+folder above it is on another disk than the project or, outside the project, is gone too or has nothing else in it but hidden
+files), when it was only renamed, or moved up into the project, when it was locked with `git worktree lock`, when a rebase or
+a merge was going on in it, when it had a submodule (commits made there are nowhere else), and when something is left at its
+path.
+
 ### Download patch
 
 Each checked-out member card has **Download patch** before Discard (or Unlink). It downloads a patch of
@@ -65,8 +72,9 @@ the folder's uncommitted changes (edits, deletions, new files git does not ignor
 commit, which is the run's branch while the folder is on it, as `uncommitted-<branch>.patch`. It is
 read-only. The patch is built in a temporary git index, so nothing in the folder is staged or changed:
 not in your own folder, and not in a checkout left mid-merge, whose conflicts stay unresolved. A clean
-folder answers "Nothing uncommitted". After Discard or Unlink the card says what happened ("Checkout
-discarded. …", "Folder unlinked. …").
+folder answers "Nothing uncommitted". Where git may not open a folder in it, a message names that folder: the
+patch lacks what is in it, and with nothing else uncommitted there is no patch. After Discard or Unlink the
+card says what happened ("Checkout discarded. …", "Folder unlinked. …").
 
 ## The worktree notice on the summary card: work kept after a failed commit
 
@@ -77,17 +85,19 @@ failed commit gets a notice under the status line, on the run page and in Histor
 level. For a workspace run it lists the members concerned.
 
 **Work kept after a failed commit.** At the end of a run Worca commits the agents' work onto the run's
-branch. If that commit fails (a hook, signing, a stale `index.lock`, a full disk), the worktree is kept
-with the work staged but **not on the branch**. A pull request opened now would not include it; the card's
-headline does not change, so read the notice. It offers:
+branch. If that commit fails (a hook, signing, a stale `index.lock`, a full disk, a folder that cannot be
+opened for now), the worktree is kept with the work in it, but **not on the branch**. A pull request opened
+now would not include it; the card's headline does not change, so read the notice. It offers:
 
-- **Apply to branch**: commits the staged work in that worktree, exactly as the end of the run would have.
+- **Apply to branch**: commits the work in that worktree, exactly as the end of the run would have.
   It tries the repository's identity, then a local one. For a detached run it tries once more with commit
   hooks off, as the run's own teardown did. Then it removes the worktree (the branch is kept) and refreshes
   the base check. Check out and Create PR then work as for any finished run. For a run on its
   source branch, Apply also fast-forwards the source branch onto the work and deletes the run's hidden
   branch. If the source moved on in the meantime, the merge-back notice explains how to merge by hand. If
-  the commit fails again, nothing changes and git's message is shown.
+  the commit fails again, nothing changes and git's message is shown. While git may not read a new file in there,
+  Apply, Discard and Archive are refused; the message names the file and what to do. A folder in there that git may
+  not open stops Discard in the same way; Apply commits all the rest, and that folder stays where it is.
   The commit message is the one the run would have written: `worca: <title>`, a short summary (the
   run's newest plan goal, else its overview, else its last implementation review; never the task text),
   the files the commit changes with their line counts, and a `Worca-Run: <run id>` trailer.
@@ -98,9 +108,10 @@ headline does not change, so read the notice. It offers:
 Once the worktree itself is gone, nothing holds the branch and the notice does not show. The recovery patch
 stays in the run's Artifacts tab, for `git apply` by hand.
 
-API: `GET /api/runs/<id>/checkout/diff?<scope>[&member=<projectKey>]` (200 patch, 204 nothing uncommitted)
-and `POST /api/runs/<id>/apply-retained?<scope>` (409 `COMMIT_FAILED` with git's message when every commit
-failed again).
+API: `GET /api/runs/<id>/checkout/diff?<scope>[&member=<projectKey>]` (200 patch, 204 nothing uncommitted;
+the header `X-Diff-Left-Out` says, URI-encoded, what the patch lacks) and
+`POST /api/runs/<id>/apply-retained?<scope>` (409 `COMMIT_FAILED` with git's message when every commit failed
+again).
 
 ## The action model
 
@@ -277,8 +288,10 @@ oldest checkouts beyond N are discarded. A run with a running action is never di
 neither is the run just checked out. Empty means no cap.
 
 Discard saves uncommitted changes first, as `checkout-discard-<projectKey>-<timestamp>.patch` in
-the run's artifact folder (or `<worca home>/actions/patches/<runId>/`). If that save fails, Discard
-stops and asks before it throws the changes away.
+`<worca home>/actions/patches/<runId>/`, which stays when the run is archived or deleted. If that save
+fails, or git may not open a folder of the checkout, Discard stops, says why and asks before it throws the changes away.
+The checkout is then as it was, with the same files staged, and the cap and `until-pr` keep it. For a run of several
+projects that holds for all its checkouts: none goes unless the changes of each can be saved.
 
 ## Conflicts with the base branch
 
@@ -371,6 +384,7 @@ Chat reads Actions and drafts their config, but it never runs anything.
   files in a worktree (`package.json` scripts, a `Makefile`, the README) and proposes a card. The
   card shows every command word for word, next to what it replaces, and nothing is stored until you
   click **Save**. Saving goes through the same validation as the Project and Workspace Actions tabs.
+  Save is refused when the setup, actions or stacks were edited after the card was made: ask the chat again.
 - **Debug from the chat.** "Why is Run stuck on starting?" reads the instance's ready error and log
   tail. Usually the app listens on another port than the `PORT` Worca gave it.
 - **No start, stop, check out or discard.** There is no tool for them: Chat names the button
@@ -429,8 +443,12 @@ move the Worca home to a shorter path.
 | "The run is still finishing …" | A run cleans up its worktree for a few seconds after it reads done. Try again in a moment. A run started from the CLI is not tracked by the server, so Check out during those seconds is not refused; wait for the CLI to exit |
 | "Stop the running actions of this project before running setup again." (`SERVICES_RUNNING`) | Setup would rewrite files a running service uses. Stop its services, then Run setup again |
 | "The setup command failed." (`SETUP_FAILED`) | Read the setup log on the card, fix the command (Project page › Actions), then **Run setup again** |
+| "Another git is at work there: it holds ….lock." | Try again when that git is done. If no git is running, delete the file that the message names |
 | "The branch … no longer exists locally or on a remote." | Nothing to check out. Copy command still shows the branch name |
 | "Can't check out: … is already checked out in <path>." | Your own clone (or another worktree) has the branch. The card offers **Use that folder** instead (see "When the branch is already checked out in your folder"), or switch that folder to another branch and check out again |
+| "Can't check out: … is already checked out in <path>, a folder that cannot be found now …" | Another worktree has the branch, and its folder is not there: its disk may be away. Connect the disk. If you moved the folder, run `git worktree repair <new path>` in the project; if it is gone for good, `git worktree remove -f -f <path>` |
+| "Can't check out: … is already checked out in <path>, a folder that has no ".git" any more …" | The worktree that had the branch was deleted and a program left something at its path, or only its `.git` file is gone. Look into the folder first. If your work is in it, run `git worktree repair` in the project. If not, move it away, then check out again |
+| "Can't check out: a rebase or a bisect of … is not finished in <path>." | git keeps the branch for it. Finish or abort it in that folder, then check out again |
 | "<path> already exists and is not this run's checkout." | A folder sits where the checkout goes. Move or delete it; Worca never deletes it for you |
 | A new run fails: the branch is "already checked out in worktree <path>" | A checkout holds the branch the new run wants. Discard the checkout, then start the run again |
 | "No free port between 4400 and 4499 …" | Widen the port range in Settings › Runs › Actions |

@@ -1,6 +1,3 @@
-/* A markdown-by-contract body (workspace description, its edit preview, a task-source
-   body) keeps the .viewer frame but drops the pre look once it actually rendered:
-   sans type, normal flow (marked emits its own breaks) and no stray outer margins. */
 .viewer.artifact-markdown,.sp-prev-body.artifact-markdown{white-space:normal;font-family:var(--sans);font-size:13px;line-height:1.55;}
 .artifact-markdown>:first-child{margin-top:0;}
 .artifact-markdown>:last-child{margin-bottom:0;}

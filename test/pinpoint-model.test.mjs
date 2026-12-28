@@ -1,11 +1,11 @@
-// Pinpoint (#669): the pure helpers in ui/public/pinpoint-model.mjs — quotes, the tray, the diff bodies, placement.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PINPOINT_ACTIONS, formatQuotedMessage, parseQuotedMessage, clipQuote, QUOTE_MAX, contextAround, disagreeText, useAltText,
-  trayKey, readTray, addTrayItem, removeTrayItem, trayDirection, DIRECTION_MAX, diffCommentBody, quoteOfCommentBody,
+  trayKey, readTray, addTrayItem, removeTrayItem, trayDirection, diffCommentBody, quoteOfCommentBody,
   openFixComments, fixRunRequest, lineRect, placeBar, placePop, findQuote, normalizeAlternatives, shortText,
 } from '../ui/public/pinpoint-model.mjs';
+import { DIRECTION_MAX_CHARS } from '../src/shared/run-limits.mjs';
 
 test('each surface has its action set, shortcuts unique per set', () => {
   assert.deepEqual(PINPOINT_ACTIONS.chat.map((a) => a[0]), ['copy', 'explain', 'alts', 'disagree', 'quote']);
@@ -80,7 +80,7 @@ test('trayDirection lists every change and stays under the direction cap', () =>
   assert.equal(d, 'Feedback on plan.md — please revise and address each point:\n1. Disagree on “up to 5 times”: Too risky — retry until it lands\n2. Note on “a red badge”');
   const many = Array.from({ length: 80 }, (_, i) => ({ n: i + 1, kind: 'note', quote: 'q'.repeat(500), text: 't'.repeat(300) }));
   const big = trayDirection(many, 'plan.md');
-  assert.ok(big.length <= DIRECTION_MAX, String(big.length));
+  assert.ok(big.length <= DIRECTION_MAX_CHARS, String(big.length));
   assert.match(big, /more not included\)$/);
 });
 

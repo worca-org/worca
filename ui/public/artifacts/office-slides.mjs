@@ -1,6 +1,3 @@
-// ui/public/artifacts/office-slides.mjs — presentations for the simplified Office preview: .pptx and .odp → the embedded
-// thumbnail (PNG, JPEG or GIF by magic bytes, when there is one), then each slide's title and text, in order. Speaker notes
-// are skipped. The thumbnail is bytes plus its sniffed type: the renderer makes (and later revokes) the URL.
 import { attr, descendants, kid, kids, odfText, relId, relsOf, resolvePart, sniffImageType } from './office-xml.mjs';
 import { OfficeLiteError } from './office-zip.mjs';
 
@@ -13,7 +10,6 @@ async function thumbnailOf(zip, path) {
   return bytes;
 }
 
-/** An a:p's text: its a:t runs (fields included), a:br → newline. */
 function drawingParagraph(p) {
   let s = '';
   for (const el of p.getElementsByTagNameNS('*', '*')) {
@@ -25,7 +21,6 @@ function drawingParagraph(p) {
 
 const elements = (el) => [...el.childNodes].filter((n) => n.nodeType === 1);
 
-/** .pptx → SlidesModel. */
 export async function readPptx(zip, DOMParserCtor, _limits) {
   const PRES = 'ppt/presentation.xml';
   if (!zip.has(PRES)) throw new OfficeLiteError('UNREADABLE', 'no presentation');
@@ -67,7 +62,6 @@ export async function readPptx(zip, DOMParserCtor, _limits) {
   return { format: 'slides', thumbnail, slides };
 }
 
-/** .odp → SlidesModel. */
 export async function readOdp(zip, DOMParserCtor, _limits) {
   if (!zip.has('content.xml')) throw new OfficeLiteError('UNREADABLE', 'no content');
   const root = (await zip.xml('content.xml', DOMParserCtor)).documentElement;

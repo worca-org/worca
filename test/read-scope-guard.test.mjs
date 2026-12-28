@@ -1,5 +1,3 @@
-// test/read-scope-guard.test.mjs — the read scope (guardrail key `confineReads`): the key in a guardrail set, the
-// guard's path decision, the hook CLI, the settings payload and the spawn options of a run that carries it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { lstatSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
@@ -20,8 +18,6 @@ const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const tmp = () => { const d = realpathSync.native(tmpDir('read-scope-')); dirs.push(d); return d; };
 const REFUSED = /^read scope: /;
-
-// ── the key ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('confineReads: off by default, and an off set has no such key (every existing set keeps its shape)', () => {
   assert.equal('confineReads' in DEFAULT_GUARDRAILS, false);
@@ -71,8 +67,6 @@ test('confineReads: a union confines when any member does, and has no key when n
   assert.equal(unionGuardrails([{ confineReads: true }, {}]).confineReads, true);
   assert.equal('confineReads' in unionGuardrails([{}, { envScrub: true }]), false);
 });
-
-// ── the decision ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const same = (p) => p;
 const exists = () => ({});
@@ -185,7 +179,6 @@ test('symlinks: a link inside a root that leaves it is refused; a root reached t
   assert.match(ev('Glob', { pattern: '*', path: join(wt, 'linkdir') }), REFUSED);
   assert.match(ev('Read', { file_path: join(wt, 'dangling') }), REFUSED, 'a dangling link');
   assert.match(ev('Read', { file_path: join(out, 'secret.txt') }), REFUSED);
-  // The root named through a link: both spellings of a file in it are allowed.
   const viaAlias = (p) => evaluateScopedRead({ tool_name: 'Read', tool_input: { file_path: p }, cwd: wt }, [join(base, 'alias')]);
   assert.equal(viaAlias(join(base, 'alias', 'src', 'a.txt')), null);
   assert.equal(viaAlias(join(wt, 'src', 'a.txt')), null);
@@ -217,8 +210,6 @@ test('tools the scope cannot hold are refused by the hook: a command line, a ski
   for (const t of ['ToolSearch', 'WebSearch', 'Monitor', 'KillShell', '', null]) assert.equal(readScopeHolds(t), false, String(t));
 });
 
-// ── the hook ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-
 test('hook entry: the read tools and the tools it refuses, the CLI with --within and every folder, a failed launch refuses', () => {
   const e = readGuardHookEntry({ allowedDirs: ['/run/wt', '/run/s $x`y`'] });
   assert.equal(e.matcher, READ_SCOPE_MATCHER);
@@ -229,7 +220,6 @@ test('hook entry: the read tools and the tools it refuses, the CLI with --within
     { allowedDirs: ['/'] }, { allowedDirs: ['//'] }, { allowedDirs: ['/a', '/'] }, { allowedDirs: [''] }, { allowedDirs: ['.'] }, { allowedDirs: ['~/x'] }]) {
     assert.throws(() => readGuardHookEntry(bad), /allowedDirs/, JSON.stringify(bad));
   }
-  // The one-file form is unchanged.
   assert.equal(readGuardHookEntry('/w/copy.pdf').matcher, '*');
 });
 
@@ -264,8 +254,6 @@ test('the real hook command through a shell: allows inside, refuses outside', PO
   assert.equal(sh(JSON.stringify({ tool_name: 'Read', tool_input: { file_path: join(wt, 'a.txt') }, cwd: wt })), 0);
   assert.equal(sh(JSON.stringify({ tool_name: 'Read', tool_input: { file_path: '/etc/hosts' }, cwd: wt })), 2);
 });
-
-// ── the settings payload and the spawn ───────────────────────────────────────────────────────────────────────────────
 
 test('settings payload: the scope rides the one inline --settings as a PreToolUse hook a user setting cannot switch off', () => {
   const { settings } = buildSettingsPayload(null, { readGuard: { allowedDirs: ['/run/wt'] } });
@@ -333,7 +321,6 @@ test('runOpts: a confined agent is offered only tools the scope holds, and no MC
   assert.deepEqual(open.mcpServerGrants, ['mcp__files']);
 });
 
-// ── the run's helper spawns that read files: the Away decider and the Auto classifier ─────────────────────────────
 test('the Away decider under a read scope: only tools the scope holds, and the scope itself; without one it is what it was', async () => {
   const { runNightAnalysis } = await import('../src/core/night/analysis.mjs');
   const q = [{ id: 'q1', question: 'a?', options: ['a', 'b'] }];

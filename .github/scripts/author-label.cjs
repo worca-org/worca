@@ -1,11 +1,3 @@
-// Labels issues and pull requests by who opened them. Used by .github/workflows/label-by-author.yml.
-//
-//   from:team        the author has write access or more to this repository
-//   from:first-timer not on the team, and this is their first issue or PR here
-//   from:community   everyone else
-//
-// Bots get no label. An item that already has a from:* label is left alone, so the
-// backfill can be run again safely and a label set by hand is never overwritten.
 'use strict';
 
 const LABELS = [
@@ -14,11 +6,9 @@ const LABELS = [
   { name: 'from:community', color: '0E8A16', description: 'Opened by a community member' },
 ];
 const PREFIX = 'from:';
-// The legacy `permission` field folds maintain into write and triage into read.
 const TEAM_PERMISSIONS = new Set(['admin', 'write']);
 const FIRST_TIMER_ASSOCIATIONS = new Set(['FIRST_TIMER', 'FIRST_TIME_CONTRIBUTOR']);
 
-/** The label for one author, or null when none should be set. Pure. */
 function pickLabel({ permission, association, userType }) {
   if (userType === 'Bot') return null;
   if (TEAM_PERMISSIONS.has(permission)) return 'from:team';
@@ -52,7 +42,6 @@ function permissionLookup({ github, context }) {
   };
 }
 
-/** Labels one issue or PR (the REST "issue" shape: user, author_association, labels, number). */
 async function labelItem(item, { github, context, core, permissionOf }) {
   const user = item.user || {};
   if (user.type === 'Bot' || hasAuthorLabel(item.labels)) return null;

@@ -1,4 +1,3 @@
-// test/helpers-engines-shared.test.mjs — sharedRun / stopAt / afterStarts / seedQuickFix.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

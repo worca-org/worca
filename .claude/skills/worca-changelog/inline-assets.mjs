@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// Inline every local <img src="…"> in an HTML file as a data URI so the page
-// publishes as one self-contained file. Paths resolve relative to the input
-// file, then to the repo root. Remote (http/data) sources are left alone.
-//
-//   node .claude/skills/worca-changelog/inline-assets.mjs <in.html> <out.html>
-//
-// Exits 1 on a missing file or a result above the Artifact ceiling.
 
 import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { resolve, dirname, extname } from 'node:path';
@@ -20,8 +13,8 @@ const MIME = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.avif': 'image/avif',
 };
-const HARD_LIMIT = 15 * 1024 * 1024;   // Artifact ceiling is 16 MB
-const SOFT_LIMIT = 4 * 1024 * 1024;    // a ship log weighs ~1.6 MB; above this a PNG slipped in
+const HARD_LIMIT = 15 * 1024 * 1024;
+const SOFT_LIMIT = 4 * 1024 * 1024;
 
 const html = readFileSync(inPath, 'utf8');
 const baseDir = dirname(resolve(inPath));

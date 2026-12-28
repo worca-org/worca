@@ -1,4 +1,3 @@
-// test/cost-breakdown.test.mjs — the pure run cost breakdown every surface reads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -6,8 +5,6 @@ import { runCostBreakdown, stepAux, floorText, auxLabelForSubagent, fmtAuxCalls,
 
 const r4 = (n) => Math.round(n * 1e4) / 1e4;
 const usd = (n) => `$${n.toFixed(2)}`;
-// Shares ride inside step.costUsd (Task 1). A stopped review (Task 2) and agent turns cut before their
-// result (Task 3) carry a lower bound apart, never in costUsd.
 const steps = [
   { key: 'x:preflight:1', executionId: 'x:preflight:1', costUsd: 0.0419, auxCosts: { auto: { usd: 0.0398, calls: 1 }, title: { usd: 0.0021, calls: 1 } } },
   { key: 'n_plan:1', executionId: 'n_plan:1', costUsd: 0.67, auxCosts: { away: { usd: 0.05, calls: 1 } } },
@@ -28,7 +25,6 @@ test('lines per aux kind in fixed order, agents = total − Σ aux, lower bounds
 });
 
 test('the total is the run total the header shows (not Σ steps); a missing or null total falls back to Σ steps', () => {
-  // A finished run's total is the stored pipelines.total_cost_usd: the panel must agree with the header.
   assert.equal(runCostBreakdown([{ key: 'a', costUsd: 1 }], 1.5).total, 1.5);
   for (const t of [undefined, null, '', NaN, '3']) {
     const b = runCostBreakdown([{ key: 'a', costUsd: 1, auxCosts: { away: { usd: 0.2, calls: 1 } } }], t);

@@ -1,11 +1,6 @@
-// The generic browser checks of the Evidence job, over a CDP Session (see cdp.mjs).
-// Each returns check records in the evidence format (see format.mjs). Page data is untrusted:
-// everything that reaches a record is cut to plain, short text first.
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAX_SHOT_BYTES = 2 * 1024 * 1024;
 const NAV_TIMEOUT_MS = 30000;
-// eslint-disable-next-line no-control-regex
 const CONTROL_G = /[\u0000-\u001f\u007f]/g;
 
 const clean = (s, n = 120) => String(s ?? '').replace(CONTROL_G, ' ').slice(0, n);
@@ -51,7 +46,6 @@ async function openPage(session) {
   return { send, on, evaluate, close };
 }
 
-// Collects what the page does on the network and in the console.
 function watch(page) {
   const w = { requests: new Map(), responses: [], failures: [], exceptions: [], errors: 0, warnings: 0, lastNet: Date.now(), count: 0, bytes: 0, doc: null };
   page.on('Network.requestWillBeSent', (p) => {
@@ -136,7 +130,7 @@ export async function checkRoute(session, { baseUrl, route, allowStatus = [], sh
     }
     for (const e of w.exceptions) problems.push(`page error: ${clean(String(e).split('\n')[0], 80)}`);
     for (const r of w.responses) {
-      if (r.status < 400 || pathOf(r.url) === '/favicon.ico') continue; // Chrome asks for it by itself
+      if (r.status < 400 || pathOf(r.url) === '/favicon.ico') continue;
       (allowed(allowStatus, r) ? warns : problems).push(`${r.status} ${r.method} ${clean(pathOf(r.url), 60)}`);
     }
     for (const f of w.failures.filter((x) => pathOf(x.url ?? '') !== '/favicon.ico')) problems.push(`request failed: ${clean(pathOf(f.url ?? ''), 60)}`);
@@ -209,7 +203,7 @@ export async function checkNonFunctional(session, { baseUrl, route, widths = [12
           try {
             const s = await screenshot(page, id, saveShot);
             if (s.name) extra.screenshot = s.name;
-          } catch { /* a missing shot is not a failed check */ }
+          } catch {}
         }
         if (o.sw > o.iw) out.push(mk(id, name, 'fail', `the page is ${o.sw}px wide in a ${o.iw}px window`, extra));
         else if (o.past) out.push(mk(id, name, 'warn', `${o.past} elements reach past the right edge`, extra));
@@ -281,7 +275,6 @@ export async function measureRoute(session, { baseUrl, route, reps = 3, quietMs 
   return Object.fromEntries(Object.keys(PERF_LIMITS).map((k) => [k, round(median(runs.map((r) => r[k])))]));
 }
 
-// One check per route; performance warns but never fails. With `compareBaseUrl`, the base build is measured too.
 export async function checkPerformance(session, { baseUrl, routes, reps = 3, compareBaseUrl, quietMs } = {}) {
   const out = [];
   for (let i = 0; i < routes.length; i++) {
@@ -289,7 +282,6 @@ export async function checkPerformance(session, { baseUrl, routes, reps = 3, com
     const check = { id: `perf-${i + 1}`, kind: 'performance', name: cleanName(`Performance ${rt.path}`), status: 'pass', route: cleanRoute(rt.path) };
     try {
       const head = await measureRoute(session, { baseUrl, route: rt, reps, quietMs });
-      // The page can break its own timings: a metric that is no finite number is left out, and only this check says so.
       const lost = Object.keys(head).filter((k) => !Number.isFinite(head[k]));
       check.metrics = Object.fromEntries(Object.entries(head).filter(([k]) => !lost.includes(k)));
       if (lost.length) {

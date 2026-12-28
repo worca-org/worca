@@ -1,12 +1,7 @@
-// test/design-spawn-engines.test.mjs
-// Design P8 Task 3, the build side: the design's engine in every spawn, agent row, meter and model resolve; what a
-// locked-down builder can reach (the `.ctx/` read bundle, its question file in `<section>/.asks/`), a lost non-Claude
-// session (L8.30), `_readWork` through `readConfined`, and the lead told of the project only where it can read it
-// (L8.9). SPEC section 1, C-3, L12, L13; lead calls L8.7, L8.8, L8.26, L8.27. Every build runs on the mock engine.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { framesOf, newBuild, newDesign, useDesignEnv, waitForFrame, waitUntil } from './helpers/design-fixture.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
@@ -26,12 +21,10 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useDesignEnv(after);
 const D = newDesign();
-/** The engines a person may allow for Design, every one off the hook row. */
 const CHECK_ROWS = ['codex', 'copilot', 'gemini', 'qwen', 'cursor', 'opencode'];
 const LINK = process.platform === 'win32' ? 'junction' : 'dir';
 const POSIX = { skip: process.platform === 'win32' };
 const Q = { id: 'q1', text: 'Tone?', why: 'mock', options: [{ label: 'Calm', value: 'a' }, { label: 'Bold', value: 'b' }] };
-/** A builder ctx for section `hero` of `D`. */
 const base = (o = {}) => ({
   role: 'builder', stage: 'first', agentId: 'a_11111111', buildId: 'b_111111111111', designId: D.id, sectionId: 'hero',
   prompt: 'P', model: null, effort: 'medium', maxBudgetUsd: 3, denyRules: ['Read(//**/.env*)'],
@@ -40,22 +33,18 @@ const base = (o = {}) => ({
 const mockRun = (o) => runClaude({ ...o, mock: true });
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
 const isHero = (o) => o.cwd.endsWith(`${sep}hero`);
-/** A rehydrated build of `buildId` on a recording runner over the mock. */
 const again = (buildId, runner = mockRun) => {
   const calls = []; const frames = [];
   const b = DesignBuild.rehydrate({ buildId, deps: { staggerMs: 0, retryDelayMs: 0, runClaude: (o) => { calls.push(o); return runner(o); } } });
   b.on('frame', (f) => frames.push(f));
   return { b, calls, frames };
 };
-/** A folder outside every design, removed after the file. */
 const outsideDir = () => {
   const dir = realpathSync(tmpDir('dse-outside-'));
   after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
-/** The adapters' own "is gone" line (gemini-family.mjs), its em dash and ellipsis spelled by code point. */
 const goneLine = (name, session) => `[worca] ${name}: session ${session.slice(0, 12)}${String.fromCodePoint(0x2026)} is gone ${String.fromCodePoint(0x2014)} starting a fresh one`;
-/** A paused build of an `engine` design whose builder `hero` failed after reporting its session. */
 async function pausedHero(engine) {
   const d = newDesign({ engine });
   const first = newBuild(d, { brief: 'MOCK_SECTIONS=1 MOCK_FAIL_SECTION=hero' });
@@ -129,7 +118,6 @@ test('the build spawns on the design engine: options, agent rows and frames, bef
   for (const f of ag) assert.deepEqual([f.engine, f.costKnown], ['copilot', false]);
   assert.equal(getBuild(build.id).costUsd, 0, 'copilot reports no cost, so nothing is booked');
 
-  // A lead stopped while it waits for the machine slot, rehydrated and continued: the restored agent keeps the engine.
   const held = newDesign({ engine: 'copilot' });
   let hold = true; let waited = false;
   const acquireGlobal = ({ signal }) => (!hold ? Promise.resolve() : new Promise((resolve, reject) => {
@@ -169,7 +157,6 @@ test('the build resolves its models on the design engine', async (t) => {
   };
   assert.deepEqual(await models('claude'), [['lead', 'claude-opus-5-5'], ['builder', 'claude-sonnet-5-5']]);
   assert.deepEqual(await models('copilot'), [['lead', null], ['builder', null]], 'Claude roles never reach another engine');
-  // A bridged model's excluded tools reach the spawn (fixture as design-spawn-options' bridged row).
   t.after(() => stopBridge());
   await updateProvider('openai', { apiKey: 'sk-design-test', baseUrl: 'https://gateway.example.com/v1' });
   await addGlobalModel({ id: 'gw-bridged', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-x', apiKey: '${WORCA_DESIGN_TEST_UNSET_KEY}' } });
@@ -245,8 +232,7 @@ test('a gemini session the adapter restarted fresh counts as lost: the agent run
   const { buildId } = await pausedHero('gemini');
   const runner = (o) => {
     if (!isHero(o) || !o.resumeSessionId) return mockRun(o);
-    // The adapter's retry: its "is gone" line, then a fresh session on the SAME prompt, which ends ok.
-    o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', o.resumeSessionId) });
+    o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', o.resumeSessionId), sessionGone: true });
     return mockRun({ ...o, resumeSessionId: undefined });
   };
   const one = again(buildId, runner);
@@ -258,9 +244,8 @@ test('a gemini session the adapter restarted fresh counts as lost: the agent run
   assert.equal(heroCalls[1].resumeSessionId, undefined);
   assert.match(heroCalls[1].prompt, /^Section: hero$/m);
 
-  // The same line on a spawn that resumed nothing is no loss, and on a resumed one any other stderr line is none.
   const fresh = newBuild(newDesign({ engine: 'gemini' }), { brief: 'MOCK_SECTIONS=1', deps: { runClaude: (o) => {
-    if (isHero(o)) o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', 'x'.repeat(20)) });
+    if (isHero(o)) o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', 'x'.repeat(20)), sessionGone: true });
     return mockRun(o);
   } } });
   assert.deepEqual(await fresh.build.run(), { status: 'done', reason: null });
@@ -277,11 +262,9 @@ test('a gemini session the adapter restarted fresh counts as lost: the agent run
 test('a gemini session lost again after its fresh start fails the agent', async () => {
   const runner = (o) => {
     if (!isHero(o) || !o.resumeSessionId) return mockRun(o);
-    o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', o.resumeSessionId) });
+    o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', o.resumeSessionId), sessionGone: true });
     return mockRun({ ...o, resumeSessionId: undefined });
   };
-  // hero asks on every process: answered, its resume restarts fresh (lost once), its first prompt asks again, and
-  // the "no more questions" resume restarts fresh again.
   const { build, frames, calls } = newBuild(newDesign({ engine: 'gemini' }), { brief: 'MOCK_SECTIONS=1 MOCK_ASK_ALWAYS_SECTION=hero', deps: { runClaude: runner } });
   const p = build.run();
   const q = await waitForFrame(frames, (f) => f.type === 'design-question');
@@ -290,6 +273,27 @@ test('a gemini session lost again after its fresh start fails the agent', async 
   assert.deepEqual(calls.filter(isHero).map((o) => Boolean(o.resumeSessionId)), [false, true, false, true]);
   assert.match(calls.filter(isHero)[2].prompt, /^Section: hero$/m);
   assert.match(getAgent(q.agentId).error, /lost again/);
+});
+
+test('the gone-session flag, not the line\'s words, marks a resumed spawn as restarted', async () => {
+  const reworded = await pausedHero('gemini');
+  const one = again(reworded.buildId, (o) => {
+    if (!isHero(o) || !o.resumeSessionId) return mockRun(o);
+    o.onEvent({ type: 'stderr', stream: 'err', text: '[worca] gemini: the old session went away, so this one is new', sessionGone: true });
+    return mockRun({ ...o, resumeSessionId: undefined });
+  });
+  assert.deepEqual(await one.b.continue(), { status: 'done', reason: null });
+  const heroCalls = one.calls.filter(isHero);
+  assert.equal(heroCalls.length, 2, 'the flagged resume was lost: the agent ran once more');
+  assert.match(heroCalls[1].prompt, /^Section: hero$/m, 'on its first prompt');
+
+  const words = await pausedHero('gemini');
+  const two = again(words.buildId, (o) => {
+    if (isHero(o) && o.resumeSessionId) o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', o.resumeSessionId) });
+    return mockRun(o);
+  });
+  assert.deepEqual(await two.b.continue(), { status: 'done', reason: null });
+  assert.equal(two.calls.filter(isHero).length, 1);
 });
 
 test('read bundle: copies staged without following links, removed whole', () => {
@@ -311,7 +315,6 @@ test('read bundle: copies staged without following links, removed whole', () => 
   assert.deepEqual(stageReadBundle({ designId: d.id, sectionId: 'hero' }).files, ['CONTRACT.md', 'brand.md', 'crew.json', 'global.css', 'plan.json', 'tokens.css']);
   assert.equal(readFileSync(join(r.dir, 'CONTRACT.md'), 'utf8'), 'kit');
 
-  // A `.ctx` planted as a link to an outside folder: replaced by a real folder, the outside folder untouched.
   const out = outsideDir();
   writeFileSync(join(out, 'keep.txt'), 'keep');
   removeReadBundle({ designId: d.id, sectionId: 'hero' });
@@ -325,8 +328,18 @@ test('read bundle: copies staged without following links, removed whole', () => 
   assert.deepEqual(readdirSync(out), ['keep.txt']);
 });
 
+test('read bundle: a builder that runs as another user can read every copy through its group', POSIX, () => {
+  const d = newDesign();
+  writeFileSync(join(designWorkDir(d.id), 'tokens.css'), ':root{}');
+  writeFileSync(crewFile(d.id), '[]');
+  const umask = process.umask(0o022);
+  try {
+    const { dir, files } = stageReadBundle({ designId: d.id, sectionId: 'hero' });
+    assert.deepEqual(files.map((f) => [f, statSync(join(dir, f)).mode & 0o040]), [['crew.json', 0o040], ['tokens.css', 0o040]]);
+  } finally { process.umask(umask); }
+});
+
 const LOCKED = { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'POSIX, not root: a read-only folder stands in for EACCES' : false };
-/** Counting machine slots for `newBuild`'s deps. */
 const slotCounter = () => { const slot = { taken: 0, freed: 0 }; return { slot, deps: { acquireGlobal: async () => { slot.taken += 1; }, releaseGlobal: () => { slot.freed += 1; } } }; };
 
 test('M4: a read bundle that cannot be staged fails its builder and gives back its machine slot and running count', LOCKED, async () => {
@@ -338,7 +351,6 @@ test('M4: a read bundle that cannot be staged fails its builder and gives back i
   console.error = () => {};
   let build;
   try {
-    // Locked once the builder's process is counted and its folder made, right before the bundle is staged.
     ({ build } = newBuild(d, { brief: 'MOCK_SECTIONS=1', deps: { ...deps,
       onLiveChange: () => { if (!locked && build.runningCount === 1 && existsSync(join(hero, '.asks'))) { chmodSync(hero, 0o555); locked = true; } },
     } }));
@@ -454,7 +466,6 @@ test('asks inside the cwd where that is all the engine can write', () => {
   removeAskFile(file);
   assert.equal(existsSync(file), false);
   assert.ok(existsSync(join(sec, '.asks')), 'only the file goes');
-  // A section .asks planted as a link: invalid, and removing it takes the link, never its target.
   rmSync(join(sec, '.asks'), { recursive: true });
   const out = outsideDir();
   writeFileSync(join(out, 'a_00000001.json'), JSON.stringify({ questions: [Q] }));
@@ -508,7 +519,6 @@ test('off the hook row, a deck stages its kit again before assembly, so a lead e
     let staged = 0;
     const d = newDesign({ kind: 'pitch', engine });
     const stageKit = async (o) => { staged += 1; return stageDesignKit(o); };
-    // The lead edits the kit's runtime during its plan pass, as an engine with no write hook can.
     const lead = async (o) => {
       const r = await mockRun(o);
       if (o.maxTurns === 150) {

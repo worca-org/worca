@@ -1,6 +1,3 @@
-// test/read-scope-start.test.mjs — a run whose guardrail set confines reads (`confineReads`) is refused before it
-// starts when a step could read around the scope: a tool the hook cannot hold, or an engine other than Claude Code.
-// And a resume never continues such a run unconfined.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

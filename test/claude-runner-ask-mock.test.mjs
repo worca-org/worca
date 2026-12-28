@@ -1,5 +1,3 @@
-// P1/T16: the `ask` mock role (ask-worca-design.md §6.7). Every scenario is fed
-// through the real reducer, proving the mock frames have the probed shapes.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
@@ -9,6 +7,9 @@ import { join } from 'node:path';
 import { runClaude, mockEnabled } from '../src/core/claude-runner.mjs';
 import { createTurnReducer } from '../src/core/ask/events.mjs';
 import { runMock } from '../src/core/engines/mock.mjs';
+import { createOrchestrator } from '../src/core/orchestrator.mjs';
+import { isMockRun } from '../src/core/metrics/record.mjs';
+import { probeClaudeAuth } from '../src/core/preflight.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { holdMockTurn } from './helpers/ask-hold.mjs';
 
@@ -23,7 +24,6 @@ const CARD = { projectKey: 'demo-00000001', workflowId: 'wf_default', brief: 'Ad
 const SYS = `You are Chat.\n\nMOCK_ROLE: ask\nMOCK_ASK_CARD: ${JSON.stringify(CARD)}\n`;
 const tmp = () => mkdtemp(join(tmpdir(), 'worca-ask-mock-'));
 
-/** Run the mock and replay every event through the reducer. */
 async function run(prompt, extra = {}) {
   const dir = await tmp();
   const events = [];
@@ -152,7 +152,6 @@ test('MOCK_SLOW waits between frames and aborts cleanly', async () => {
   setTimeout(() => ac.abort(), 350);
   const a = await run('hello MOCK_SLOW', { signal: ac.signal });
   assert.equal(a.rejected?.name, 'AbortError');
-  // a run that is NOT aborted emits 8 events, so only a bound below that proves the abort took effect
   assert.ok(a.events.length <= 4, `stopped early (got ${a.events.length} of 8)`);
 });
 
@@ -165,13 +164,16 @@ test('MOCK_SLOW hold seam: the test holds a frame, an abort while held ends the 
   ac.abort();
   const a = await pending;
   assert.equal(a.rejected?.name, 'AbortError');
-  // session + init + message_start: the abort lands while frame 1 is held, so no later frame is emitted
   assert.ok(a.events.length <= 3, `aborted while held (got ${a.events.length} events)`);
-  // no signal = the background title call, whose prompt carries the user's MOCK_SLOW too
   const t0 = Date.now();
   const r = await run('hello MOCK_SLOW');
   assert.equal(r.resolved.exitCode, 0);
   assert.ok(Date.now() - t0 < 300, `a call without a signal is never held (took ${Date.now() - t0} ms)`);
+});
+
+test('a test that lets go of a turn it never held fails, instead of passing by luck', (tc) => {
+  const release = holdMockTurn(tc, () => false);
+  assert.throws(release, /held no frame yet/);
 });
 
 test('REGRESSION: a chat message containing MOCK_ASK never writes a file; the legacy prompt-marker path still does', async () => {
@@ -189,10 +191,6 @@ test('REGRESSION: a chat message containing MOCK_ASK never writes a file; the le
 });
 
 test('REGRESSION: dontAsk is the ask mock, markers or not — no prompt-sourced role can write', async () => {
-  // Rule R-F covered only the MOCK_ASK arm: with the ask markers missing (a P2 turn
-  // that forgot turn.mock) the chat text still reached parseMarkers/inferRole, so
-  // `MOCK_ROLE: planner-plan` + MOCK_OUT wrote a file and "implement the login
-  // feature" made the implementer write src/ and test/ into the scratch cwd.
   const dir = await tmp();
   const evil = join(dir, 'evil.md');
   const r = await runClaude({ cwd: dir, mock: true, systemPrompt: 'no ask markers at all', permissionMode: 'dontAsk',
@@ -202,7 +200,6 @@ test('REGRESSION: dontAsk is the ask mock, markers or not — no prompt-sourced 
   await runClaude({ cwd: dir, mock: true, systemPrompt: 'no ask markers at all', permissionMode: 'dontAsk',
     prompt: 'please implement the login feature', onEvent: () => {} });
   for (const d of ['src', 'test']) assert.ok(!existsSync(join(dir, d)), `inferRole never runs under dontAsk (${d}/ not written)`);
-  // and every other permission mode still infers roles from the prompt exactly as before
   const legacy = await tmp();
   await runClaude({ cwd: legacy, mock: true, systemPrompt: 'plain system prompt', permissionMode: 'acceptEdits',
     prompt: 'please implement the login feature', onEvent: () => {} });
@@ -218,7 +215,6 @@ test('default echo envelope, and mockEnabled honours env or option, never a fals
       assert.equal(r.events[0].type, 'session');
       assert.equal(r.events[0].sessionId, 'mock-session-ask-1');
       assert.ok(r.events.some((e) => e.type === 'text' && e.delta), 'runClaude delivers the text deltas as normalized text events');
-      // The mock's own stream-json frames (what the Claude normalizer reads) keep the probed shapes.
       const rawEvents = [];
       await runMock({ cwd: r.dir, systemPrompt: SYS, prompt: PROMPT, onEvent: (e) => rawEvents.push(e) });
       r.events = rawEvents;
@@ -247,8 +243,25 @@ test('default echo envelope, and mockEnabled honours env or option, never a fals
       process.env.WORCA_MOCK = '1'; assert.equal(mockEnabled({}), true);
       process.env.WORCA_MOCK = '0'; assert.equal(mockEnabled({}), false);
       process.env.WORCA_MOCK = 'false'; assert.equal(mockEnabled({}), false);
+      for (const off of ['off', 'no']) { process.env.WORCA_MOCK = off; assert.equal(mockEnabled({}), false, off); }
       delete process.env.WORCA_MOCK; process.env.ORCH_MOCK = 'yes'; assert.equal(mockEnabled({}), true);
       delete process.env.ORCH_MOCK;
+    } },
+    { name: 'the metrics, the sign-in probe and the run\'s dontAsk refusal read the variable as the runner does', run: async () => {
+      const signIn = (env) => probeClaudeAuth({ env, force: true, run: async () => ({ code: 0, out: '{"loggedIn":true}' }) });
+      const dontAsk = () => createOrchestrator({ projectDir: tmpdir(), prompt: 'x', claude: { permissionMode: 'dontAsk' } });
+      for (const on of ['2', '1']) {
+        process.env.WORCA_MOCK = on;
+        assert.deepEqual([mockEnabled({}), isMockRun({})], [true, true], on);
+        assert.equal((await signIn({ WORCA_MOCK: on })).source, 'mock', on);
+        assert.throws(dontAsk, /reserved for the Chat runner in mock mode/, on);
+      }
+      for (const off of ['off', 'no', '0']) {
+        process.env.WORCA_MOCK = off;
+        assert.deepEqual([mockEnabled({}), isMockRun({})], [false, false], off);
+        assert.equal((await signIn({ WORCA_MOCK: off })).source, 'cli', off);
+        assert.doesNotThrow(dontAsk, off);
+      }
     } },
   ]);
 });

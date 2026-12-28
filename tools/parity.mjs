@@ -1,11 +1,4 @@
-// tools/parity.mjs — #919 slice 2: end-to-end parity of two targets (routes, flows, visuals, timings).
-//   snapshot --target T --out DIR                         one target → DIR/snapshot.json + DIR/shots/*.png
-//   compare  --a DIR --b DIR --out DIR                    two snapshots → report.json + report.md (exit 1 unless PASS)
-//   run      --a T --b T --out DIR [--quick] [--no-timing-gate]   both snapshots (timings interleaved) + compare
-//   crawl    --a T --b T [--b T …] [--b-screens T …] --out DIR [--workers N (4)] [--screens GLOB] [--no-control] [--keep] [--dev SHA]
-//                                                         the differential crawl (tools/parity/crawl.mjs; tree: and package: only;
-//                                                         --b-screens T compares T at screen level: no elements, no key probes)
-// T is tree:DIR | package:DIR (npm pack of that tree) | docker:IMAGE. See docs/parity-harness.md.
+// Usage: node tools/parity.mjs snapshot|compare|run|crawl --out DIR, the flags of each in docs/parity-harness.md
 import { mkdirSync, readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
 import { join, resolve, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -14,7 +7,7 @@ import { seed } from './parity/seed.mjs';
 import { listRoutes, probeSignedIn, probeSignedOut } from './parity/routes.mjs';
 import { FLOWS, openBrowser, newPage, flowError } from './parity/flows.mjs';
 import { capture, diffPng, writeDiffPng } from './parity/visual.mjs';
-import { measureBoot, measurePageLoad, RUNS } from './parity/timing.mjs';
+import { measureBootInTurns, measurePageLoad, RUNS } from './parity/timing.mjs';
 import { compareSnapshots, renderReport, summaryLine, flowLine, timingLine } from './parity/compare.mjs';
 import { crawl } from './parity/crawl.mjs';
 import { crawlSummary } from './parity/crawl-compare.mjs';
@@ -51,13 +44,11 @@ const seededTarget = async (spec, opts) => {
   try { return { t, seed: await seed(t) }; } catch (e) { await t.stop(); throw e; }
 };
 
-/** One target: probe server, signed-out server, UI server (D8). Boot timings come from `run`. */
 export async function snapshot(spec, out, { bootMs = [], samples = 1, log = () => {}, side = 'A' } = {}) {
   mkdirSync(join(out, 'shots'), { recursive: true });
   const name = `${spec.kind}:${spec.ref}`;
   const snap = { target: name, kind: spec.kind, routes: {}, flows: [], shots: [], timings: { samples, bootMs, pageLoadMs: {} } };
   const routes = listRoutes({ ...spec, root: spec.root ?? spec.appDir });
-  // 1. probe server (its own seed; its state is thrown away)
   let probe = await seededTarget(spec);
   try {
     const res = await probeSignedIn(probe.t, routes, probe.seed, { log,
@@ -66,14 +57,12 @@ export async function snapshot(spec, out, { bootMs = [], samples = 1, log = () =
     const n = (f) => res.rows.filter(f).length;
     log(`routes ${side}: ${routes.length} listed, ${n((r) => !r.skipped)} probed, ${n((r) => r.skipped)} skipped, ${n((r) => r.status === 'crashed')} crashed`);
   } finally { await probe.t.stop(); }
-  // 2. signed-out server (unseeded, remote mode)
   const so = await startTarget({ ...spec, signedOut: true });
   try {
     snap.routes.signedOut = await probeSignedOut(so, routes);
     const bad = snap.routes.signedOut.filter((r) => r.problem).length;
     log(`signed out ${side}: ${snap.routes.signedOut.filter((r) => r.status === 401).length} → 401, 2 public, ${bad} unexpected`);
   } finally { await so.stop(); }
-  // 3. UI server at fixed paths: captures on the clean seed, then the flows
   const lock = spec.kind === 'docker' ? null : fixedRoot();
   let ui; let browser;
   try {
@@ -83,15 +72,15 @@ export async function snapshot(spec, out, { bootMs = [], samples = 1, log = () =
     snap.shots = await capture(shotPage, ui.t, ui.seed, join(out, 'shots'), log);
     await shotPage.context().close();
     const page = await newPage(browser, ui.t);
-    const state = {};                                          // shared by the flows: run-finish's run for history-open
+    const state = {};
     for (const f of FLOWS) {
       const t0 = Date.now();
-      page.parityErrors.length = 0; page.parityPageErrors = 0;   // per flow (open-pages revisits every captured page)
+      page.parityErrors.length = 0; page.parityPageErrors = 0;
       try { await f.run({ page, t: ui.t, seed: ui.seed, state }); snap.flows.push({ name: f.name, ok: true, ms: Date.now() - t0 }); }
       catch (e) {
         const file = join(out, `fail-${f.name}.png`);
         const shot = await page.screenshot({ path: file }).then(() => file, () => null);
-        snap.flows.push({ name: f.name, ok: false, ms: Date.now() - t0, ...flowError(e, page), shot });   // no free text (R-sec-4)
+        snap.flows.push({ name: f.name, ok: false, ms: Date.now() - t0, ...flowError(e, page), shot });
       }
       log(`flow ${flowLine(snap.flows.at(-1))}`);
     }
@@ -100,7 +89,6 @@ export async function snapshot(spec, out, { bootMs = [], samples = 1, log = () =
   return snap;
 }
 
-/** Page-load timings, interleaved: both targets up at once, A then B per sample. */
 async function pageLoads(A, B, samples, log) {
   let ta; let tb; let browser;
   try {
@@ -120,7 +108,6 @@ async function pageLoads(A, B, samples, log) {
 export function compareDirs(dirA, dirB, out, { gateTimings = true, log = () => {} } = {}) {
   const a = JSON.parse(readFileSync(join(dirA, 'snapshot.json'), 'utf8'));
   const b = JSON.parse(readFileSync(join(dirB, 'snapshot.json'), 'utf8'));
-  // shots live in DIR/shots: resolve them there, so a copied or downloaded snapshot reads its own PNGs
   const shotOf = (snap, dir, { page, theme }) => {
     const s = snap.shots.find((x) => x.page === page && x.theme === theme);
     const file = s && join(dir, 'shots', basename(s.file));
@@ -158,7 +145,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log } =
     if (o.cmd === 'run') {
       const A = resolveSpec(o.a); const B = resolveSpec(o.b);
       const samples = o.quick ? 1 : RUNS;
-      const boot = await measureBoot(A, B, samples, log);
+      const boot = await measureBootInTurns(A, B, samples, log);
       const loads = await pageLoads(A, B, samples, log);
       const sa = await snapshot(A, join(o.out, 'a'), { bootMs: boot.a, samples, log, side: 'A' });
       const sb = await snapshot(B, join(o.out, 'b'), { bootMs: boot.b, samples, log, side: 'B' });

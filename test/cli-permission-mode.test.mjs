@@ -1,9 +1,3 @@
-// test/cli-permission-mode.test.mjs
-// `dontAsk` is the Ask Worca runner's own permission mode (ask/spawn.mjs), and
-// claude-runner.mjs routes EVERY dontAsk mock spawn into the ask mock — pipeline
-// markers live in the prompt, so a pipeline role spawned that way writes no
-// artifact and the run dies at its first artifact read. The mode is internal, so
-// the CLI must not accept it (nor a typo) as a pipeline run's permission mode.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -22,12 +16,6 @@ const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'w
 
 useTempHome(after);
 
-// `dontAsk` is a legitimate headless mode for a REAL run (`--allowedTools` decide
-// what runs); rejecting it outright was a regression against the pre-#376 CLI,
-// which forwarded any mode verbatim. The value is validated while it is PARSED,
-// so `--help` (handled after parseArgs, and the one flag that starts no run) is
-// enough to observe acceptance — and a red run of this test cannot spawn a
-// pipeline in the developer's cwd.
 test('the real permission modes (incl. dontAsk, both flag spellings) still parse', async () => {
   await checkRows([
     { name: '--permission-mode dontAsk is accepted for a real run, in both flag spellings', run: async () => {
@@ -49,10 +37,6 @@ test('the real permission modes (incl. dontAsk, both flag spellings) still parse
   ]);
 });
 
-// The MOCK runner is the one place dontAsk means "the Ask Worca recipe"
-// (claude-runner.mjs runMock, rule R-F): a mock pipeline role spawned with it
-// writes no artifact. The CLI refuses the PAIR before any run starts, and the
-// orchestrator refuses it at construction for programmatic callers.
 test('--permission-mode dontAsk with --mock is rejected (exit 2) before a run starts', async () => {
   const proj = tmpDir('worca-cc-cli-pm-');
   try {
@@ -66,12 +50,38 @@ test('--permission-mode dontAsk with --mock is rejected (exit 2) before a run st
   }
 });
 
+test('dontAsk with mock mode from the env: on for any value but an off word', async () => {
+  const proj = tmpDir('worca-cc-cli-pm-env-');
+  const cli = (mock) => {
+    const env = { ...process.env, WORCA_MOCK: mock };
+    delete env.ORCH_MOCK;
+    return spawnSync(process.execPath, [CLI, '--project', proj, '--permission-mode', ASK_PERMISSION_MODE],
+      { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
+  };
+  try {
+    await checkRows([
+      { name: 'WORCA_MOCK=2 counts as mock mode, so the pair is refused', run: async () => {
+        const r = cli('2');
+        assert.equal(r.status, 2, r.stderr);
+        assert.match(r.stderr, /dontAsk cannot be combined with --mock/);
+      } },
+      ...['off', '0', 'no', 'FALSE'].map((v) => ({ name: `WORCA_MOCK=${v} is no mock mode, so dontAsk passes the check`, run: async () => {
+        const r = cli(v);
+        assert.equal(r.status, 2, r.stderr);
+        assert.doesNotMatch(r.stderr, /dontAsk cannot be combined/);
+        assert.match(r.stderr, /Provide a task/);
+      } })),
+    ]);
+  } finally {
+    await rm(proj, { recursive: true, force: true });
+  }
+});
+
 test('createOrchestrator refuses mock + dontAsk at construction (the programmatic hazard)', async () => {
   const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
   const proj = tmpDir('worca-cc-orch-pm-');
   try {
     assert.throws(() => createOrchestrator({ projectDir: proj, prompt: 'x', claude: { mock: true, permissionMode: ASK_PERMISSION_MODE } }), /dontAsk/);
-    // a real (non-mock) orchestrator accepts the mode
     const prev = process.env.WORCA_MOCK; delete process.env.WORCA_MOCK;
     try { assert.ok(createOrchestrator({ projectDir: proj, prompt: 'x', claude: { mock: false, permissionMode: ASK_PERMISSION_MODE } })); }
     finally { if (prev !== undefined) process.env.WORCA_MOCK = prev; }

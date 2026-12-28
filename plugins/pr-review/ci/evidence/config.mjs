@@ -1,5 +1,3 @@
-// The project's own description of how to build and start its app for the Evidence job.
-// Read from the base branch (never the PR head), like the gate's criteria.
 import { readBaseFile } from '../../gate/criteria.mjs';
 
 const MAX_BYTES = 256 * 1024;
@@ -35,7 +33,7 @@ export function validateEvidenceConfig(obj) {
   if (typeof url !== 'string') errors.push('url: must be a string');
   else {
     let host = null;
-    try { host = new URL(url.replace('{port}', '1')).hostname; } catch { /* reported below */ }
+    try { host = new URL(url.replace('{port}', '1')).hostname; } catch {}
     if (host !== '127.0.0.1' && host !== 'localhost') errors.push('url: the host must be 127.0.0.1 or localhost');
   }
   const readyPath = obj.readyPath ?? '/';
@@ -116,7 +114,6 @@ export function validateEvidenceConfig(obj) {
   };
 }
 
-// { config } | { missing: true } | { invalid: reason }. Reads <criteriaDir>/evidence.json on `base`.
 export function loadEvidenceConfig({ cwd, base, criteriaDir, exec = readBaseFile }) {
   const folder = String(criteriaDir || '').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/').replace(/\/+$/, '');
   if (!folder || folder.startsWith('/') || folder.startsWith('-') || folder.includes('\\') || folder.split('/').some((s) => s === '..' || s === '.')) {

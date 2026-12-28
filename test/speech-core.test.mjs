@@ -1,6 +1,3 @@
-// test/speech-core.test.mjs
-// src/core/speech.mjs against an injected fetch: state masking, the multipart
-// STT call, the JSON TTS call, typed-over-stored test overrides, and errors.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -88,7 +85,7 @@ test('testSpeech: typed values win over stored, masked echo keeps the stored key
     assert.deepEqual(await testSpeech('stt', { baseUrl: 'http://127.0.0.1:8080/v1/', apiKey: '••••••9999' }, f), { ok: true, detail: 'transcription endpoint answered' });
     assert.deepEqual(asked, ['http://127.0.0.1:8080/v1/audio/transcriptions', 'Bearer stored-key-99999']);
     await testSpeech('stt', { baseUrl: 'http://127.0.0.1:9999/v1', apiKey: '••••••9999' }, f);
-    assert.deepEqual(asked, ['http://127.0.0.1:9999/v1/audio/transcriptions', undefined]);   // stored key never leaves its origin
+    assert.deepEqual(asked, ['http://127.0.0.1:9999/v1/audio/transcriptions', undefined]);
     await testSpeech('stt', { baseUrl: 'http://127.0.0.1:9999/v1', apiKey: 'typed-key' }, f);
     assert.equal(asked[1], 'Bearer typed-key');
     assert.equal((await testSpeech('tts', {}, f)).ok, false);

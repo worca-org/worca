@@ -1,20 +1,10 @@
-// test/ui-attribution.test.mjs
-// Attribution in the UI (the server's identity.mjs). People are shown ONLY on a shared
-// deployment (whoami.shared: a real per-person sign-in): "Signed in as" in the account menu,
-// an initials circle on sidebar rows (the compact Runs list rows carry no "by", D14),
-// the person chip (full name) in both detail headers, "Paused by …" banners, and a
-// "Started by" filter over the Runs list. A local install or a one-person deployment
-// shows none of it (the account corner names a one-person deployment's operator, no more).
-// Nothing shows for a null or 'local' identity, and every name is painted as text.
-//
-// boot() is a local copy of the jsdom harness in test/ui-running-card.test.mjs and
-// test/ui-history-detail.test.mjs — the suites do not import each other.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { endsNow } from './helpers/reader-clock.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -46,7 +36,7 @@ async function boot({ fetchHandler, whoami = null } = {}) {
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
@@ -67,8 +57,6 @@ function go(window, hash) {
 const ME = 'me@example.com';
 const SHARED = { name: ME, source: 'access', shared: true };
 const SOLO = { name: 'Solo Operator', source: 'operator', shared: false };
-
-// ── The account corner and "Signed in as" ───────────────────────────────────────
 
 const corner = (doc) => {
   const b = doc.getElementById('side-acct');
@@ -95,7 +83,7 @@ test('account corner: who is signed in, fetched once; an operator gets a name bu
       for (const handler of [
         (u) => (u.endsWith('/api/whoami') ? ok({ name: null, source: 'local', shared: false }) : null),
         (u) => (u.endsWith('/api/whoami') ? ok({ name: 'local', source: 'local', shared: false }) : null),
-        (u) => (u.endsWith('/api/whoami') ? ok({ name: 'ada@example.com', source: 'access' }) : null),   // an older server: no `shared`
+        (u) => (u.endsWith('/api/whoami') ? ok({ name: 'ada@example.com', source: 'access' }) : null),
         (u) => (u.endsWith('/api/whoami') ? fail(500, {}) : null),
         null,
       ]) {
@@ -116,8 +104,6 @@ test('account corner: a name is painted as text, never markup', async () => {
   assert.equal(doc.querySelector('#side-acct img, #acct-id img'), null);
 });
 
-// ── The "Started by" filter over the Runs list ───────────────────────────────────
-
 const ROW = (over = {}) => ({
   id: 'a1', title: 'Alpha one', status: 'done', startedAt: '2026-06-01T00:00:00Z',
   projectName: 'Alpha', projectKey: 'alpha-00000001', projectDir: '/x/alpha', ...over,
@@ -129,14 +115,12 @@ async function history(rows, whoami = SHARED) {
     if (u.endsWith('/api/history')) return ok({ pipelines: rows, ghAvailable: false });
     return null;
   } });
-  go(ctx.window, 'runs');                 // nothing remembered at boot: the bare list
+  go(ctx.window, 'runs');
   await settle(ctx.window, 6);
   return ctx;
 }
-// The listed finished runs, by pipeline id (group copies only: Needs you repeats rows).
 const rowIds = (ctx) => [...ctx.doc.querySelectorAll('#runs-list .runs-row[data-kind="hist"]')]
   .map((r) => r.dataset.pipelineId).sort();
-// The View menu's "Started by" section (runs redesign D6): its items as [label, checked], and a pick by label.
 function openView(ctx) {
   ctx.doc.querySelector('.wfv-menu') && ctx.doc.body.dispatchEvent(new ctx.window.Event('pointerdown', { bubbles: true }));
   ctx.doc.getElementById('runs-view-btn').dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));
@@ -176,7 +160,6 @@ test('Runs list: the View menu\'s Started by narrows every section (you first, E
       assert.deepEqual(rowIds(ctx), ['a3', 'b3'], "only ada's runs, in both projects");
       assert.equal(people(ctx)[2].getAttribute('aria-checked'), 'true');
       assert.match(ctx.doc.querySelector('#runs-view-chip .runs-view-chip-t').textContent, /^ada@example\.com · 2 of 2 runs$/);
-      // Everyone shows every run again
       people(ctx)[0].dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));
       await settle(ctx.window);
       assert.deepEqual(rowIds(ctx), ['a1', 'a2', 'a3', 'b3']);
@@ -185,8 +168,6 @@ test('Runs list: the View menu\'s Started by narrows every section (you first, E
   ]);
 });
 
-// ── History detail ──────────────────────────────────────────────────────────────
-
 const KEY = 'proj-alpha-abcd1234';
 const DETAIL_ROW = { id: 'fcec04e8', projectKey: KEY, projectName: 'Alpha', projectDir: '/tmp/proj', title: 'Fix it', status: 'done', startedAt: '2026-08-17T20:54:42Z', mtime: 1 };
 const detailOf = (state) => ({
@@ -194,14 +175,12 @@ const detailOf = (state) => ({
   results: null, overview: null, clarify: { questions: [], answers: [] }, reviews: [], stepQuestions: [], artifacts: [], auditMarkdown: '# saved',
 });
 
-// ── History Clarify: who answered (step 3) ───────────────────────────────────────
-
 async function clarifySec(extra, whoami = SHARED) {
   const detail = { ...detailOf({}), ...extra };
   const ctx = await boot({ whoami, fetchHandler: (u) => {
     if (u.endsWith('/api/history/pr')) return ok({ ok: true });
     if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+    if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
     if (u.endsWith('/api/history')) return ok({ pipelines: [DETAIL_ROW], ghAvailable: false });
     if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
     return null;
@@ -250,15 +229,13 @@ test('History Clarify attribution: answered by <name>/you/nobody, and Away mode 
   ]);
 });
 
-// Run page restyle run 07: the saved Away answers come with the detail (`awayAnswers`) and are the row that needs you's
-// case 15; the page reads no /api/night-decisions.
 const awayRow = (doc) => doc.querySelector('#hist-detail .rd-sheet .rov-lead > .rov-need');
 test('History run page Away-mode answers: no "Answered for you" section; the row that needs you counts the ones to check and opens Q&A, absent when none', async () => {
   const histFetch = (decisions, base = detailOf({})) => (u) => {
     const detail = { ...base, ...(decisions.length ? { awayAnswers: decisions } : {}) };
     if (u.endsWith('/api/history/pr')) return ok({ ok: true });
     if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+    if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
     if (u.endsWith('/api/history')) return ok({ pipelines: [DETAIL_ROW], ghAvailable: false });
     if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
     return null;
@@ -310,7 +287,7 @@ async function detailNote(decisions) {
   const ctx = await boot({ whoami: SOLO, fetchHandler: (u) => {
     if (u.endsWith('/api/history/pr')) return ok({ ok: true });
     if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+    if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
     if (u.endsWith('/api/history')) return ok({ pipelines: [DETAIL_ROW], ghAvailable: false });
     if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok({ ...detailOf({}), ...(decisions.length ? { awayAnswers: decisions } : {}) });
     return null;
@@ -320,10 +297,9 @@ async function detailNote(decisions) {
   return awayRow(ctx.doc);
 }
 
-// Run page restyle run 07: the row's case 8 names who stopped the run (a person's stop only). The live page reads the
-// run's lastAction; the saved page reads it from the run this tab saw (hdPipelineRun), as the saved state has none.
 test('the row that needs you: "Stopped by <name>" on the live page and on the saved page of a run this tab saw stop', async () => {
   const stopRow = (doc, screen) => doc.querySelector(`${screen} .rd-sheet .rov-lead > .rov-need`);
+  const assertNow = (row, lead) => { const said = row.querySelector('.rov-need-text').textContent; assert.ok(endsNow(lead).includes(said), said); };
   const hello = (ctx, runId) => ctx.dispatch({ type: 'hello', runs: [{ runId, pipelineId: DETAIL_ROW.id, title: 'Fix it', projectDir: '/tmp/proj',
     status: 'running', kind: 'run', startedAt: DETAIL_ROW.startedAt }] });
   const stop = (ctx, runId, by) => {
@@ -340,14 +316,14 @@ test('the row that needs you: "Stopped by <name>" on the live page and on the sa
       await settle(ctx.window, 6);
       const row = stopRow(ctx.doc, '#run-detail');
       assert.equal(row.dataset.need, 'stopped');
-      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped by grace@example\.com\. Finished at \d\d:\d\d\.$/);
+      assertNow(row, 'Stopped by grace@example.com. Finished at');
     } },
     { name: 'saved: "Stopped by you." from the run this tab saw stop', run: async () => {
       const detail = detailOf({ status: 'stopped' });
       const ctx = await boot({ whoami: SHARED, fetchHandler: (u) => {
         if (u.endsWith('/api/history/pr')) return ok({ ok: true });
         if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-        if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+        if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
         if (u.endsWith('/api/history')) return ok({ pipelines: [{ ...DETAIL_ROW, status: 'stopped' }], ghAvailable: false });
         if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
         return null;
@@ -359,12 +335,10 @@ test('the row that needs you: "Stopped by <name>" on the live page and on the sa
       await settle(ctx.window, 8);
       const row = stopRow(ctx.doc, '#hist-detail');
       assert.equal(row.dataset.need, 'stopped');
-      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped by you\. Finished at \d\d:\d\d\.$/);
+      assertNow(row, 'Stopped by you. Finished at');
     } },
   ]);
 });
-
-// ── Schedules: created by / changed by (step 4) ──────────────────────────────────
 
 const SUMMARY = { target: 'project', workflowId: 'wf_default', guardrailsId: null, prompt: 'x', source: null, sourceBranch: null, featureBranch: null, memoryScope: null, mock: false, extras: 0 };
 const IN_AN_HOUR = new Date(Date.now() + 3600_000).toISOString();
@@ -389,14 +363,12 @@ async function schedules(whoami) {
     if (u.includes('/api/workspaces')) return ok({ workspaces: [] });
     return null;
   } });
-  // The rows' icons parse SVG through a global DOMParser (schedules-view.mjs svgIcon).
   Object.defineProperty(globalThis, 'DOMParser', { value: ctx.window.DOMParser, configurable: true, writable: true });
   go(ctx.window, 'schedules');
   await settle(ctx.window, 8);
   return ctx;
 }
 const rowBy = (ctx, title) => [...ctx.doc.querySelectorAll('#schedules-page .sx-row[data-key]')].find((r) => r.querySelector('.sx-title-text')?.textContent === title);
-/** Open a row in place and read its Details (the click repaints the row: re-read it). */
 function detailsBy(ctx, title) {
   rowBy(ctx, title).querySelector('.sx-row-btn').click();
   const row = rowBy(ctx, title);
@@ -430,8 +402,6 @@ test('Schedules: Created/Changed by in an opened row\'s Details on a shared depl
   ]);
 });
 
-// Run page restyle 09 (C4, I18): the person chip and the run's kind chip ride in the header state line's chips, the person
-// first, after every paint path (the person is prepended, the kind appended); the hidden .hd-row2 keeps no person chip.
 test('the state line\'s chips: the person, then the run\'s kind, live and saved, and still in that order after a repaint', async () => {
   const chipsOf = (doc, screen) => [...doc.querySelectorAll(`${screen} :is(.rd-header,.hd-header) > .run-state-line > .run-state-chips > *`)]
     .map((c) => (c.classList.contains('person-chip') ? `person:${c.querySelector('.person-chip-name').textContent}`
@@ -455,7 +425,7 @@ test('the state line\'s chips: the person, then the run\'s kind, live and saved,
       const ctx = await boot({ whoami: SHARED, fetchHandler: (u) => {
         if (u.endsWith('/api/history/pr')) return ok({ ok: true });
         if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-        if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+        if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
         if (u.endsWith('/api/history')) return ok({ pipelines: [{ ...row }], ghAvailable: false });
         if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
         return null;

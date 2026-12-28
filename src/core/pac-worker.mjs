@@ -1,16 +1,3 @@
-// src/core/pac-worker.mjs — evaluates one PAC script, run by pac-eval.mjs in a child `node --permission`
-// (no file system beyond this file, no child processes or workers), a small heap and a kill timer.
-// A PAC file is JavaScript from the network, so it never runs in the server process, and here it gets three walls:
-//   1. Its context holds no object from this realm: created with DONT_CONTEXTIFY, the helpers defined from source
-//      inside it, string code generation off. `this.constructor.constructor('return process')` has nothing to climb.
-//   2. Only a string comes back out (typeof-checked, parsed here), so no object of its making runs code on this side.
-//   3. Before it runs, this process drops what --permission leaves open on Node 22 (network, signals): the builtin
-//      loader, bindings, kill, dlopen, fetch and WebSocket, and the stdio sockets (I/O goes through fds 0 and 1).
-//
-// stdin: one JSON object { script, url, host, dns: { [host]: ip|null }, myIp }.
-// stdout: one JSON line { result } | { needDns: host } | { error }.
-// DNS is the parent's job: a dnsResolve() for a host not in `dns` stops the run with needDns; the parent
-// looks it up and runs the script again with the answer added (a PAC script has no side effects to repeat).
 import fs from 'node:fs';
 import vm from 'node:vm';
 
@@ -18,18 +5,17 @@ const input = fs.readFileSync(0, 'utf8');
 const exit = process.exit.bind(process);
 const writeOut = (obj) => fs.writeSync(1, `${JSON.stringify(obj)}\n`);
 
-// Wall 3: nothing below needs these, and an escaped script must not find them.
+// Why: On Node 22 `--permission` leaves network and signals open, so a script that escapes would have both.
 for (const k of ['getBuiltinModule', 'binding', '_linkedBinding', 'kill', 'dlopen', 'mainModule', 'report']) {
-  try { Object.defineProperty(process, k, { value: undefined, configurable: false, writable: false }); } catch { /* not present */ }
+  try { Object.defineProperty(process, k, { value: undefined, configurable: false, writable: false }); } catch {}
 }
 for (const k of ['stdin', 'stdout', 'stderr', 'channel']) {
-  try { Object.defineProperty(process, k, { get: () => undefined, configurable: false }); } catch { /* not present */ }
+  try { Object.defineProperty(process, k, { get: () => undefined, configurable: false }); } catch {}
 }
 for (const k of ['fetch', 'WebSocket', 'EventSource', 'XMLHttpRequest', 'navigator', 'Request', 'Response', 'Headers', 'BroadcastChannel', 'MessageChannel', 'Worker']) {
-  try { delete globalThis[k]; } catch { /* not configurable */ }
+  try { delete globalThis[k]; } catch {}
 }
 
-// The standard PAC helpers, as source run inside the context (wall 1). `__in` is set from a JSON string below.
 const HELPERS = String.raw`
 var __needDns = null;
 function __resolve(h) {
@@ -85,14 +71,11 @@ function evaluate(raw) {
     if (pick('result') !== undefined) return { result: pick('result') };
     return { error: pick('error') || 'the PAC file failed' };
   } catch (err) {
-    // vm's timeout error comes from the context's realm (instanceof Error is false), so read its own code value; a
-    // getter or Proxy a script threw runs only its own sandboxed code, and the parent's kill timer bounds it.
     let code;
-    try { code = err && typeof err === 'object' ? Object.getOwnPropertyDescriptor(err, 'code')?.value : undefined; } catch { /* a hostile object */ }
+    try { code = err && typeof err === 'object' ? Object.getOwnPropertyDescriptor(err, 'code')?.value : undefined; } catch {}
     return { error: code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' ? 'the PAC file took too long' : 'the PAC file failed' };
   }
 }
 
-// Exit at once: nothing the script queued (a promise, a timer) runs after the answer.
 writeOut(evaluate(input));
 exit(0);

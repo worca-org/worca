@@ -1,5 +1,3 @@
-// test/ask-feature-run-card.test.mjs — POST /api/ask/threads/:threadId/feature-runs: a tracked run card titled with its
-// feature lands in a chat thread, once, and only for a run that started from that feature.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -23,7 +21,7 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   srv?.closeAllConnections?.();
   if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500))]);
   for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
@@ -36,7 +34,6 @@ const post = async (threadId, body, headers = {}) => {
   return { status: r.status, json: await r.json().catch(() => null) };
 };
 let n = 0;
-/** A feature with one start row (the run), plus an empty chat thread. */
 async function seed() {
   const req = await import('../src/core/requirements/store.mjs');
   const ask = await import('../src/core/ask/store.mjs');
@@ -81,12 +78,12 @@ test('a second call answers 200 with the same card id and writes nothing new', a
 
 test('a live run gets a follower attached to the new card', async () => {
   const { feature, runId, thread } = await seed();
-  mod.runs.set(runId, { id: runId, kind: 'run', orch: new EventEmitter(), projectDir: '/tmp/x', title: 't', status: 'running', startedAt: new Date().toISOString(), events: [], pendingQuestion: null });
+  mod._testing.ctx.runs.set(runId, { id: runId, kind: 'run', orch: new EventEmitter(), projectDir: '/tmp/x', title: 't', status: 'running', startedAt: new Date().toISOString(), events: [], pendingQuestion: null });
   const r = await post(thread.id, { seq: feature.seq, runId });
   assert.equal(r.status, 201);
   const link = (await import('../src/core/ask/store.mjs')).listRunLinks(thread.id)[0];
   assert.equal(link.status, 'running');
-  assert.ok(mod.askFollowers.size > 0, 'a follower is registered for the live run');
+  assert.ok(mod._testing.ctx.askFollowers.size > 0, 'a follower is registered for the live run');
 });
 
 test('404: an unknown thread, a run of another feature, an unknown run, an unknown seq', async () => {

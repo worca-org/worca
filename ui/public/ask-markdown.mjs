@@ -1,32 +1,13 @@
-// ui/public/ask-markdown.mjs — sandboxed markdown for Ask Worca answers
-// (spec §10.7). marked + DOMPurify are lazy-loaded through the injected
-// `load()` (the app wires it to the P2 vendor routes; tests import the same
-// pinned packages directly). Failure latches to plain text after three
-// attempts — the MAX_RESOURCE_FAILURES precedent of hljs-loader.mjs — never an
-// endless retry. Code blocks are highlighted only on ask-done, with the same
-// detached-staging commit rules as hdApplyHighlights (app.js:11235-11260):
-// text must round-trip byte-for-byte and only class-carrying SPANs may appear.
-import { SUPPORTED_LANGUAGE_IDS } from './syntax-highlight.mjs';
+import { SUPPORTED_LANGUAGE_IDS } from '../../src/shared/hljs-languages.mjs';
 import { copyButton, copyFromButton } from './copy-button.mjs';
 
 const ALLOWED_TAGS = Object.freeze(['p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'ul', 'ol', 'li', 'a',
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'input']);
 const ALLOWED_ATTR = Object.freeze(['href', 'class', 'type', 'checked', 'disabled', 'align']);
 const ALLOWED_URI_REGEXP = /^(?:https?:|mailto:|#)/i;
-// DOMPurify tests EVERY non-URI-safe attribute VALUE against ALLOWED_URI_REGEXP;
-// with the strict regexp above, type="checkbox" and align="right" would be
-// dropped (only `class` is URI-safe by default) — the post-pass would then
-// remove every checkbox. These two carry no URL, so marking them URI-safe
-// restores them without loosening the href guard.
 const ADD_URI_SAFE_ATTR = Object.freeze(['type', 'align']);
-/** The sanitiser config Ask's markdown uses, shared with the simplified Office preview's docx purifier (which extends it). */
 export const PURIFY_BASE = Object.freeze({ ALLOWED_TAGS, ALLOWED_ATTR, ALLOWED_URI_REGEXP, ADD_URI_SAFE_ATTR });
 const CODE_CLASS_RE = /^language-[A-Za-z0-9_+-]{1,64}$/;
-// hljs primary tokens plus the secondary `word_` scope tokens it appends — a
-// per-token variant of the attribute-level regex at syntax-highlight.mjs:49
-// (that one requires an hljs-* first token per attribute; this one is checked
-// per classList ENTRY, so a `word_` token may stand alone — a deliberate,
-// harmless superset: spans still carry classes only).
 const HLJS_CLASS_RE = /^(?:hljs-[A-Za-z0-9_-]+|[A-Za-z0-9-]+_+)$/;
 const PLAIN_LIMIT = 200_000;
 const MAX_ATTEMPTS = 3;
@@ -107,8 +88,6 @@ export function createMarkdownRenderer({ doc, load, hljsLoader }) {
       if ((input.getAttribute('type') || '').toLowerCase() !== 'checkbox') { input.remove(); continue; }
       input.setAttribute('disabled', '');
     }
-    // Every code block gets the one copy button (copy-button.mjs) in its top-right corner. The block is wrapped so the
-    // button stays put while a long line scrolls the <pre>; it copies the code's text, never the highlight markup.
     for (const pre of [...frag.querySelectorAll('pre')]) {
       const box = doc.createElement('div');
       box.className = 'md-code';
@@ -134,8 +113,6 @@ export function createMarkdownRenderer({ doc, load, hljsLoader }) {
       const source = code.textContent;
       let html = '';
       try { html = binding.highlight(source); } catch { continue; }
-      // hdApplyHighlights staging rules, verbatim: detached holder, byte-exact
-      // text, SPAN-only markup whose only attribute is a valid class.
       const holder = doc.createElement('span');
       holder.innerHTML = html;
       if (holder.textContent !== source) continue;

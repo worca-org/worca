@@ -1,9 +1,3 @@
-// src/shared/forms/catalog.mjs
-// The host-owned widget catalog for agent ask forms (ask-forms spec §6.1). A form
-// names widgets by string; only names listed here ever render. Pure and isomorphic:
-// the registry, the plugin validator, the server and the browser read the same tables.
-
-/** Bumped when a widget is added. A layout item may say `requires: { askCatalog: n }`. */
 export const ASK_CATALOG_VERSION = 1;
 
 export const INPUT_WIDGETS = Object.freeze(['text', 'textarea', 'number', 'slider', 'toggle', 'date',
@@ -12,19 +6,13 @@ export const DISPLAY_WIDGETS = Object.freeze(['markdown', 'callout', 'image', 'g
   'code', 'diff', 'table', 'json', 'file-list', 'media']);
 export const LAYOUT_WIDGETS = Object.freeze(['group', 'columns', 'tabs']);
 
-/** Limits, verbatim from the spec (§3, §7). */
 export const ASK_LIMITS = Object.freeze({
   formsPerAgent: 8, askBlockBytes: 65536, filesPerAsk: 24,
   fileBytes: 26214400, askBytes: 104857600, dataBytes: 262144,
 });
 
-/** The layout-item vocabulary (spec §6.2): the keys every item may carry, then each widget's own.
- *  Gate 1 refuses anything else, and the renderer reads nothing else — one table, no drift. */
 export const COMMON_ITEM_KEYS = Object.freeze(['widget', 'field', 'bind', 'label', 'help', 'when', 'requires', 'fallback']);
 export const LAYOUT_ITEM_KEYS = Object.freeze({
-  // `secret`: the value is masked in every surface and NEVER persisted (the engine swaps it for a
-  // marker before any write). `envDefault`: an environment variable NAME the engine resolves
-  // server-side — the value never reaches a browser, an LLM or the stored ask.
   text: Object.freeze(['placeholder', 'mono', 'secret', 'envDefault']),
   textarea: Object.freeze(['placeholder', 'rows']),
   number: Object.freeze(['unit', 'placeholder']),
@@ -57,7 +45,6 @@ const INPUT = new Set(INPUT_WIDGETS);
 const DISPLAY = new Set(DISPLAY_WIDGETS);
 const LAYOUT = new Set(LAYOUT_WIDGETS);
 
-/** The answer-schema types each input widget can fill. */
 const PAIRING = Object.freeze({
   text: ['string'], textarea: ['string'], date: ['string'],
   number: ['number', 'integer'], slider: ['number', 'integer'],
@@ -69,8 +56,6 @@ const PAIRING = Object.freeze({
 
 export const isKnownWidget = (name) => INPUT.has(name) || DISPLAY.has(name) || LAYOUT.has(name);
 
-/** 'input' | 'display' | 'layout' | null. `gallery` is the one name in two classes:
- *  with a `field` it collects a pick, without one it only shows. */
 export function widgetClass(name, item) {
   if (name === 'gallery') return item && typeof item.field === 'string' ? 'input' : 'display';
   if (INPUT.has(name)) return 'input';
@@ -79,7 +64,6 @@ export function widgetClass(name, item) {
   return null;
 }
 
-/** Can this input widget fill a field of this answer schema? */
 export function widgetAcceptsType(name, schema) {
   const types = Object.hasOwn(PAIRING, name) ? PAIRING[name] : null;
   if (!types || !schema || typeof schema !== 'object') return false;

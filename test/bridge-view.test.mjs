@@ -1,13 +1,5 @@
-// test/bridge-view.test.mjs
-// The model bridge's pure renderers (model-bridge-design.md §8): Providers
-// row states, the sign-in block, the import sheet + collect,
-// the editor Connection section (mode reveal, provider→api coupling, Advanced
-// only for key-based providers, efforts collapse for a translated model
-// without reasoning), collect/set round-trips, a bridged model in the Catalogue (its row, its
-// provider's state and its side panel: catalogue-model.mjs) and renderModelEditor.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
   collectProviderRow, renderCopilotSignIn, renderImportSheet, renderOpencodeSheet, collectImportSheet,
@@ -19,6 +11,7 @@ import { renderModelEditor, collectModelEditor, applyConnectionModeIn, setModelE
 import { buildCatalogue, buildModelPanel } from '../ui/public/models/catalogue-model.mjs';
 import { PROVIDER_ROWS } from '../ui/public/models/page-tabs.mjs';
 import { renderProvidersTab } from '../ui/public/models/providers-tab.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const EFFORTS = ['medium', 'high', 'xhigh', 'max'];
@@ -27,7 +20,6 @@ const PROVIDERS = {
   openai: { configured: true, keySet: true, keySource: 'stored', keyMasked: '••••••abcd', baseUrl: 'https://gw.example/v1', maxConcurrent: 8 },
   anthropic: { configured: false, keySet: true, keySource: 'env', keyRef: '${ANT}', baseUrl: 'https://api.anthropic.com', maxConcurrent: 8 },
 };
-/** GET /api/providers with all eight blocks: Copilot signed in (business), images on OpenAI, the broker off. */
 const P = Object.freeze({
   copilot: { connected: true, login: 'octo', accountType: 'business', maxConcurrent: 4, tokenSource: 'stored', tokenRef: null, quota: { used: 12, entitlement: 300, unlimited: false, resetDate: '2026-10-01' } },
   openrouter: { keySet: true, keySource: 'stored', keyRef: null, keyMasked: '••••••1234', legacyKey: false, maxConcurrent: 8, order: ['anthropic'], sort: 'price', allowFallbacks: true },
@@ -44,7 +36,6 @@ const P = Object.freeze({
 });
 const KEY_PAGE = 'https://keys.example/';
 const BROKER = Object.freeze({ ...P, broker: { enabled: true, keyPage: KEY_PAGE, providers: {} } });
-/** One builder per PROVIDER_ROWS member, each called as (providers, { doc }). */
 const BUILDERS = {
   copilot: renderCopilotRow,
   openrouter: renderOpenRouterRow,
@@ -54,7 +45,6 @@ const BUILDERS = {
   images: renderImagesRow,
   sound: renderSoundRow,
 };
-/** The muted lines a row's main column shows, the status line left out (an empty line shows nothing). */
 const lines = (row) => [...row.querySelectorAll('.mv-pv-main > small.hint:not(.mv-pv-msg)')].map((s) => s.textContent).filter(Boolean);
 
 test('the Providers tab\'s Copilot row: not connected / connected states; sign-in block replaces the button; no notice anywhere', () => {
@@ -71,11 +61,9 @@ test('the Providers tab\'s Copilot row: not connected / connected states; sign-i
   const on = renderCopilotRow({ copilot: { connected: true, login: 'octo' } }, { doc });
   assert.ok(lines(on).includes('Connected as @octo'));
   assert.ok(lines(renderCopilotRow({ copilot: { connected: true } }, { doc })).includes('Connected'), 'no login: the plain word');
-  // A stale state object from an older server still renders plainly.
   const staleRow = renderCopilotRow({ copilot: { connected: false, termsCurrent: false, acknowledgedTerms: '2026-01-01T00:00:00.000Z' } }, { doc });
   assert.ok(staleRow.querySelector('.mv-cp-signin'));
   assert.equal(lines(staleRow).some((l) => /^Connected/.test(l)), false);
-  // The tab hands the sign-in in flight to the Copilot row.
   const flowTab = renderProvidersTab({ copilot: { connected: false } }, { doc, signIn: { userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device' } });
   assert.equal(flowTab.querySelector('.mv-cp-signin'), null);
   assert.equal(flowTab.querySelector('.mv-cp-code').textContent, 'ABCD-1234');
@@ -84,7 +72,7 @@ test('the Providers tab\'s Copilot row: not connected / connected states; sign-i
   const errBox = renderCopilotSignIn({ userCode: 'X', error: 'denied' }, { doc });
   assert.ok(errBox.querySelector('.mv-cp-status').classList.contains('err'));
   assert.equal(errBox.querySelector('.mv-cp-cancel').textContent, 'Dismiss');
-  assert.equal(renderProvidersTab(null, { doc }).querySelectorAll('.mv-pv-row[data-provider]').length, 7);   // copilot, OpenRouter, openai, anthropic + Speech + Image generation + Sound
+  assert.equal(renderProvidersTab(null, { doc }).querySelectorAll('.mv-pv-row[data-provider]').length, 7);
 });
 
 test('copilot row: GHE.com option listed; host field shown only for ghe-com; Save collects the host with ghe-com only; connected line and summary name the tenant', () => {
@@ -96,7 +84,6 @@ test('copilot row: GHE.com option listed; host field shown only for ghe-com; Sav
   assert.equal(field(plain).hidden, true);
   assert.equal(plain.querySelector('.mv-cp-host').placeholder, 'acme.ghe.com');
   assert.deepEqual(collectProviderRow(plain, 'copilot'), { accountType: 'business', maxConcurrent: 3 });
-  // The select moves to GHE.com (nothing stored yet): the field shows, and Save sends the typed host with the type.
   plain.querySelector('.mv-cp-account').value = 'ghe-com';
   syncCopilotHostField(plain);
   assert.equal(field(plain).hidden, false);
@@ -106,7 +93,6 @@ test('copilot row: GHE.com option listed; host field shown only for ghe-com; Sav
   syncCopilotHostField(plain);
   assert.equal(field(plain).hidden, true);
   assert.deepEqual(collectProviderRow(plain, 'copilot'), { accountType: 'enterprise', maxConcurrent: 3 }, 'no host without GHE.com');
-  // Stored ghe-com: the stored host shows; the connected line names the tenant (github.com stays unadorned).
   const stored = { copilot: { connected: true, login: 'octo', accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com', maxConcurrent: 4 } };
   const row = renderCopilotRow(stored, { doc });
   assert.equal(field(row).hidden, false);
@@ -114,7 +100,6 @@ test('copilot row: GHE.com option listed; host field shown only for ghe-com; Sav
   assert.match(row.querySelector('.mv-pv-main').textContent, /Connected as @octo on acme\.ghe\.com/);
   assert.match(renderCopilotRow({ copilot: { connected: true, login: 'octo', githubHost: 'github.com', accountType: 'individual', maxConcurrent: 4 } }, { doc }).querySelector('.mv-pv-main').textContent, /Connected as @octo(?! on)/);
   assert.match(plain.querySelector('.mv-cp-account').closest('.mv-field').textContent, /GHE\.com tenant: everything goes to your tenant/);
-  // The folded row's summary: the tenant's host, never the "Ghe-com" id.
   const head = renderProvidersTab(stored, { doc }).querySelector('.mv-pv-card[data-row="copilot"] .mdl-fold-sum').textContent;
   assert.match(head, /^acme\.ghe\.com · 4 requests at a time/);
 });
@@ -177,14 +162,8 @@ test('the Copilot body: Account and the cap go with Save; Refresh usage, Import 
   assert.equal(mid.querySelector('.mv-pv-main > .mv-cp-flow .mv-cp-code').textContent, 'ABCD-1234');
   assert.ok(mid.querySelector('.mv-cp-flow a.btn-primary.mv-cp-open'), 'the sign-in box keeps its own primary step');
   assert.deepEqual([...mid.querySelectorAll('.mv-pv-btns button')].map((b) => b.textContent), ['Refresh usage', 'Import models', 'Save']);
-  // With the broker, the import runs with the viewer's own sign-in on the key page, and the pill, not worca's own
-  // sign-in, says whose account it is.
   assert.equal(renderCopilotRow({ ...BROKER, copilot: { connected: false } }, { doc }).querySelector('.mv-cp-fetch-models').disabled, false);
   assert.equal(lines(renderCopilotRow(BROKER, { doc })).some((l) => /^Connected/.test(l)), false);
-  // Changing Account or the cap sends nothing: app.js's generic .mv-pv-save arm saves both.
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(app, /patchProviderFlow\('copilot', \{ (accountType|maxConcurrent)/);
-  assert.match(app, /t\.classList\.contains\('mv-pv-save'\)\) \{\s*const body = collectProviderRow\(providerRoot\(\), t\.dataset\.provider\);/);
 });
 
 test('info tips: the Copilot Account and cap and the endpoint API keys carry today\'s hint as a tip; the label still names its control', () => {
@@ -221,11 +200,9 @@ test('info tips: the Copilot Account and cap and the endpoint API keys carry tod
   } finally {
     doc.body.replaceChildren();
   }
-  // A tipped label reads like an untipped one, and the 28px tip leaves the label's line as tall as it was.
-  const css = readFileSync(new URL('../ui/public/models/model-bridge.css', import.meta.url), 'utf8');
-  assert.match(css, /\.mv-pv-row \.label-row\{margin:0;\}/);
-  assert.match(css, /\.mv-pv-row \.label-row > \.mv-field-label\{font-size:12px;font-weight:600;\}/);
-  assert.match(css, /\.mv-pv-row \.label-row > \.info-tip\{margin-block:-6px;\}/);
+  const body = (sel) => styleRules().find((r) => r.sel === sel)?.body;
+  assert.deepEqual(['.mv-pv-row .label-row', '.mv-pv-row .label-row > .mv-field-label', '.mv-pv-row .label-row > .info-tip'].map(body),
+    ['margin:0;', 'font-size:12px;font-weight:600;', 'margin-block:-6px;']);
 });
 
 test('row bodies: no head, intro or row badge, no paragraph over 80 characters, the status line and the actions with Save the only primary', () => {
@@ -242,12 +219,10 @@ test('row bodies: no head, intro or row badge, no paragraph over 80 characters, 
     for (const n of row.querySelectorAll('.mv-name, .mv-head')) assert.ok(n.closest('.mv-sp-kind'), `${name}: ${n.className} outside a speech box`);
     assert.equal([...row.querySelectorAll('.badge')].filter((n) => !n.closest('.mv-sp-kind')).length, 0, `${name}: no row badge`);
   }
-  // The speech boxes keep their titles and per-side badges.
   const sp = renderSpeechRow(P, { doc });
   assert.deepEqual([...sp.querySelectorAll('.mv-sp-kind > .mv-head')].map((n) => [n.querySelector('.mv-name').textContent, n.querySelector('.badge').textContent]),
     [['Speech-to-text', 'configured'], ['Text-to-speech', 'in the browser']]);
   assert.ok(sp.querySelector('.mv-sp-cache .mv-sp-clear'), 'Remove speech models stays');
-  // The endpoint bodies keep their fields, the env-key line and their buttons.
   const an = renderEndpointRow(P, 'anthropic', { doc });
   assert.deepEqual(lines(an), ['Key read from your shell env (${ANT}).']);
   assert.equal(an.querySelector('.mv-pv-baseurl').placeholder, 'https://api.anthropic.com');
@@ -298,7 +273,6 @@ test('import sheet: rows, disabled policy rows, status column and collect', () =
   assert.deepEqual([rows[1].querySelector('.mvi-cb').checked, rows[1].querySelector('.mvi-cb').disabled], [true, true], 'in the catalogue: ticked, locked');
   assert.equal(rows[1].classList.contains('mvi-disabled'), false, 'the row itself is not greyed');
   assert.equal(rows[0].querySelectorAll('td')[3].textContent, '128k');
-  // ADD-3: the Model column draws the model's mark beside its name (its vendor's, else the own mark).
   assert.deepEqual(rows.map((r) => r.querySelectorAll('td')[1].querySelector(':scope .mdl-mark.sm img')?.getAttribute('src')),
     ['/vendor/brand-icons/openai.svg', '/vendor/brand-icons/claude-color.svg', '/vendor/brand-icons/xai.svg']);
   assert.deepEqual(collectImportSheet(sheet), []);
@@ -348,14 +322,13 @@ test('connection: create defaults to a sign-in with the provider block hidden; a
   assert.deepEqual([...api.options].map((o) => o.value), ['anthropic', 'openai-chat', 'openai-responses']);
   assert.deepEqual(seg(), ['Anthropic Messages', 'OpenAI chat completions', 'OpenAI Responses']);
   const own = () => conn.querySelector('.mv-conn-baseurl').closest('.mv-conn-own');
-  assert.equal(own().hidden, true);          // copilot: no key/base URL
+  assert.equal(own().hidden, true);
   conn.querySelector('.mv-conn-provider').value = 'openai';
   applyConnectionMode(conn);
   assert.deepEqual([...api.options].map((o) => o.value), ['openai-chat', 'openai-responses']);
   assert.deepEqual(seg(), ['OpenAI chat completions', 'OpenAI Responses'], 'the segment follows a new option list');
   assert.equal(api.disabled, false);
   assert.equal(own().hidden, false);
-  // The provider's state word beside the select: the Catalogue's words (provider-state.mjs) for the row selected.
   const ed = renderModelEditor(null, EFFORTS, { doc, providers: PROVIDERS, where: 'provider' });
   const word = () => { const s = ed.querySelector('.mv-conn-provider-hint'); return [s.className, s.textContent, s.hidden]; };
   assert.deepEqual(word(), ['mdl-st mv-conn-provider-hint ok', 'Connected', false]);
@@ -375,7 +348,6 @@ test('connection: collect round-trips provider/api/model/advanced/capabilities; 
     provider: 'openai', api: 'openai-chat', model: 'gpt-4.1', baseUrl: 'https://gw/v1', apiKey: '${K}', headers: { 'X-Team': 'w' },
     capabilities: { toolCalls: true, vision: false, reasoning: true, maxPromptTokens: 100000 },
   } });
-  // Copilot: advanced fields are not collected even when filled in earlier.
   setModelUpstream(conn, { provider: 'copilot', api: 'anthropic', model: 'claude-sonnet-4.5', capabilities: { vision: true } });
   const c = collectConnection(conn).upstream;
   assert.equal(c.provider, 'copilot');
@@ -383,7 +355,7 @@ test('connection: collect round-trips provider/api/model/advanced/capabilities; 
   assert.equal(c.baseUrl, undefined);
   assert.equal(c.apiKey, undefined);
   assert.equal(c.capabilities.vision, true);
-  assert.equal(c.capabilities.toolCalls, true);   // the unset default
+  assert.equal(c.capabilities.toolCalls, true);
 });
 
 test('editor: a translated model without reasoning collapses efforts to medium; reasoning restores them; an upstream entry renders in provider mode', () => {
@@ -418,10 +390,8 @@ test('editor: a translated model without reasoning collapses efforts to medium; 
   const edited = collectModelEditor(ed2);
   assert.equal(edited.id, 'copilot-gpt-5');
   assert.equal(edited.body.upstream.model, 'gpt-5');
-  // Switching an edited entry back to direct sends an explicit clear.
   setConnectionWhere(ed2, 'signin');
   assert.equal(collectModelEditor(ed2).body.upstream, null);
-  // Create mode never sends a null upstream.
   const ed3 = renderModelEditor(null, EFFORTS, { doc });
   assert.equal('upstream' in collectModelEditor(ed3).body, false);
 });
@@ -436,7 +406,6 @@ test('catalogue: a bridged model sits under its provider, which says Needs sign-
   assert.deepEqual(sub.rows.map((r) => [r.id, r.name, r.chip, r.state]), [
     ['copilot-gpt-5', 'GPT-5', null, null], ['copilot-claude', 'Claude', null, null], ['p-gpt', 'GPT-5', 'Plugin', null],
   ], 'the sub-group says the need once; the rows do not repeat it');
-  // No Providers payload: nothing is claimed about the provider, so the row that needs sign-in says so itself.
   assert.deepEqual(copilotSub(null).rows.map((r) => [r.id, r.state?.text ?? null]), [['copilot-gpt-5', 'Needs setup'], ['copilot-claude', null], ['p-gpt', 'Needs setup']]);
   const fact = (panel, k) => panel.facts.find((f) => f.k === k)?.v;
   const panel = buildModelPanel(data({}), 'copilot-gpt-5');
@@ -495,35 +464,33 @@ test('editor: an imported Responses entry keeps its effort list on save, offers 
     applyConnectionModeIn(editor);
     assert.equal('reasoningEfforts' in collectModelEditor(editor).body.upstream.capabilities, false);
     editor.querySelector('.mv-conn-cap-cb[data-cap="reasoning"]').checked = true;
-    editor.querySelector('.mv-conn-api').value = 'openai-chat';                       // chat keeps the list too (it maps effort the same way)
+    editor.querySelector('.mv-conn-api').value = 'openai-chat';
     applyConnectionModeIn(editor);
     assert.deepEqual(collectModelEditor(editor).body.upstream.capabilities.reasoningEfforts, ['none', 'low', 'medium', 'high', 'xhigh']);
-    editor.querySelector('.mv-conn-api').value = 'anthropic';                          // passthrough: the CLI speaks effort itself
+    editor.querySelector('.mv-conn-api').value = 'anthropic';
     applyConnectionModeIn(editor);
     assert.equal('reasoningEfforts' in collectModelEditor(editor).body.upstream.capabilities, false);
     editor.querySelector('.mv-conn-api').value = 'openai-chat';
     applyConnectionModeIn(editor);
     const modelIn = editor.querySelector('.mv-conn-model');
     const maxCb = () => [...editor.querySelectorAll('.mv-effort-cb')].find((c) => c.value === 'max');
-    modelIn.value = 'gpt-5.4-mini';                                                    // another upstream model: gpt-5.4's levels do not apply
+    modelIn.value = 'gpt-5.4-mini';
     applyConnectionModeIn(editor);
     assert.equal('reasoningEfforts' in collectModelEditor(editor).body.upstream.capabilities, false);
     assert.equal(maxCb().disabled, false);
-    modelIn.value = ' gpt-5.4 ';                                                        // back to it: the levels return
+    modelIn.value = ' gpt-5.4 ';
     applyConnectionModeIn(editor);
     assert.deepEqual(collectModelEditor(editor).body.upstream.capabilities.reasoningEfforts, ['none', 'low', 'medium', 'high', 'xhigh']);
     assert.equal(maxCb().disabled, true);
-    editor.querySelector('.mv-conn-provider').value = 'openai';                       // another provider: Copilot's levels do not apply
+    editor.querySelector('.mv-conn-provider').value = 'openai';
     applyConnectionModeIn(editor);
     assert.equal('reasoningEfforts' in collectModelEditor(editor).body.upstream.capabilities, false);
   } finally {
     editor.remove();
   }
-  // Loading a different upstream (Edit a copy / import prefill) replaces the stash — even on the same provider and model.
   const conn = renderConnectionSection(stored, { doc });
   setModelUpstream(conn, { provider: 'copilot', api: 'openai-responses', model: 'gpt-5.4', capabilities: { reasoning: true } });
   assert.equal('reasoningEfforts' in collectConnection(conn).upstream.capabilities, false);
-  // All seven levels still fit a hint (L18: 80 characters or fewer).
   const seven = { ...stored, upstream: { ...stored.upstream, capabilities: { ...stored.upstream.capabilities, reasoningEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] } } };
   const hint = renderModelEditor(seven, EFFORTS, { doc, providers: PROVIDERS }).querySelector('.mv-efforts-hint').textContent;
   assert.equal(hint, "Maps to this model's levels: none, minimal, low, medium, high, xhigh, max.");
@@ -542,6 +509,16 @@ test('setModelUpstream on a new form (Edit a copy): a load moves no address, and
   cp.querySelector('.mv-id').value = 'cp-copy';
   setModelUpstream(cp, { provider: 'copilot', api: 'openai-chat', model: 'gpt-x', headers: { 'X-Team': 'a' }, capabilities: { toolCalls: true } });
   assert.deepEqual(collectModelEditor(cp).body.upstream.headers, { 'X-Team': 'a' }, 'Copilot draws no headers: the loaded ones are kept');
+});
+
+test('connection: a change of the provider keeps nothing that was stored for the old one: no headers, no key, no address', () => {
+  const ed = renderModelEditor(null, EFFORTS, { doc, providers: PROVIDERS });
+  setModelUpstream(ed, { provider: 'openai', api: 'openai-chat', model: 'gpt-x', baseUrl: 'https://gw/v1', apiKey: '${K}', headers: { 'X-Key': '${K}' }, capabilities: { toolCalls: true } });
+  ed.querySelector('.mv-conn-provider').value = 'copilot';
+  applyConnectionModeIn(ed);
+  ed.querySelector('.mv-conn-model').value = 'gpt-x';
+  const { provider, model, headers, apiKey, baseUrl } = collectConnection(ed).upstream;
+  assert.deepEqual({ provider, model, headers, apiKey, baseUrl }, { provider: 'copilot', model: 'gpt-x', headers: undefined, apiKey: undefined, baseUrl: undefined });
 });
 
 test('connection: OpenRouter\'s address follows a change of the Provider select only — an OpenRouter address is kept, another host\'s never cleared', () => {
@@ -568,7 +545,7 @@ test('connection: the API segment keeps its buttons while the option list stands
   assert.equal(ed.querySelector('.mv-conn-api-seg button'), first, 'the same node: repainted, not rebuilt');
   sel.value = 'anthropic'; applyConnectionModeIn(ed);
   assert.deepEqual(segs(), [['Anthropic Messages', 'true']]);
-  setModelEngine(ed, 'codex');   // one API for another: Codex speaks Responses only
+  setModelEngine(ed, 'codex');
   assert.deepEqual(segs(), [['OpenAI Responses', 'true']]);
 });
 

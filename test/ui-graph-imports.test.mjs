@@ -1,6 +1,3 @@
-// test/ui-graph-imports.test.mjs — the layering guard: the browser modules under
-// ui/public/graph reach the shared core only, never src/core (server code must not
-// ship to the browser).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';

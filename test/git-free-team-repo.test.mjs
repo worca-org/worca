@@ -1,4 +1,3 @@
-// test/git-free-team-repo.test.mjs — the team repository of a project without git: .git/config, or typed once (P6 Task 7).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -23,7 +22,7 @@ useTempHome(after);
 const gh = await fakeGithub();
 ghTesting.setFetch(gh.fetch);
 after(() => { ghTesting.reset(); gh.close(); });
-const root = tmpDir('worca-gf-repo-');   // every fixture folder of this file, removed at the end
+const root = tmpDir('worca-gf-repo-');
 after(() => rmSync(root, { recursive: true, force: true }));
 function folder(files = {}) {
   const d = mkdtempSync(join(root, 'f-'));
@@ -55,7 +54,6 @@ test('readOriginUrl reads only regular files of at most 1 MiB: a FIFO or a devic
   const device = folder({ '.git/HEAD': 'ref: refs/heads/main\n' });
   symlinkSync('/dev/zero', join(device, '.git', 'config'));
   const huge = folder({ '.git/config': `[remote "origin"]\n\turl = https://github.com/acme/huge.git\n${'#'.repeat(1 << 20)}\n` });
-  // In a child with a time limit: a read that blocks would hang this whole file.
   const mod = new URL('../src/core/git-free/team-repo.mjs', import.meta.url).href;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e',
     `const { readOriginUrl } = await import(${JSON.stringify(mod)}); console.log(JSON.stringify(process.argv.slice(1).map((d) => readOriginUrl(d))));`,
@@ -100,7 +98,7 @@ test('projectSlugHttps: a GitHub repository whose name the metrics slug changes 
   assert.deepEqual(projectSlugHttps(folder(ORIGIN('git@github.com:acme/tools-.git')), o),
     { slug: 'acme/tools', hasOrigin: true, originUrl: 'git@github.com:acme/tools-.git', remotesOk: true, needsGit: true });
   assert.equal(projectSlugHttps(folder(ORIGIN('https://github.com/acme/-x')), o).needsGit, true);
-  assert.equal(projectSlugHttps(folder(ORIGIN('https://github.com/Acme/Some.Name_x.git')), o).needsGit, undefined);   // case alone changes nothing
+  assert.equal(projectSlugHttps(folder(ORIGIN('https://github.com/Acme/Some.Name_x.git')), o).needsGit, undefined);
 });
 
 test('projectSlugHttps: an origin URL carrying user:password (a CI token URL) names its GitHub repository; judged without it', () => {
@@ -168,7 +166,7 @@ test('setTypedTeamRepo names the repository as parsed, never the text pasted; th
   const n = gh.calls.length;
   await withEnv(NO_CREDS, () => assert.rejects(setTypedTeamRepo(key, dir, 'https://ghp_PASTED0123456789@github.com/acme/private-one'),
     { code: 'BAD_REQUEST', message: 'not found on GitHub: acme/private-one (a private repository needs GH_TOKEN)' }));
-  assert.deepEqual(gh.calls.slice(n).map((c) => [c.path, c.auth]), [['/repos/acme/private-one', null]]);   // the pasted token is never sent
+  assert.deepEqual(gh.calls.slice(n).map((c) => [c.path, c.auth]), [['/repos/acme/private-one', null]]);
   assert.equal(readTeamRepo(key), null);
 });
 
@@ -226,6 +224,5 @@ test('teamRunDiscover: a run discovers its team policy / metrics for a Git run, 
   const row = (mode) => [withOrigin, plain, typed].map((d) => teamRunDiscover(mode, d));
   assert.deepEqual([row('git'), row('folder'), row('none')], [['if-missing', 'if-missing', 'if-missing'], [false, false, 'if-missing'], [false, false, false]]);
   withNoGit(t);
-  // Every no-project run shares one project key: its work folder's .git/config must not name a team repository for all.
   assert.deepEqual([row('git'), row('folder'), row('none')], [['if-missing', 'if-missing', 'if-missing'], ['if-missing', 'if-missing', 'if-missing'], [false, false, false]]);
 });

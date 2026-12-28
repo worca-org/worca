@@ -4,7 +4,6 @@ import { chromeArgs, chromeCandidates, connect, findChrome } from '../plugins/pr
 import { checkNonFunctional, checkPerformance, checkRoute, comparePerf } from '../plugins/pr-review/ci/evidence/checks.mjs';
 import { parseEvidenceText } from '../plugins/pr-review/ci/evidence/format.mjs';
 
-// A fake Session: `script` maps a CDP method to a function (params, emit) returning the result.
 function fakeSession(script = {}) {
   const listeners = new Map();
   const calls = [];
@@ -28,7 +27,6 @@ function fakeSession(script = {}) {
   };
 }
 
-// Page.navigate answers with these responses, then the load event.
 function navigateWith(responses, extra = () => {}) {
   return (params, emit) => {
     responses.forEach((r, i) => {
@@ -144,11 +142,11 @@ test('checks: overflow fails, a missing focus ring fails, missing headers warn, 
 
 test('checks: performance compare flags only past both limits, and never fails', async () => {
   const base = { requests: 10, transferKb: 100, fcpMs: 500, loadMs: 800, longTaskMs: 0, longTasks: 0, heapMb: 10, domNodes: 1000 };
-  assert.deepEqual(comparePerf(base, { ...base, requests: 12 }), []); // past the percentage, not the floor
-  assert.deepEqual(comparePerf(base, { ...base, domNodes: 1090 }), []); // under both
+  assert.deepEqual(comparePerf(base, { ...base, requests: 12 }), []);
+  assert.deepEqual(comparePerf(base, { ...base, domNodes: 1090 }), []);
   assert.deepEqual(comparePerf(base, { ...base, domNodes: 1300 }), [{ metric: 'domNodes', base: 1000, head: 1300 }]);
   assert.deepEqual(comparePerf(base, { ...base, fcpMs: 520 }), []);
-  assert.deepEqual(comparePerf(base, { ...base, fcpMs: 400 }), []); // better
+  assert.deepEqual(comparePerf(base, { ...base, fcpMs: 400 }), []);
 
   const s = fakeSession({
     ...withEvaluate([['__evidencePerf', { loadMs: 120, fcpMs: 80, longTaskMs: 0, longTasks: 0 }]]),

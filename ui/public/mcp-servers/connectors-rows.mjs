@@ -1,11 +1,9 @@
-// ui/public/mcp-servers/connectors-rows.mjs — the Connectors page's painters: the set rail and head, the member rows of
-// a set, the Servers and Skills tab rows and the SKILL.md sheet body. Every row is one `.drow.cx-row` of a
-// `.card.drows` (design-system.css); state is `.mdl-st`, chips are `.mk-chip-*`. The controller's helpers arrive in `ctx`
-// ({ st, now, stateText, skillStateText, skillCountsText, hasShellScripts, hooksText, mcpRoute }) so this module holds no state.
 import { icon } from '../icons.mjs';
+import { bareReason } from '../action-errors.mjs';
 import { relTime } from '../plugins-view.mjs';
 import { chip, glyphTile } from '../marketplace/kinds.mjs';
 import { emptyLine, renderLoadError } from './connectors-shell.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 function h(doc, tag, cls, text) {
   const n = doc.createElement(tag);
@@ -20,15 +18,11 @@ function button(doc, cls, label, data = {}) {
   return b;
 }
 export const addBtn = (doc, label, data) => { const b = button(doc, 'btn btn-sm', label, data); b.prepend(icon(doc, 'plus', 14)); return b; };
-const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const TONE = { ok: 'ok', warn: 'need', err: 'fail', '': 'off' };
-/** One dot and one word. `testing…` is a "need" state. */
 export function stateWord(doc, { text, tone }) {
   return h(doc, 'span', `mdl-st ${text === 'testing…' ? 'need' : TONE[tone] || 'off'}`, text);
 }
 
-/** A member's state as one short word (the mock's "Token rejected", "Needs token"); the full sentence rides the
- *  word's title and the row's fold. `full` is memberStateText's { text, tone }. */
 export function memberStateWord(m, full) {
   const t = full.text;
   if (t === 'testing…') return 'Testing…';
@@ -43,9 +37,8 @@ export function memberStateWord(m, full) {
   if (t.startsWith('test failed')) return 'Test failed';
   if (t.startsWith('stale')) return 'Test again';
   if (t.startsWith('tool too long')) return 'Tool name too long';
-  return t;   // "N tools · tested 2m ago" is already short
+  return t;
 }
-/** A set skill's state as one short word; the full sentence rides its title. */
 export function skillStateWord(m, full) {
   const t = full.text;
   if (m.reason === 'missing-skill') return 'Missing';
@@ -57,7 +50,6 @@ export function skillStateWord(m, full) {
   if (t === 'in runs') return 'In runs';
   return full.tone === 'err' ? 'Problem' : t;
 }
-/** One line of text that never grows its row: an ellipsis past its width, the full text as its tooltip. */
 export function clipped(doc, tag, cls, text) {
   const el = h(doc, tag, `${cls ? `${cls} ` : ''}cx-clip`, text);
   el.title = text;
@@ -70,7 +62,6 @@ function shortState(doc, full, word) {
   el.title = full.text;
   return el;
 }
-/** The row's ⋯ button. `items` are [label, dataset, danger?]; the controller opens them as a menu (workflows/menu.mjs). */
 export function moreButton(doc, label, items, key) {
   const b = button(doc, 'btn btn-sm btn-quiet btn-icon cx-more', null);
   b.append(icon(doc, 'more', 16));
@@ -82,7 +73,6 @@ export function moreButton(doc, label, items, key) {
   return b;
 }
 
-/** Every button of a row gets the key a repaint (and a layer's focus return) finds it by. */
 function keyButtons(root, prefix) {
   for (const b of root.querySelectorAll('button')) {
     const k = Object.keys(b.dataset).find((x) => x !== 'focusKey');
@@ -96,7 +86,6 @@ export function usedByText(s) {
   return s.usedBy.length ? s.usedBy.map((p) => p.name).join(', ') : 'no projects';
 }
 
-// ── the Sets rail ───────────────────────────────────────────────────────────────────────────────────
 function facet(doc, s, on, tab) {
   const b = button(doc, `mk-facet${s.greyed ? ' cx-greyed' : ''}`, null, { set: s.id });
   b.dataset.focusKey = `set:${s.id}`;
@@ -141,7 +130,6 @@ export function renderSetRail(doc, { sets, setId, q = '' }) {
   return rail;
 }
 
-// ── the set head ────────────────────────────────────────────────────────────────────────────────────
 function prefixLine(doc, set) {
   const p = h(doc, 'p', 'mk-meta');
   if (!set.renamedPlugin) { p.append('Skills load as ', h(doc, 'code', 'mono', `${set.pluginName}:`)); return p; }
@@ -191,7 +179,6 @@ export function renderSetHead(doc, ctx, view) {
   return card;
 }
 
-// ── a server member of a set ────────────────────────────────────────────────────────────────────────
 let foldSeq = 0;
 function kv(doc, label, valueEl) {
   const frag = doc.createDocumentFragment();
@@ -221,7 +208,7 @@ function fieldEntries(doc, ctx, set, m, dl) {
       Object.assign(value, { type: 'text', value: f.value, placeholder: f.default || '' });
       value.dataset.field = f.key;
       value.dataset.server = m.serverId;
-      value.dataset.saved = f.value;   // what the set holds: a change or a focusout saves only a different value
+      value.dataset.saved = f.value;
       value.setAttribute('aria-label', f.label);
     }
     dl.appendChild(kv(doc, f.label, value));
@@ -286,7 +273,6 @@ export function renderMemberRow(doc, ctx, set, m) {
   return row;
 }
 
-// ── a skill member of a set ─────────────────────────────────────────────────────────────────────────
 function sourceChip(doc, x) {
   return chip(doc, 'n', x.sourceLabel || (x.source === 'plugin' ? x.plugin : 'Imported'));
 }
@@ -325,7 +311,6 @@ export function renderSkillMemberRow(doc, ctx, set, m) {
   return row;
 }
 
-/** One section of a set's detail: a title line (with its Add button), then one `.card.drows` or an empty line. */
 export function renderSection(doc, { title, hint, add, rows, empty, label }) {
   const sec = h(doc, 'section', 'cx-section');
   const head = h(doc, 'div', 'cx-sec-head');
@@ -343,7 +328,6 @@ export function renderSection(doc, { title, hint, add, rows, empty, label }) {
   return sec;
 }
 
-// ── the Servers and Skills tabs ─────────────────────────────────────────────────────────────────────
 function setLinks(doc, ctx, inSets) {
   const box = h(doc, 'div', 'cx-sets');
   if (!inSets.length) { box.appendChild(h(doc, 'span', 'mk-meta', 'Not in a set')); return box; }
@@ -426,8 +410,6 @@ export function renderSkillRow(doc, ctx, e) {
   return row;
 }
 
-/** The SKILL.md sheet's body (the title is the sheet's own): origin line, facts, then the file. `got` is undefined
- *  while loading, `{ text }` or `{ error }` after. */
 export function renderSkillSheetBody(doc, ctx, x, got) {
   const body = h(doc, 'div', 'cx-sheet-body');
   body.appendChild(h(doc, 'p', 'mk-meta', `${originText(x) || (x.source === 'plugin' ? `ships with ${x.plugin || x.sourceLabel}` : 'Imported')} · read-only`));
@@ -442,8 +424,16 @@ export function renderSkillSheetBody(doc, ctx, x, got) {
     const p = emptyLine(doc, 'Loading SKILL.md…');
     p.setAttribute('aria-busy', 'true');
     file.appendChild(p);
-  } else if (got.error) file.appendChild(renderLoadError(doc, { what: 'SKILL.md', cause: /[.!]$/.test(got.error) ? got.error : `${got.error}.`, retryAct: 'retry-md' }));
+  } else if (got.error) file.appendChild(renderLoadError(doc, { what: 'SKILL.md', cause: `${bareReason(got.error)}.`, retryAct: 'retry-md' }));
   else file.appendChild(h(doc, 'pre', 'code-block cx-md', got.text));
   body.appendChild(file);
   return body;
+}
+
+export const FOCUSABLE_KEYED = '[data-field], [data-toggle], [data-skill-toggle], [data-skill-md], [data-test], [data-cx-search], [data-cx-chip], [data-cx-source], #cx-set-find, [data-focus-key]';
+export function keyOf(el) {
+  const d = el.dataset;
+  return d.field ? `f|${d.server}|${d.field}` : d.toggle ? `t|${d.toggle}` : d.skillToggle ? `s|${d.skillToggle}` : d.skillMd ? `m|${d.skillMd}`
+    : d.test ? `b|${d.test}` : d.cxSearch != null ? `q|${d.cxSearch}` : d.cxChip ? `c|${d.cxChip}` : d.cxSource != null ? 'o|' : el.id === 'cx-set-find' ? 'rq'
+      : d.focusKey ? `k|${d.focusKey}` : null;
 }

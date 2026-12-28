@@ -1,8 +1,3 @@
-// test/title-model.test.mjs
-// #422: the title model is decided PER CALL — explicit > WORCA_TITLE_MODEL >
-// stored titleModel (only while it is a catalog member) > the run's model >
-// the built-in Haiku. Aux calls run at AUX_EFFORT ('low'), and a failed title
-// call reports ONCE through onError instead of vanishing.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, chmod, rm } from 'node:fs/promises';
@@ -65,7 +60,6 @@ test('generateTitle spawns with the RUN model and --effort low when nothing else
   const dir = tmpDir('worca-cc-title-model-');
   const out = join(dir, 'argv.txt');
   const bin = join(dir, 'fake-claude.sh');
-  // The runner parses stream-json: the reply rides a `result` frame.
   const frame = join(dir, 'frame.json');
   await writeFile(frame, JSON.stringify({ type: 'result', result: 'Some Title' }) + '\n', 'utf8');
   await writeFile(bin, '#!/bin/sh\nprintf "%s\\n" "$@" > ' + JSON.stringify(out) + '\ncat ' + JSON.stringify(frame) + '\nexit 0\n', 'utf8');
@@ -91,7 +85,6 @@ test('generateTitle retries a rate-limited call (recovery backoff) and titles on
   const count = join(dir, 'count');
   const fail = JSON.stringify({ type: 'result', is_error: true, result: 'API Error: Request rejected (429) · openai: rate limited (429)' });
   const ok = JSON.stringify({ type: 'result', result: 'Retried Title' });
-  // First call: a 429 on the result frame + the benign notice on stderr, exit 1. Second: a title.
   await writeFile(bin, [
     '#!/bin/sh',
     `if [ -f ${JSON.stringify(count)} ]; then printf '%s\\n' '${ok}'; exit 0; fi`,
@@ -141,8 +134,6 @@ test('generateTitle: a throwing onError sink never breaks the caller (the mock m
   assert.equal(t, '', 'a mock marker is never a title');
 });
 
-// The `run` seam stands in for runClaude: it records each attempt's model and
-// fails the ones `fails` names (undefined = the no-model CLI-default attempt).
 const seam = ({ fails = () => false, cost = null } = {}) => {
   const models = [];
   const run = async (o) => {
@@ -242,14 +233,12 @@ test('run-harness passes the run model + an onError sink to generateTitle', asyn
     assert.deepEqual([o.pick.model, o.pick.source], ['run-model-z', 'run-model'], 'the run\'s model below an empty role');
     assert.equal(o.mock, true);
     assert.equal(typeof o.onError, 'function');
-    // The sink writes a warn line into the run log rather than throwing.
     const logged = [];
     orch._log = (source, level, text) => logged.push({ source, level, text });
     o.onError({ model: 'run-model-z', error: new Error('boom') });
     assert.equal(logged.length, 1);
     assert.equal(logged[0].level, 'warn');
     assert.match(logged[0].text, /title generation failed \(model run-model-z\): boom/);
-    // The no-model attempt (the CLI default) names itself instead of printing "null".
     o.onError({ model: null, error: new Error('boom') });
     assert.match(logged[1].text, /title generation failed \(the CLI default model\): boom/);
   } finally {

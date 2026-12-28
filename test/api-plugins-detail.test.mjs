@@ -1,7 +1,3 @@
-// test/api-plugins-detail.test.mjs — the redesign's plugin data over HTTP (CONTRACT §1): row fields, the detail route,
-// the references dry run, the update preview's top level, the stale-preview 409 and the plugins-changed frames.
-// The module's own server (the WS endpoint lives there), a sandboxed WORCA_HOME, a local git repo as plugin source and
-// marketplace: offline. WORCA_MOCK=1 so no connector ever spawns.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -53,7 +49,7 @@ before(async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
   ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* not JSON */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
 });
 after(async () => {
@@ -93,7 +89,6 @@ test('GET /api/plugins/:name: the row plus the installed inventory and its sourc
   assert.deepEqual(d.body.inventory.agents.map((a) => a.key), ['detailHelper']);
   assert.deepEqual([d.body.repo, d.body.subdir, d.body.sha, d.body.updatedAt, d.body.webUrl], [repoDir, '', v1, null, null]);
   assert.match(d.body.installedAt, ISO);
-  // A GitHub source links to its pinned tree, subdir included (CONTRACT §1.2 webUrl): a lock entry is enough.
   const PIN = 'c'.repeat(40);
   writePluginsLock({ ...readPluginsLock(), 'detail-gh': { repo: 'https://github.com/acme/tools', subdir: 'plugins/detail-gh', pinnedSha: PIN,
     version: '0.1.0', enabled: true, installedAt: '2026-10-20T00:00:00.000Z' } });
@@ -151,7 +146,7 @@ test('POST /api/plugins/:name/update: versions, previewedAt and access in the pr
 test('plugins-changed reaches every open tab after install, config, update, enable, remove, purge and link', async () => {
   assert.equal((await call('POST', '/api/plugins/detail-src/enable', { enabled: false })).status, 200);
   assert.equal((await call('POST', '/api/plugins/detail-src/enable', { enabled: true })).status, 200);
-  assert.equal((await call('DELETE', '/api/plugins/detail-src')).status, 200);   // its saved token stays: an orphan
+  assert.equal((await call('DELETE', '/api/plugins/detail-src')).status, 200);
   assert.deepEqual(await call('DELETE', '/api/plugins/detail-src/data'), { status: 200, body: { ok: true, name: 'detail-src' } });
   assert.equal((await call('DELETE', '/api/plugins/detail-src/data')).status, 404, 'nothing left to purge');
   const dir = tmpDir('worca-cc-detail-link-');
@@ -159,7 +154,6 @@ test('plugins-changed reaches every open tab after install, config, update, enab
   after(() => Promise.all([dir, folder].map((d) => rm(d, { recursive: true, force: true }))));
   await writeFile(join(dir, 'worca-cc-plugin.json'), JSON.stringify({ name: 'detail-linked', version: '0.1.0' }));
   assert.equal((await call('POST', '/api/plugins/link', { dir })).status, 200);
-  // A plugin folder (no .git) pasted into Add marketplace is linked by the same helper: one more 'link' (SEAMS SM3).
   await writeFile(join(folder, 'worca-cc-plugin.json'), JSON.stringify({ name: 'detail-folder', version: '0.1.0',
     taskSources: [{ id: 'src', module: './index.mjs', multiProfile: true, configSchema: [{ key: 'pat', secret: true, required: true }],
       inputs: [{ key: 'task', type: 'task-browser' }] }],
@@ -167,7 +161,6 @@ test('plugins-changed reaches every open tab after install, config, update, enab
   await writeFile(join(folder, 'index.mjs'), 'export default () => ({ async validateConfig() { return { ok: true }; } });\n');
   const pasted = await call('POST', '/api/marketplaces', { url: folder });
   assert.deepEqual([pasted.status, pasted.body.linked], [200, true]);
-  // Profile create / delete and the model-secrets form are config saves too (SEAMS SM14).
   const count = (a) => frames.filter((f) => f.type === 'plugins-changed' && f.action === a).length;
   assert.equal((await call('POST', '/api/plugins/detail-folder/profiles', { sourceId: 'src', id: 'work', label: 'Work' })).status, 200);
   assert.equal((await call('DELETE', '/api/plugins/detail-folder/profiles/work?sourceId=src')).status, 200);
@@ -178,7 +171,6 @@ test('plugins-changed reaches every open tab after install, config, update, enab
   while ((missing().length || count('link') < 2 || count('config') < 4) && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(missing(), [], `frames: ${JSON.stringify(frames.filter((f) => f.type === 'plugins-changed'))}`);
   await new Promise((r) => setTimeout(r, 100));
-  // config: the first test's token save, then these three.
   assert.deepEqual([count('link'), count('config')], [2, 4], 'one link per linked folder, whichever route linked it; one config per save');
   assert.equal(count('purge'), 1, 'a refused purge changed nothing: no frame');
 });

@@ -1,8 +1,3 @@
-// test/ui-team-metrics-timeline.test.mjs
-// Team metrics → Timeline wired into app.js: #team-metrics/timeline opens the tab, the PR
-// lookup is asked once for the runs on screen and repaints the tiles, tab switches do not
-// refetch the records, outside PRs are drawn behind a remembered toggle, and a failing PR
-// lookup leaves a working page. boot() is test/ui-team-metrics.test.mjs's.
 import { test, mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +7,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -43,10 +37,8 @@ async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
 }
 
 const respond = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
-// The timeline opens on the current calendar month, so records a few hours old fall into the
-// previous month shortly after midnight on the 1st. Pin the clock (Date only; timers stay real)
-// to a mid-month, mid-week noon in local time so every fixture sits inside the shown period.
-mock.timers.enable({ apis: ['Date'], now: new Date(2026, 5, 17, 12).getTime() });
+const MID_MONTH_NOON = new Date(2026, 5, 17, 12).getTime();
+mock.timers.enable({ apis: ['Date'], now: MID_MONTH_NOON });
 const now = Date.now();
 const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
 function rec(id, ageH, extra = {}) {
@@ -102,7 +94,6 @@ test('#team-metrics/timeline opens the tab, asks PRs once for the runs on screen
       assert.deepEqual(tiles.slice(0, 3), ['Shipped', 'In review', 'Needs attention']);
       assert.equal(doc.querySelector('#tm-timeline [data-tl-filter="shipped"] .stat-value').textContent, '1');
       assert.equal(doc.querySelectorAll('#tm-timeline .tl-item').length, 2);
-      // A repaint (grouping) does not ask again.
       doc.querySelector('#tm-timeline [data-tl-mode="people"]').click();
       await settle(tick);
       assert.equal(log.filter((c) => c.u.includes('/api/team-metrics/prs')).length, 1);
@@ -111,7 +102,6 @@ test('#team-metrics/timeline opens the tab, asks PRs once for the runs on screen
     { name: 'tabs switch without refetching the records; Overview gets its controls back', run: async () => {
       const dataCalls = () => log.filter((c) => c.u.includes('/api/team-metrics?')).length;
       const before = dataCalls();
-      // Booted on the Timeline: go to the Overview first, where the timeline is hidden.
       doc.querySelector('[data-tm-tab="overview"]').click();
       window.dispatchEvent(new window.Event('hashchange'));
       await settle(tick);
@@ -162,7 +152,6 @@ test('a failing PR lookup leaves a working page that says so', async () => {
 });
 
 test('mergePrStatus keeps an earlier batch\'s Azure notice', async () => {
-  // boot() calls fetchHandler on every fetch, so pass one; null falls through to its defaults.
   const { window } = await boot({ fetchHandler: () => null });
   const m = window.__np.mergePrStatus;
   const base = { gh: 'ok', ghDetail: null, ghError: null, actionRepos: [], unsupportedRepos: [] };
@@ -180,7 +169,6 @@ test('mergePrStatus keeps an earlier batch\'s Azure notice', async () => {
   assert.equal(m({ ...base, bitbucketError: 'Bitbucket 500: boom' }, { ...base }).bitbucketError, 'Bitbucket 500: boom');
 });
 
-// ── The PR lookup's guards, on the Timeline (its only surface) ─────────────────────────────────────
 const noteText = (doc) => doc.querySelector('#tm-timeline .tl-note')?.textContent ?? '';
 const tmRefresh = async ({ window, tick }) => { window.document.querySelector('#tm-sync .tm-refresh').click(); await settle(tick, 8); };
 
@@ -219,7 +207,7 @@ test('a lookup still in flight at Refresh cannot bring its error back', async ()
   const ctx = await boot({ url: 'http://localhost:4317/#team-metrics/timeline', fetchHandler });
   await settle(ctx.tick);
   assert.equal(calls, 1);
-  await tmRefresh(ctx);                      // the first lookup is still out
+  await tmRefresh(ctx);
   fail();
   await settle(ctx.tick, 8);
   assert.ok(calls >= 2, 'the repaint after the stale answer asked again');

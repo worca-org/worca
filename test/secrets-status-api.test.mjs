@@ -1,13 +1,14 @@
-// test/secrets-status-api.test.mjs — GET /api/secrets/status and the startup probe, with the vault off and on,
-// in process over the file-backed OS-store fake with a 300 ms store time limit.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { _resetForTests } from '../src/core/db.mjs';
 import { readServerSource } from '../src/core/read-server-source.mjs';
 import { VAULT_NAME_PREFIX } from '../src/core/secrets/files.mjs';
+import { recordMoveNotice, readNotice } from '../src/core/secrets/notice.mjs';
 import { osItemName } from '../src/core/secrets/os-store.mjs';
 import { createVault } from '../src/core/secrets/vault.mjs';
 import { fileFakeOsStore, peekKey, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
@@ -154,11 +155,6 @@ test('ui/server.mjs never awaits the startup probe', () => {
   assert.ok(!/await\s+startSecretsProbe/.test(src));
 });
 
-// ---- the moved-secrets notice (GET /api/secrets/notice, POST /api/secrets/notice/ack) ----
-
-const { recordMoveNotice, readNotice } = await import('../src/core/secrets/notice.mjs');
-const { spawn } = await import('node:child_process');
-const { fileURLToPath } = await import('node:url');
 const CLI = fileURLToPath(new URL('../src/cli/worca-cc.mjs', import.meta.url));
 const noticeGet = () => fetch(`${base}/api/secrets/notice`);
 const noticeAck = (body, headers = {}) => fetch(`${base}/api/secrets/notice/ack`, { method: 'POST',
@@ -208,7 +204,6 @@ test('notice routes: names only, 400 on a bad body, a foreign origin and an agen
 
 test('notice routes: a failing read answers a fixed 500 and the server keeps answering', async () => {
   const keep = { WORCA_HOME: process.env.WORCA_HOME, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-  // worcaHome() throws under the test runner with neither a WORCA_HOME nor the fallback opt-in.
   delete process.env.WORCA_HOME;
   delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
   try {
@@ -225,7 +220,6 @@ test('cross-surface: a CLI ack clears the API notice, and an API ack stops the C
   const shown = await cli(['models', 'list']);
   assert.equal(shown.code, 0, shown.stderr);
   assert.match(shown.stderr, /These keys are now in the vault:\n {2}- Provider key: openai\n/, 'positive control: the CLI prints it');
-  // ack runs only in a terminal, with the shown word typed (docs/secrets.md).
   const termEnv = { ...process.env, NODE_TEST_CONTEXT: 'child-v8' };
   delete termEnv.WORCA_HOST_PID;
   const acked = await runInTerminal(['secrets', 'ack'], { env: termEnv });

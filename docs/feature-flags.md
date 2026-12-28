@@ -23,14 +23,12 @@ remote flags.
 
 | Key | Stage | What it gates |
 |---|---|---|
-| `flagsDemo` | experimental, default off | A note in Settings › Labs that proves the system end to end. |
 | `runLabels` | experimental, default off | Free tags, tags with no key (`hotfix`, `needs demo`): chips after the title on the Runs list (2, then +N), on the run page's tag line; the Runs list Tags filter (any of the chosen free tags), also from the top search ("Runs tagged hotfix", or type `label:hotfix`); the selection bar's Tag action. Free tags never reach Statistics, Team metrics, CSV or policy. Off, `/api/labels`, `PUT /api/runs/:id/labels` and `POST /api/runs/bulk/labels` answer 404. |
 | `smartRunNaming` | experimental, default off | Smart run naming: one cheap model call reads the task and suggests the run title and a branch name (`feat/…`, `fix/…`) on the New run form, with a Suggested chip, a type select and Suggest again / clear buttons. Off, nothing changes: no model call, no chip, same `worca-cc/words-id` branches, and `/api/naming/*` answers 404. See [Smart run naming](#smart-run-naming). |
 | `commandSummaries` | beta, default on | Command summaries: Settings › Chat › Summarise commands (on by default) turns each chat command into one line saying what it does (the summary the chat gives `run_command`, else the command), with the runs status dot; a click opens the exact command, the folder and the output. A lone command is that one line, in the muted words of a group head, with no card around it. Consecutive commands sit in one card under a 'Ran N commands · M failed · time' line; while a command runs the line leads with that command's summary and offers Stop. Rows and groups stay folded, running or failed, until the person opens them, and that choice is kept. An opened command shows the whole command (colour, copy), its folder, Show in terminal and up to ~20 lines of output. Off (the flag or the switch), chat shows full command cards. Command cards take the 760px text column either way. When the chat gives no summary, the Command summaries helper job (Models › Jobs › Helper jobs) writes one from the command alone, secrets redacted and never its output, and caches repeats; with no ready Claude model the row keeps the command. Turning Summarise commands off also stops the job. Run page › Logs and the step log drawer show a Claude Code Bash call's own description, with a Summaries / Raw switch (remembered per browser). Codex lines stay raw, and the search matches the command and the description. Copy and the CLI always use the commands. Off, the switch is hidden and lines read as before. |
 | `requirements` | experimental, default off | The Requirements page (feature specs through a short interview, Ready and Start in Worca, product briefs), the Requirements interview row on Models › Jobs › Helper jobs (Claude Code), the Requirements tile on Statistics. Off, money already spent on the page stays in Spent and keeps its Requirements row in Group by and the Cost report; every `/api/requirements` route answers 404 and no `requirements-changed` frame is sent ([docs](requirements.md)). |
 | `workflowTests` | experimental, default off | [Workflow tests](workflow-tests.md): a workflow's Versions page (Save version, Use for new runs, history and restore) and Tests page (examples of real requests, Test a version, Compare, your criteria checked by Worca), and Use as test example on a finished run. Tries are hidden runs, in Worca's own copy of a Git project when the example names one; their cost counts in the spending limit. A try is not cut off from the network: Worca stops pushes, pull requests, issues and common publish commands, not every web call ([limits](workflow-tests.md#tests-on-a-project)). Off, runs use the workflow as saved on the canvas, the pages are hidden, saves keep no history, and the versions and examples stay stored; turned on again, the version marked in use is back in charge ([docs](workflow-tests.md)). |
 | `runTelemetry` | experimental, default off | [Run telemetry](run-telemetry.md): runs record every model call's context size, tokens and timing, tool time, retries, compactions and sub-agent calls, plus Worca's own save, live-update and event-loop figures, to `telemetry.ndjson` in the run folder; the run page's Agents tab shows the figures and a context-over-time chart per agent. Read once when a run starts. Recording only: runs behave the same. Off, nothing is recorded and `GET /api/runs/:id/telemetry` answers 404. |
-| `gitAutomations` | experimental, default off | [Git event automations](git-automations.md): a project page's and a workspace page's Automations tab (the Auto-handle switches, rules, what they did), the Settings › Automations overview, the poll of every repository a project or workspace rule watches (GitHub or Azure DevOps), the signed `/api/ingress/github` webhook and the `/api/ingress/azure` service hook. Off, nothing polls either host, every `/api/automations` route and both webhooks answer 404, and existing rules stay stored but do nothing. |
 | `sessionGroups` | experimental, default off | One session: mark 2–4 consecutive agent steps as one session in the Composer (the agent toolbar's **One session** menu, ⌘G, the session toolbar and inspector). Off, a saved session still draws as a dashed tray that says "separate sessions", the controls that create one are hidden, and every run runs its sessions as separate sessions ([docs](sessions.md)). |
 | `ticketUpdates` | experimental, default off | [Ticket updates](ticket-updates.md): Marketplace › Installed › a tracker plugin › Settings gets **Ticket updates** for a saved connection: the projects you work on, and per project what a finished run does to its tickets (Don't move, Any Done status, or one of that project's statuses). Write-back moves the ticket by that rule and its comment ends with what happened; New run and the Requirements export list only those projects (the Requirements import follows with its own change). Stored per connection in the plugin's `data/ticket-updates.json`. Off, nothing changes: the section is hidden, `/api/plugins/:name/ticket-updates*` answers 404, no list is filtered and each plugin's old setting applies; the file is kept. |
 | `design` | beta, default on | The Design page: describe a web page, a deck or an HTML video in a chat, started from the Chat home's Design tab or from any chat, and real agents build it in front of you, on Claude or, after **Allow unguarded**, on another engine; hosted, each person sees only their own designs. Off, the page is hidden and every `/api/design` route answers 404, so no build can start and no Design frame is sent for one; money already spent stays in Spent and keeps its Design row in Statistics (Group by and the Cost report) ([docs](design.md)). |
@@ -48,6 +46,8 @@ remote flags.
 Chat › **Reply when a run asks or ends** is off ([Following a run from the chat](chat.md#following-a-run-from-the-chat)).
 
 `secretVault` has graduated into a setting (`secretVault.enabled`, default on), see [Secrets and the vault](secrets.md). An install with a stored `flags.secretVault: false` starts with it off. Any other install starts with it on, and `WORCA_FLAGS` no longer sets it.
+
+`gitAutomations` has graduated: Git event automations are always on. An install that had it off keeps its rules and Auto-handle switches, turned off, until you turn them on in the Automations tab.
 
 ## Smart run naming
 
@@ -164,12 +164,15 @@ For each flag, the first of these that applies wins:
 Then `requires` is applied: a flag is on only when everything it requires is on.
 
 Unknown keys in `WORCA_FLAGS` or `settings.json` are ignored, with one warning per key. A
-non-boolean stored value is ignored. A key removed from the registry drops out of `settings.json`
-on the next write.
+non-boolean stored value is ignored. A key in `settings.json` that was a flag once (`REMOVED_FLAGS`
+and `UPGRADED_FLAGS` in the registry) is ignored without a warning, and the next write of
+`settings.json` drops a removed one. A misspelt key leaves with the next change of a flag, or when it
+is reset by name.
 
 The API: `GET /api/flags` lists every flag that is not retiring. `PATCH /api/flags` takes
 `{ key: true | false | null }` (`null` = back to the default), applies `requires`, and answers
-400 for an unknown key or a bad value, and 409 `{ code: 'locked' }` for a `WORCA_FLAGS` key.
+400 for an unknown key or a bad value, and 409 `{ code: 'locked' }` for a `WORCA_FLAGS` key. `null`
+also clears an unknown key that is stored, and one that was a flag once (`worca flags reset <key>` too).
 
 ## Lifecycle
 
@@ -182,6 +185,12 @@ Every flag ends. When `reviewBy` passes, `test/flags-registry.test.mjs` fails un
 - **extends** it: sets `extendedOn: 'YYYY-MM-DD'` and a non-empty `extendReason`. The 90-day window
   then runs from `extendedOn`;
 - **removes** it, feature and all.
+
+A key that leaves the registry goes into `REMOVED_FLAGS` there, so an install that still stores it sees
+no warning. When a step at start still reads the stored value (to turn it into a setting, say), it goes
+into `UPGRADED_FLAGS` instead. A change of another flag leaves such a key in `settings.json`, so the step
+still finds it. It goes when the step moves the value into a setting, or when it is reset by name.
+(`gitAutomations` is only read, once for each database, so it stays until it is reset.)
 
 What CI checks:
 

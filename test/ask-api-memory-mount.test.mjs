@@ -1,6 +1,3 @@
-// test/ask-api-memory-mount.test.mjs — the message route refreshes the Ask memory mount for the
-// RESOLVED project and hands it to the turn; the system prompt carries no memory block.
-// Boot idiom: test/ask-api-messages.test.mjs (temp home BEFORE the dynamic import).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile } from 'node:fs/promises';
@@ -25,7 +22,7 @@ const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH,
 function openWs() {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -59,7 +56,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) await Promise.race([
     new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
     new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
@@ -80,7 +77,7 @@ test('the message route mounts global + the resolved project under <home>/ask/me
     const turn = mod._testing.askJobs.get(thread.id)?.turn;
     assert.equal(typeof turn?.systemPrompt, 'string');
     assert.ok(!turn.systemPrompt.includes('## Worca memory'), 'no block in the prompt');
-    const mountBase = join(worcaHome(), 'ask', 'memory', project.key);   // worcaHome() = <WORCA_HOME>/.worca-cc — never homeDir itself (and never the file-level `base`, which is the server URL)
+    const mountBase = join(worcaHome(), 'ask', 'memory', project.key);
     await waitFor(() => turn.memoryDir === mountBase);
     assert.equal(await readFile(join(mountBase, '.claude', 'rules', 'worca', 'global', 'style.md'), 'utf8'), (await readMemory(memoryRoot(), GLOBAL_SCOPE, 'style')).text);
     assert.equal(await readFile(join(mountBase, '.claude', 'rules', 'worca', 'project', 'conventions.md'), 'utf8'), (await readMemory(memoryRoot(), projectScope(project.key), 'conventions')).text);
@@ -114,18 +111,14 @@ test('global-only mounts: a fallback-tagged projectDir or no project; an empty s
       assert.equal(g, join(worcaHome(), 'ask', 'memory', 'global'));
       assert.equal(existsSync(join(g, '.claude', 'rules', 'worca', 'global', 'style.md')), true);
       assert.equal(existsSync(join(g, '.claude', 'rules', 'worca', 'project')), false, 'no project dir without a project');
-      // Non-destructive refresh: a stale file is unlinked, the dir itself survives (a turn already spawning on it never sees an empty dir).
       await writeFile(join(g, '.claude', 'rules', 'worca', 'global', 'stale.md'), 'x');
-      await writeFile(join(g, '.claude', 'rules', 'worca', 'sentinel.txt'), 'x');   // outside the scope dirs: only an rm of the mount could remove it
+      await writeFile(join(g, '.claude', 'rules', 'worca', 'sentinel.txt'), 'x');
       await refreshAskMemoryMount({});
       assert.equal(existsSync(join(g, '.claude', 'rules', 'worca', 'global', 'stale.md')), false);
       assert.equal(existsSync(join(g, '.claude', 'rules', 'worca', 'sentinel.txt')), true, 'non-destructive: refreshed in place, never rm-ed (an rm+rewrite mutation is caught here)');
       await rm(memoryRoot(), { recursive: true, force: true });
       assert.equal(await refreshAskMemoryMount({}), null, 'empty store ⇒ null ⇒ no --add-dir');
       assert.equal(existsSync(join(g, '.claude', 'rules', 'worca', 'global', 'style.md')), false, 'and the stale mount was emptied');
-      // This test WIPES the store, so it must stay last among the tests that read the seeded store —
-      // and it re-seeds for a later test: the two calls below are the `before` hook's, verbatim, so a
-      // test appended after this one starts from the same store the hook built.
       const caps = memoryCaps();
       await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'style', '---\nname: style\ndescription: Terse commits\n---\nNo emoji.\n', { source: 'user', caps });
       await writeMemory(memoryRoot(), projectScope(project.key), 'conventions', '---\nname: conventions\ndescription: Naming rules\n---\nkebab-case files.\n', { source: 'user', caps });

@@ -1,4 +1,3 @@
-// test/extension-page-context.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pageContextMarkdown, pageAttachments, quoteMarkdown, utf8Base64, SELECTION_MAX, PAGE_TEXT_MAX } from '../extension/src/page-context.mjs';
@@ -28,7 +27,6 @@ test('caps, NUL stripping, unicode round trip, nothing readable → no attachmen
   assert.ok(PAGE_TEXT_MAX >= 100_000);
 });
 
-// ---- the area capture's page-capture.md and the running-Action line
 import { captureMarkdown, sanitizeCaptureMeta, CAPTURE_MAX } from '../extension/src/page-context.mjs';
 
 const ACTION = { url: 'http://localhost:5173', projectKey: 'acme-web', workspaceId: null, runId: 'r1', runTitle: 'Fix checkout' };
@@ -54,7 +52,7 @@ test('captureMarkdown: one section per screenshot with url, selector, and a fenc
   assert.match(md, /viewport: 1280×720 CSS px @2x/);
   assert.match(md, /selection: x 10, y 20, 100×50 CSS px/);
   assert.match(md, /worca run: Fix checkout/);
-  assert.match(md, /\n`````html\n/);       // longer than the longest backtick run (4) inside the snippet
+  assert.match(md, /\n`````html\n/);
   assert.ok(CAPTURE_MAX >= 1);
 });
 

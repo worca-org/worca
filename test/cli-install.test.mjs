@@ -1,6 +1,3 @@
-// test/cli-install.test.mjs
-// `worca --install <dir> [--force]`: the shared parseArgs used to reject --force as an
-// unknown flag before the install branch could forward it to tools/install.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,10 +11,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..');
 const CLI = join(ROOT, 'src', 'cli', 'worca-cc.mjs');
-// Any shipped agent works; pick one from disk so a renamed agent cannot break the test.
 const AGENT = readdirSync(join(ROOT, 'agents')).filter((n) => n.endsWith('.md')).sort()[0];
 
-// Spawned children inherit process.env, so this temp home reaches the CLI too.
 useTempHome(after, 'worca-cc-cliinstall-home-');
 
 const scratch = [];

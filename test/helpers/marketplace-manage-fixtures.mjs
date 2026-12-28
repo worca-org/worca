@@ -1,5 +1,3 @@
-// test/helpers/marketplace-manage-fixtures.mjs — board 3.3's github-source as an Installed row (P1 §1.1), its detail
-// (P1 §1.2), its Doctor checks (S3 §3.5) and its config payload (S3 §1.1), for P6's tests.
 export const SHA = `d12b77f${'c'.repeat(33)}`;
 export const ROW = { name: 'github-source', version: '0.2.0', pinnedSha: SHA, repo: 'https://github.com/worca-org/worca',
   subdir: 'plugins/github-source', marketplace: 'wcc', marketplaceName: 'Worca CC Official', enabled: true, linked: false,

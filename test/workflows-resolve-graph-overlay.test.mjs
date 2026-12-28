@@ -1,5 +1,3 @@
-// test/workflows-resolve-graph-overlay.test.mjs — a per-run overlay on a NORMAL run (no ignoreProjectOverrides):
-// merged per node over the project layer, and an effort only travels with the model that named it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

@@ -1,6 +1,3 @@
-// test/identity.test.mjs
-// src/core/identity.mjs: who started this. The verified token, then a NAMED trusted
-// header, then the operator's name, then 'local'. Nothing is ever guessed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as identity from '../src/core/identity.mjs';
@@ -72,4 +69,19 @@ test('startOrigin: a request, an in-process start, a fired ticket and Run now ea
   assert.deepEqual(identity.startOrigin(r, { internal: { runNowBy: 'di@example.com' }, stored }, {}), { startedBy: 'di@example.com', startedBySource: null }, 'never the other person\'s source');
   assert.deepEqual(identity.startOrigin(r, { internal: {}, stored: {} }, {}), none);
   assert.deepEqual(identity.startOrigin(r, { internal: {}, stored: { ...stored, startedBySource: 'bogus' } }, {}), { startedBy: 'cy@example.com', startedBySource: null });
+});
+
+test('the caller forms: the answer of resolveIdentity in, what the request form says out', () => {
+  const env = { WORCA_IDENTITY_HEADER: 'x-user' };
+  for (const [r, shared] of [[req({ user: { email: 'ada@example.com' } }), 'ada@example.com'], [req({ headers: { 'x-user': 'bob@example.com' } }), 'bob@example.com'], [req(), null]]) {
+    const caller = identity.resolveIdentity(r, env);
+    assert.equal(identity.sharedNameOf(caller), shared, caller.source);
+    assert.deepEqual(identity.callerStartOrigin({ caller }), { startedBy: caller.name, startedBySource: caller.source });
+    assert.deepEqual(identity.callerStartOrigin({ caller }), identity.startOrigin(r, {}, env));
+  }
+  assert.equal(identity.sharedNameOf({ name: 'the operator', source: 'operator' }), null, 'one person: nobody owns anything');
+  const caller = { name: 'ada@example.com', source: 'access' };
+  assert.deepEqual(identity.callerStartOrigin({ caller, startedBy: 'watch', startedBySource: 'header' }), { startedBy: 'watch', startedBySource: 'header' });
+  assert.deepEqual(identity.callerStartOrigin({ caller, startedBy: 'watch' }), { startedBy: 'watch', startedBySource: null }, 'never the caller\'s source with another name');
+  assert.deepEqual(identity.callerStartOrigin({ caller, startedBy: 'watch' }, { internal: {}, stored: {} }), { startedBy: null, startedBySource: null }, 'a fired ticket is nobody\'s but its own');
 });

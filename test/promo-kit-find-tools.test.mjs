@@ -1,6 +1,3 @@
-// test/promo-kit-find-tools.test.mjs
-// Chrome / Edge / ffmpeg lookups for the promo kit, per host OS. Pure: every case injects
-// platform/env/exists/which, so the Windows and Linux paths are covered on any host.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findChrome, findFfmpeg, toolHints, which } from '../assets/promo-kit/tools/find-tools.mjs';
@@ -11,7 +8,6 @@ const none = () => null;
 
 test('WORCA_CHROME wins when it exists', () => {
   assert.equal(findChrome({ env: { WORCA_CHROME: '/x/chrome' }, exists: () => true, which: none }), '/x/chrome');
-  // a stale override falls through to the normal lookup
   assert.equal(findChrome({ env: { WORCA_CHROME: '/gone/chrome' }, platform: 'linux', exists: only('/usr/bin/chromium'), which: none }), '/usr/bin/chromium');
 });
 
@@ -24,7 +20,6 @@ test('win32: Chrome under %ProgramFiles%, Edge when Chrome is absent, %LocalAppD
   const local = 'C:\\Users\\Pat Doe\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe';
   assert.equal(findChrome({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\Pat Doe\\AppData\\Local' }, exists: only(local), which: none }), local,
     'env names are case-insensitive on Windows');
-  // Chrome beats Edge when both are installed
   assert.equal(findChrome({ platform: 'win32', env: { ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)' },
     exists: only(chrome, edge), which: none }), chrome);
 });
@@ -96,7 +91,7 @@ test('loadDep: a staged copy of the kit (no node_modules beside it) finds worca 
     mkdirSync(join(stage, 'promo-kit', 'tools'), { recursive: true });
     copyFileSync(join(repo, 'assets', 'promo-kit', 'tools', 'find-tools.mjs'), join(stage, 'promo-kit', 'tools', 'find-tools.mjs'));
     const staged = await import(pathToFileURL(join(stage, 'promo-kit', 'tools', 'find-tools.mjs')).href);
-    process.chdir(stage);                                   // not the repo: the cwd fallback must not find it
+    process.chdir(stage);
     assert.throws(() => staged.loadDep('gsap/package.json', { env: { PATH: '' } }), /WORCA_APP_ROOT/);
     assert.equal(staged.loadDep('gsap/package.json', { env: { PATH: '', WORCA_APP_ROOT: repo } }).name, 'gsap');
   } finally { process.chdir(cwd); rmSync(stage, { recursive: true, force: true }); }
@@ -113,7 +108,7 @@ test('loadDep from a STAGED kit (no node_modules beside it) resolves worca deps 
     await cp(join(repo, 'assets', 'promo-kit'), join(run, 'promo-kit'), { recursive: true });
     await writeFile(join(run, 'promo-kit', '.worca-app-root'), repo + '\n');
     const staged = await import(pathToFileURL(join(run, 'promo-kit', 'tools', 'find-tools.mjs')).href);
-    const pw = staged.loadDep('playwright-core', { env: { PATH: process.env.PATH || '' } });   // no WORCA_APP_ROOT, no npm_package_json
+    const pw = staged.loadDep('playwright-core', { env: { PATH: process.env.PATH || '' } });
     assert.equal(typeof pw.chromium, 'object');
   } finally { await rm(run, { recursive: true, force: true }); }
 });

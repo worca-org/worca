@@ -1,4 +1,3 @@
-// test/workflow-test-project-text.test.mjs — workflow tests 3a: the words for project examples, as boards 32–39 write them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as t from '../src/shared/workflow-tests/project-text.mjs';
@@ -18,8 +17,7 @@ test('board 32: where it starts', () => {
   assert.equal(t.CARD1_HINT_PROJECT, 'The same request and the same starting point are used every time this example is tried.');
   assert.equal(t.CHECKS_HINT_PROJECT, "Counted exactly, without AI. They look at what changed in Worca's own copy of the project.");
   assert.equal(t.shortSha('abc1234def'), 'abc1234');
-  // P26: a Change pick waits for the save; Start from the latest is stored at once.
-  assert.equal(t.startWillBeText('release', '20 Oct'), 'The start point will be release · 20 Oct when you save the example.');   // U-T14 (F26): branch and date, no commit id
+  assert.equal(t.startWillBeText('release', '20 Oct'), 'The start point will be release · 20 Oct when you save the example.');
   assert.equal(t.startNowText('main', '28 Oct'), 'Saved: the start point is now main · 28 Oct.');
 });
 
@@ -50,9 +48,9 @@ test('board 35: while the test runs', () => {
     ['working', 'Working'], ['checking', 'Checking']]);
   assert.deepEqual(t.PHASE_SUB, { working: 'The workflow does its work', checking: 'The checks run, then the copy is deleted' });
   assert.equal(t.PHASES_TITLE, 'What happens in each try');
-  assert.equal(t.phasesShownFor('Ticket 482', 'v3 draft', 1), 'Shown for Ticket 482, v3 draft, try 1. Up to three tries run at once, each in its own copy of the project.');   // P29
-  assert.equal(t.NONE_READY_TEXT, 'Nothing to try yet: every example is left out. Fix them in the Tests list, then test again.');   // P28
-  assert.equal(t.leftOutBlockedText(['Ticket 471']), 'Ticket 471 is left out: it cannot be tried yet. See the Tests list.');   // P27
+  assert.equal(t.phasesShownFor('Ticket 482', 'v3 draft', 1), 'Shown for Ticket 482, v3 draft, try 1. Up to three tries run at once, each in its own copy of the project.');
+  assert.equal(t.NONE_READY_TEXT, 'Nothing to try yet: every example is left out. Fix them in the Tests list, then test again.');
+  assert.equal(t.leftOutBlockedText(['Ticket 471']), 'Ticket 471 is left out: it cannot be tried yet. See the Tests list.');
   assert.equal(t.leftOutBlockedText(['Ticket 471', 'Ticket 466']), 'Ticket 471 and Ticket 466 are left out: they cannot be tried yet. See the Tests list.');
   assert.equal(t.nowText({ tryNo: 2, phase: 'checking' }), 'Try 2 · Checking');
   assert.equal(t.DISK_IN_USE, 'Disk in use');
@@ -74,13 +72,12 @@ test('boards 36 and 37: what changed, what would have been sent', () => {
   assert.equal(t.changesLine('v3 draft', { total: 1, added: 1, removed: 0 }), 'v3 draft: 1 file, 1 line added, 0 removed');
   assert.equal(t.notMetFor('v3 draft'), 'Not met for v3 draft:');
   assert.equal(t.COMMAND_ENDED, ' the command ended with an error.');
-  assert.equal(t.COMMAND_TIMED_OUT, ' the command ran longer than its time limit and was stopped.');   // P32
-  assert.equal(t.EACH_STOPPED_ANSWERED_TEXT, 'Each one Worca stopped answered "Not sent: this is a test."');   // P32
+  assert.equal(t.COMMAND_TIMED_OUT, ' the command ran longer than its time limit and was stopped.');
+  assert.equal(t.EACH_STOPPED_ANSWERED_TEXT, 'Each one Worca stopped answered "Not sent: this is a test."');
   assert.equal(t.SEE_COMMAND_OUTPUT, 'See the command output');
   assert.equal(t.NOTHING_PUSHED_TEXT, "The changes stayed in Worca's own copy of the project: nothing was pushed.");
   assert.equal(t.REAL_BLOCKED_TEXT, ' Pushes, pull requests and issues stay blocked in every test, also with Real connectors.');
   assert.equal(t.EACH_ANSWERED_TEXT, 'Each one answered "Not sent: this is a test."');
-  // P30, P31 (not drawn; decided 2026-10-30 by the controller): the change card's other states, Read all the changes.
   assert.equal(t.READING_CHANGES, 'Reading the changes…');
   assert.equal(t.NO_FILE_DIFF_TEXT, 'No changes to show for this file.');
   assert.equal(t.BINARY_FILE_TEXT, 'This file is not text, so its changes are not shown.');
@@ -95,8 +92,8 @@ test('boards 36 and 37: what changed, what would have been sent', () => {
 
 test('boards 38 and 39: the list, a past run, the empty and refused states', () => {
   assert.equal(t.PICK_FIRST_TEXT, 'Pick a project first');
-  assert.equal(t.CANT_TRY_TEXT, "Can't be tried yet");   // P33
-  assert.equal(t.refusedRunsCount(2), " (2 can't be used yet)");   // P34
+  assert.equal(t.CANT_TRY_TEXT, "Can't be tried yet");
+  assert.equal(t.refusedRunsCount(2), " (2 can't be used yet)");
   assert.equal(t.NO_PROJECT_YET_HINT, 'Request only · no project yet, so it is left out of tests');
   assert.equal(t.WITH_CHANGES_HINT, ' · with changes not committed yet');
   assert.equal(t.LIST_FOOT_HINT, 'Each example keeps its start point. Open an example and pick "Start from the latest" to move it to the newest commit. Both versions are then tried again from there.');

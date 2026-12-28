@@ -1,6 +1,3 @@
-// test/readiness-project-page.test.mjs — the readiness chip on the project page header, and the way back to the
-// report from the Settings tab: the header chip opens the same popover as the list chip, the Agent readiness card's
-// "View report" opens it, and a readiness change repaints the header chip.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -38,7 +35,6 @@ async function boot(state) {
   window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
   const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
   const fail = () => Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
-  // The project settings layer: GET reads `state.own`, PATCH replaces the keys it names (null removes one), as the server does.
   state.own = state.own || {};
   state.patches = [];
   window.fetch = async (url, opts = {}) => {
@@ -51,7 +47,7 @@ async function boot(state) {
         for (const [k, v] of Object.entries(JSON.parse(opts.body))) { if (v === null) delete state.own[k]; else state.own[k] = v; }
         return ok({ ok: true });
       }
-      const own = JSON.parse(JSON.stringify(state.own));   // read now, answered after the delay (a slow server)
+      const own = JSON.parse(JSON.stringify(state.own));
       if (state.getDelayMs) await new Promise((r) => setTimeout(r, state.getDelayMs));
       return state.getFails ? fail() : ok({ own, effective: {} });
     }
@@ -92,7 +88,6 @@ test('the project page header shows the readiness chip after the name', async ()
   assert.ok(chip, 'a chip in the header');
   assert.match(chip.textContent, /^Not agent-ready/);
   assert.equal(doc.querySelector('#proj-detail .pd-title').textContent.trim(), 'alpha', 'the name keeps its own element');
-  // Name, then the project-type chip (.pd-kind), then readiness.
   assert.equal(doc.querySelector('#proj-detail .pd-kind').nextElementSibling.className, 'pd-rd-slot');
 });
 
@@ -172,11 +167,11 @@ test('the × in the popover head closes it; from the keyboard, focus goes back t
   assert.equal(openPops(doc).length, 0, 'a pointer click closes it');
   assert.equal(chip.getAttribute('aria-expanded'), 'false');
 
-  chip.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 }));   // Enter on the chip
+  chip.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 }));
   await settle();
   close = openPops(doc)[0].querySelector('.rp-close');
   close.focus();
-  close.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 }));   // Enter on the ×
+  close.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 }));
   await settle();
   assert.equal(openPops(doc).length, 0, 'a keyboard press closes it');
   assert.equal(doc.activeElement, chip, 'focus is back on the chip');
@@ -199,7 +194,6 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const cardOf = (doc) => doc.querySelector(`.readiness-settings-card[data-key="${KEY}"]`);
 const segOf = (doc, label) => [...cardOf(doc).querySelectorAll('.rs-row')].find((r) => r.querySelector('.rs-name').textContent === label);
 
-// A focused button that the browser blurs when it is disabled (jsdom does not): blur FIRST, then set.
 function blurOnDisable(window) {
   const proto = window.HTMLButtonElement.prototype;
   const desc = Object.getOwnPropertyDescriptor(proto, 'disabled');

@@ -1,4 +1,3 @@
-// removeCodexThread (9c D12): deletes one thread's session file and nothing else.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';

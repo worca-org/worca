@@ -1,8 +1,3 @@
-// test/bridge-responses-stream.test.mjs
-// The OpenAI Responses → Anthropic Messages response mappers
-// (2026-09-23-bridge-openai-responses-design.md §9): the streaming state
-// machine driven by a recorded Copilot capture and by hand-built edge cases,
-// and the buffered (non-streaming) mapper.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -41,7 +36,6 @@ test('stream: the recorded Copilot capture — reasoning, text, two parallel cal
   assert.equal(ev[0].data.message.model, 'copilot-gpt-r');
   const thinking = ev.filter((e) => e.data.delta?.type === 'thinking_delta').map((e) => e.data.delta.thinking).join('');
   assert.equal(thinking, '**Comparing decimals**\n\n9.9 is larger; then read both files.');
-  // The done item's encrypted_content, not the preliminary one on output_item.added.
   assert.equal(ev.find((e) => e.data.delta?.type === 'signature_delta').data.delta.signature, encodeReasoningMarker(M, 'ENC_FINAL'));
   const text = ev.filter((e) => e.data.delta?.type === 'text_delta').map((e) => e.data.delta.text).join('');
   assert.equal(text, '9.9 is larger than 9.11.');
@@ -74,7 +68,7 @@ test('stream: deltas are correlated by output_index — rotating item_ids stay o
     { type: 'response.reasoning_summary_text.delta', output_index: 0, item_id: 'x2', delta: 'one' },
     { type: 'response.reasoning_summary_part.added', output_index: 0, item_id: 'x3' },
     { type: 'response.reasoning_summary_text.delta', output_index: 0, item_id: 'x4', delta: 'two' },
-    done(0, { type: 'reasoning', summary: [] }),   // no encrypted_content: no signature_delta
+    done(0, { type: 'reasoning', summary: [] }),
     completed(),
   ]);
   assert.deepEqual(names(ev), ['message_start', 'start:thinking', 'delta:thinking_delta', 'delta:thinking_delta', 'delta:thinking_delta', 'content_block_stop', 'message_delta', 'message_stop']);
@@ -104,10 +98,10 @@ test('stream: a reasoning item whose thinking block was closed early (items inte
   ]);
   assert.deepEqual(names(ev), [
     'message_start',
-    'start:thinking', 'delta:thinking_delta', 'content_block_stop',                           // item 0, closed by item 1 opening
-    'start:thinking', 'delta:thinking_delta', 'content_block_stop',                           // item 1 … closed by item 0's redacted block
-    'start:redacted_thinking', 'content_block_stop',                                          // item 0's reasoning, not lost
-    'start:redacted_thinking', 'content_block_stop',                                          // item 1's (its block was closed above)
+    'start:thinking', 'delta:thinking_delta', 'content_block_stop',
+    'start:thinking', 'delta:thinking_delta', 'content_block_stop',
+    'start:redacted_thinking', 'content_block_stop',
+    'start:redacted_thinking', 'content_block_stop',
     'message_delta', 'message_stop',
   ]);
   const redacted = ev.filter((e) => e.data.content_block?.type === 'redacted_thinking').map((e) => e.data.content_block.data);
@@ -123,7 +117,6 @@ test('stream: an incomplete response cut mid tool call drops the call, says why 
   assert.deepEqual(names(ev), ['message_start', 'start:text', 'delta:text_delta', 'content_block_stop', 'message_delta', 'message_stop']);
   assert.match(ev[2].data.delta.text, /the Write call was cut off/);
   assert.equal(ev.at(-2).data.delta.stop_reason, 'max_tokens');
-  // A done item that is itself marked incomplete is dropped the same way.
   const ev2 = run([
     done(0, { type: 'function_call', call_id: 'c1', name: 'Write', arguments: '{"a":1}', status: 'incomplete' }),
     { type: 'response.incomplete', response: { incomplete_details: { reason: 'max_output_tokens' } } },
@@ -142,7 +135,6 @@ test('stream: a call whose item never finished is emitted when its arguments are
   assert.deepEqual(names(ev), ['message_start', 'start:text', 'delta:text_delta', 'content_block_stop', 'start:tool_use', 'delta:input_json_delta', 'content_block_stop', 'message_delta', 'message_stop']);
   assert.equal(ev[4].data.content_block.id, 'c9');
   assert.equal(ev.at(-2).data.delta.stop_reason, 'tool_use');
-  // A done item whose arguments came back empty keeps the arguments that streamed in.
   const emptyDone = run([
     added(0, { type: 'function_call', call_id: 'c7', name: 'Read', arguments: '' }),
     { type: 'response.function_call_arguments.delta', output_index: 0, delta: '{"p":"a"}' },
@@ -150,7 +142,6 @@ test('stream: a call whose item never finished is emitted when its arguments are
     completed(),
   ]);
   assert.equal(emptyDone.find((e) => e.data.delta?.type === 'input_json_delta').data.delta.partial_json, '{"p":"a"}');
-  // A call cut before any argument arrived is a note, never a runnable call with empty input.
   const bare = run([added(0, { type: 'function_call', call_id: 'c8', name: 'Bash', arguments: '' })]);
   assert.deepEqual(names(bare), ['message_start', 'start:text', 'delta:text_delta', 'content_block_stop', 'message_delta', 'message_stop']);
   assert.match(bare[2].data.delta.text, /the Bash call was cut off/);
@@ -200,7 +191,6 @@ test('buffered: output items map to thinking / redacted / text / tool_use; incom
   const cut = toMessagesResponseFromResponses({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'function_call', call_id: 'c2', name: 'Write', arguments: '{"a":', status: 'incomplete' }] }, { model: 'x', upstreamModel: M });
   assert.equal(cut.stop_reason, 'max_tokens');
   assert.match(cut.content[0].text, /the Write call was cut off/);
-  // An item the upstream marks incomplete is not run even when its arguments happen to parse.
   const parsedButCut = toMessagesResponseFromResponses({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'function_call', call_id: 'c3', name: 'Bash', arguments: '{"command":"ls"}', status: 'incomplete' }] }, { model: 'x', upstreamModel: M });
   assert.deepEqual(parsedButCut.content.map((b) => b.type), ['text']);
   assert.match(parsedButCut.content[0].text, /the Bash call was cut off/);
@@ -235,7 +225,6 @@ test('stream: a context overflow in the stream is the "prompt is too long" error
   assert.deepEqual(byCode[1].data, { type: 'error', error: { type: 'invalid_request_error', message: 'prompt is too long' } });
   assert.equal(run([{ type: 'error', message: 'Your input exceeds the context window of this model.' }]).at(-1).data.error.message, 'prompt is too long');
   assert.deepEqual(run([{ type: 'error', code: 'rate_limit_exceeded', message: 'slow down' }]).at(-1).data.error, { type: 'api_error', message: 'upstream stream error: slow down' });
-  // "too long" / "Request too large" in a failure that names a timeout or a rate limit is not an overflow.
   assert.deepEqual(run([{ type: 'response.failed', response: { error: { code: 'server_error', message: 'the model took too long to respond' } } }]).at(-1).data.error, { type: 'api_error', message: 'upstream stream error: the model took too long to respond' });
   assert.equal(run([{ type: 'error', code: 'rate_limit_exceeded', message: 'Request too large for gpt-r on tokens per min (TPM): Limit 30000, Requested 45000.' }]).at(-1).data.error.type, 'api_error');
 });

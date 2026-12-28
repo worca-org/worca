@@ -1,4 +1,3 @@
-// test/terminal-markers.test.mjs — the OSC 133 marker parser behind command blocks (#573).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MarkerParser, parseMark, stripAnsi } from '../src/core/terminal/markers.mjs';
@@ -81,7 +80,7 @@ test('an OSC cut off by ESC or CAN stays output and never swallows the next mark
 });
 
 test('a long command\'s C mark (base64 over 8 KB) split across chunks still starts a block', () => {
-  const cmd = `echo ${'long-arg '.repeat(3000)}`;                       // ~36 KB of base64
+  const cmd = `echo ${'long-arg '.repeat(3000)}`;
   const whole = `${C(cmd)}out\n${D(0)}`;
   for (const size of [4096, 1000, 3]) {
     const p = parser();
@@ -102,6 +101,6 @@ test('an unterminated mark of ours is still bounded: past 1 MB it is flushed as 
   assert.equal(p.pending, '');
   const q = parser();
   q.push(C('z'));
-  const other = `\x1b]133;C;n0tours;${'A'.repeat(9000)}`;                // another nonce: the 8 KB bound
+  const other = `\x1b]133;C;n0tours;${'A'.repeat(9000)}`;
   assert.equal(q.push(other).map((e) => e.text).join(''), other);
 });

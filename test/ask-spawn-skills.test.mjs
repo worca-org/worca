@@ -1,9 +1,3 @@
-// test/ask-spawn-skills.test.mjs — skills registry §4.4 + probes 6/9/12 and the dontAsk allow probes: an Ask turn that
-// mounts ≥1 set skill gets the Skill tool, one `Skill(<plugin>:<skill>)` allow per mounted skill (never a bare `Skill`
-// allow: under dontAsk it would let every skill that needs approval through) and one --plugin-dir per generated plugin,
-// and loses --disable-slash-commands (it hides the Skill tool AND every plugin skill); without a mount the recipe is
-// unchanged. Always: skill shell blocks off through the --settings seam, and the skill library Read-denied; with a
-// mount, Claude Code's bundled skills stay out (disableBundledSkills, same seam).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -89,7 +83,6 @@ test('only a <plugin>:<skill> name becomes an allow rule — a comma or a parent
   const o = buildAskSpawnOptions(base({ skills: { pluginDirs: DIRS, names: ['billing:deploy-checklist', 'x,Bash', 'a:b)', 'Skill', 'general:', 'Billing:x', 'billing:-x', 'billing:a--b', 7] } }));
   assert.deepEqual(o.allowedTools, ['Task', 'Read', 'Grep', 'Glob', 'Skill(billing:deploy-checklist)']);
   assert.deepEqual(o.tools, ['Task', 'Read', 'Grep', 'Glob', 'Skill'], 'the mount still loads (skills without allowed-tools need no rule)');
-  // The longest names P1 allows (a 32-character plugin, a 64-character skill) keep their rule; one character more does not.
   const edge = [`${'p'.repeat(32)}:x`, `a:${'b'.repeat(64)}`, `${'p'.repeat(33)}:x`, `a:${'b'.repeat(65)}`];
   assert.deepEqual(buildAskSpawnOptions(base({ skills: { pluginDirs: DIRS, names: edge } })).allowedTools.slice(4), edge.slice(0, 2).map((n) => `Skill(${n})`));
 });

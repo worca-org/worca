@@ -1,5 +1,3 @@
-// test/workflow-test-scope-checks.test.mjs — workflow tests 3b, Task 6 (Q10, D73): "Changes only files under …", "Leaves these
-// files unchanged" and "Changes at most N files", counted exactly from a try's change list.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -73,9 +71,7 @@ test('patterns: ** across folders, * and ? inside a name, a folder with /, a nam
   const yes = [['test/**', 'test/a.js'], ['test/**', 'test/x/y/z.js'], ['test/fixtures/', 'test/fixtures/a.json'], ['*.lock', 'yarn.lock'],
     ['package-lock.json', 'package-lock.json'], ['package-lock.json', 'apps/web/package-lock.json'], ['src/**/*.test.mjs', 'src/a.test.mjs'],
     ['src/**/*.test.mjs', 'src/x/y/a.test.mjs'], ['docs/?.md', 'docs/a.md'], ['**', 'any/thing'],
-    // a `**` in the middle may stand for no folders
     ['**/fixtures/**', 'fixtures/a.json'], ['src/**/b/**', 'src/b/c'], ['**/fixtures/**', 'x/y/fixtures/a.json'],
-    // .gitignore: a path with no glob covers what is inside it; no `/` (but a trailing one) means at any depth
     ['test/fixtures', 'test/fixtures/a.json'], ['test/fixtures', 'test/fixtures'], ['test/fixtures', 'test/fixtures/x/y.json'],
     ['node_modules', 'node_modules/x'], ['node_modules', 'a/node_modules/x'], ['node_modules', 'a/node_modules'],
     ['fixtures/', 'x/fixtures/a'], ['fixtures/', 'fixtures/a'], ['README.md', 'README.md']];

@@ -1,7 +1,3 @@
-// test/proxy-host-sidecar.test.mjs — the corporate proxy's server seam (createProxyHost) next to the egress sidecar
-// (#1619): every call forwards to the sidecar, a typed password passes through in memory only and nothing is written
-// in the box, the UNTESTED gate still holds, an operator-managed login is status only, and the setup assistant's apply
-// (its proxy-swap and proxy-login steps) lands in the sidecar. Real sidecar against the fake NTLM proxy; no Docker.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, existsSync, writeFileSync } from 'node:fs';
@@ -28,7 +24,6 @@ async function rig(sidecarEnv) {
   const other = await startFakeUpstream({ originPort: origin.port });
   const s = await startSidecar(sidecarEnv ? sidecarEnv(fake) : { HTTPS_PROXY: fake.url() });
   const env = { WORCA_EGRESS_API_URL: `http://127.0.0.1:${s.apiPort}`, WORCA_EGRESS_SECRET: SECRET };
-  // The box's proxyHost: the native io would read this box's settings and login; next to a sidecar none of it is used.
   const host = createProxyHost({ egress: () => null, io: { env: () => env, sidecar: createSidecarProxyHost({ client: sidecarClient(env) }) } });
   return { origin, fake, other, s, env, host, close: async () => { await s.close(); await fake.close(); await other.close(); await origin.close(); } };
 }
@@ -96,7 +91,6 @@ test('the UNTESTED gate: a new proxy needs a passing Test first; the save then d
     const patch = { enabled: true, upstream: `http://127.0.0.1:${r.other.port}` };
     const refused = await r.host.saveSettings(patch);
     assert.equal(refused.refused.body.code, 'UNTESTED');
-    // The Test of the new proxy never takes the saved login there; a typed one may go.
     const t = await r.host.test(patch, { record: true, login: LOGIN });
     assert.equal(t.body.ok, true, JSON.stringify(t.body));
     const saved = await r.host.saveSettings(patch);
@@ -105,10 +99,8 @@ test('the UNTESTED gate: a new proxy needs a passing Test first; the save then d
     const st = await r.host.status();
     assert.equal(st.upstream, `127.0.0.1:${r.other.port}`);
     assert.equal(st.login, null);
-    // A timeout change needs no Test (same proxy, same login mode).
     const t2 = await r.host.saveSettings({ timeouts: { authMs: 20_000 } });
     assert.equal(t2.applied, true);
-    // Bad input is the settings rule's sentence.
     await assert.rejects(r.host.saveSettings({ auth: 'kerberos' }), /networkProxy\.auth must be one of/);
   } finally { await r.close(); }
 });
@@ -158,7 +150,7 @@ test('the native install is untouched: no sidecar, the native host answers synch
 });
 
 test('setup apply next to the sidecar: the proxy-swap and proxy-login steps land in the sidecar', async () => {
-  const r = await rig((fake) => ({}));   // a sidecar with no corporate proxy of its own yet
+  const r = await rig((fake) => ({}));
   try {
     const host = r.host;
     const deps = {
@@ -168,7 +160,6 @@ test('setup apply next to the sidecar: the proxy-swap and proxy-login steps land
       checkModelRoles: async (p) => p, checkAskModels: async (p) => p, brokerRefusal: () => null,
     };
     const np = { enabled: true, upstream: `http://127.0.0.1:${r.fake.port}`, fixedPort: 3128 };
-    // The gate first: a sidecar with no proxy counts as a new one, so a Test must pass (with the typed login).
     await assert.rejects(planSetupApply({ network: { networkProxy: np, login: LOGIN } }, deps), (e) => e.code === 'UNTESTED');
     assert.equal((await host.test(np, { record: true, login: LOGIN })).body.ok, true);
     const plan = await planSetupApply({ network: { networkProxy: np, login: LOGIN } }, deps);

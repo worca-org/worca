@@ -1,5 +1,3 @@
-// test/ui-run-presets-names.test.mjs — how a preset's setup is named on screen (ui/public/run-presets-names.mjs):
-// wf_auto, a named workflow, a removed one, an unknown list, each catalog engine, an unknown engine, the Save note.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ENGINES } from '../src/shared/engine-switch.mjs';

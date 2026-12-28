@@ -6,7 +6,6 @@ import { recordMounts, routeTable } from '../tools/express-routes.mjs';
 import { describePath } from '../tools/split-by-feature/overlap.mjs';
 
 const r = (path, h = 'h1', methods = ['get']) => ({ kind: 'route', path: describePath(path), methods, handlers: [h] });
-// mw('x') is root-mounted (fast_slash); mw('x', source) is scoped to that mount regexp
 const mw = (name, source) => ({ kind: 'mw', name, fastSlash: source === undefined, re: { source: source ?? '^\\/?(?=\\/|$)', flags: 'i' }, handler: name });
 const SHARED = '^\\/src\\/shared\\/?(?=\\/|$)';
 const served = { 'GET /style.css': { status: 200, type: 'text/css; charset=UTF-8', cache: 'public, max-age=0', etag: true, lastModified: true, sha: 'a' } };
@@ -19,12 +18,11 @@ test('a scoped serveStatic ahead of the public one is ordinary middleware, not t
   const before = { layers: [mw('serveStatic', SHARED), mw('guard'), mw('serveStatic'), r('/api/x')], served };
   const split = { layers: [mw('serveStatic', SHARED), mw('guard'), mw('serveStyleCss'), mw('servePublic'), r('/api/x')], served };
   assert.deepEqual(compareDumps(before, split).problems, []);
-  const dropped = { layers: [mw('guard'), mw('serveStyleCss'), mw('servePublic'), r('/api/x')], served };   // /src/shared mount lost
+  const dropped = { layers: [mw('guard'), mw('serveStyleCss'), mw('servePublic'), r('/api/x')], served };
   assert.match(compareDumps(before, dropped).problems.join('\n'), /asset middleware moved|middleware sequence differs/);
   const twoRoot = { layers: [mw('serveStatic'), mw('serveStatic'), r('/api/x')], served };
   assert.match(compareDumps(twoRoot, twoRoot).problems.join('\n'), /expected 1 unscoped serveStatic, found 2/);
 });
-// D(layers, served): a dump whose layers sit behind one root static mount, with the base served probes
 const D = (layers = [], extra = {}) => ({ layers: [mw('serveStatic'), ...layers], served: { ...served, ...extra } });
 test('the raw-shell spellings may only change from no CSP to the rendered shell (D23)', () => {
   const raw = { status: 200, type: 'text/html; charset=UTF-8', csp: null, sha: 'raw' };
@@ -34,7 +32,7 @@ test('the raw-shell spellings may only change from no CSP to the rendered shell 
   const bad = compareDumps(D([], { 'GET //index.html': raw }), D([], { 'GET //index.html': { ...shell, status: 404 } }));
   assert.deepEqual(bad.problems, ['served output differs: GET //index.html']);
   const other = compareDumps(D([], { 'GET /index.html': raw }), D([], { 'GET /index.html': shell }));
-  assert.deepEqual(other.problems, ['served output differs: GET /index.html']);   // no other probe may change
+  assert.deepEqual(other.problems, ['served output differs: GET /index.html']);
 });
 test('a flipped pair that can match the same URL is a problem; a disjoint pair is not', () => {
   const before = D([r('/api/runs/groups', 'g'), r('/api/runs/:id', 'i'), r('/api/chat', 'c')]);
@@ -85,8 +83,6 @@ test('child env is an allowlist plus the sandbox', () => {
   delete process.env.SECRET_TOKEN_FOR_TEST;
 });
 
-// The same app on Express 4 (the express4 alias) and Express 5, each in its own syntax: one layer list, so the dry run
-// and the catch-up compare a pre-split Express 4 tree with an Express 5 one.
 test('layersOf reads an Express 4 app and an Express 5 app to the same layers', () => {
   const req = createRequire(import.meta.url);
   const build = (pkg, star, opt) => {
@@ -95,7 +91,7 @@ test('layersOf reads an Express 4 app and an Express 5 app to the same layers', 
     feat.get('/items/:id', h);
     app.use(express.json()); app.use('/api/ask/threads/:id', next); app.use('/src/shared', next); app.use('/api/feat', feat);
     app.get(`/api/runs/:id/raw/${star}`, h); app.get(`/api/page${opt}`, h); app.get(/^\/vendor\/(.+)$/, h); app.use(function guard(q, s, n) { n(); });
-    return layersOf(routeTable(app, (f) => f.name));   // express.json's own source differs between the majors
+    return layersOf(routeTable(app, (f) => f.name));
   };
   const four = build('express4', '*', '/:tab?'); const five = build('express', '*splat', '{/:tab}');
   assert.deepEqual(five, four);

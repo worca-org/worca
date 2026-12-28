@@ -3,11 +3,12 @@ import { fileURLToPath } from 'node:url';
 import { specIgnores } from '../../tools/quarantine.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const TIMEOUT_THE_EMULATED_LINUX_RENDER_NEEDS_MS = 120_000;
 export default defineConfig({
   testDir: '.',
   testMatch: /.*\.spec\.mjs$/,
-  testIgnore: specIgnores(ROOT, process.env), // quarantined specs (test/quarantine.json) run in quarantine.yml only
-  timeout: 120_000,   // v8: headroom for update-linux under amd64 emulation on Apple Silicon
+  testIgnore: specIgnores(ROOT, process.env),
+  timeout: TIMEOUT_THE_EMULATED_LINUX_RENDER_NEEDS_MS,
   workers: 1,
   retries: 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]] : 'list',

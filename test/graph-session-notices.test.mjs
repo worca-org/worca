@@ -1,4 +1,3 @@
-// test/graph-session-notices.test.mjs — before Start run, the user reads how each session will run.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,8 +13,6 @@ const t = structuredClone(SEED_TEMPLATES.find((s) => s.id === 'wf_no-clarify'));
 for (const id of ['n_refine', 'n_decompose']) t.nodes.find((n) => n.id === id).config.session = 's_aaaaaaaa';
 const labelOf = (id) => ({ n_refine: 'Refine Plan', n_decompose: 'Decompose' })[id];
 
-// Deviation (correction 13): the master's shared row passed no `sharedReady`; One conversation has no runtime before
-// Task 65 (the run-start gate runs such a session separate), so the default says so and the master's line needs it.
 test('one line per session, per engine and gate', () => {
   assert.deepEqual(sessionStartNotices(t, realPortsFn(), { engine: 'claude', verified: { claude: true }, labelOf }), ['2 steps share one session (Refine Plan + Decompose).']);
   assert.deepEqual(sessionStartNotices(t, realPortsFn(), { engine: 'cursor', verified: {}, labelOf }), ['Cursor has no sub-agents: Refine Plan and Decompose run as separate sessions.']);
@@ -23,7 +20,6 @@ test('one line per session, per engine and gate', () => {
   const shared = { ...t, sessions: { s_aaaaaaaa: { mode: 'shared' } } };
   assert.deepEqual(sessionStartNotices(shared, realPortsFn(), { engine: 'cursor', verified: {}, labelOf, sharedReady: true }), ['Refine Plan and Decompose share one conversation.']);
   assert.deepEqual(sessionStartNotices(SEED_TEMPLATES[0], realPortsFn(), { engine: 'claude', labelOf }), []);
-  // A one-step session is V26's warning, not an error: it saves, and runs as its own step, so it gets no line.
   const lone = structuredClone(SEED_TEMPLATES.find((s) => s.id === 'wf_no-clarify'));
   lone.nodes.find((n) => n.id === 'n_refine').config.session = 's_aaaaaaaa';
   for (const opts of [{ engine: 'claude', verified: { claude: true }, labelOf }, { engine: 'cursor', labelOf }, { engine: 'claude', verified: { claude: true }, labelOf, flagOn: false }]) {
@@ -35,7 +31,6 @@ test('one line per session, per engine and gate', () => {
     'beside a two-step session, only the two-step one has a line');
 });
 
-// ── v2: the Labs flag, One conversation (shipped, and before its runtime), three steps, a label-less card, the shipped gate ──
 test('v2 — the flag off, One conversation as shipped and before its runtime, three steps, the shipped gate', () => {
   assert.deepEqual(sessionStartNotices(t, realPortsFn(), { engine: 'claude', verified: { claude: true }, labelOf, flagOn: false }),
     ['One session is off in Settings › Labs: Refine Plan and Decompose run as separate sessions.'], 'the flag off: every session runs separate (C14)');
@@ -60,7 +55,6 @@ test('v2 — the flag off, One conversation as shipped and before its runtime, t
     ['One session is off in Settings › Labs: Refine Plan and Decompose run as separate sessions.'], 'the flag before the mode, as chooseSessionMode');
 });
 
-// ── v2: the New pipeline form renders them under the Engine dropdown ──
 const trackDom = useDomRelease(afterEach);
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECT = '/tmp/proj-notes';
@@ -87,7 +81,7 @@ async function boot({ hold = null, holdId = WF.id } = {}) {
     return ok({ config: { steps: {}, customModels: [], workflows: {} }, models: [], efforts: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'HTMLInputElement', 'HTMLSelectElement']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -139,7 +133,7 @@ test('v3 — a slow fetch for a workflow picked before Auto never paints its not
   const box = doc.getElementById('engine-session-notes');
   pickSel(doc, 'projectSelect', PROJECT);
   await tick();
-  pickSel(doc, 'workflowSelect', WF.id);   // its workflow fetch is held
+  pickSel(doc, 'workflowSelect', WF.id);
   await tick();
   pickSel(doc, 'workflowSelect', 'wf_auto');
   release();
@@ -159,9 +153,9 @@ test('v4 — a newly picked workflow\'s notice waits for its own fetch: the last
   await tick();
   pickSel(doc, 'workflowSelect', WF.id);
   await waitFor(() => !box.hidden);
-  pickSel(doc, 'workflowSelect', WF2.id);   // its workflow fetch is held
+  pickSel(doc, 'workflowSelect', WF2.id);
   assert.equal(box.hidden, true, 'the old workflow\'s notice does not stand in for the new one');
-  doc.getElementById('mock-switch').click();   // a repaint while the fetch is out
+  doc.getElementById('mock-switch').click();
   assert.deepEqual([box.hidden, notes(doc)], [true, []], 'a repaint keeps it empty');
   release();
   await waitFor(() => !box.hidden);
@@ -170,7 +164,6 @@ test('v4 — a newly picked workflow\'s notice waits for its own fetch: the last
   assert.deepEqual(notes(doc), ['Sub-agents are not available on Claude Code yet: Refine Plan and Decompose run as separate sessions.'], 'the same workflow repaints in place');
 });
 
-// ── v4: D2 — a member that fans out runs its ×N tasks (or role reviews) outside the session ──
 test('v4 — a member that fans out: the line that shares the session says its ×N tasks or role reviews run outside it', () => {
   const full = structuredClone(SEED_TEMPLATES.find((s) => s.id === 'wf_full'));
   for (const id of ['n_impl', 'n_review']) full.nodes.find((x) => x.id === id).config.session = 's_cccccccc';

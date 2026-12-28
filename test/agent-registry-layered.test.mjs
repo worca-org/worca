@@ -1,6 +1,3 @@
-// test/agent-registry-layered.test.mjs
-// Layered registry: built-ins (repo agents/) + user agents (<worcaHome()>/agents).
-// Built-ins are immutable: a user key colliding with a built-in is skipped + warned.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -80,7 +77,7 @@ test('the default user layer is <worcaHome()>/agents and merges automatically', 
   const userDir = join(worcaHome(), 'agents');
   writeAgent(userDir, 'gamma', { order: 5 });
   assert.equal(userAgentsDir(), userDir);
-  const reg = loadAgentRegistry(builtin); // no opts: user layer resolved from worcaHome()
+  const reg = loadAgentRegistry(builtin);
   assert.deepEqual(Object.keys(reg), ['alpha', 'gamma']);
   assert.equal(reg.gamma.origin, 'user');
 });

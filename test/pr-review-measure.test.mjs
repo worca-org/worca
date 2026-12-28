@@ -1,5 +1,3 @@
-// test/pr-review-measure.test.mjs — the pr-review measurement harness: the set format, the scoring, one case run
-// in silent mode (a fake spawn stands in for worca; no model is called), the report and the command.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -22,7 +20,6 @@ import { main } from '../plugins/pr-review/measure/measure.mjs';
 const ROOT = resolve(import.meta.dirname, '..');
 const FIX = join(ROOT, 'test/fixtures/pr-review-measure');
 
-// ---- set ----
 const planted = (over = {}) => ({
   id: 'sql-concat', kind: 'planted', repo: '/tmp/repo', base: 'main', head: 'abc1234', title: 'A change',
   expect: [{ id: 'd1', path: 'src/a.mjs', lines: [3, 5], minSeverity: 'major' }], ...over,
@@ -94,7 +91,6 @@ test('set: the shipped bar holds the agreed limits and no cost limit, and the sh
   assert.ok(s.set.note);
 });
 
-// ---- score ----
 const marker = (id) => `Words.\n\nConsequence: bad.\n\n<!-- pr-review:issue ${id} -->`;
 const issue = (over = {}) => ({ id: 'a'.repeat(12), severity: 'major', title: 'T', path: 'src/a.mjs', line: 4, ...over });
 
@@ -141,7 +137,6 @@ test('score: one issue never catches two defects', () => {
   ];
   const one = issue({ line: 11 });
   assert.deepEqual(matchPlanted(expect, [one]), { caught: [{ expectId: 'd1', issueId: one.id }], missed: ['d2'], unexpected: [] });
-  // The closest line wins: d1 takes the issue inside its range, and the other one is left for d2.
   const far = issue({ id: 'b'.repeat(12), line: 14 });
   const near = issue({ id: 'c'.repeat(12), line: 10 });
   assert.deepEqual(matchPlanted(expect, [far, near]).caught, [{ expectId: 'd1', issueId: near.id }, { expectId: 'd2', issueId: far.id }]);
@@ -189,7 +184,6 @@ test('score: totals: catch rate, unexpected per review, valid share, cost mean/m
   ]);
 });
 
-// ---- runner ----
 useTempHome(after);
 
 const fixture = makeRepo(tmpDir('worca-cc-measure-repo-'));
@@ -200,7 +194,6 @@ const VERDICT = {
 };
 const REVIEW = { event: 'REQUEST_CHANGES', body: '### Worca review\n\nOne issue.', comments: [{ path: 'src/math.mjs', line: 12, body: 'Shell.' }] };
 
-/** A spawn that replays canned results and records every call. `replies(args)` may return { code, stdout, stderr }. */
 function fakeSpawn(replies) {
   const calls = [];
   const spawn = (cmd, args, opts) => {
@@ -220,7 +213,6 @@ function fakeSpawn(replies) {
   return { spawn, calls };
 }
 
-/** A seeded run with one impl verdict, and the spawn that answers for it. */
 async function seededWorca({ verdict = VERDICT, exit = 0, runs = { code: 0, stdout: JSON.stringify({ costUsd: 0.42 }) } } = {}) {
   const { id, dir } = await seedPipeline(tmpDir('worca-cc-measure-proj-'));
   if (verdict) await writeReview(id, 'impl', 1, verdict);
@@ -265,11 +257,9 @@ test('runner: the review run gets the CI flags, WORCA_FLAGS=prReview, no FORCE_C
   assert.deepEqual(row.issues, [{ id: ISSUE_ID, severity: 'major', title: VERDICT.issues[0].title, path: 'src/math.mjs', line: 12 }]);
   assert.deepEqual(row.match, { caught: [{ expectId: 'shell', issueId: ISSUE_ID }], missed: ['deleted-test'], unexpected: [] });
   assert.ok(row.wallMs >= 0);
-  // The head is checked out on a branch: a run forks its worktree from the current branch, and a detached head has none.
   const at = (...args) => execFileSync('git', ['-C', join(scratch, 'shell-concat', 'repo'), ...args], { encoding: 'utf8' }).trim();
   assert.deepEqual([at('rev-parse', '--abbrev-ref', 'HEAD'), at('rev-parse', 'HEAD')], ['pr-review-measure', fixture.head]);
   assert.ok(at('rev-parse', 'origin/main'));
-  // A worca given as a command with arguments is started as that command.
   const w2 = await seededWorca();
   await run(caseOf(), w2, { worcaBin: 'node src/cli/worca-cc.mjs' });
   assert.deepEqual([w2.calls[0].cmd, w2.calls[0].args[0], w2.calls[0].args[1]], ['node', 'src/cli/worca-cc.mjs', '--project']);
@@ -328,7 +318,6 @@ test('runner: cost comes from worca runs --json; a failed read leaves null and a
   assert.deepEqual(row.warnings, ['the cost could not be read: worca: no run matches']);
   assert.deepEqual([row.outcome, row.error, row.match.caught.length], ['verdict', null, 1]);
   assert.equal(summarize([row], null).outages, 0);
-  // A real case with judgements is judged.
   const w2 = await seededWorca();
   const judged = await run({ ...caseOf({ id: 'real-1', kind: 'real' }), expect: undefined }, w2, { judgements: { [ISSUE_ID]: 'valid' } });
   assert.deepEqual(judged.judge, { valid: 1, invalid: 0, unjudged: 0 });
@@ -382,7 +371,6 @@ test('report: a skipped row shows skipped and the totals count it', () => {
   assert.ok(md.includes('- Skipped by the gate: 1 of 1 cases'), md);
 });
 
-// ---- report ----
 const reportOf = (bar) => {
   const rows = [
     rowOf({ id: 'p1', kind: 'planted', costUsd: 1.5, wallMs: 61000, match: { caught: [{}], missed: ['m'], unexpected: [{}] }, pr: null, warnings: [] }),
@@ -412,7 +400,6 @@ test('report: with a bar, each line says pass or fail and the exit is 1 on a fai
   assert.ok(md.includes('- not decided: cost per review $1.75 (mean); no limit is agreed yet'), md);
   assert.ok(md.includes('- fail: outages 1, at most 0 asked'), md);
   assert.doesNotMatch(md, /No bar agreed yet/);
-  // The command: the planted case misses one of its two defects, so the agreed catch rate fails.
   const w = await seededWorca();
   const dir = tmpDir('worca-cc-measure-out-');
   const set = join(dir, 'set.json');
@@ -430,7 +417,6 @@ test('report: with a bar, each line says pass or fail and the exit is 1 on a fai
   assert.ok(readFileSync(join(dir, 'out', 'cases', 'shell-concat', 'review.md'), 'utf8').includes('### Worca review'));
   assert.equal(JSON.parse(readFileSync(join(dir, 'out', 'cases', 'shell-concat', 'issues.json'), 'utf8'))[0].id, ISSUE_ID);
   assert.equal(existsSync(join(dir, 'out', 'work')), false, 'the scratch folder is removed');
-  // Scoring again from the written report runs nothing, and a wider bar passes.
   const before = w.calls.length;
   const easy = join(dir, 'easy.json');
   writeFileSync(easy, JSON.stringify({ version: 1, minCatchRate: 0.5 }));

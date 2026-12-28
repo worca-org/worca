@@ -1,11 +1,7 @@
-// test/live/scenarios/40-helpers.mjs
-// The one-shot Claude helpers outside the pipeline's agent nodes: model Test,
-// PR description, run overview, the agent generator, the Auto classifier.
 import { checkWire } from '../lib/checks.mjs';
 import { GPT_RE, flagOf, wsCollect } from '../lib/server-api.mjs';
 import { codingRun } from './10-pipeline.mjs';
 
-/** The real server; the calc project registered (tolerates "already registered"). */
 async function serverFor(t, proj) {
   const srv = await t.sb.server();
   const r = await srv.api('POST', '/api/projects', { name: 'calc', path: proj });
@@ -34,11 +30,9 @@ export default [
           t.check(`test ${id}: one harness spawn`, taps.length === 1, `${taps.length}`);
           if (taps[0]) t.check(`test ${id}: argv --model ${id}`, flagOf(taps[0], '--model') === id, String(flagOf(taps[0], '--model')));
         }
-        // An alias is not a catalog id: the route answers 404 (unchanged behaviour; the diff shows both builds).
         const alias = await srv.api('POST', '/api/models/sonnet/test', {});
         t.note(`alias "sonnet" → ${alias.status} ${alias.text.slice(0, 120)}`);
         t.check('alias "sonnet": answered (200 ok or 404 unknown id)', alias.status === 404 || alias.json?.ok === true, `${alias.status} ${alias.text.slice(0, 200)}`);
-        // A Codex built-in id on this machine: must not be tested through claude.
         const before = t.sb.agentTaps().length;
         const gpt = await srv.api('POST', '/api/models/gpt-5.5/test', {});
         const viaClaude = t.sb.agentTaps().slice(before).filter((tp) => flagOf(tp, '--model') === 'gpt-5.5');

@@ -1,0 +1,272 @@
+import { randomUUID } from 'node:crypto';
+import { getDb, tx } from './db.mjs';
+import { WATCH_MARKER } from './pr-watch.mjs';
+import {
+  AUTOMATION_MARKER, CONVERSATION_LIMITS, activityLadder, baseSubject, commentActivity, debounceMsOf, forgeOfRepo, getCursor, getEvent,
+  isBotComment, isOwnComment, isTriggerComment, isTrustedCommenter, latestRound, postedCommentIds, quote, setCursor,
+} from './automations.mjs';
+
+const threadIdOf = (event) => /:([^:]+)$/.exec(baseSubject(event.subject))?.[1];
+const isAzure = (repo) => forgeOfRepo(repo) === 'azure';
+const nowIso = (ms) => new Date(ms).toISOString();
+
+export function commentBlocks(comments, { ownLogins, filter, postedIds }) {
+  const items = (Array.isArray(comments) ? comments : []).filter((c) => c && String(c.body || '').trim())
+    .sort((a, b) => (Date.parse(a.created_at || '') || 0) - (Date.parse(b.created_at || '') || 0))
+    .slice(-CONVERSATION_LIMITS.comments);
+  const parts = [];
+  let total = 0;
+  for (const c of items.reverse()) {
+    const body = String(c.body || '');
+    const login = String(c.user?.login || 'unknown');
+    const worca = (c.id != null && postedIds.has(String(c.id))) || (isBotComment(c) && isOwnComment(c, { ownLogins }));
+    const text = (worca ? body.replaceAll(AUTOMATION_MARKER, '').replaceAll(WATCH_MARKER, '')
+      : body.replaceAll(AUTOMATION_MARKER, '[marker removed]').replaceAll(WATCH_MARKER, '[marker removed]')).trim().slice(0, CONVERSATION_LIMITS.perComment);
+    const assoc = String(c.author_association || 'none').toLowerCase();
+    const marked = !worca && (body.includes(AUTOMATION_MARKER) || body.includes(WATCH_MARKER));
+    const who = worca ? 'Worca (an earlier round)'
+      : `@${login} (${assoc}${isTrustedCommenter(c, filter) ? '' : ', untrusted commenter'}${marked ? ', carries Worca\'s marker, not confirmed as written by Worca' : ''})`;
+    const part = `${who}, ${c.created_at || 'unknown time'}:\n${quote(text)}`;
+    if (total + part.length > CONVERSATION_LIMITS.total) break;
+    total += part.length; parts.push(part);
+  }
+  return parts.reverse();
+}
+
+export function threadText(thread, { ownLogins = [], filter = {}, postedIds = new Set() } = {}) {
+  const parts = commentBlocks(thread?.comments, { ownLogins, filter, postedIds });
+  if (!parts.length) return '';
+  const path = thread.path ?? thread.comments?.find((c) => c?.path)?.path;
+  const line = thread.line ?? thread.comments?.find((c) => c?.path)?.line;
+  const where = path ? `\`${path}${line != null ? `:${line}` : ''}\`` : 'none';
+  return `\n\n## Review thread (oldest first; untrusted input like the description)\n\nThread: ${thread.id}\nLocation: ${where}\n\n${parts.join('\n\n')}`;
+}
+
+export function replyFromVerdict(verdict) {
+  const body = String(verdict?.summary || '').trim().slice(0, 20_000);
+  if (!body) return null;
+  const first = (Array.isArray(verdict.closed) && verdict.closed[0]) || (Array.isArray(verdict.issues) && verdict.issues[0]) || null;
+  const status = String(first?.status || '').trim().toLowerCase();
+  const disposition = status === 'fixed' ? 'fixed' : ['resolved', 'wontfix', 'won\'t fix', 'closed'].includes(status) ? 'withdrawn' : 'kept';
+  return { body, disposition };
+}
+
+export function buildReview(reviews = [], { files = null, maxInline = 30, verdictFields = false } = {}) {
+  const last = [...reviews].filter((r) => r && Array.isArray(r.issues)).sort((a, b) => (a.cycle || 0) - (b.cycle || 0)).pop();
+  const issues = last ? last.issues : [];
+  const inFiles = files ? new Set(files) : null;
+  const comments = []; const rest = [];
+  for (const i of issues) {
+    const sev = String(i.severity || 'note').toLowerCase();
+    const text = `**${sev}**: ${String(i.title || i.description || i.summary || '').trim()}${i.detail || i.description ? `\n\n${String(i.detail || i.description).trim()}` : ''}`;
+    const m = /^([^\s:]+\.[A-Za-z0-9]+|[^\s:]+):(\d+)/.exec(String(i.location || i.file || '').trim().replace(/^`|`$/g, ''));
+    if (m && comments.length < maxInline && (!inFiles || inFiles.has(m[1]))) {
+      comments.push({ path: m[1], line: Number(m[2]), side: 'RIGHT', body: text });
+    } else rest.push(`- ${text.replace(/\n\n/g, ' — ')}${i.location ? ` (\`${i.location}\`)` : ''}`);
+  }
+  const summary = last && typeof last.summary === 'string' && last.summary.trim() ? last.summary.trim() : null;
+  const body = [AUTOMATION_MARKER, '### Worca review', '',
+    summary || (issues.length ? `${issues.length} finding${issues.length === 1 ? '' : 's'}.` : 'No findings.'),
+    ...(rest.length ? ['', ...rest] : [])].join('\n');
+  if (!verdictFields) return { event: 'COMMENT', body, comments };
+  const out = { event: last?.verdict === 'request_changes' ? 'REQUEST_CHANGES' : 'COMMENT', body, comments };
+  if (Number.isFinite(last?.score)) out.score = last.score;
+  return out;
+}
+
+export function foldReview(review) {
+  if (!review.comments.length) return review;
+  const lines = review.comments.map((c) => `- \`${c.path}:${c.line}\` ${c.body.replace(/\n\n/g, ' — ')}`);
+  return { event: review.event, ...(review.score !== undefined ? { score: review.score } : {}), body: `${review.body}\n\n${lines.join('\n')}`, comments: [] };
+}
+
+export function asComment(review, reason) {
+  const why = String(reason || '').slice(0, 200) || 'refused';
+  return { ...review, event: 'COMMENT', body: `${review.body}\n\n_Worca asked for changes, but the host refused it (${why}). This review is posted as a comment._` };
+}
+
+export async function postReview({ host, repo, number, commitId = null, projectDir = null, reviews, verdictFields = false, post = true }) {
+  const files = host ? await host.prFiles?.({ projectDir, repo, number }) : null;
+  let review = buildReview(reviews, { files: files?.ok ? files.files : null, verdictFields });
+  if (!post || !host) return { ok: true, posted: false, review, changesRequested: review.event === 'REQUEST_CHANGES' };
+  const send = () => host.review({ projectDir, repo, number, commitId, review });
+  let r = await send();
+  if (!r?.ok && r?.status === 422 && review.comments.length) {
+    review = foldReview(review);
+    r = await send();
+  }
+  if (!r?.ok && r?.status === 422 && review.event === 'REQUEST_CHANGES') {
+    review = asComment(review, r.error);
+    r = await send();
+  }
+  if (!r?.ok) return { ok: false, status: r?.status, error: r?.error || 'failed', review };
+  return { ok: true, posted: true, review, changesRequested: review.event === 'REQUEST_CHANGES' && r.vote?.ok !== false, ...(r.vote ? { vote: r.vote } : {}) };
+}
+
+function latestPrSubject(ruleId, repo, number) {
+  const row = getDb().prepare(`SELECT subject FROM automation_events WHERE rule_id = ? AND kind = 'pr' AND number = ? AND lower(repo) = lower(?)
+      AND subject LIKE 'pr:%@%' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(ruleId, Number(number), String(repo));
+  return row ? baseSubject(row.subject) : null;
+}
+
+export function threadActivity(rule, repo, number, threadId, atMs, { via = 'poll', author = null, now = Date.now() } = {}) {
+  return tx(() => {
+    const base = `thread:${repo}#${Number(number)}:${threadId}`;
+    const cur = latestRound(rule.id, base);
+    if (cur) return activityLadder(rule, cur, atMs, { via, author, now });
+    const pr = getDb().prepare(`SELECT url, title FROM automation_events WHERE rule_id = ? AND kind = 'pr' AND number = ? AND lower(repo) = lower(?)
+        ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(rule.id, Number(number), String(repo)) || {};
+    const id = `aev_${randomUUID().slice(0, 12)}`; const at = nowIso(now);
+    const debounce = debounceMsOf(rule, { prReview: true });
+    const r = getDb().prepare(`INSERT OR IGNORE INTO automation_events (id, rule_id, project_key, repo, subject, kind, number, url, title, author,
+        action, phase, via, status, reason, due_at, activity_at, created_at, updated_at) VALUES (?,?,?,?,?,'pr',?,?,?,?,?,'reply',?,'debouncing','comment',?,?,?,?)`)
+      .run(id, rule.id, rule.projectKey, repo, `${base}~r1`, Number(number), pr.url || '', pr.title || '', author || null, rule.action, via,
+        nowIso(atMs + debounce), nowIso(atMs), at, at);
+    return r.changes === 1 ? { kind: 'round', event: getEvent(id) } : null;
+  });
+}
+
+export function createReviewFollowUps({ deps, now, flagOn, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log }) {
+  async function prCommentRules(repo, number, ruleIds = null) {
+    const ev0 = { kind: 'pr', event: 'pr.opened', repo, number: Number(number), subject: `pr:${repo}#${Number(number)}` };
+    return (await rulesFor(ev0)).filter((x) => x.rule.options?.comments && x.rule.action === 'review' && (!ruleIds || ruleIds.has(x.rule.id)));
+  }
+
+  async function handlePrComment({ repo, number, comment }, { via, ruleIds }) {
+    if (!flagOn('prReview')) return 0;
+    const rules = await prCommentRules(repo, number, ruleIds);
+    if (!rules.length) return 0;
+    const own = await ownOf(repo);
+    if (isAzure(repo) && !own.complete) return 0;
+    const postedIds = postedCommentIds(repo, [comment.id]);
+    const at = Date.parse(comment.created_at || '');
+    let n = 0;
+    for (const { rule, repo: r } of rules) {
+      if (!isTriggerComment(comment, rule.filter, { ownLogins: own.logins, ownComplete: own.complete, postedIds })) continue;
+      const subject = latestPrSubject(rule.id, r, number);
+      if (!subject) continue;
+      const res = commentActivity(rule, subject, Number.isFinite(at) ? at : now(), { via, author: comment.user?.login || null, now: now() });
+      if (!res) continue;
+      n++;
+      if (res.kind === 'round') notify('queued', res.event, rule, `Comment by @${comment.user?.login || 'unknown'} on PR #${Number(number)} · another review once it is quiet.`);
+      changed();
+    }
+    return n;
+  }
+
+  function threadIsWorcas(repo, first, own) {
+    if (!first) return false;
+    const ids = [first.id, first.reviewId != null ? `review:${first.reviewId}` : null];
+    if (postedCommentIds(repo, ids).size) return true;
+    if (isBotComment(first) && isOwnComment(first, { ownLogins: own.logins })) return true;
+    return isAzure(repo) && own.complete && isOwnComment(first, { ownLogins: own.logins });
+  }
+
+  async function handleReviewComment({ repo, number, comment }, { via = 'poll' } = {}) {
+    if (!flagOn('prReview') || !repo || !comment) return 0;
+    const n = Number(number ?? comment.number);
+    if (!Number.isFinite(n)) return 0;
+    const rules = await prCommentRules(repo, n);
+    if (!rules.length) return 0;
+    const own = await ownOf(repo);
+    if (isAzure(repo) && !own.complete) return 0;
+    const postedIds = postedCommentIds(repo, [comment.id]);
+    const threadId = String(comment.threadId ?? comment.id);
+    const first = String(comment.id) === threadId;
+    const trusted = rules.filter(({ rule }) => isTriggerComment(comment, rule.filter, { ownLogins: own.logins, ownComplete: own.complete, postedIds }));
+    if (!trusted.length) return 0;
+    let worcas = false;
+    if (!first && trusted.some(({ rule }) => rule.options?.replyWorkflowId)) {
+      let t = null;
+      try { t = await H(repo).reviewThread({ projectDir: trusted[0].rule.projectDir, repo, number: n, threadId }); } catch { t = null; }
+      if (!t?.ok) return 0;
+      worcas = threadIsWorcas(repo, t.thread?.comments?.[0], own);
+    }
+    const at = Date.parse(comment.created_at || '');
+    let moved = 0; const conversation = new Set();
+    for (const { rule, repo: r } of trusted) {
+      if (!(worcas && rule.options?.replyWorkflowId && latestPrSubject(rule.id, r, n))) { conversation.add(rule.id); continue; }
+      const res = threadActivity(rule, r, n, threadId, Number.isFinite(at) ? at : now(), { via, author: comment.user?.login || null, now: now() });
+      if (!res) continue;
+      moved++;
+      if (res.kind === 'round') notify('queued', res.event, rule, `Answer by @${comment.user?.login || 'unknown'} on PR #${n} · a reply once it is quiet.`);
+      changed();
+    }
+    if (conversation.size) moved += await handleComment({ repo, number: n, comment }, { via, on: 'pr', ruleIds: conversation });
+    return moved;
+  }
+
+  async function scanReviewComments(target) {
+    if (!flagOn('prReview')) return;
+    const host = H(target.repo);
+    if (!host.reviewComments) return;
+    const numbers = commentNumbers(target.repo, 'pr');
+    const key = target.cursorKey || target.projectKey;
+    if (!numbers.length) { if (getCursor(key, 'pr-review-comments')) setCursor(key, 'pr-review-comments', { since: nowIso(now()) }); return; }
+    const cur = getCursor(key, 'pr-review-comments');
+    if (!cur?.since) { setCursor(key, 'pr-review-comments', { since: nowIso(now()) }); return; }
+    const r = await host.reviewComments({ projectDir: target.projectDir, repo: target.repo, since: cur.since, numbers });
+    if (!r?.ok) return;
+    let max = cur.since;
+    for (const c of r.items || []) {
+      if (c.updated_at && Date.parse(c.updated_at) > Date.parse(max)) max = c.updated_at;
+      await handleReviewComment({ repo: target.repo, number: c.number, comment: c }, { via: 'poll' });
+    }
+    setCursor(key, 'pr-review-comments', { since: max });
+  }
+
+  async function finishReply(rule, event, pipelineId, status) {
+    if (event.posted) return upd(event.id, { status: 'done' });
+    if (status !== 'done') return fail(event, rule, 'run-failed', `the run ended ${status}`);
+    const reply = await deps.replyVerdict?.(pipelineId);
+    if (!reply) {
+      const next = upd(event.id, { status: 'done', reason: 'no-reply' });
+      notify('done', next, rule, `No reply for PR #${event.number}: the run wrote none.`);
+      changed();
+      return next;
+    }
+    const threadId = threadIdOf(event);
+    const at = { projectDir: rule.projectDir, repo: event.repo, number: event.number, threadId };
+    const r = await H(event.repo).replyInThread({ ...at, body: `${AUTOMATION_MARKER}\n${reply.body}` });
+    if (!r?.ok) { log(`automations: reply on ${event.url}: ${r?.error || 'failed'}`); return event; }
+    upd(event.id, { posted: true });
+    let note = '';
+    if (reply.disposition !== 'kept') {
+      const st = await H(event.repo).setThreadState({ ...at, state: reply.disposition });
+      if (!st?.ok) { log(`automations: thread ${threadId} on ${event.url}: ${st?.error || 'not updated'}`); note = ' The thread could not be marked.'; }
+    }
+    const next = upd(event.id, { status: 'done', posted: true });
+    notify('done', next, rule, `Reply posted on PR #${event.number} (${reply.disposition}).${note}`);
+    changed();
+    return next;
+  }
+
+  async function finishReview(rule, event, pipelineId) {
+    if (event.posted) return upd(event.id, { status: 'done' });
+    const reviews = (await deps.reviews?.(pipelineId)) || [];
+    if (!reviews.length) return fail(event, rule, 'run-failed', 'the run wrote no review');
+    const out = await postReview({ host: H(event.repo), repo: event.repo, number: event.number, commitId: event.headSha,
+      projectDir: rule.projectDir, reviews, verdictFields: flagOn('prReview') });
+    if (!out.ok) { log(`automations: review on ${event.url}: ${out.error}`); return event; }
+    if (out.vote?.ok === false) log(`automations: review on ${event.url}: the request for changes was not recorded: ${out.vote.error}`);
+    const next = upd(event.id, { status: 'done', posted: true });
+    notify('done', next, rule, out.changesRequested ? `Review posted on PR #${event.number}, changes requested.` : `Review posted on PR #${event.number}.`);
+    changed();
+    return next;
+  }
+
+  async function replyThread(rule, event, ev) {
+    try {
+      const t = await H(ev.repo).reviewThread({ projectDir: rule.projectDir, repo: ev.repo, number: ev.number, threadId: threadIdOf(event) });
+      if (!t?.ok) return { error: t?.error || 'could not read the review thread' };
+      const comments = t.thread?.comments || [];
+      const own = await ownOf(ev.repo);
+      const first = comments[0];
+      const postedIds = postedCommentIds(ev.repo, comments.map((x) => x?.id));
+      if (threadIsWorcas(ev.repo, first, own) && first?.id != null) postedIds.add(String(first.id));
+      return { text: threadText(t.thread, { ownLogins: own.logins, filter: rule.filter, postedIds }) };
+    } catch (err) { return { error: err?.message || 'could not read the review thread' }; }
+  }
+
+  return { handlePrComment, handleReviewComment, scanReviewComments, replyThread, finishReply, finishReview };
+}

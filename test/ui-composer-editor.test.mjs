@@ -1,29 +1,19 @@
-// test/ui-composer-editor.test.mjs — the composer's pointer pipeline under jsdom.
-// jsdom has no layout, no rAF and no pointer capture: `viewport` injects the
-// stage rect and `raf` queues frames so "60 moves ⇒ 1 frame" is observable.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { discardPrompt, discardChanges } from './helpers/popups.mjs';
 import { guardModal } from '../ui/public/modal-guard.mjs';
 import { JSDOM } from 'jsdom';
-// From the HELPER, never from ui-graph-view.test.mjs: importing a *.test.mjs file
-// evaluates it, which re-registers and re-runs all 17 view tests inside THIS
-// process — every "# pass N" below would be wrong and the suite total would
-// double-count them.
 import { fixture, loopFixture, portsFn, AGENTS } from './helpers/graph-view-fixture.mjs';
 import { routeWire, routePathD, routeMid, hitRoute } from '../src/shared/graph/route.mjs';
 import { portsFnFor } from '../src/shared/graph/ports.mjs';
 import { portAnchor } from '../src/shared/graph/geometry.mjs';
 import { ghostCurve } from '../src/shared/graph/curves.mjs';
 
-/** A port anchor of the open template's node, from the shared geometry (never a typed pixel). */
 const anc = (c, id, port, dir) => { const n = c.template().nodes.find((x) => x.id === id); return portAnchor(n, c.view.ports(n), port, dir); };
 
 const composerPath = new URL('../ui/public/graph/composer.mjs', import.meta.url).href;
 
-/** The routed ghost the composer must paint: the same anchor, cursor and card
- *  rects, through the shared router (looseEnd — the cursor is a free point). */
 function ghostD(c, anchor, pt, mirror) {
   const rects = c.template().nodes.map((n) => ({ x: n.x, y: n.y, ...c.view.size(n) }));
   return routePathD(routeWire(anchor, pt, rects, { mirror, looseEnd: true }));
@@ -42,7 +32,6 @@ export function shell() {
     n.id = id;
     doc.body.appendChild(n);
   }
-  // the chip is the stage's SIBLING inside the canvas host
   doc.getElementById('gv-canvas').append(doc.getElementById('gv-chip'));
   for (const id of IDS) el[id.replace(/^gv-/, '').replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = doc.getElementById(id);
   const q = [];
@@ -92,7 +81,7 @@ test('perf invariants: 60 pointermoves coalesce into one frame/one ghost write, 
       const s = await open();
       s.c.view.setTransform({ x: 0, y: 0, z: 1 });
       const plan = anc(s.c, 'n_agent', 'plan', 'out');
-      down(s, plan.x, plan.y);                               // n_agent.plan output anchor
+      down(s, plan.x, plan.y);
       assert.equal(s.c.gesture().type, 'wire');
       const g0 = s.c.view.stats.ghostUpdates;
       for (let i = 0; i < 60; i += 1) move(s, 200 + i, 480 + (i % 7));
@@ -126,15 +115,15 @@ test('a drag from an INPUT port mirrors the tangent, snaps to a legal anchor and
   s.c.view.setTransform({ x: 0, y: 0, z: 1 });
   const fix = anc(s.c, 'n_agent', 'fix', 'in');
   const out = anc(s.c, 'n_task', 'task', 'out');
-  const cur = { x: fix.x - 60, y: fix.y };               // left of the input, clear of every port
-  down(s, fix.x, fix.y);                                 // n_agent.fix (input)
+  const cur = { x: fix.x - 60, y: fix.y };
+  down(s, fix.x, fix.y);
   move(s, cur.x, cur.y); s.flush();
   const d = s.c.view.ghostEl.getAttribute('d');
   assert.equal(d, ghostCurve(fix, cur, { mirror: true }));
-  const n = d.match(/-?\d+(?:\.\d+)?/g).map(Number);   // M x0 y0 C x1 y1 x2 y2 x3 y3
+  const n = d.match(/-?\d+(?:\.\d+)?/g).map(Number);
   assert.ok(Math.abs(n[6] - fix.x) < 0.5 && Math.abs(n[7] - fix.y) < 0.5, 'the mirrored path ENDS at the input anchor');
   assert.ok(n[4] < n[6], 'and enters the input from its left');
-  move(s, out.x, out.y); s.flush();                      // onto n_task.task (output)
+  move(s, out.x, out.y); s.flush();
   assert.equal(s.c.view.ghostEl.getAttribute('class'), 'wire ghost on legal');
   assert.ok(s.c.view.ghostEl.getAttribute('d').startsWith(`M ${out.x} ${out.y} `), 'snapped: the path starts at the output anchor');
   assert.ok(s.c.view.nodeEl('n_task').querySelector('.prow[data-port="task"]').classList.contains('drop-ok'));
@@ -153,15 +142,15 @@ test('illegal drops show the reason chip at world→screen + 14 and commit nothi
   const plan = anc(s.c, 'n_agent', 'plan', 'out');
   const res = anc(s.c, 'n_end', 'result', 'in');
   const task = anc(s.c, 'n_agent', 'task', 'in');
-  down(s, plan.x, plan.y);                               // n_agent.plan (already wired to n_end.result)
-  move(s, res.x, res.y); s.flush();                      // over n_end.result
+  down(s, plan.x, plan.y);
+  move(s, res.x, res.y); s.flush();
   assert.equal(s.c.view.ghostEl.getAttribute('class'), 'wire ghost on illegal');
   assert.equal(s.el.chip.textContent, 'already connected');
   assert.equal(s.el.chip.hidden, false);
   assert.equal(s.el.chip.style.left, `${res.x + 14}px`);
   assert.equal(s.el.chip.style.top, `${res.y + 14}px`);
   assert.ok(s.c.view.nodeEl('n_end').querySelector('.prow[data-port="result"]').classList.contains('drop-bad'));
-  move(s, task.x, task.y); s.flush();                    // over n_agent.task — same node
+  move(s, task.x, task.y); s.flush();
   assert.equal(s.el.chip.textContent, 'same node');
   up(s, task.x, task.y); s.flush();
   assert.equal(s.c.template().wires.length, 2);
@@ -175,13 +164,13 @@ test('a self-loop drop (blocking output → own loop input) is legal and commits
   const plan = anc(s.c, 'n_agent', 'plan', 'out');
   const review = anc(s.c, 'n_agent', 'review', 'out');
   const fix = anc(s.c, 'n_agent', 'fix', 'in');
-  down(s, plan.x, plan.y);                               // n_agent.plan (when:'always')
-  move(s, fix.x, fix.y); s.flush();                      // over n_agent.fix (loop input) — same card
+  down(s, plan.x, plan.y);
+  move(s, fix.x, fix.y); s.flush();
   assert.equal(s.el.chip.textContent, 'same node', 'a plain output still cannot feed its own card');
   up(s, fix.x, fix.y); s.flush();
   assert.equal(s.c.template().wires.length, 2);
-  down(s, review.x, review.y);                           // n_agent.review (when:'blocking')
-  move(s, fix.x, fix.y); s.flush();                      // over n_agent.fix again
+  down(s, review.x, review.y);
+  move(s, fix.x, fix.y); s.flush();
   assert.equal(s.c.view.ghostEl.getAttribute('class'), 'wire ghost on legal');
   assert.equal(s.el.chip.hidden, true);
   assert.ok(s.c.view.nodeEl('n_agent').querySelector('.prow[data-port="fix"]').classList.contains('drop-ok'));
@@ -220,9 +209,6 @@ const click = (s, el) => el.dispatchEvent(new s.win.MouseEvent('click', { bubble
 test('keyboard: nudge, delete, undo/redo, Escape — all skipped while typing', async () => {
   const s = await open();
   s.c.select({ kind: 'node', id: 'n_agent' });
-  // nudge() is snap(x + SNAP), not x + SNAP: the fixture's 400 is OFF the 11px
-  // grid, and snap(411) = round(411/11)*11 = 37*11 = 407. The first arrow press
-  // therefore moves 7px (onto the grid) and every press after it moves 11.
   key(s, 'ArrowRight');
   assert.equal(s.c.template().nodes[1].x, 407, 'nudged onto the 11px grid');
   assert.equal(s.c.template().nodes[1].x % 11, 0);
@@ -235,6 +221,9 @@ test('keyboard: nudge, delete, undo/redo, Escape — all skipped while typing', 
   s.el.name.focus();
   s.el.name.dispatchEvent(new s.win.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
   assert.equal(s.c.template().nodes.length, 3, 'typing in the name field never deletes a node');
+  const space = new s.win.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+  s.el.name.dispatchEvent(space);
+  assert.equal(space.defaultPrevented, false, 'and the field takes a space');
   s.c.select({ kind: 'node', id: 'n_agent' });
   key(s, 'Backspace');
   assert.equal(s.c.template().nodes.length, 2, 'node deleted');
@@ -273,15 +262,11 @@ test('errors disable Save, show the chip, pip and centre the node; a pristine ca
   await checkRows([
     { name: 'errors disable Save, show the chip, pip the node, and centre it on click', run: async () => {
       const s = await open({ template: { id: '', name: '', version: 2, domain: '', nodes: [], wires: [] } });
-      await new Promise((r) => setTimeout(r, 0));            // let scheduleValidate run
+      await new Promise((r) => setTimeout(r, 0));
       assert.ok(s.el.save.disabled, 'Save disabled while the graph has errors');
       assert.equal(s.el.errors.hidden, false);
       assert.match(s.el.errors.textContent, /^\d+ errors?$/);
       const s2 = await open();
-      // Drop the End node and ONLY the wire that fed it. Clearing EVERY wire (the
-      // first draft did) also unwires n_agent.task and n_task.task, so V9 + V20 stay
-      // red after the repair below and the recovery half of this test can never pass.
-      // Verified 2026-08-27: end removed + w1 kept => exactly [V21]; + n_end2 + w9 => ok.
       s2.c.commit('rm-end', () => {
         const t = s2.c.template();
         t.nodes = t.nodes.filter((n) => n.kind !== 'end');
@@ -298,9 +283,6 @@ test('errors disable Save, show the chip, pip and centre the node; a pristine ca
       assert.equal(s2.el.save.disabled, false);
     } },
     { name: 'a pristine canvas shows no error chip; unfinished wiring is a quiet to-do, not an error', run: async () => {
-      // Unfinished is not wrong: a fresh canvas shows NO chip (Save stays gated, with a
-      // tooltip saying what is missing); once the user starts working, still-unwired
-      // mandatory ports get a quiet "N ports to wire" chip; only real mistakes are red.
       const s = await open();
       const tick = () => new Promise((r) => setTimeout(r, 0));
       s.c.loadTemplate(null);
@@ -318,7 +300,6 @@ test('errors disable Save, show the chip, pip and centre the node; a pristine ca
       assert.match(s.el.errors.textContent, /^\d+ ports to wire$/);
       assert.equal(s.el.save.disabled, true);
 
-      // A REAL mistake (a second End) turns the chip red and counts only real errors.
       s.c.commit('dup-end', () => { s.c.template().nodes.push({ id: 'n_end2', kind: 'end', x: 900, y: 400, config: {} }); });
       await tick();
       assert.equal(s.el.errors.classList.contains('is-incomplete'), false);
@@ -327,7 +308,6 @@ test('errors disable Save, show the chip, pip and centre the node; a pristine ca
       s.c.undo();
       await tick();
 
-      // Wiring Task → planner → End finishes the drawing: no chip, Save enabled.
       const t = s.c.template();
       const task = t.nodes.find((n) => n.kind === 'task'), end = t.nodes.find((n) => n.kind === 'end');
       const agent = t.nodes.find((n) => n.kind === 'agent');
@@ -434,12 +414,12 @@ test('Save dialog `then`: runs once with the saved row after THAT dialog saves; 
   confirm();
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(got, [{ id: 'wf_t', name: 'Exported' }]);
-  confirm();                                                           // a second save of the same dialog: no repeat
+  confirm();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(got.length, 1);
   s.c.openSaveDialog({ then: (wf) => got.push(wf) });
   s.el.dialogHost.querySelector('dialog.save-dialog .sd-cancel').dispatchEvent(new s.win.MouseEvent('click', { bubbles: true }));
-  s.el.save.dispatchEvent(new s.win.MouseEvent('click', { bubbles: true }));   // a plain Save afterwards
+  s.el.save.dispatchEvent(new s.win.MouseEvent('click', { bubbles: true }));
   confirm();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(got.length, 1, 'the cancelled export-save never fires on a later plain save');
@@ -452,9 +432,6 @@ test('Save dialog: empty name refused client-side, a 422 renders validator issue
         { code: 'V21', message: 'exactly one end node is required' },
         { code: 'V5', message: 'n_agent.task is not wired', nodeId: 'n_agent' },
       ] }) } });
-      // The canvas must be DIRTY before we assert a failed save leaves it dirty —
-      // a freshly loaded template is clean, so the first draft's final assertion
-      // could never hold. setName is the cheapest legitimate mutation.
       s.c.setName('Dirty one');
       assert.equal(s.c.isDirty(), true, 'precondition');
       s.el.save.dispatchEvent(new s.win.MouseEvent('click', { bubbles: true }));
@@ -482,18 +459,9 @@ test('Save dialog: empty name refused client-side, a 422 renders validator issue
   ]);
 });
 
-// -------------------------------------------------------------------- MAJ-19
-// The composer's keydown listener lives on `doc`, so it is still live while a
-// modal is up. Two modal shapes reach it: the composer's own <dialog> (whose
-// Cancel/Save buttons are focusable non-inputs `isTyping` does not cover) and
-// the app's overlays — plain <div role="dialog"> that only toggle the `hidden`
-// CLASS, which `dialog[open]` alone misses (index.html:1247, app.js:6973
-// auto-focuses their <button>).
 const keyOn = (s, target, k, o = {}) => target.dispatchEvent(
   new s.win.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
 
-/** The app's #confirm-modal, reduced to the two facts the guard reads: a
- *  role="dialog" host that carries `hidden` as a CLASS, and a focusable button. */
 function appConfirmModal(s, { open: isOpen = true } = {}) {
   const host = s.doc.createElement('div');
   host.id = 'confirm-modal';
@@ -519,11 +487,8 @@ test('MAJ-19: Backspace aimed at the save dialog or confirm modal never edits th
       assert.equal(s.c.template().nodes.some((n) => n.id === 'n_agent'), true, 'the node survives the modal keystroke');
       keyOn(s, dlg.querySelector('.sd-cancel'), 'ArrowRight');
       assert.equal(s.c.template().nodes.find((n) => n.id === 'n_agent').x, x0, 'arrows never nudge behind the modal');
-      // Focus outside the dialog (jsdom's showModal fallback focuses nothing): the
-      // `dialog[open]` arm has to catch it too.
       keyOn(s, s.doc, 'Backspace');
       assert.equal(s.c.template().nodes.some((n) => n.id === 'n_agent'), true, 'a document-targeted key is guarded too');
-      // typing in the NAME field stays ignored by the pre-existing isTyping guard
       keyOn(s, dlg.querySelector('.sd-name'), 'Backspace');
       assert.equal(s.c.template().nodes.some((n) => n.id === 'n_agent'), true);
     } },
@@ -538,15 +503,14 @@ test('MAJ-19: Backspace aimed at the save dialog or confirm modal never edits th
     } },
     { name: 'MAJ-19: the modal guard is not over-broad — closed overlays leave the keyboard live', run: async () => {
       const s = await open();
-      appConfirmModal(s, { open: false });                 // .hidden CLASS = closed
-      // The Marketplace sheet host (marketplace/layers.mjs): hidden on the HOST, aria-modal on the panel inside it.
+      appConfirmModal(s, { open: false });
       const mkHost = s.doc.createElement('div');
       mkHost.className = 'viewer-modal mk-layer mk-sheet-host hidden';
       const mkPanel = s.doc.createElement('section');
       mkPanel.setAttribute('role', 'dialog'); mkPanel.setAttribute('aria-modal', 'true');
       mkHost.appendChild(mkPanel);
       s.doc.body.appendChild(mkHost);
-      const sheet = s.doc.createElement('section');        // Chat sheet: hidden ATTRIBUTE
+      const sheet = s.doc.createElement('section');
       sheet.setAttribute('role', 'dialog'); sheet.hidden = true;
       s.doc.body.appendChild(sheet);
       s.c.openSaveDialog();
@@ -556,8 +520,6 @@ test('MAJ-19: Backspace aimed at the save dialog or confirm modal never edits th
       s.c.select({ kind: 'node', id: 'n_agent' });
       keyOn(s, s.doc, 'Backspace');
       assert.equal(s.c.template().nodes.some((n) => n.id === 'n_agent'), false, 'Backspace still deletes with no modal up');
-      // The Ask Worca sheet is role="dialog" WITHOUT aria-modal and stays open while
-      // the canvas is used (ask-panel.mjs:202-207, :522) — it never owns the keyboard.
       const ask = s.doc.createElement('section');
       ask.className = 'ask-sheet'; ask.setAttribute('role', 'dialog'); ask.setAttribute('aria-label', 'Chat');
       ask.hidden = false;
@@ -588,8 +550,8 @@ test('the Save dialog follows the pop-up rules: the browser\'s close request on 
     } },
     { name: 'the Escape that closed an untouched Save dialog is not the canvas\'s: the selection stays', run: async () => {
       const s = await open();
-      guardModal(s.doc.createElement('div'));      // the app installs modal-guard's document listeners at load…
-      s.c.suspend(); s.c.resume();                 // …and the composer view resumes after them
+      guardModal(s.doc.createElement('div'));
+      s.c.suspend(); s.c.resume();
       s.c.select({ kind: 'node', id: 'n_agent' });
       const dlg = s.c.openSaveDialog();
       key(s, 'Escape');
@@ -609,11 +571,6 @@ test('the Save dialog follows the pop-up rules: the browser\'s close request on 
   ]);
 });
 
-// --------------------------------------------------------------------- MAJ-6
-// "New canvas" and a saved row's "Open" replace the canvas AND wipe the undo
-// ring, so unsaved work is unrecoverable. Both now ask through the injected
-// `hooks.confirmDiscard` seam; an ABSENT hook proceeds, which is what keeps
-// every headless caller (unit tests, the CDP probe) behaving as before.
 test('MAJ-6: confirmDiscard refused/throwing keeps canvas+undo+dirty, accepted proceeds, clean never asks; loadTemplate stays synchronous', async () => {
   await checkRows([
     { name: 'MAJ-6: a refused confirmDiscard leaves the canvas, the undo ring and the dirty flag untouched', run: async () => {
@@ -652,7 +609,6 @@ test('MAJ-6: confirmDiscard refused/throwing keeps canvas+undo+dirty, accepted p
       assert.equal(s.c.template().nodes.length, 2, 'back to the bare Task/End canvas');
       assert.equal(s.c.undoDepth(), 0);
       assert.equal(s.c.isDirty(), false);
-      // no hook at all => proceed (the headless default)
       const s2 = await open();
       s2.c.spawn({ key: 'planner' });
       assert.equal(s2.c.isDirty(), true);
@@ -680,10 +636,6 @@ test('MAJ-6: confirmDiscard refused/throwing keeps canvas+undo+dirty, accepted p
   ]);
 });
 
-// ------------------------------------------------------------- MAJ-4 · C-3
-// Two rows the composer must never save IN PLACE: the built-in Default (whose
-// name re-mints the reserved id `wf_default`, C-3) and a plugin-owned row (whose
-// edits `worca plugin update` erases, MAJ-4). Both fall back to Save-a-copy.
 const PLUGIN_ROW = () => ({
   id: 'wfp_demo-plug_flow', name: 'demo-plug example flow', version: 2, domain: 'coding',
   origin: 'plugin:demo-plug', nodes: fixture().nodes, wires: fixture().wires,
@@ -725,7 +677,6 @@ test('MAJ-4: a plugin-owned row defaults to Save-a-copy with a note; a user row 
       await new Promise((r) => setTimeout(r, 0));
       assert.equal(posts[0].id, undefined, 'the plugin row id is never overwritten');
       assert.equal(posts[0].name, 'demo-plug example flow copy');
-      // …and the copy, once saved, is an ordinary user row again.
       assert.equal(s.c.origin(), '', 'markSaved clears the plugin provenance');
     } },
     { name: 'MAJ-4: an ordinary user row still saves IN PLACE, with no note', run: async () => {
@@ -744,16 +695,6 @@ test('MAJ-4: a plugin-owned row defaults to Save-a-copy with a note; a user row 
   ]);
 });
 
-// -------------------------------------------------------------------- MAJ-18
-// hitWireAt used to regex-scrape the painted `d` and test the click against 49
-// SAMPLE POINTS, so wherever the curve is longer than ~500 px the sample gap
-// exceeds the 6px tolerance and points exactly ON the drawn line are not hits
-// (up to 37.7% of the curve on the shipped wf_full). The hit test now reads the
-// EXACT painted polyline (view.wireRoute) and measures point-to-SEGMENT per leg,
-// so there is no sampling and no second curve to keep in sync. Both wires below
-// are seed-sized.
-
-/** Every point on a routed polyline, walked at 1px steps. */
 function walk(pts) {
   const out = [];
   for (let i = 1; i < pts.length; i += 1) {
@@ -764,21 +705,16 @@ function walk(pts) {
   return out;
 }
 
-/** fixture() stretched so task→agent spans ~780px, plus a 700px-span loop wire. */
 function longFixture() {
   const tpl = fixture();
-  tpl.nodes[1].x = 1060;                       // n_agent
-  tpl.nodes[2].x = 2400;                       // n_end
-  // n_rev sits to the RIGHT of n_agent, so its review loop runs backwards over
-  // a 720px span — the shape wf_full's w15 (670px) has.
+  tpl.nodes[1].x = 1060;
+  tpl.nodes[2].x = 2400;
   tpl.nodes.push({ id: 'n_rev', kind: 'agent', key: 'planner', x: 1560, y: 620, config: {} });
   tpl.wires.push({ id: 'w3', from: { node: 'n_agent', port: 'plan' }, to: { node: 'n_rev', port: 'task' } });
-  // the amber review loop: n_rev.review -> n_agent.fix, drawn bowed
   tpl.wires.push({ id: 'w4', from: { node: 'n_rev', port: 'review' }, to: { node: 'n_agent', port: 'fix' }, config: { maxCycles: 2 } });
   return tpl;
 }
 
-/** The two endpoints the PAINTER used for `wireId`. */
 function drawn(c, wireId) {
   const tpl = c.template();
   const w = tpl.wires.find((x) => x.id === wireId);
@@ -803,8 +739,6 @@ test('MAJ-18: hit-testing follows the drawn route (long + loop wires), mid-route
         for (const p of walk(pts)) {
           const hit = s.c._internal.hitWireAt(p);
           if (!hit) { dead += 1; continue; }
-          // A first-match scan may legitimately return another wire — but only one
-          // that genuinely runs through this point too (wires still cross).
           if (hit.id !== id) {
             assert.ok(hitRoute(s.c.view.wireRoute(hit.id), p), `${id}: ${hit.id} won a point it does not touch`);
           }
@@ -839,15 +773,11 @@ test('a routed model locks the sub-agent select; a plain model keeps it editable
     efforts: ['max'], subagentModels: ['sonnet', 'opus', 'fable', 'auto', 'inherit'],
   });
   s.c.select({ kind: 'node', id: 'n_agent' });
-  // Seed a stored pin FIRST so the lock's preservation promise is observable
-  // (the change repaints synchronously — re-query every element afterwards).
   const seed = s.el.insBody.querySelector('[data-field="subagentModel"]');
   seed.value = 'sonnet';
   seed.dispatchEvent(new s.win.Event('change', { bubbles: true }));
   const model = s.el.insBody.querySelector('[data-field="model"]');
   model.value = 'ds-stable';
-  // Guard against the silent-miss path: with no matching <option>, jsdom yields
-  // '' and the change handler would DELETE config.model instead of setting it.
   assert.equal(model.value, 'ds-stable', 'the ds-stable option came from setModels');
   model.dispatchEvent(new s.win.Event('change', { bubbles: true }));
   s.c.select(null); s.c.select({ kind: 'node', id: 'n_agent' });
@@ -858,7 +788,6 @@ test('a routed model locks the sub-agent select; a plain model keeps it editable
   assert.equal(locked.options[0].value, 'sonnet', 'the locked option carries the stored value');
   assert.equal(s.c.template().nodes.find((n) => n.id === 'n_agent').config.subagentModel, 'sonnet',
     'the stored pin survives the lock untouched');
-  // Switching back to a plain model restores the full control, pin intact.
   const model2 = s.el.insBody.querySelector('[data-field="model"]');
   model2.value = 'claude-opus-5-5';
   model2.dispatchEvent(new s.win.Event('change', { bubbles: true }));
@@ -869,7 +798,6 @@ test('a routed model locks the sub-agent select; a plain model keeps it editable
   assert.equal(free.value, 'sonnet', 'the preserved pin is re-selected after unlocking');
 });
 
-// ---- script cards (P1b) ----
 const SHELL = { key: 'shell', displayName: 'Shell', runtime: 'shell', color: 'amber', ports: 'config', verdict: { filename: 'shell-cycle{cycle}.json' },
   defaultPorts: { inputs: [{ id: 'in', type: 'md', required: false }], outputs: [{ id: 'log', type: 'md', when: 'always', filename: 'shell-cycle{cycle}.md' }] },
   params: [{ id: 'command', type: 'command', required: true }] };
@@ -914,7 +842,6 @@ test('script inspector edits commit params, timeout and ports through the undo r
   s.c.undo();
   assert.equal(s.c.template().nodes.find((n) => n.id === node.id).config.ports.outputs.length, 2, 'every port edit is one undo step');
   assert.equal(s.c.undoDepth(), depth - 1);
-  // The runner treats a whitespace-only command as no command (shellCommand trims it): the editor must not store one.
   change('[data-field="param:command"]', (x) => { x.value = '  \n '; });
   assert.equal('params' in s.c.template().nodes.find((n) => n.id === node.id).config, false, 'a whitespace-only command deletes the key');
   assert.ok(body.querySelector('textarea[data-field="param:command"]').closest('.ins-f').classList.contains('ins-missing'));
@@ -925,9 +852,7 @@ test('script inspector edits commit params, timeout and ports through the undo r
   assert.ok(body.querySelector('textarea[data-field="param:command"]').closest('.ins-f').classList.contains('ins-missing'));
 });
 
-// ── node time limits (#1646): n_agent plays n_impl and n_rev plays n_review ──
-const tick = () => new Promise((r) => setTimeout(r, 0));          // let scheduleValidate run
-/** An open composer on two wired agent nodes, with the typing helpers of the limit fields. */
+const tick = () => new Promise((r) => setTimeout(r, 0));
 async function limitEditor(template = loopFixture()) {
   const s = await open({ template });
   const field = (key) => {
@@ -1000,7 +925,6 @@ test('R-ux-3, R-ux-6: typing 0 shows a message under the field and refuses Save 
     assert.equal(e.field('timeLimitMinutes').getAttribute('aria-invalid'), 'true');
     assert.equal(e.s.el.save.disabled, true);
     assert.equal(e.s.el.errors.hidden, false, 'the validation chip counts it');
-    // The first keystroke of the fix removes the error line (fieldError's own listener).
     e.field('timeLimitMinutes').dispatchEvent(new e.s.win.Event('input', { bubbles: true }));
     assert.equal(e.error('timeLimitMinutes'), null);
     await e.type('timeLimitMinutes', fix);
@@ -1064,9 +988,6 @@ test('config-port edits carry their wires: rename/remove and the params-port tog
       idBox.value = 'notes';
       idBox.dispatchEvent(new s.win.Event('change', { bubbles: true }));
       assert.equal(s.c.template().wires.find((w) => w.id === 'w_in').to.port, 'notes', 'a rename rewires');
-      // Wires follow a port BY ID, so an id that is blank, reserved or already taken on that side is refused and the
-      // box snaps back: passing through '' would strand the wire on a port that cannot be drawn, and two ports
-      // sharing an id would hand one port's wires to the other on the next rename.
       const depth0 = s.c.undoDepth();
       body.querySelector('[data-port-add="inputs"]').dispatchEvent(new s.win.Event('click', { bubbles: true }));
       const refuse = (field, value, keeps) => {
@@ -1112,7 +1033,6 @@ test('config-port edits carry their wires: rename/remove and the params-port tog
       s.c.undo();
       assert.equal(cfg().paramsPort, true);
       assert.equal(s.c.template().wires.some((w) => w.id === 'w_p'), true, 'undo restores the toggle and the wire together');
-      // A config-ported card: while the engine owns `params`, no own input can be renamed onto it (like `await`).
       const WSHELL = { ...SHELL, params: [...SHELL.params, { id: 'target', type: 'string' }] };
       const s2 = await open({ portsFn: portsFnFor(AGENTS, { shell: WSHELL }) });
       s2.c.setScripts({ shell: WSHELL });
@@ -1123,8 +1043,6 @@ test('config-port edits carry their wires: rename/remove and the params-port tog
       rename('params');
       assert.equal(s2.el.insBody.querySelector('[data-field="port:inputs:0:id"]').value, 'in', '"params" is the engine\'s while the toggle is on');
       assert.ok(s2.el.insBody.querySelector('[data-field="paramsPort"]'), 'the toggle is still there to un-tick');
-      // A stuck opt-in (the script grew its OWN `params` input under the card): un-ticking clears V22's error and
-      // leaves the wire alone — it feeds the script's own port now, and the user drew it.
       const OWN = { ...WIRABLE, inputs: [...DIFF.inputs, { id: 'params', type: 'json', required: false }] };
       const s3 = await open({ portsFn: portsFnFor(AGENTS, { shell: SHELL, gitDiff: OWN }) });
       s3.c.setScripts({ shell: SHELL, gitDiff: OWN });
@@ -1154,12 +1072,10 @@ test('code/command params mount the shared code editor (declared language, eight
       ta.value = 'npm test';
       ta.dispatchEvent(new s.win.Event('change', { bubbles: true }));
       assert.deepEqual(s.c.template().nodes.find((n) => n.id === node.id).config.params, { command: 'npm test' });
-      // The repaint that follows a commit rebuilds the editor; the old one must be
-      // gone from the DOM (and, with it, its debounce).
       assert.equal(ta.isConnected, false, 'the previous editor left the DOM');
       const fresh = body.querySelector('textarea[data-field="param:command"]');
       assert.equal(fresh.value, 'npm test');
-      ta.dispatchEvent(new s.win.Event('change', { bubbles: true }));   // a stale node must not throw
+      ta.dispatchEvent(new s.win.Event('change', { bubbles: true }));
       s.c.destroy();
     } },
     { name: 'a code param picks up its declared language and eight rows', run: async () => {
@@ -1228,7 +1144,7 @@ test('a commit inside the inspector keeps the keyboard focus on the same control
   s.c.select({ kind: 'node', id: 'n_agent' });
   const box = s.el.insBody.querySelector('[data-field="awaitAll"]');
   box.focus();
-  box.checked = true;                                    // Space on the focused checkbox
+  box.checked = true;
   box.dispatchEvent(new s.win.Event('change', { bubbles: true }));
   assert.equal(s.c.template().nodes.find((n) => n.id === 'n_agent').config.awaitAll, true);
   assert.equal(box.isConnected, false, 'the commit repainted the body');
@@ -1245,7 +1161,7 @@ test('a Tab that commits a field (change after blur) lands on the NEXT control; 
   const model = s.el.insBody.querySelector('[data-field="model"]');
   model.focus();
   model.dispatchEvent(new s.win.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-  model.blur();                                          // Chrome: the focus has let go when `change` fires
+  model.blur();
   model.dispatchEvent(new s.win.Event('change', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(s.doc.activeElement, s.el.insBody.querySelector('[data-field="effort"]'), 'Tab moved on one control');
@@ -1253,13 +1169,13 @@ test('a Tab that commits a field (change after blur) lands on the NEXT control; 
   s.doc.body.appendChild(out);
   const effort = s.el.insBody.querySelector('[data-field="effort"]');
   effort.dispatchEvent(new s.win.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-  out.focus();                                           // this Tab left the popover for a control that still exists
+  out.focus();
   effort.dispatchEvent(new s.win.Event('change', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(s.doc.activeElement, out, 'a Tab out of the popover stays out');
   const again = s.el.insBody.querySelector('[data-field="effort"]');
   again.focus();
-  again.blur();                                          // a press on plain text: the focus goes to <body>
+  again.blur();
   again.dispatchEvent(new s.win.Event('change', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(s.doc.activeElement, s.doc.body, 'no Tab, no pull back (a waiting chat edit may land)');
@@ -1297,7 +1213,6 @@ test('applyOps refuses a batch that would NOW add a real error (D12): the user d
   const key = s.c.template().nodes.find((n) => n.id === 'n_agent').key;
   assert.equal(s.c.applyOps([{ op: 'add_node', id: 'n_b', kind: 'agent', key, x: 400, y: 400 }], 'chat: add').ok, true);
   const chat = [{ op: 'connect', from: { node: 'n_b', port: 'plan' }, to: { node: 'n_agent', port: 'await' } }];
-  // The user's own wire lands while the turn runs (the canvas stays live); the chat validated `chat` without it.
   assert.equal(s.c.applyOps([{ op: 'connect', from: { node: 'n_agent', port: 'plan' }, to: { node: 'n_b', port: 'task' } }], 'wire').ok, true);
   const depth = s.c.undoDepth();
   const wires = JSON.stringify(s.c.template().wires);
@@ -1308,7 +1223,6 @@ test('applyOps refuses a batch that would NOW add a real error (D12): the user d
   assert.equal(JSON.stringify(s.c.template().wires), wires, 'the wires are unchanged');
   assert.equal(s.c.applyOps([{ op: 'move_node', node: 'n_b', x: 420, y: 420 }], 'chat: move').ok, true, 'a clean batch still applies');
   assert.equal(s.c.undoDepth(), depth + 1);
-  // An error the canvas ALREADY had is not the batch's: the cycle drawn by hand, then a clean chat batch.
   s.c.loadTemplate({ ...fixture(), nodes: [...fixture().nodes, { id: 'n_b', kind: 'agent', key, x: 400, y: 400, config: {} }],
     wires: [...fixture().wires, { id: 'w_u', from: { node: 'n_agent', port: 'plan' }, to: { node: 'n_b', port: 'task' } },
       { id: 'w_c', from: { node: 'n_b', port: 'plan' }, to: { node: 'n_agent', port: 'await' } }] });
@@ -1329,6 +1243,18 @@ test('loadDraft opens a NEW unsaved workflow: no id, dirty, fresh undo ring, new
   assert.equal(s.el.name.value, 'Bug fix');
 });
 
+test('an undone edit does not mark a renamed workflow or a chat draft as saved', async () => {
+  for (const unsaved of [(c) => c.setName('Renamed'), (c) => c.loadDraft({ name: 'Bug fix', domain: 'coding', nodes: fixture().nodes, wires: fixture().wires })]) {
+    const s = await open();
+    unsaved(s.c);
+    s.c.select({ kind: 'node', id: 'n_agent' });
+    key(s, 'ArrowRight');
+    s.c.undo();
+    assert.deepEqual([s.c.undoDepth(), s.c.isDirty()], [0, true]);
+    s.c.destroy();
+  }
+});
+
 test('allLevels: the inspector and the save dialog carry no data-min-level / data-max-level', async () => {
   const s = await open({ allLevels: true });
   s.c.select({ kind: 'node', id: 'n_agent' });
@@ -1346,7 +1272,6 @@ test('a Save in flight saves what it SENT: an edit that lands before the answer 
   dlg.querySelector('.sd-confirm').dispatchEvent(new s.win.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(posts.length, 1, 'the request is out');
-  // The chat's sweep applies a canvas-edit card through applyOps the moment its frame lands.
   assert.equal(s.c.applyOps([{ op: 'move_node', node: 'n_end', x: 990, y: 200 }], 'chat: move').ok, true);
   release();
   for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
@@ -1366,8 +1291,6 @@ test('a field typed for one card and let go after a press selects another commit
   const before = JSON.stringify(other.config);
   const stale = s.el.insBody.querySelector('textarea[data-field="param:command"]');
   stale.value = 'echo half typed';
-  // Chrome: the press re-selects (paintInspector swaps the panel) and the edited field commits as it leaves — its
-  // blur fires `change` while the selection already names the pressed card. jsdom fires no such `change`: model it.
   const swap = s.el.insBody.replaceChildren;
   s.el.insBody.replaceChildren = function (...kids) {
     s.el.insBody.replaceChildren = swap;
@@ -1382,12 +1305,9 @@ test('a field typed for one card and let go after a press selects another commit
   s.c.destroy();
 });
 
-// ---- shell warnings: the card mark, the live path and the large window (Shell Commands) ----
-
 const SH_PORTS = portsFnFor(AGENTS, { shell: SHELL });
 const BAD_CMD = "echo 'hi";
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
-/** task -> script card -> end: a legal canvas, so only the card's own warnings show. */
 function scriptCanvas(id, key, config) {
   return {
     id: 'wf_s', name: 'S', version: 2, domain: 'coding',
@@ -1397,12 +1317,11 @@ function scriptCanvas(id, key, config) {
       { id: 'w2', from: { node: id, port: 'log' }, to: { node: 'n_end', port: 'result' } }],
   };
 }
-/** A canvas holding one wired Shell card whose Command is `command`, the card selected so its inspector is open. */
 async function openShell(command, over = {}) {
   const tpl = scriptCanvas('n_sh', 'shell', { ports: SHELL.defaultPorts, ...(command === undefined ? {} : { params: { command } }) });
   const s = await open({ highlight: async (t) => t, portsFn: SH_PORTS, template: tpl, lintDelayMs: 30, ...over });
   s.c.setScripts({ shell: SHELL });
-  await sleepMs(10);                  // setScripts re-renders bare, then validates on the next turn
+  await sleepMs(10);
   s.c.select({ kind: 'node', id: 'n_sh' });
   return s;
 }

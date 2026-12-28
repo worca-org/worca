@@ -1,7 +1,3 @@
-// test/fanout.test.mjs
-// Unit tests for the bounded-concurrency helper used by the orchestrator's OWN
-// per-project IO (worktree setup, graph builds, checkpoints, staging). Pure: no
-// git, no WORCA_HOME, no spawn — just determinism, cap, and order guarantees.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -41,7 +37,6 @@ test('fanoutCap: 4 by default, WORCA_FANOUT_CAP when positive, else 4', async ()
 
 test('mapWithCap: results are in INPUT order regardless of completion order', async () => {
   const items = [50, 10, 30, 0, 20];
-  // Each task sleeps for its value ms, so completion order != input order.
   const out = await mapWithCap(items, 2, async (n) => {
     await new Promise((r) => setTimeout(r, n));
     return n * 10;

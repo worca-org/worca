@@ -1,8 +1,3 @@
-// The shared reader behind the browser shell's split sources (#919). Before the split it returns the monolith
-// file; after it, the parts listed in the public dir's parts.json, concatenated in order — the same bytes either way.
-// No build step: the server reads per request, cached on each part's mtime and size.
-// It names no repo path on purpose: read-style-css.mjs, read-index-html.mjs and read-server-source.mjs each name their one file,
-// so tools/test-related.mjs links a test only to the file it reads.
 import fs from 'node:fs';
 import path from 'node:path';
 import { isWithin } from './fs-scope.mjs';
@@ -17,8 +12,7 @@ function validEntry(rel, ext) {
 }
 const realOf = (abs) => fs.realpathSync.native(abs);
 
-const manifests = new Map();   // publicDir → { key, value }
-/** The parts manifest, or null on a tree that is not split. Every entry is validated and must exist. */
+const manifests = new Map();
 export function readPartsManifest(publicDir) {
   const root = path.resolve(publicDir);
   const file = path.join(root, MANIFEST);
@@ -52,12 +46,10 @@ export function readPartsManifest(publicDir) {
   return value;
 }
 
-const texts = new Map();       // `${publicDir}\0${kind}` → { key, text, mtimeMs }
-/** { text, mtimeMs } of one shell source: `monolith` on a tree that is not split, else the manifest's `kind` parts. */
+const texts = new Map();
 export function assemble(kind, monolith, publicDir) {
   const m = readPartsManifest(publicDir);
   const files = m ? m[kind].map((rel) => path.join(publicDir, rel)) : [path.join(publicDir, monolith)];
-  // The manifest is cached on its own stat; a part swapped for a symlink out of the public dir since must not be read.
   if (m) for (const f of files) if (!m.real.has(realOf(f))) throw new Error(`parts.json: part ${JSON.stringify(path.relative(publicDir, f))} resolves outside its manifest`);
   const stats = files.map((f) => fs.statSync(f));
   const key = stats.map((s) => `${s.mtimeMs}:${s.size}`).join('|');
@@ -70,12 +62,6 @@ export function assemble(kind, monolith, publicDir) {
 }
 
 const UP_PATH = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
-/**
- * The public-dir-relative path express.static (send) would open for `reqPath`, or null where static itself
- * answers without a file: a bad escape (400), a NUL (400) or a path that climbs above the root (403). `//` and
- * dot segments are resolved; a trailing slash is kept, because static treats `/style.css/` as a directory and
- * misses. Shared by serveStyleCss and isPublicPart, so both see a request the same way static did.
- */
 export function publicRelPath(reqPath) {
   let decoded;
   try { decoded = decodeURIComponent(reqPath); } catch { return null; }
@@ -85,12 +71,6 @@ export function publicRelPath(reqPath) {
   return rel.replace(/^\/+/, '').replace(/^\.\/?$/, '');
 }
 
-/**
- * True when express.static would answer `reqPath` from a part file, the manifest or a folder the split created:
- * the static mount must pass those to the SPA fallback, as before the split. Resolves the path with
- * publicRelPath (then the .html variant when there is no extension) and compares real paths, so `//`, encoded
- * spellings, case variants on a case-insensitive file system and symlinks cannot slip past.
- */
 export function isPublicPart(reqPath, publicDir) {
   const m = readPartsManifest(publicDir);
   if (!m) return false;
@@ -103,7 +83,7 @@ export function isPublicPart(reqPath, publicDir) {
   for (const c of candidates) {
     let real;
     try { real = realOf(c); } catch { continue; }
-    return m.real.has(real);                        // the first existing candidate is what static would serve
+    return m.real.has(real);
   }
   return false;
 }

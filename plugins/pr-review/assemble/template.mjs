@@ -1,5 +1,3 @@
-// plugins/pr-review/assemble/template.mjs — the review comment's summary, rendered from comment.md: placeholders
-// only, no logic. The points themselves are not in it: the review builder posts each one once. Pure.
 import { areaName, cleanText } from './merge.mjs';
 
 export const TEMPLATE_PLACEHOLDERS = ['score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head'];
@@ -17,13 +15,11 @@ export function validateTemplate(text) {
   return errors.length ? { ok: false, errors } : { ok: true };
 }
 
-/** Every placeholder is replaced by its value (a null score reads "–"); values are cleaned like any posted text. */
 export function renderComment(text, values) {
   const out = String(text).replace(PLACEHOLDER, (_, n) => (n === 'areas' ? String(values.areas ?? '') : cleanText(values[n] ?? (n === 'score' ? '–' : ''))));
   return out.length > MAX_CHARS ? out.slice(0, MAX_CHARS) : out;
 }
 
-/** "1 to pause on, 2 before we merge, 3 ideas" from severity counts; '' with none. */
 export function countPhrase(c) {
   const ideas = c.minor + c.suggestion;
   return [
@@ -33,7 +29,6 @@ export function countPhrase(c) {
   ].filter(Boolean).join(', ');
 }
 
-/** One line per lens that applies (scoreReview's `lenses`): security, core, tests, design, then a project's own by name. */
 export function renderAreas(lenses) {
   const own = Object.keys(lenses).filter((l) => !ORDER.includes(l)).sort();
   return [...ORDER.filter((l) => lenses[l]), ...own].filter((l) => lenses[l].applies).map((l) => {

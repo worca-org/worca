@@ -1,14 +1,8 @@
-// test/wsmap-yaml-file-budget.test.mjs
-// A crafted YAML file of many small documents, each with alias fan-out, gave every document its own node budget:
-// 128 KiB ran extract out of memory. loadYaml now spends ONE budget per file (MAX_NODES, or the file's length when
-// larger, so alias-free YAML is never cut) and says so in `cut` — never in `errors`, whose first entry callers
-// report as is. Each YAML detector reports a cut file the way it reports a parse error: one unresolved item.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as yaml from '../src/core/workspace-map/detectors/lib/yaml.mjs';
 import { detectorById } from '../src/core/workspace-map/detectors/index.mjs';
 
-// One small document whose aliases fan out to 10^6 leaves (6 levels of 10).
 const BOMB = [
   'a: &a [x,x,x,x,x,x,x,x,x,x]',
   'b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]',
@@ -22,7 +16,6 @@ const { loadYaml } = yaml;
 const yamlProblem = (...args) => yaml.yamlProblem?.(...args);
 const docs = (n, head = () => '') => Array.from({ length: n }, (_, i) => head(i) + BOMB).join('---\n');
 const member = { key: 'm', name: 'm', dir: '/w/m', projectDir: '/w/m' };
-/** values a `js` tree holds (containers and scalars) */
 const size = (v) => (Array.isArray(v) ? 1 + v.reduce((n, x) => n + size(x), 0)
   : v && typeof v === 'object' ? 1 + Object.values(v).reduce((n, x) => n + size(x), 0) : v == null ? 0 : 1);
 
@@ -40,7 +33,7 @@ test('lib/yaml: the documents of a file share one node budget — 16 alias-bomb 
 });
 
 test('lib/yaml: alias-free YAML is never cut — 210 001 nodes in one spec-sized document, three ordinary manifests', () => {
-  const flat = loadYaml(`[${'1,'.repeat(210000)}1]\n`, { maxBytes: 1024 * 1024 }); // 410 KiB, no alias
+  const flat = loadYaml(`[${'1,'.repeat(210000)}1]\n`, { maxBytes: 1024 * 1024 });
   assert.equal(flat.cut, false);
   assert.equal(size(flat.docs[0].js), 210002, 'every item read');
   assert.equal(yamlProblem(flat), null);
@@ -85,7 +78,6 @@ test('api-asyncapi reports a cut of its own walks: AsyncAPI 3 operations that al
 
 test('api-asyncapi: once its walk budget is spent, no later operation is reported as an unknown action', () => {
   const id36 = (i) => i.toString(36);
-  // Every operation sends to one channel, through a merge-amplified map: the walk budget runs out part-way.
   const text = `asyncapi: 3.0.0\nchannels:\n  c0: {address: orders.created}\nx-a: &a {${Array.from({ length: 100 }, (_, i) => `k${id36(i)}: 0`).join(', ')}}\n`
     + `x-b: &b {<<: [${Array(10).fill('*a').join(', ')}], action: send, channel: {$ref: '#/channels/c0'}}\n`
     + `operations:\n${Array.from({ length: 140 }, (_, i) => `  o${id36(i)}: *b\n`).join('')}`;
@@ -99,7 +91,7 @@ test('the YAML detectors report a cut file as too large: one unresolved item eac
   for (const [id, rel, head, reason, files = [rel, 'app.js']] of [
     ['deploy-compose', 'docker-compose.yml', () => 'services: {}\n', 'yaml parse error: yaml too large'],
     ['deploy-k8s', 'deploy/app.yaml', (i) => `apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c${i}}\n`, 'yaml parse error: yaml too large'],
-    ['deploy-k8s', 'chart/values.yaml', () => '', 'yaml parse error: yaml too large', ['chart/Chart.yaml', 'chart/values.yaml', 'app.js']], // Helm values
+    ['deploy-k8s', 'chart/values.yaml', () => '', 'yaml parse error: yaml too large', ['chart/Chart.yaml', 'chart/values.yaml', 'app.js']],
     ['config-env', 'config/app.yml', () => '', 'parse error: yaml too large'],
     ['api-openapi', 'api/spec.yaml', (i) => (i === 0 ? 'openapi: 3.0.0\n' : ''), 'parse error: yaml too large'],
     ['api-asyncapi', 'api/async.yaml', (i) => (i === 0 ? 'asyncapi: 2.6.0\n' : ''), 'parse error: yaml too large'],
@@ -112,9 +104,6 @@ test('the YAML detectors report a cut file as too large: one unresolved item eac
     assert.deepEqual((r?.unresolved || []).map((u) => [u.file, u.line, u.reason]), [[rel, 1, reason]], `${id} ${rel}`);
   }
 });
-
-// Ordinary large YAML is never cut. Plain YAML (compose, Kubernetes, Helm values) is read up to YAML_MAX_BYTES, spec files
-// up to 1 MiB; alias-free YAML there, and the usual anchor idiom, stay far inside a file's budget.
 
 test('deploy-k8s reads a rendered bundle of small documents at the plain-YAML cap whole: no cut, every Deployment, Service and ConfigMap', () => {
   const triple = (i) => [
@@ -146,7 +135,6 @@ test('deploy-compose reads the anchor idiom whole: one `x-common` anchor merged 
   const ctx = { member, members: [member], files: ['docker-compose.yml', 'src/app.js'], state: {} };
   const r = detectorById('deploy-compose').detect({ rel: 'docker-compose.yml', text }, ctx);
   assert.deepEqual(r.unresolved, [], 'no yaml too large');
-  // each service is this member's only through the merged `build: .`: a service the merge missed names nobody
   const names = Array.from({ length: 20 }, (_, i) => [`svc-${i}`, `acme-svc-${i}`]).flat();
   assert.deepEqual(r.aliases.map((a) => a.value).sort(), names.sort(), 'every service');
   assert.deepEqual(r.facts.map((x) => [x.kind, x.key]).sort(), [['db', 'db:app'], ['service', 'db']], 'the merged depends_on and environment');
@@ -159,7 +147,7 @@ test('api-openapi reads a dense spec at the 1 MiB read cap whole: over 200 000 n
   let len = head.length + 2;
   for (let i = 0; len + op(i).length + 1 <= 1024 * 1024; i += 1) { ops.push(op(i)); len += op(i).length + 1; }
   const text = `${head}${ops.join(',')}}}`;
-  assert.ok(text.length <= 1024 * 1024 && ops.length * 6 > 200000, `${text.length} bytes, ${ops.length} paths`); // 6 nodes a path
+  assert.ok(text.length <= 1024 * 1024 && ops.length * 6 > 200000, `${text.length} bytes, ${ops.length} paths`);
   assert.equal(loadYaml(text, { json: true, maxBytes: 1024 * 1024 }).cut, false);
   const ctx = { member, members: [member], files: ['api/openapi.json'], state: {} };
   const r = detectorById('api-openapi').detect({ rel: 'api/openapi.json', text }, ctx);

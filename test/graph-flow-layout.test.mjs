@@ -14,7 +14,6 @@ const BASE = {
   end: { inputs: [{ id: 'result', type: 'any', required: true }], outputs: [] },
   agent: AGENT_PORTS,
 };
-/** Registry-free ports: the SHAPE of a v2 template's ports, no agent key consulted. */
 function portsFn(n) {
   if (n.kind === 'or') {
     const k = (n.config && n.config.arity) || 2;
@@ -85,10 +84,8 @@ test('routes never enter a card body, lanes never overlap, trunks share a lane, 
     for (const r of rects) assert.ok(!crossesCard(pts, r), `${id} crosses a card`);
     for (const p of pts) assert.ok(p.x >= 0 && p.x <= 702 && p.y >= 0 && p.y <= lay.height, `${id} leaves the host at ${p.x},${p.y}`);
   }
-  // trunk: w6/w7/w8 leave n3.plan and share the vertical lane right of n3
   const xOf = (id) => routes.get(id)[1].x;
   assert.equal(xOf('w6'), xOf('w7')); assert.equal(xOf('w7'), xOf('w8'));
-  // lanes: two vertical legs in the same channel with overlapping y ranges have distinct x unless they share a trunk
   const legs = [];
   for (const [id, pts] of routes) for (let i = 1; i < pts.length; i += 1) if (Math.abs(pts[i].x - pts[i - 1].x) < 0.01) legs.push({ id, x: pts[i].x, y0: Math.min(pts[i].y, pts[i - 1].y), y1: Math.max(pts[i].y, pts[i - 1].y) });
   const srcOf = (id) => { const w = tpl.wires.find((x) => x.id === id); return `${w.from.node}.${w.from.port}`; };
@@ -96,8 +93,7 @@ test('routes never enter a card body, lanes never overlap, trunks share a lane, 
     if (a === b || a.id === b.id) continue;
     if (Math.abs(a.x - b.x) < 0.01 && overlap(a.y0, a.y1, b.y0, b.y1)) assert.equal(srcOf(a.id), srcOf(b.id), `${a.id}/${b.id} overlap without sharing a trunk`);
   }
-  // loop badges: on a horizontal leg of their own route, outside every card, at the gutter y
-  for (const id of ['w5', 'w14']) {          // w13 (n7 → n_or) is a direct neighbour wire at 3 per row
+  for (const id of ['w5', 'w14']) {
     const b = badges.get(id); const pts = routes.get(id);
     assert.ok(pts.some((p, i) => i > 0 && Math.abs(p.y - pts[i - 1].y) < 0.01 && Math.abs(b.y - p.y) < 0.01 && b.x >= Math.min(p.x, pts[i - 1].x) && b.x <= Math.max(p.x, pts[i - 1].x)), `${id} badge sits on its gutter run`);
     for (const r of rects) assert.ok(!(b.x > r.x && b.x < r.x + r.w && b.y > r.y && b.y < r.y + r.h), `${id} badge inside a card`);
@@ -105,8 +101,6 @@ test('routes never enter a card body, lanes never overlap, trunks share a lane, 
 });
 
 test('narrow host (310 → 1 per row): every wire still routes inside the host and outside every card (A30)', () => {
-  // Every return leg lands in the LEFT pad here (perRow 1 ⇒ chB is always 0), so the pad needs 4+ lanes: the mockup's
-  // fixed 5px pitch put lane 3 at x = −3 (measured in the dry-run); pitchFor tightens the pitch so lanes stay in [2, 12].
   const tpl = theme(); const lay = flowLayout(tpl, portsFn, { width: 310, agentOrder: ORDER });
   assert.equal(lay.perRow, 1);
   const { routes } = routeFlow(flowAnchors(tpl, portsFn, lay), lay);
@@ -120,10 +114,6 @@ test('narrow host (310 → 1 per row): every wire still routes inside the host a
   assert.ok(padXs.length && padXs.every((x) => x >= 2 && x <= 12), `left-pad lanes inside [2, 12]: ${[...new Set(padXs)].join(',')}`);
 });
 
-// The screenshot bug: a one-row proposal whose reviewer loops back to the implementer routes that
-// wire through the BOTTOM gutter and paints a `N×` badge centred on it. The height billed only the
-// cards (lastRow + pad), so the badge — half of it below the gutter y — sat on the host's border and
-// read as clipped. The bottom band must be billed, and the vertical pad kept clear under it.
 test('a loop in the LAST row is billed: the badge clears the host edge by the full vertical pad', () => {
   const tpl = { version: 2, nodes: [
     { id: 'n_task', kind: 'task', x: 0, y: 0, config: {} }, A('n1'), A('n2'), { id: 'n_end', kind: 'end', x: 0, y: 0, config: {} },
@@ -138,18 +128,16 @@ test('a loop in the LAST row is billed: the badge clears the host edge by the fu
   assert.ok(b.y > lay.rows[0].top + lay.rows[0].h, 'the loop badge sits in the bottom gutter');
   assert.ok(b.y + FLOW_BADGE_H / 2 + FLOW_PAD_Y <= lay.height,
     `badge bottom ${b.y + FLOW_BADGE_H / 2} + pad ${FLOW_PAD_Y} must fit in ${lay.height}`);
-  // two trunks in the same gutter take a second lane — the band grows with them
   const two = { version: 2, nodes: [...tpl.nodes, A('n3')], wires: [
     ...tpl.wires.filter((w) => w.id !== 'w4'), W('w4', 'n2.plan', 'n3.task'),
     W('w5', 'n3.review', 'n2.fix', { maxCycles: 2 }), W('w6', 'n3.plan', 'n_end.result'),
   ] };
-  const lay2 = flowLayout(two, portsFn, { width: 1040, agentOrder: ['n1', 'n2', 'n3'] });   // 5 cards, still one row
+  const lay2 = flowLayout(two, portsFn, { width: 1040, agentOrder: ['n1', 'n2', 'n3'] });
   assert.equal(lay2.rows.length, 1);
   const b2 = routeFlow(flowAnchors(two, portsFn, lay2), lay2).badges;
   for (const id of ['w3', 'w5']) {
     assert.ok(b2.get(id).y + FLOW_BADGE_H / 2 + FLOW_PAD_Y <= lay2.height, `${id} badge crowds the host edge`);
   }
-  // and a graph with nothing under the last row keeps the plain pad — no dead band
   const flat = flowLayout({ version: 2, nodes: tpl.nodes, wires: tpl.wires.filter((w) => w.id !== 'w3') }, portsFn, { width: 760, agentOrder: ['n1', 'n2'] });
   assert.equal(flat.height, flat.rows[0].top + flat.rows[0].h + FLOW_PAD_Y, 'no bottom gutter ⇒ just the pad');
 });
@@ -177,7 +165,7 @@ test('every row reserves its label row above the cards; a same-row loop in the l
       { id: 'w4', from: { node: 'n_r', port: 'ok' }, to: { node: 'n_e', port: 'result' } },
     ],
   };
-  const lay = flowLayout(tpl, LOOP_PORTS, { width: 2000, scale: 0.65, band: false });   // one row
+  const lay = flowLayout(tpl, LOOP_PORTS, { width: 2000, scale: 0.65, band: false });
   assert.equal(lay.rows[0].top, 28 + LABEL_H * 0.65);
   assert.equal(lay.bottomBand, SWOOP_DROP * 0.65 + FLOW_BADGE_H / 2 + 1, 'the drop scales, the 18px pill does not');
 });

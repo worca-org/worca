@@ -1,5 +1,3 @@
-// Pinpoint (#669): src/core/pinpoint.mjs — input validation, the prompts, the alternatives parser, and runPinpoint's
-// no-tools spawn (an injected runner stands in for the Claude CLI).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -44,7 +42,6 @@ test('parseAlternatives reads bare, fenced and wrapped JSON, and drops junk', ()
   assert.deepEqual(parseAlternatives(JSON.stringify({ alternatives: [{ detail: 'untitled' }] })), []);
 });
 
-/** A fake runClaude: records its options, plays `events` through onEvent, resolves with `text`. */
 function fakeRun({ events = [], text = '' } = {}) {
   const calls = [];
   const run = async (o) => {

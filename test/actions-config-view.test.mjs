@@ -1,5 +1,3 @@
-// test/actions-config-view.test.mjs — the Actions config editors of ui/public/actions-config-view.mjs
-// (issue #529): the project editor (Setup, Actions, Built in) and the workspace stack editor.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -56,7 +54,6 @@ test('Add action appends an empty row; port rows validate inline', () => {
   assert.ok(err.hidden, 'a valid port clears the error');
   assert.equal(readEditorForm(root).actions[0].env[0].value, 4417);
 
-  // A text row never validates as a port; switching it to port does.
   const row2 = root.querySelectorAll('.ac-action')[1];
   fire(row2.querySelector('.ac-add-env'), 'click');
   const envRow = row2.querySelector('.ac-env-row');
@@ -121,7 +118,6 @@ test('stack editor: changing a member refills its actions; add/remove steps renu
   assert.deepEqual(saved[0].stacks[1], { id: '', label: '', kind: 'service', steps: [] });
 });
 
-// #555: a server ActionConfigError.field names an input; the app puts the error on it.
 test('editorFieldEl resolves ActionConfigError fields to the editor inputs', () => {
   const cfg = CFG();
   cfg.actions.push({ id: 'test', label: 'Test', kind: 'task', cmd: 'npm test', cmdWin32: null, cwd: '.', env: [], openUrl: null, ready: { kind: 'immediate' } });

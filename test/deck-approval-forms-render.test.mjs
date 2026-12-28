@@ -1,7 +1,3 @@
-// test/deck-approval-forms-render.test.mjs — the acceptance view of the two deck gates. Each
-// form goes through the real gate 2 (files snapshotted) and is drawn by the real form renderer
-// in jsdom: the user sees tabs, one keep/rework/cut row per slide, the section rank and the
-// preview images, and an untouched form submits the approval. Needs jsdom (node_modules).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -14,9 +10,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const meta = async (key) => JSON.parse(await readFile(new URL(`../agents/${key}.meta.json`, import.meta.url), 'utf8'));
-const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');   // a PNG signature: enough for the sniffer
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 
-/** Gate 2 on `data` (default: the form's example) with `files` written into a fresh pipeline dir. */
 async function gate2(key, form, files, data) {
   const agentMeta = await meta(key);
   const pdir = tmpDir('deck-gate-');

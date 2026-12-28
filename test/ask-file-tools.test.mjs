@@ -1,5 +1,3 @@
-// test/ask-file-tools.test.mjs — Codex chats' worca file tools (cascading-settings-design.md D13, §8 test 15):
-// allowed under wt/**, att/** and the memory mount; every ASK_DENY_RULES path refused; symlinks resolved.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync, readFileSync } from 'node:fs';
@@ -7,10 +5,13 @@ import { execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAskFileReader, askFileRoots, defaultFileDeps, AskFileError, ASK_FILE_LIMITS } from '../src/core/ask/file-deps.mjs';
-import { createAskTools, AskToolError, MCP_CONTENT, MCP_MEDIA_MAX_BYTES } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
+import { MCP_CONTENT, MCP_MEDIA_MAX_BYTES } from '../src/core/ask/tools.mjs';
 import { createRpcServer } from '../src/core/ask/rpc-server.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
+import { withEnv } from './helpers/with-env.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'symlinks need privileges on Windows' } : {};
 const T = 'ask_00000001';
@@ -26,7 +27,7 @@ put(join(wt, 'src', 'b.txt'), 'two words\n');
 put(join(wt, '.env'), 'TOKEN=abc\n');
 put(join(wt, 'cfg', 'secrets.json'), '{"k":"v"}\n');
 put(join(wt, '.worca-cc', 'store', 'x.log'), 'run log\n');
-put(join(wt, '.ssh', 'id_test'), 'PRIVATE\n');           // denied through ~/.ssh/** with home = wt (below)
+put(join(wt, '.ssh', 'id_test'), 'PRIVATE\n');
 put(join(wt, 'bin.dat'), Buffer.from([0x50, 0x00, 0x51]));
 put(join(att, 'att_00000001.txt'), 'attached text\n');
 put(join(mem, 'style.md'), 'Use tabs.\n');
@@ -118,7 +119,6 @@ test('grep: a catastrophically backtracking pattern is stopped at the time limit
 });
 
 test('grep: each search worker loads only the reader and its small imports, not the Worca home\'s database or settings', () => {
-  // Those modules (projects.mjs → db.mjs, store.mjs, settings.mjs) once made up about a third of a worker's start.
   const seen = new Set();
   const visit = (file) => {
     if (seen.has(file)) return;
@@ -127,8 +127,10 @@ test('grep: each search worker loads only the reader and its small imports, not 
   };
   const askDir = dirname(fileURLToPath(new URL('../src/core/ask/grep-worker.mjs', import.meta.url)));
   visit(join(askDir, 'grep-worker.mjs'));
-  const rel = [...seen].map((f) => f.slice(dirname(askDir).length + 1).split('\\').join('/')).sort();
-  assert.deepEqual(rel, ['ask/deny-rules.mjs', 'ask/file-reader.mjs', 'ask/grep-worker.mjs', 'ask/redact.mjs', 'chat/redact.mjs', 'secrets/files.mjs']);
+  const srcDir = dirname(dirname(askDir));
+  const rel = [...seen].map((f) => f.slice(srcDir.length + 1).split('\\').join('/')).sort();
+  assert.deepEqual(rel, ['core/ask/deny-rules.mjs', 'core/ask/file-reader.mjs', 'core/ask/grep-worker.mjs', 'core/ask/redact.mjs', 'core/chat/redact.mjs',
+    'core/fs-atomic.mjs', 'core/fs-scope.mjs', 'core/regular-file.mjs', 'core/secrets/files.mjs', 'shared/secret-redact.mjs']);
 });
 
 test('grep: the turn ending stops a running search', async () => {
@@ -239,4 +241,71 @@ test('the MCP server sends a media result\'s block after its JSON text, and drop
   const srv = createRpcServer({ tools: { list: () => [{ name: 'm' }], call: async () => ({ name: 'a.png', [MCP_CONTENT]: [{ type: 'image', data: 'QQ==', mimeType: 'image/png' }] }) }, write: (l) => lines.push(JSON.parse(l)) });
   await srv.feed(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'm', arguments: {} } }));
   assert.deepEqual(lines[0].result.content, [{ type: 'text', text: '{"name":"a.png"}' }, { type: 'image', data: 'QQ==', mimeType: 'image/png' }]);
+});
+
+test('read_file and grep redact before they cut: a long line, a private key across a page border, one line of it', async () => {
+  const TOKEN = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2';
+  const KEY = ['-----BEGIN PRIVATE KEY-----', 'MIIEvAIBADANBg', 'kqhkiG9w0BAQEF', '-----END PRIVATE KEY-----'];
+  const file = put(join(wt, 'src', 'keys.txt'), ['top', `${'x'.repeat(ASK_FILE_LIMITS.lineMaxChars - 10)} ${TOKEN}`, ...KEY, 'after the key', ''].join('\n'));
+  try {
+    const real = createAskFileReader({ roots: askFileRoots({ home, threadId: T }), home: wt });
+    const long = real.readFile({ path: file, offset: 2, limit: 1 });
+    assert.doesNotMatch(long.text, /ghp_A/);
+    const inKey = real.readFile({ path: file, offset: 4, limit: 1 });
+    assert.equal(inKey.text, '     4\t<redacted>');
+    assert.equal(real.readFile({ path: file, offset: 7 }).text, '     7\tafter the key', 'line numbers stay the file\'s own');
+    assert.equal(real.readFile({ path: file }).totalLines, 7);
+    assert.deepEqual((await real.grep({ pattern: 'ghp_|MIIE|after', path: file })).matches.map((m) => [m.line, m.text.slice(-14)]),
+      [[2, 'xxxx ghp_<reda'], [4, '<redacted>'], [7, 'after the key']]);
+  } finally { rmSync(file, { force: true }); }
+});
+
+test('a root typed in another Unicode form than on disk is still read', { skip: process.platform !== 'darwin' && 'only macOS opens a name in another Unicode form' }, () => {
+  const stored = join(realpathSync(tmpDir('worca-ask-spelled-')), 'E\u0301te\u0301');
+  mkdirSync(stored);
+  writeFileSync(join(stored, 'a.txt'), 'IN\n');
+  const typed = stored.normalize('NFC');
+  const r = createAskFileReader({ roots: [typed], home: typed, redact: (s) => s });
+  for (const at of [typed, stored]) assert.match(r.readFile({ path: join(at, 'a.txt') }).text, /IN/);
+});
+
+test('a folder swapped for a link after the path was checked hands over nothing', POSIX, async () => {
+  const base = realpathSync(tmpDir('worca-ask-swap-'));
+  mkdirSync(join(base, 'root', 'src'), { recursive: true });
+  mkdirSync(join(base, 'vault'));
+  writeFileSync(join(base, 'root', 'src', 'a.txt'), 'IN\n');
+  writeFileSync(join(base, 'vault', 'a.txt'), 'SECRET\n');
+  const r = createAskFileReader({ roots: [join(base, 'root')], home: base, redact: (s) => s });
+  const path = join(base, 'root', 'src', 'a.txt');
+  assert.match(r.readFile({ path }).text, /IN/);
+  const { flips } = await swappedWhileOpened({ folder: join(base, 'root', 'src'), target: join(base, 'vault') }, () => assert.throws(() => r.readFile({ path }), /is a binary file|not/));
+  assert.equal(flips, 1);
+});
+
+test('defaultFileDeps: a Worca home typed in another spelling: the chat reads its own files by either path, and nothing else', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('ask-files-typed-');
+  const own = put(join(disk, '.worca-cc', 'ask', T, 'att', 'att_00000001.txt'), 'attached text\n');
+  put(join(disk, '.worca-cc', 'ask', T, 'wt', 'w1', '.env'), 'TOKEN=abc\n');
+  const strays = [put(join(disk, '.worca-cc', 'ask', 'ask_0000beef', 'att', 'a.txt')), put(join(disk, '.worca-cc', 'settings.txt')), put(join(disk, 'beside.txt'))];
+  for (const { how, path } of typed) {
+    await withEnv({ WORCA_HOME: path }, async () => {
+      const { files } = defaultFileDeps({ threadId: T, env: { WORCA_ASK_ENGINE: 'codex' } });
+      const asTyped = (p) => join(path, p.slice(disk.length));
+      for (const p of [own, asTyped(own)]) assert.match(files.readFile({ path: p }).text, /attached text/, `${how}: ${p}`);
+      assert.deepEqual(files.glob({ pattern: '**/*.txt', path: join(path, '.worca-cc', 'ask', T, 'att') }).paths, [own], how);
+      for (const p of strays.flatMap((x) => [x, asTyped(x)])) assert.throws(() => files.readFile({ path: p }), /outside this chat's/, `${how}: ${p}`);
+      assert.throws(() => files.readFile({ path: join(path, '.worca-cc', 'ask', T, 'wt', 'w1', '.env') }), /protected/, how);
+    });
+  }
+});
+
+test('the ~/ rules hold when the home folder is typed in another spelling, or is a link', () => {
+  const { disk, typed } = respelledTmpDir('ask-home-typed-');
+  const key = put(join(disk, '.ssh', 'id_test'), 'PRIVATE\n');
+  const homes = [{ how: 'as on the disk', path: disk }, ...typed];
+  if (process.platform !== 'win32') { const link = join(root, 'home-link'); symlinkSync(disk, link); homes.push({ how: 'a link', path: link }); }
+  for (const { how, path } of homes) {
+    const files = createAskFileReader({ roots: [disk], home: path, redact: (s) => s });
+    assert.throws(() => files.readFile({ path: key }), /protected \(Read\(~\/\.ssh\/\*\*\)\)/, how);
+  }
 });

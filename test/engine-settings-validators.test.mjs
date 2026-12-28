@@ -1,6 +1,3 @@
-// test/engine-settings-validators.test.mjs — Settings › Models' utility pickers are Claude slots
-// in this release (cascading-settings-design.md D10; the Codex slots arrive with the engine cards):
-// a Codex id is a 400 that names it, validated before anything is written.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -40,7 +37,6 @@ test('a Codex id in a Claude utility setting is a 400 naming it; nothing is writ
     const r = await post({ [key]: value, theme: 'dark' });
     assert.equal(r.status, 400, key);
     const body = await r.json();
-    // #555: the error names the setting by its visible label, and `field` by its key.
     assert.match(body.error, new RegExp(`^“[^”]+”: "${id.replace(/\./g, '\\.')}" runs on OpenAI Codex\\. This setting picks a model Claude Code can run\\.$`), key);
     assert.equal(body.field.split('.')[0], key);
   }

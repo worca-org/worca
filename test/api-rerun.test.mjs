@@ -1,11 +1,10 @@
-// test/api-rerun.test.mjs — Rerun over HTTP (docs/runs.md): rerunOf on POST /api/run (the guard, the stored link, the
-// source left alone, a schedule that keeps it) and the two read routes behind the form
-// (GET /api/pipelines/:id/rerun, POST .../rerun/check).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, unlink } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, unlink, readFile, symlink, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { RUN_PLAN_MAX_CHARS } from '../src/shared/plan-input.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -30,7 +29,7 @@ before(async () => {
   process.env.WORCA_PROJECTS_ROOT = projectsRoot;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -51,7 +50,6 @@ after(async () => {
   for (const d of [sandboxHome, projectsRoot, scratch, projectDir, otherDir]) if (d) await rm(d, { recursive: true, force: true, maxRetries: 10 });
 });
 
-/** A run row with a real run dir: createPipeline as a start would, then ended as `status`. */
 async function seed({ status = 'done', setup, extras = [], title = 'Fix login', prompt = 'fix login' } = {}) {
   const { createPipeline } = await import('../src/core/artifacts.mjs');
   const files = [];
@@ -198,15 +196,20 @@ test('a file deleted from the run folder is listed as unavailable', async () => 
   assert.deepEqual(j.extras, [{ name: 'keep.md', available: true }, { name: 'lost.md', available: false }]);
 });
 
-test('two attachments with one file name share one extras file and are listed once', async () => {
-  const { createPipeline } = await import('../src/core/artifacts.mjs');
+test('two attachments with one file name each keep their own extras file (spec.md, spec-2.md) and are both listed', async () => {
+  const { createPipeline, runDirForRow } = await import('../src/core/artifacts.mjs');
   const { mkdir } = await import('node:fs/promises');
   const files = [];
   for (const d of ['a', 'b']) { await mkdir(join(scratch, d), { recursive: true }); const f = join(scratch, d, 'spec.md'); await writeFile(f, d); files.push(f); }
   const { id } = await createPipeline(projectDir, { prompt: 'p', title: 't', extras: files });
   db.prepare("UPDATE pipelines SET status = 'done' WHERE id = ?").run(id);
-  assert.equal(rowOf(id).extras_names, '["spec.md"]');
-  assert.deepEqual((await (await get(`/api/pipelines/${id}/rerun`)).json()).extras, [{ name: 'spec.md', available: true }]);
+  assert.equal(rowOf(id).extras_names, '["spec.md","spec-2.md"]');
+  const r = await get(`/api/pipelines/${id}/rerun`);
+  assert.equal(r.status, 200);
+  assert.deepEqual((await r.json()).extras, [{ name: 'spec.md', available: true }, { name: 'spec-2.md', available: true }]);
+  const dir = join(await runDirForRow(rowOf(id)), 'extras');
+  assert.equal(await readFile(join(dir, 'spec.md'), 'utf8'), 'a');
+  assert.equal(await readFile(join(dir, 'spec-2.md'), 'utf8'), 'b');
 });
 
 test('an archived run lists its recorded files as unavailable; one archived before extras_names exists says extrasLost', async () => {
@@ -241,7 +244,6 @@ test('a setting that is gone shows as a broken item; no recorded setup passes th
   assert.equal(bare.setup, null);
   assert.deepEqual(bare.broken, []);
 
-  // The form holds none of the run's picks (a preset replaced them): targetOnly judges the target alone.
   const held = await (await post(`/api/pipelines/${id}/rerun/check`, { projectDir })).json();
   assert.equal(held.broken.length, 1);
   assert.deepEqual((await (await post(`/api/pipelines/${id}/rerun/check`, { projectDir, targetOnly: true })).json()).broken, []);
@@ -285,9 +287,8 @@ test('a No-project run is a none target, judged with no project; its check and a
   const r = await post('/api/run', { noProject: true, prompt: 'again', mock: true, workflowId: 'wf_default', guardrailsId: 'normal', rerunOf: id });
   assert.equal(r.status, 200, await r.clone().text());
   const newId = await waitPipeline((await r.json()).runId);
-  for (let i = 0; i < 200 && !rowOf(newId); i++) await new Promise((res) => setTimeout(res, 50));   // the No-project entry exists before its row
+  for (let i = 0; i < 200 && !rowOf(newId); i++) await new Promise((res) => setTimeout(res, 50));
   assert.equal(rowOf(newId).rerun_of, id);
-  // A No-project start keeps its setup as the other arms do (a global one: no branch keys), so its own Rerun copies it.
   const kept = JSON.parse(rowOf(newId).run_setup || 'null');
   assert.ok(kept, 'a No-project run records its setup');
   assert.deepEqual([kept.workflowId, kept.guardrailsId, kept.mock], ['wf_default', 'normal', true]);
@@ -328,6 +329,13 @@ test('resolveRerunOf: a rerun of a rerun names its direct source; an archived so
   assert.equal(resolveRerunOf('nope0000').exists, false);
 });
 
+test('resolveRerunOf: a row of an old workspace run (its key saved as workspaces/<id>, its target as project) still links to that workspace', async () => {
+  const { resolveRerunOf } = await import('../src/core/artifacts.mjs');
+  const old = await seed({ title: 'Old' });
+  db.prepare("UPDATE pipelines SET workspace_key = 'workspaces/wks-a', target = 'project' WHERE id = ?").run(old);
+  assert.equal(resolveRerunOf(old).key, 'workspaces/wks-a');
+});
+
 test('workflow tests: a test try is not rerun as a run, on the read routes or at start, and no row is written', async () => {
   const src = await seed();
   db.prepare('UPDATE pipelines SET is_test = 1 WHERE id = ?').run(src);
@@ -342,10 +350,7 @@ test('workflow tests: a test try is not rerun as a run, on the read routes or at
   assert.equal(count(), n, 'no run was started from it');
 });
 
-
-// Plan 03 C11: GET /rerun carries the plan the run was given.
 const sha256 = async (text) => (await import('node:crypto')).createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
-/** A run given `ref` (its PlanRef, less name/bytes/sha256), its copy written as a start writes it, then ended. */
 async function seedPlanRun(text, ref, { prompt = '', extras = [] } = {}) {
   const { createPipeline } = await import('../src/core/artifacts.mjs');
   const { planCopyName } = await import('../src/shared/plan-input.mjs');
@@ -369,29 +374,44 @@ test('GET /rerun carries the plan: the reference when its sha256 still matches, 
   await writeFile(join(projectDir, 'plans', 'billing.md'), text);
   const run = await seedPlanRun(text, { from: 'file', path: 'plans/billing.md', name: 'billing.md' }, { extras: [['spec.md', 'spec']] });
 
-  // The file still reads the same bytes: the original reference goes back, and nothing is noted.
   let body = await (await get(`/api/pipelines/${run.id}/rerun`)).json();
   assert.deepEqual(body.plan, { send: { file: 'plans/billing.md' }, show: { name: 'billing.md' } });
   assert.deepEqual(body.extras, [{ name: 'spec.md', available: true }], `the copy ${run.copyName} is not an extra`);
   assert.equal(body.prompt, '', 'a plan-only run: no request');
 
-  // The file changed: the copy as text, with the note.
   await writeFile(join(projectDir, 'plans', 'billing.md'), '# Billing page\n\nSomething else.\n');
   body = await (await get(`/api/pipelines/${run.id}/rerun`)).json();
   assert.deepEqual(body.plan, { send: { text }, show: { name: 'billing.md', note: CHANGED_NOTE } });
 
-  // The file is gone: the copy still stands in.
   await unlink(join(projectDir, 'plans', 'billing.md'));
   body = await (await get(`/api/pipelines/${run.id}/rerun`)).json();
   assert.deepEqual(body.plan.send, { text });
   assert.equal(body.plan.show.note, CHANGED_NOTE);
 
-  // The copy is gone too: nothing to send, and the form asks for a plan.
   const { resolveIndexedArtifactFileForRow } = await import('../src/core/artifacts.mjs');
   const hit = await resolveIndexedArtifactFileForRow(rowOf(run.id), `extras/${run.copyName}`);
   await unlink(hit.file);
   body = await (await get(`/api/pipelines/${run.id}/rerun`)).json();
   assert.deepEqual(body.plan, { send: null, show: { name: 'billing.md', note: GONE_NOTE } });
+});
+
+test('GET /rerun never reads a plan copy that is too big, or that was swapped for a link', { skip: process.platform === 'win32' && 'a link needs rights there' }, async () => {
+  const { resolveIndexedArtifactFileForRow } = await import('../src/core/artifacts.mjs');
+  const run = await seedPlanRun('# Pasted plan', { from: 'text', name: 'plan.md' });
+  const { file } = await resolveIndexedArtifactFileForRow(rowOf(run.id), `extras/${run.copyName}`);
+  const sent = async () => (await (await get(`/api/pipelines/${run.id}/rerun`)).json()).plan.send;
+  assert.deepEqual(await sent(), { text: '# Pasted plan' });
+  await truncate(file, 4 * RUN_PLAN_MAX_CHARS + 1);
+  assert.equal(await sent(), null);
+
+  await writeFile(file, '# Pasted plan');
+  const other = join(scratch, 'other.txt');
+  await writeFile(other, 'a file outside of the run');
+  const unpatch = patchFs('open', (orig) => async (p, ...a) => {
+    if (String(p) === file) { await unlink(file); await symlink(other, file); }
+    return orig(p, ...a);
+  });
+  try { assert.equal(await sent(), null, 'swapped between the lookup and the read'); } finally { unpatch(); }
 });
 
 test('GET /rerun: a plan from another run comes back as that run\'s file (no files key) with its title; a pasted plan as its text', async () => {
@@ -402,7 +422,6 @@ test('GET /rerun: a plan from another run comes back as that run\'s file (no fil
   assert.deepEqual(body.plan, { send: { artifact: { run: source, path: 'extras/invites-plan.md' } }, show: { name: 'invites-plan.md', runTitle: 'Plan the invites' } });
   assert.equal(body.prompt, 'Leave out the emails.', 'the request beside the plan');
 
-  // The source run is archived: its file is gone, the copy stands in.
   db.prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), source);
   body = await (await get(`/api/pipelines/${run.id}/rerun`)).json();
   assert.deepEqual(body.plan.send, { text });
@@ -416,7 +435,6 @@ test('GET /rerun: a plan from another run comes back as that run\'s file (no fil
   const plain = await seed();
   assert.equal('plan' in (await (await get(`/api/pipelines/${plain}/rerun`)).json()), false, 'a run with no plan has no plan key');
 
-  // A No-project run (its target is none) carries its plan too.
   const { NO_PROJECT_KEY } = await import('../src/core/store.mjs');
   const none = await seedPlanRun('# No-project plan', { from: 'text', name: 'plan.md' });
   db.prepare('UPDATE pipelines SET project_key = ? WHERE id = ?').run(NO_PROJECT_KEY, none.id);

@@ -1,12 +1,3 @@
-// test/ui-server-mock.test.mjs
-// The server's mock mode in the UI (#510). A server started with WORCA_MOCK=1 / ORCH_MOCK=1
-// makes EVERY run a mock run, whatever the request says; the WS hello carries it as
-// `serverMock`. With it on, the sidebar shows a MOCK pill beside the wordmark and the New-run
-// Mock switch is forced on and disabled, so the page can never claim a real run the server
-// would not start. Without it nothing changes.
-//
-// boot() is a local copy of the jsdom harness in test/ui-attribution.test.mjs — the suites do
-// not import each other.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -39,7 +30,7 @@ async function boot() {
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
@@ -62,7 +53,6 @@ const parts = (doc) => ({
   cb: doc.getElementById('mock'),
 });
 
-// One boot: the hello with serverMock on, then the locked switch is clicked and keyed.
 test('server mock on: the MOCK pill shows and the Mock switch is locked on — clicks and keys leave it on', async () => {
   const { window, doc, hello } = await boot();
   await hello({ serverMock: true });

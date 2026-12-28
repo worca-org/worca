@@ -1,6 +1,3 @@
-// test/models-add-dialog.test.mjs — Add model, step 1 and the list of step 2 (models-menu P5 Task 4, DESIGN ADD-1…ADD-4):
-// step 1 opens on a sign-in with Claude Code and shows each card's part; step 2's plan follows the provider's state
-// before any request; its toolbar, message, mount, blocked box and foot; the sheets' status word "In catalogue".
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,7 +12,6 @@ const doms = [];
 afterEach(() => { for (const d of doms.splice(0)) d.window.close(); });
 const docOf = () => { const d = new JSDOM('<!doctype html><body></body>'); doms.push(d); return d.window.document; };
 
-/** GET /api/providers: Copilot signed in, OpenRouter's key set, the OpenAI-compatible row keyed with no address. */
 const P = Object.freeze({
   copilot: { connected: true }, openrouter: { keySet: true }, openai: { configured: true, keySet: true, baseUrl: '' },
   anthropic: {}, broker: { enabled: false },
@@ -87,7 +83,6 @@ test('step 1 for a provider', () => {
   assert.deepEqual([...sel.options].map((o) => o.textContent), ['GitHub Copilot', 'OpenRouter', 'OpenAI-compatible', 'Anthropic-compatible']);
   assert.equal(sel.value, 'openrouter');
   assert.equal(root.querySelector('.mdl-st.need').textContent, 'Needs key');
-  // ADD-2: the select carries the picked provider's mark (markedSelect); a pick moves it.
   const mark = () => root.querySelector('.mdl-add-prow > .mdl-picksel > .mdl-mark img')?.getAttribute('src');
   assert.equal(root.querySelector('.mdl-add-prow > .mdl-picksel > select'), sel);
   assert.match(mark() || '', /\/vendor\/brand-icons\/openrouter\.svg$/);
@@ -177,7 +172,7 @@ test("step 1's harness tiles take the app's locks", () => {
   const codex = root.querySelector('.mdl-hx-t[data-engine="codex"]');
   assert.equal(codex.disabled, true);
   assert.equal(codex.title, 'Off while the credential broker is on');
-  click(codex);   // a dispatched click reaches a disabled button's listeners
+  click(codex);
   assert.equal(collectAddStep1(root).engine, 'claude', 'a click on a locked tile picks nothing');
   click(optOf(root, 'provider'));
   assert.equal(collectAddStep1(root).engine, 'claude', 'nor does the screen keep it while the tiles are away');
@@ -230,7 +225,6 @@ test('what step 2 does per provider', () => {
   assert.deepEqual(addStep2Plan('openai', P), { kind: 'list', source: 'endpoint', baseUrl: '', auto: false });
   assert.deepEqual(addStep2Plan('openai', null), { kind: 'list', source: 'endpoint', baseUrl: '', auto: false });
   assert.deepEqual(addStep2Plan('anthropic', P), { kind: 'nolist', text: 'No list to pick from' });
-  // OpenCode lists its own models whatever the provider select says (the models name their own providers).
   assert.deepEqual(addStep2Plan('copilot', P, { engine: 'opencode' }), { kind: 'list', source: 'opencode' });
   assert.deepEqual(addStep2Plan('openrouter', P, { engine: 'opencode' }), { kind: 'list', source: 'opencode' });
   assert.deepEqual(addStep2Plan('openrouter', null, { engine: 'opencode' }), { kind: 'list', source: 'opencode' },
@@ -331,8 +325,6 @@ test('the sheets say "In catalogue"', () => {
   assert.deepEqual(collectImportSheet(sheet), []);
 });
 
-// ADD-3 (the whole-menu walk): "N of M shown" under the table, and the head box over the rows shown: ticked when all
-// of them are, mixed when some are, clear when none (a row the filter hides or a disabled one does not count).
 test('paintAddList: "N of M shown" under the list and the head box ticked, mixed or clear over what shows', () => {
   const doc = docOf();
   const root = renderAddStep2({ provider: 'copilot' }, { doc, providers: P });

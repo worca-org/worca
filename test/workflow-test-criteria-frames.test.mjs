@@ -1,5 +1,3 @@
-// test/workflow-test-criteria-frames.test.mjs — final review M5: Part 4's writes send the workflow's `workflow-tests-changed` frame
-// (as Part 2's runner does), so the list, the trust report and an open test page in another tab repaint. Free: WORCA_MOCK=1.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

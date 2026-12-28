@@ -1,6 +1,3 @@
-// The evidence result format: validates it as untrusted input and renders it
-// for the reviewer and the comment. Pure, no I/O.
-
 export const EVIDENCE_VERSION = 1
 export const EVIDENCE_MAX_BYTES = 262144
 export const MAX_CHECKS = 100
@@ -27,7 +24,6 @@ const ROUTE_RE = /^[A-Za-z0-9/#?=&._-]{0,200}$/
 const METRIC_KEY_RE = /^[A-Za-z][A-Za-z0-9]{0,40}$/
 const PNG_RE = /^[a-z0-9-]{1,60}\.png$/
 const HEAD_RE = /^[0-9a-f]{40}$/
-// eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u0009\u000b-\u001f\u007f]/
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)

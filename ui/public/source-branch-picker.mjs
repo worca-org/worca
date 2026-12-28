@@ -1,9 +1,5 @@
-// ui/public/source-branch-picker.mjs — the Fixed branch select of Settings › Chat › Chat runs: source branch: local branches
-// and a "Remote only" group, living on the same line as the mode select. The list is read from GET /api/branches (fresh)
-// the first time the select is shown and again when it is opened later: a project on another mode never asks for it.
 import { SOURCE_BRANCH_TEXT, isFixedBranchName } from '../../src/shared/chat-source-branch.mjs';
 
-/** Remote branch names with no local twin (the "Remote only" group). */
 export function remoteOnlyNames(data) {
   const remote = data && data.remote && Array.isArray(data.remote.branches) ? data.remote : null;
   if (!remote) return [];
@@ -11,12 +7,7 @@ export function remoteOnlyNames(data) {
   return remote.branches.filter((b) => typeof b === 'string' && b && !have.has(b));
 }
 
-/**
- * Mount the branch select into `line` (the mode select's `.drow-control`), after the mode select's box.
- * `own` is the stored branch name (or null). Returns { select, read, setVisible, dirty }:
- * read() → the picked name or null; dirty() → the person changed it.
- */
-const FRESH_MS = 45_000;   // the server answers a fresh read from its own fetch for this long
+const FRESH_MS = 45_000;
 
 export function mountFixedBranchPicker(line, { projectDir, own = null, fetchFn = (url) => fetch(url), doc = line.ownerDocument, now = () => Date.now() } = {}) {
   const wrap = doc.createElement('div'); wrap.className = 'select-wrap';
@@ -26,9 +17,9 @@ export function mountFixedBranchPicker(line, { projectDir, own = null, fetchFn =
   const option = (value, label) => { const o = doc.createElement('option'); o.value = value; o.textContent = label; return o; };
   const only = (text) => { select.replaceChildren(option('', text)); select.disabled = true; };
   only(SOURCE_BRANCH_TEXT.loading);
-  let listed = null;   // the names last painted, as one string: an unchanged list is not painted again
+  let listed = null;
   const paint = (local, remote, remoteName) => {
-    const keep = listed === null ? own : (select.value || null);   // a repaint keeps what the person picked
+    const keep = listed === null ? own : (select.value || null);
     select.disabled = false; select.replaceChildren(option('', SOURCE_BRANCH_TEXT.option));
     const group = (label, names, suffix = '') => {
       if (!names.length) return;
@@ -41,8 +32,6 @@ export function mountFixedBranchPicker(line, { projectDir, own = null, fetchFn =
     if (keep && !local.includes(keep) && !remote.includes(keep)) select.append(option(keep, `${keep} (not found)`));
     select.value = keep || '';
   };
-  // Read once when first shown, then again each time the select is opened, if the last read failed or is older
-  // than the server's own fetch window. A list that arrives while the menu is open is painted when it closes.
   let busy = false; let readAt = 0; let failed = false; let waiting = null;
   const load = () => {
     if (busy || (readAt && !failed && now() - readAt < FRESH_MS)) return;
@@ -51,11 +40,11 @@ export function mountFixedBranchPicker(line, { projectDir, own = null, fetchFn =
       .then((r) => (r && r.ok ? r.json() : null)).catch(() => null)
       .then((data) => {
         busy = false;
-        if (!select.isConnected) return;   // the page was rebuilt meanwhile
+        if (!select.isConnected) return;
         select.removeAttribute('aria-busy'); readAt = now(); failed = !data;
         if (!data) {
-          if (listed !== null) return;   // a failed refresh keeps the list already shown
-          select.replaceChildren(option('', SOURCE_BRANCH_TEXT.failedList)); select.disabled = false;   // open it again to retry
+          if (listed !== null) return;
+          select.replaceChildren(option('', SOURCE_BRANCH_TEXT.failedList)); select.disabled = false;
           if (own) { select.append(option(own, own)); select.value = own; }
           return;
         }

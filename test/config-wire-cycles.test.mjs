@@ -23,10 +23,6 @@ test('setWireCycles round-trips and coerces to >= 1', async () => {
 test('nodes + feedbacks (v1) + wires (v2) coexist in readRunConfig; an unconfigured workflow resolves to empty maps', async () => {
   await checkRows([
     { name: 'GET /api/config shape: nodes + feedbacks (v1) + wires (v2) coexist', run: async () => {
-      // `setNodeModel` VALIDATES against listModels() (`config.mjs:617-629`; its
-      // per-role twin `setStep` is `:400-414`) and
-      // EFFORTS = ['medium','high','xhigh','max'] — an invented short id throws
-      // `unknown model "…"`. Use catalog ids everywhere a SETTER runs.
       await setNodeModel(projectDir, 'wf_g', 'n_plan', { model: 'claude-sonnet-5' });
       await setFeedbackCycles(projectDir, 'wf_v1', 'fb_0', 2);
       const cfg = await readRunConfig(projectDir);
@@ -50,14 +46,10 @@ test('resetWorkflowConfig clears nodes AND wires for that workflow only', async 
   assert.deepEqual(cfg.workflows.wf_other.wires.w1, { maxCycles: 5 });
 });
 
-// MAJ-1: readWorkflowsMap's `ensure` allocated on a PLAIN object, so a stored
-// workflow_id of '__proto__' resolved truthy to Object.prototype and the very
-// next `.wires[id] =` threw — permanently, on every readRunConfig for that
-// project, against a docstring that says "never throws".
 test('a stored workflow id of __proto__ degrades instead of throwing forever', async () => {
   const poisoned = tmpDir('worca-cc-cfg-proto-');
   await setWireCycles(poisoned, '__proto__', 'w1', 3);
-  const cfg = await readRunConfig(poisoned);                        // must NOT throw
+  const cfg = await readRunConfig(poisoned);
   assert.ok(Object.prototype.hasOwnProperty.call(cfg.workflows, '__proto__'),
     'the poisoned row is reported under a plain OWN key');
   assert.equal(cfg.workflows['__proto__'].wires.w1.maxCycles, 3);
@@ -68,7 +60,6 @@ test('a stored workflow id of __proto__ degrades instead of throwing forever', a
     'and it survives the JSON round trip to the client');
   assert.deepEqual(await resolveRunConfig(poisoned, '__proto__'),
     { nodes: {}, wires: { w1: { maxCycles: 3 } }, feedbacks: {} });
-  // recovery stays possible on a legacy poisoned row (resetWorkflowConfig is keyed by column, not object key)
   await resetWorkflowConfig(poisoned, '__proto__');
   assert.deepEqual((await readRunConfig(poisoned)).workflows, {}, 'DELETE /api/config/workflow can still clear it');
 });

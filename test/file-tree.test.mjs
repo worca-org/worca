@@ -218,7 +218,7 @@ test('renderFileTree: accessible controls, disjoint safe IDs, toggles keep selec
       dir.dispatchEvent(new first.dom.window.MouseEvent('click', { bubbles: true }));
       assert.deepEqual([...collapsed], [dir.dataset.dirKey], 'the toggle wrote the caller\'s Set');
 
-      const second = render(nodes, { collapsed });          // the SAME Set, a fresh render
+      const second = render(nodes, { collapsed });
       const again = second.nav.querySelector('.hd-tree-dir');
       assert.equal(again.getAttribute('aria-expanded'), 'false');
       assert.equal(second.nav.querySelector(`#${again.getAttribute('aria-controls')}`).hidden, true);

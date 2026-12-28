@@ -1,7 +1,3 @@
-// test/wsmap-test-facts.test.mjs — spec §5.1 (M11): test facts never create edges; they are counted. Join
-// verifies every use and relation the usage pass cites, then drops the ones whose file is test code
-// (stats.testFacts); a citation that does not verify is rejected (stats.factsRejected) and is never read as
-// a test fact.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -38,7 +34,6 @@ const testUse = { entry: GET.id, file: 'test/e2e/billing.test.ts', line: 1, matc
 const prodUse = { entry: LIST.id, file: 'src/client.ts', line: 1, match: "request(BASE + '/api/invoices')" };
 const testRel = { to: 'billing', kind: 'other', key: 'export bucket', label: 'S3 exports', file: 'src/__tests__/export.spec.ts', line: 1, match: "'s3://billing-exports'" };
 const prodRel = { to: 'billing', kind: 'other', key: 'ledger archive', label: 'S3 archive', file: 'src/export.ts', line: 1, match: "'s3://ledger-archive'" };
-/** Each edge by the file its consumer-side evidence cites (an `other` edge's key or id format is not this test's concern). */
 const edgesOf = (map) => map.edges.map((e) => `${e.from} -> ${e.to} ${e.kind} ${e.confidence} ${e.evidence.from.map((x) => x.file).join(',')}`).sort();
 
 test('uses and relations cited from test code make no edge and are counted as test facts, alone or beside production citations', async () => {

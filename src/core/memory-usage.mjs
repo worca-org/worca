@@ -1,20 +1,14 @@
-// Memory usage counts, collect-only (plans/team-memory-usage-tracking.md; the counts later feed phase 2b, ranking by
-// use): how often a mounted note was relevant (`hit`: Claude Code loaded it for a matching file), looked up (`read`: a
-// Read of the note file, or Ask's read_memory) or changed (`edit`, recorded and never scored). Counts only, never note
-// text or prompts (U10).
-//
-//   <worcaHome>/memory-usage/projects/<projectKey>.json   {schema:1, notes:{"<layer>:<name>":{days:{"YYYY-MM-DD":{hit,read,edit}}, last:{hit,read,edit}, triggers:[…≤5]}}}
-//   <worcaHome>/memory-usage/global.json                   same shape, global notes
-//
-// A run collects in memory and in its per-execution hook files (<pipelineDir>/memory-loads/<execution>.jsonl), and
-// writes here once per sync-back (U4, U6). Nothing here is shared: the trigger paths are local only.
 import { readFile, readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { worcaHome } from './projects.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
+import { readJsonToChange } from './json-store.mjs';
+import { inRealFolder } from './real-folder.mjs';
+import { readRegularText } from './regular-file.mjs';
 import { withLock } from './metrics/lock.mjs';
 import { parseMemoryFile } from './memory-store.mjs';
+import { isObj } from '../shared/is.mjs';
 
 export const USAGE_SCHEMA = 1;
 export const USAGE_SIGNALS = Object.freeze(['hit', 'read', 'edit']);
@@ -25,25 +19,20 @@ export const MEMORY_LOADS_DIR = 'memory-loads';
 
 export function memoryUsageRoot() { return join(worcaHome(), 'memory-usage'); }
 
-/** The usage file of `file` ('global' or a project key). */
 function usageFile(file) {
   return file === 'global' ? join(memoryUsageRoot(), 'global.json') : join(memoryUsageRoot(), 'projects', `${file}.json`);
 }
 
-/** The hook file one execution's loads are appended to (a name safe on every file system). */
 export function memoryLoadLogPath(pipelineDir, executionId) {
   return join(pipelineDir, MEMORY_LOADS_DIR, `${String(executionId).replace(/[^A-Za-z0-9._-]/g, '_')}.jsonl`);
 }
 
-/** The `InstructionsLoaded` entry of the run's --settings payload (U3): only `path_glob_match` loads start the hook, so a
- *  rule loaded at session start costs no process. Same command shape as hostGuardHookEntry (forward slashes). */
 export function memoryUsageHookEntry(logFile) {
   const q = (s) => JSON.stringify(String(s).replaceAll('\\', '/'));
   const script = fileURLToPath(new URL('./memory-usage-hook.mjs', import.meta.url));
   return { matcher: 'path_glob_match', hooks: [{ type: 'command', command: `${q(process.execPath)} ${q(script)} ${q(logFile)}` }] };
 }
 
-/** True when a rules copy holds at least one note with `paths:` — the only notes a `path_glob_match` load can name. */
 export async function rulesHaveScopedNote(rulesDir) {
   const walk = async (dir) => {
     for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
@@ -57,11 +46,6 @@ export async function rulesHaveScopedNote(rulesDir) {
   return !!rulesDir && walk(rulesDir);
 }
 
-/**
- * A path relative to a memory copy (`global/x.md`, `project/x.md`, `projects/<key>/x.md`, `team/x.md`,
- * `team/<key>/x.md`) → `{ file, note }` with `file` 'global' or the project key and `note` '<layer>:<name>'; null for
- * anything that is not a note of a mounted scope.
- */
 export function noteOfMemoryRel(rel, dirs) {
   if (typeof rel !== 'string' || !/\.md$/i.test(rel)) return null;
   const parts = rel.split('/');
@@ -79,7 +63,6 @@ export function noteOfMemoryRel(rel, dirs) {
   return d.scope?.kind === 'project' ? { file: d.scope.projectKey, note: `project:${name}` } : null;
 }
 
-/** Ask's read_memory result → `{ file, note }`, or null. */
 export function noteOfReadMemory(result) {
   const name = typeof result?.name === 'string' ? result.name : '';
   if (!name) return null;
@@ -90,9 +73,8 @@ export function noteOfReadMemory(result) {
   return null;
 }
 
-/** One execution's tally: each signal at most once per note (U2). `add` returns false for a repeat. */
 export function createUsageTally() {
-  const seen = new Map();   // `${file}\0${note}\0${signal}` → event
+  const seen = new Map();
   return {
     add(ref, signal, trigger = null) {
       if (!ref || !USAGE_SIGNALS.includes(signal)) return false;
@@ -106,18 +88,22 @@ export function createUsageTally() {
   };
 }
 
-/** Read (and remove) hook files: one execution's, or every one left in the dir (`executionId` null: the run-end and
- *  resume drains). Malformed lines are skipped. Each line → a `hit` in `tally`. */
 export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally) {
   if (!pipelineDir) return;
-  const dir = join(pipelineDir, MEMORY_LOADS_DIR);
-  const files = executionId == null
-    ? (await readdir(dir).catch(() => [])).filter((n) => n.endsWith('.jsonl')).map((n) => join(dir, n))
-    : [memoryLoadLogPath(pipelineDir, executionId)];
-  for (const f of files) {
-    const text = await readFile(f, 'utf8').catch(() => null);
-    if (text == null) continue;
-    await rm(f, { force: true });
+  const texts = [];
+  const drain = async (dir) => {
+    const names = executionId == null
+      ? (await readdir(dir.at()).catch(() => [])).filter((n) => n.endsWith('.jsonl'))
+      : [basename(memoryLoadLogPath(pipelineDir, executionId))];
+    for (const name of names) {
+      const text = await readRegularText(dir.at(name)).catch((err) => (err?.code === 'ENOENT' ? null : ''));
+      if (text == null) continue;
+      await rm(dir.at(name), { force: true }).catch((err) => { if (err?.code !== 'ERR_FS_EISDIR') throw err; });
+      texts.push(text);
+    }
+  };
+  await inRealFolder(pipelineDir, join(pipelineDir, MEMORY_LOADS_DIR), drain, { create: false }).catch((err) => { if (err?.code !== 'ENOTDIR') throw err; });
+  for (const text of texts) {
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       let e;
@@ -130,12 +116,8 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally) {
 
 const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
 const emptyCounts = () => ({ hit: 0, read: 0, edit: 0 });
+const USAGE_FILE = { holds: (v) => (v.schema ?? USAGE_SCHEMA) === USAGE_SCHEMA && isObj(v.notes ?? {}) };
 
-/**
- * Merge `events` (`[{file, note, signal, trigger?}]`, already one per note and signal) into the usage files: one
- * read-modify-write per file touched, under that file's lock; day buckets past 90 days are dropped. Best-effort by
- * contract: the caller logs a failure and drops the tally (U6).
- */
 export async function recordMemoryUsage(events, { now = Date.now() } = {}) {
   const byFile = new Map();
   for (const e of events || []) {
@@ -146,12 +128,13 @@ export async function recordMemoryUsage(events, { now = Date.now() } = {}) {
   const day = dayOf(now);
   const cutoff = dayOf(now - KEEP_DAYS * 86_400_000);
   const at = new Date(now).toISOString();
+  let failed = null;
   for (const [file, list] of byFile) {
     const path = usageFile(file);
     await withLock(`${path}.lock`, async () => {
-      let doc = null;
-      try { doc = JSON.parse(await readFile(path, 'utf8')); } catch { doc = null; }
-      if (!doc || doc.schema !== USAGE_SCHEMA || typeof doc.notes !== 'object' || !doc.notes) doc = { schema: USAGE_SCHEMA, notes: {} };
+      const doc = readJsonToChange(path, USAGE_FILE);
+      doc.schema = USAGE_SCHEMA;
+      doc.notes ??= {};
       for (const e of list) {
         const n = doc.notes[e.note] || (doc.notes[e.note] = { days: {}, last: {}, triggers: [] });
         const b = n.days[day] || (n.days[day] = emptyCounts());
@@ -161,6 +144,7 @@ export async function recordMemoryUsage(events, { now = Date.now() } = {}) {
       }
       for (const n of Object.values(doc.notes)) for (const d of Object.keys(n.days || {})) if (d < cutoff) delete n.days[d];
       writeJsonAtomic(path, doc);
-    }, LOCK_OPTS);
+    }, LOCK_OPTS).catch((err) => { failed ??= err; });
   }
+  if (failed) throw failed;
 }

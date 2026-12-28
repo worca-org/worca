@@ -1,7 +1,3 @@
-// git-info addition for Publish branch (#618): the local and remote-tracking tips of a
-// run's feature branch, read from refs only (no network). Every command goes through
-// the stubbed runner; no git is spawned.
-
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { _testing as gitInfo, branchTips, tipsRelation } from '../src/core/git-info.mjs';

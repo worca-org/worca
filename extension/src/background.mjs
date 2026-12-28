@@ -1,7 +1,3 @@
-// extension/src/background.mjs — the service worker (Chrome/Edge) / event page (Firefox). Owns: the sidebar ↔ tab
-// binding (panel-state.mjs), content-script injection (activeTab + scripting), the context menu, the keyboard commands
-// (Pinpoint on request, area capture), the capture itself (captureVisibleTab + an OffscreenCanvas crop), and the
-// Pinpoint proxy (pinpoint-proxy.mjs). Content scripts never get the token; only this file and the sidebar read it.
 import { api, BROWSER, DEMO_BUILD, STORAGE_KEYS, TEST_BUILD } from './ext-api.mjs';
 import { createPanelState, createPendingCaptures } from './panel-state.mjs';
 import { COMMANDS } from './manifest.mjs';
@@ -13,27 +9,23 @@ import { servePinpointPort } from './pinpoint-proxy.mjs';
 import { clipQuote } from '../../ui/public/pinpoint-model.mjs';
 
 const MENU_ID = 'worca-ask-selection';
-const DRAFT_TEXT_MAX = 2000;   // Pinpoint's follow-up wording (D24); the quote itself is clipped by clipQuote
+const DRAFT_TEXT_MAX = 2000;
 const FONTS = [['Worca Poppins', '400', 'fonts/poppins-latin-400-normal.woff2'], ['Worca Poppins', '500', 'fonts/poppins-latin-500-normal.woff2'], ['Worca Poppins', '600', 'fonts/poppins-latin-600-normal.woff2'], ['Worca JetBrains Mono', '400', 'fonts/jetbrains-mono-latin-400-normal.woff2']];
 const state = createPanelState();
-const sidebars = new Map();        // windowId -> sidebar Port
-const contents = new Map();        // tabId -> content Port
-const queuedQuotes = new Map();    // windowId -> [{quote}] until the sidebar connects
+const sidebars = new Map();
+const contents = new Map();
+const queuedQuotes = new Map();
 const pending = createPendingCaptures();
 
-// No setAccessLevel call (v7): Chrome offers it on storage.session only, and storage.local is always readable from the
-// extension's own content scripts, on every browser. That is acceptable because ours never reads storage, and page
-// scripts cannot reach extension storage. The token stays out of the content script's messages (D7, D12).
 const getConfig = async () => {
   const s = await api.storage.local.get([STORAGE_KEYS.baseUrl, STORAGE_KEYS.token]);
   return { baseUrl: s[STORAGE_KEYS.baseUrl] || DEFAULT_BASE_URL, token: s[STORAGE_KEYS.token] || null };
 };
 const client = createWorcaClient({ fetch: (u, o) => fetch(u, o), getConfig, selfOrigin: selfOriginOf(api.runtime) });
 const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
-const toSidebar = (windowId, m) => { try { sidebars.get(windowId)?.postMessage(m); } catch { /* closed */ } };
+const toSidebar = (windowId, m) => { try { sidebars.get(windowId)?.postMessage(m); } catch {} };
 const toContent = (tabId, m) => { try { const p = contents.get(tabId); if (!p) return false; p.postMessage(m); return true; } catch { return false; } };
 
-// D11: the content script never reads storage; the SW hands it the option with `activate` and on every change.
 let autoSelect = false;
 const autoReady = api.storage.local.get(STORAGE_KEYS.pinpointOnSelect).then((s) => { autoSelect = s[STORAGE_KEYS.pinpointOnSelect] === true; }).catch(() => {});
 api.storage.onChanged.addListener((changes, area) => {
@@ -42,24 +34,20 @@ api.storage.onChanged.addListener((changes, area) => {
   for (const tabId of contents.keys()) if (state.isActiveTab(tabId)) toContent(tabId, { type: 'pinpoint-auto', on: autoSelect });
 });
 const activateMsg = () => ({ type: 'activate', autoSelect });
-/** Start a capture now when the tab's script is live and active; else leave it pending for its hello. */
 const startPendingCapture = (tabId) => { if (pending.take(tabId)) toContent(tabId, { type: 'capture-start' }); };
 
-function openPanel(windowId) {   // must run synchronously inside the user gesture
-  // v8: choose by build, not by feature detection (a future Firefox sidePanel shim must not win over sidebarAction).
+// Why: The browser opens a sidebar only inside the click or key press: after an await it stays shut.
+function openPanel(windowId) {
   if (BROWSER === 'firefox') api.sidebarAction.open().catch?.(() => {});
   else api.sidePanel.open({ windowId }).catch(() => {});
 }
 
-/** Basic context without the content script (s1): url/title if the browser exposes them under activeTab. */
 async function tabBasics(tabId) {
   try { const t = await api.tabs.get(tabId); return t && t.url ? { url: t.url, title: t.title || '', selection: '' } : null; } catch { return null; }
 }
 
 async function inject(windowId, tabId) {
   if (contents.has(tabId)) {
-    // A tab switch back to an already-injected tab: the content script sends no new hello, so ask it for the tab info
-    // here — otherwise the page chip and "Sends with your message" keep describing the previous tab (review cycle 1).
     await autoReady;
     toContent(tabId, activateMsg());
     toContent(tabId, { type: 'collect', id: 'tab', withText: false });
@@ -78,17 +66,15 @@ async function focus(windowId, tabId) {
   const { deactivate, activate } = state.focus(windowId, tabId);
   if (deactivate != null) toContent(deactivate, { type: 'deactivate' });
   if (activate != null) { await inject(windowId, activate); return true; }
-  return false;   // v8: callers inject only when focus did not, so one click never injects twice
+  return false;
 }
 
 function onMenuClick(info, tab) {
   if (info.menuItemId !== MENU_ID || !tab) return;
   openPanel(tab.windowId);
-  // OnClickData always carries pageUrl/frameUrl; tab.url depends on permissions.
   const quote = { text: clipQuote(info.selectionText || ''), src: hostOf(info.frameUrl || info.pageUrl || tab.url) };
   if (sidebars.has(tab.windowId)) toSidebar(tab.windowId, { type: 'quote', quote });
   else queuedQuotes.set(tab.windowId, [...(queuedQuotes.get(tab.windowId) || []), { quote }]);
-  // As the toolbar handler: use the fresh activeTab grant to (re-)inject even when the panel already shows this tab.
   if (state.isOpen(tab.windowId)) void focus(tab.windowId, tab.id).then((did) => { if (!did) return inject(tab.windowId, tab.id); });
 }
 
@@ -98,23 +84,21 @@ api.runtime.onInstalled.addListener(() => {
 api.contextMenus.onClicked.addListener(onMenuClick);
 
 api.action.onClicked.addListener((tab) => {
-  openPanel(tab.windowId);                         // first: the gesture is still live
+  openPanel(tab.windowId);
   if (state.isOpen(tab.windowId)) void focus(tab.windowId, tab.id).then((did) => { if (!did) return inject(tab.windowId, tab.id); });
 });
 
 function onCommand(command, tab) {
   if (!tab || tab.id == null) return;
   if (command === COMMANDS.pinpoint) {
-    // Pinpoint lives only in the tab the sidebar is active for (D13); elsewhere the shortcut does nothing.
     if (state.isActiveTab(tab.id)) toContent(tab.id, { type: 'pinpoint-open' });
     return;
   }
   if (command !== COMMANDS.capture) return;
   const open = state.isOpen(tab.windowId);
-  if (!open) openPanel(tab.windowId);              // first and synchronous: the command is the user gesture
+  if (!open) openPanel(tab.windowId);
   pending.set(tab.id);
   if (state.isActiveTab(tab.id) && contents.has(tab.id)) { startPendingCapture(tab.id); return; }
-  // The command's fresh activeTab grant lets us (re-)inject; a sidebar still opening focuses + injects on its hello.
   if (open) void focus(tab.windowId, tab.id).then((did) => { if (!did) return inject(tab.windowId, tab.id); });
 }
 api.commands.onCommand.addListener(onCommand);
@@ -123,7 +107,7 @@ api.tabs.onActivated.addListener(({ tabId, windowId }) => { if (state.isOpen(win
 api.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status !== 'complete') return;
   const w = state.windowOfActiveTab(tabId) ?? (tab && state.activeTabOf(tab.windowId) === tabId ? tab.windowId : null);
-  if (w != null) { contents.delete(tabId); void inject(w, tabId); }   // re-inject after navigation (best-effort, D11)
+  if (w != null) { contents.delete(tabId); void inject(w, tabId); }
 });
 api.tabs.onRemoved.addListener((tabId) => contents.delete(tabId));
 
@@ -152,18 +136,17 @@ function onSidebar(port) {
     } else if (m.type === 'collect') {
       const tabId = state.activeTabOf(windowId);
       if (tabId != null && toContent(tabId, { type: 'collect', id: m.id, withText: !!m.withText })) return;
-      port.postMessage({ type: 'context', id: m.id, data: tabId != null ? await tabBasics(tabId) : null });   // s1
+      port.postMessage({ type: 'context', id: m.id, data: tabId != null ? await tabBasics(tabId) : null });
     } else if (m.type === 'capture') {
       const tabId = state.activeTabOf(windowId);
       if (tabId != null && toContent(tabId, { type: 'capture-start' })) return;
       port.postMessage({ type: 'capture-failed', error: 'Worca cannot capture this page. Click the Worca button in the toolbar (or press the capture shortcut) first.' });
     } else if (m.type === 'capture-cancel') {
       const tabId = state.activeTabOf(windowId);
-      if (tabId != null) toContent(tabId, { type: 'capture-cancel' });   // Esc pressed in the sidebar (focus is there)
+      if (tabId != null) toContent(tabId, { type: 'capture-cancel' });
     }
   });
   port.onDisconnect.addListener(() => {
-    // A late disconnect of a replaced port (sidebar reload) must not tear down the new port's registration (v7).
     if (windowId == null || sidebars.get(windowId) !== port) return;
     sidebars.delete(windowId);
     const tabId = state.close(windowId);
@@ -179,7 +162,7 @@ function onContent(port) {
     if (!m || typeof m.type !== 'string') return;
     const windowId = state.windowOfActiveTab(tabId);
     if (m.type === 'hello') {
-      contents.set(tabId, port);   // a live script re-announcing itself (re-inject hit its guard) is tracked again
+      contents.set(tabId, port);
       if (windowId != null) {
         await autoReady;
         port.postMessage(activateMsg());
@@ -192,8 +175,6 @@ function onContent(port) {
       if (m.id === 'tab') toSidebar(windowId, { type: 'tab', tabId, readable: !!m.data, title: m.data && m.data.title, url: m.data && m.data.url });
       else toSidebar(windowId, { type: 'context', id: m.id, data: m.data });
     } else if (m.type === 'send-to-chat' && windowId != null && m.quote && typeof m.quote.text === 'string') {
-      // Pinpoint's draft(quote, text) (pinpoint.mjs:165/:271/:351/:403/:424): the quote → the chip; `text` (Use this /
-      // Discuss / Go deeper wording) → appended to the draft (D24). src comes from the sender, never from the page.
       const text = typeof m.text === 'string' ? m.text.trim().slice(0, DRAFT_TEXT_MAX) : '';
       toSidebar(windowId, { type: 'quote', quote: { text: clipQuote(m.quote.text), src: hostOf(port.sender.url) }, text });
     } else if (m.type === 'capture-state' && windowId != null) {
@@ -207,13 +188,8 @@ function onContent(port) {
   port.onDisconnect.addListener(() => { if (contents.get(tabId) === port) contents.delete(tabId); });
 }
 
-/** captureVisibleTab needs an activeTab grant (the shortcut, the toolbar button, the context menu) or <all_urls>. An
- *  E2E run can give neither: Playwright cannot press extension shortcuts, and <all_urls> would strip the Origin header
- *  the pairing gate keys on. So test builds only: when the real call is refused, a source a spec installed through the
- *  test hook (setCaptureSource) supplies the viewport PNG (a real Playwright screenshot); the crop is real. */
-let testCaptureSource = null;   // stays null in production: only the TEST_BUILD hook below can set it
+let testCaptureSource = null;
 async function captureVisible(windowId) {
-  // Demo-video build: the recorder's clean screenshot (no stage captions/cursor) beats a real capture. Folded away in production.
   if (DEMO_BUILD && testCaptureSource) return testCaptureSource(windowId);
   try {
     return await api.tabs.captureVisibleTab(windowId, { format: 'png' });
@@ -228,7 +204,7 @@ async function captureArea(port, tabId, windowId, m) {
   try {
     const t = await api.tabs.get(tabId);
     if (!t || !t.active) return toSidebar(windowId, { type: 'capture-failed', error: 'Switch back to the page to capture it.' });
-    const meta = sanitizeCaptureMeta(m.meta, { url: port.sender.url || t.url || '' });   // url from the browser, never the page
+    const meta = sanitizeCaptureMeta(m.meta, { url: port.sender.url || t.url || '' });
     const dataUrl = await captureVisible(t.windowId);
     const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
     const plan = cropPlan({ rect: meta.rect, viewport: meta.viewport, image: { width: bmp.width, height: bmp.height } });
@@ -251,5 +227,4 @@ async function loadFonts() {
   return fontCache;
 }
 
-// `build`: the demo recorder checks it before recording; 'worca-demo-build' is also what the production leak check greps for.
 if (TEST_BUILD) globalThis.__worcaTest = { build: DEMO_BUILD ? 'worca-demo-build' : 'test', focus, contextMenuClick: onMenuClick, command: onCommand, setCaptureSource: (fn) => { testCaptureSource = fn; } };

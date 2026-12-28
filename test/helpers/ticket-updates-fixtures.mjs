@@ -1,5 +1,3 @@
-// test/helpers/ticket-updates-fixtures.mjs — Ticket updates' screen data (plans/ticket-updates-design.md boards 1–5) as the routes
-// answer it: the GET answers, board 3's projects, board 4's statuses; for the jsdom section and manage-sheet tests.
 import { ok } from './marketplace-sheet-harness.mjs';
 
 export const TU = '/api/plugins/jira-source/ticket-updates';
@@ -18,7 +16,6 @@ export const tuGet = (over = {}) => ({ available: true, connection: 'saved', pro
   legacy: LEGACY, ...over });
 export const SAVED = tuGet({ saved: true, projects: [{ value: 'SHOP', label: 'Shop' }, { value: 'CRM', label: 'Customer portal' }],
   rules: [ALL_DONE, SHOP_RULE, { project: 'CRM', label: 'Customer portal', moment: 'finished', target: { kind: 'none' } }] });
-/** The harness routes for one profile (acme): the GET answer, the projects, each project's statuses; `more` overrides. */
 export function tuRoutes(get = SAVED, more = {}) {
   const r = { [`GET ${TU}${TU_Q}`]: ok(get), [`GET ${TU}/projects${TU_Q}`]: ok({ projects: PROJECTS }) };
   for (const p of PROJECTS) r[`GET ${TU}/statuses${TU_Q}&project=${p.value}`] = ok({ statuses: p.value === 'SHOP' ? SHOP_STATUSES : CRM_STATUSES });

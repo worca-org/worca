@@ -1,7 +1,3 @@
-// test/update-check.test.mjs
-// The latest-version check (issue #841): SemVer precedence, the four statuses, the release links,
-// and the checker's cache / re-check throttle / setting-off / failure rules. No network: every
-// fetcher here is a fake.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -42,10 +38,10 @@ test('versionStatus: stable, rc, ahead and garbage', async () => {
   const rows = [
     ['1.13.1', '1.13.1', 'up-to-date'],
     ['1.13.1', '1.14.0', 'outdated'],
-    ['1.13.1-rc.2', '1.13.1', 'outdated'],       // the stable release of my RC is out
-    ['1.14.0-rc.1', '1.13.1', 'ahead'],          // an RC of the next version is never "outdated"
-    ['1.15.0', '1.14.0', 'ahead'],               // a source checkout ahead of npm
-    ['1.13.1', '1.14.0-rc.1', 'unknown'],        // a prerelease is never offered as newer stable
+    ['1.13.1-rc.2', '1.13.1', 'outdated'],
+    ['1.14.0-rc.1', '1.13.1', 'ahead'],
+    ['1.15.0', '1.14.0', 'ahead'],
+    ['1.13.1', '1.14.0-rc.1', 'unknown'],
     ['garbage', '1.14.0', 'unknown'],
     ['1.13.1', 'garbage', 'unknown'],
     ['1.13.1', null, 'unknown'],
@@ -90,7 +86,6 @@ test('fetchNpmLatest reads dist-tags.latest with a timeout signal, and throws on
   await assert.rejects(fetchNpmLatest({ fetchImpl: okFetch(null) }), /usable/);
 });
 
-/** A checker on a hand-driven clock with a counting fake fetcher. */
 function rig({ answer = '1.14.0', enabled = true, current = '1.13.1', source = false } = {}) {
   const clock = { t: Date.UTC(2026, 9, 23) };
   const st = { enabled, answer, calls: 0, source, gate: null };

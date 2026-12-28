@@ -1,8 +1,3 @@
-// test/phases-workspace.test.mjs
-// Workspace prompt-injection helpers (M3): workspaceContextBlock (cap + ellipsis),
-// workspaceFanOutDirective (per-strategy pure text + anti-recursion), the optional
-// 4th arg to buildSystemPrompt, and the taskHeader `## Workspace projects` block.
-// All pure (no IO, no spawn). Byte-identity for single-project is pinned here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -19,7 +14,6 @@ const WS = {
   ],
 };
 
-// ── workspaceContextBlock ────────────────────────────────────────────────────
 test('workspaceContextBlock: empty without a workspace; heading, FULL description (no cap) and member names for both input shapes', async () => {
   await checkRows([
     { name: 'workspaceContextBlock: returns "" when no workspace (single-project byte-identity)', run: () => {
@@ -35,8 +29,6 @@ test('workspaceContextBlock: empty without a workspace; heading, FULL descriptio
       assert.match(b, /Member projects: iam, ui\./);
     } },
     { name: 'workspaceContextBlock: reads the real channel shape (workspaceDescription key)', run: () => {
-      // Mirrors orchestrator.mjs#_workspaceChannel: the bus channel uses `workspaceDescription`,
-      // NOT `description`. This is the production shape that buildSystemPrompt receives.
       const ws = {
         kind: 'metadata',
         workspaceDescription: '# Workspace: Real\n\nServices share a REST contract.',
@@ -56,7 +48,6 @@ test('workspaceContextBlock: empty without a workspace; heading, FULL descriptio
   ]);
 });
 
-// ── buildSystemPrompt 4th arg ────────────────────────────────────────────────
 test('buildSystemPrompt: workspace block sits between tool and body; without it the prompt is byte-identical', async () => {
   await checkRows([
     { name: 'buildSystemPrompt: 4th arg injects the workspace block AFTER tool, BEFORE body', run: () => {
@@ -77,7 +68,6 @@ test('buildSystemPrompt: workspace block sits between tool and body; without it 
   ]);
 });
 
-// ── workspaceFanOutDirective ─────────────────────────────────────────────────
 test('workspaceFanOutDirective: explore/task/review arms carry their rules; unknown strategy / no workspace -> ""', async () => {
   await checkRows([
     { name: 'workspaceFanOutDirective: explore strategy mentions one read-only sub-agent per project + anti-recursion', run: () => {
@@ -109,20 +99,8 @@ test('workspaceFanOutDirective: explore/task/review arms carry their rules; unkn
   ]);
 });
 
-// ── taskHeader workspace arm ─────────────────────────────────────────────────
 const baseCtx = { projectDir: '/p', pipelineDir: '/pipe', taskPrompt: 'BUILD' };
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Phase 4 (§5.8) — mode-gated prompt variants
-// ═══════════════════════════════════════════════════════════════════════════════
-// GATING (plan §6 Phase 4, verbatim): *every* prompt change is gated on
-// `runRootMode === 'detached'`; workspace-specific variants are ADDITIONALLY gated on
-// `isWorkspace`. Inside phases.mjs the detached signal is `ctx.runRoot`, which
-// orchestrator._nodeCtx sets to a path ONLY on detached runs (null under legacy) — the
-// same load-bearing gate the plan names for `workspaceWriteTargets`. Using the ctx
-// (not a fresh env read) is what keeps a RESUMED run on its RECORDED mode (§8.14).
-// Per §6 intro every mode-sensitive test also pins WORCA_RUN_ROOT, so these stay
-// correct if a future refactor ever reads the env from here.
 const RUN_ROOT = '/mh/runs/pipe-1';
 function withMode(mode, fn) {
   const prev = process.env.WORCA_RUN_ROOT;
@@ -133,8 +111,6 @@ function withMode(mode, fn) {
   }
 }
 
-/** The workspace bus-channel shape on a DETACHED run: worktreeDir stays ABSOLUTE
- *  (§5.8 / the Phase-1 channels-workspace pin) — relativization is render-only. */
 const WS_D = {
   kind: 'metadata',
   workspaceDescription: '# Workspace: Demo\n\nTwo services share a REST contract.',
@@ -147,7 +123,7 @@ const WS_D = {
     {
       projectKey: 'ui-5e6f7a8b', projectName: 'ui',
       worktreeDir: `${RUN_ROOT}/repos/ui-5e6f7a8b`, checkpointRef: 'sha-ui',
-      graphInstruction: '',                       // no graph for this member
+      graphInstruction: '',
     },
   ],
 };
@@ -155,7 +131,6 @@ const wsCtx = (extra = {}) => ({
   ...baseCtx, node: { key: 'planner' }, inputs: { userPrompt: {} }, workspace: WS_D, ...extra,
 });
 
-// ── taskHeader: detached workspace variant ───────────────────────────────────
 test('taskHeader: detached workspace names the run root as cwd and renders repos/<key>, refs and per-member graphs', async () => {
   await checkRows([
     { name: 'taskHeader: detached workspace names the RUN ROOT as cwd, the member repos, and no single project', run: () => {
@@ -199,7 +174,6 @@ test('taskHeader: LEGACY workspace lists absolute member worktree dirs + checkpo
     } },
     { name: 'taskHeader: LEGACY workspace keeps today cwd line + ABSOLUTE worktree paths (§10 rollback guard)', run: () => {
       withMode('legacy', () => {
-        // No ctx.runRoot === legacy (orchestrator._nodeCtx). Bytes must not move.
         const h = taskHeader(wsCtx({ projectDir: '/wt/iam' }), 'Plan');
         assert.match(h, /Project directory \(your cwd\): \/wt\/iam/);
         assert.doesNotMatch(h, /Run root \(your cwd\)/);
@@ -212,8 +186,6 @@ test('taskHeader: LEGACY workspace lists absolute member worktree dirs + checkpo
   ]);
 });
 
-// ── the TWO single-project fixtures: legacy bytes vs the ONE-sentence detached delta ──
-// Today's exact bytes, captured from the pre-Phase-4 tree at 430b588..cad646e.
 const SINGLE_LEGACY_BYTES =
   '# Task: Plan\n\n' +
   'Project directory (your cwd): /p\n' +
@@ -226,7 +198,7 @@ const SINGLE_LEGACY_BYTES =
 test('taskHeader: single-project under LEGACY is BYTE-identical to today (§10 rollback contract)', () => {
   withMode('legacy', () => {
     const h = taskHeader({ ...baseCtx, node: { key: 'planner' }, inputs: { userPrompt: {} } }, 'Plan');
-    assert.equal(h, SINGLE_LEGACY_BYTES);        // bytes, not a regex
+    assert.equal(h, SINGLE_LEGACY_BYTES);
   });
 });
 
@@ -235,22 +207,16 @@ test('taskHeader: single-project under DETACHED differs by EXACTLY the skills-hi
     taskHeader({ ...baseCtx, node: { key: 'planner' }, inputs: { userPrompt: {} }, runRoot: RUN_ROOT }, 'Plan'));
   assert.match(withScratch, /^Scratch folder: .*\/\.scratch /m, 'a detached run names its scratch folder');
   const detached = withScratch.replace(/^Scratch folder: .*\n/m, '');
-  // The new sentence is truthful only under detached: project + root skills are
-  // MOUNTED at <cwd>/.claude/skills for the run (§5.7), which legacy never does.
   assert.match(detached, /mounted at `?\.claude\/skills`? for this run/);
   assert.match(detached, /~\/\.claude\/skills/, 'personal skills still named');
-  // …and it is the ONLY difference: swapping the hint paragraph back reproduces the
-  // legacy bytes EXACTLY (so no other line drifted under detached).
   const legacyHint = SINGLE_LEGACY_BYTES.split('\n\n')[2];
   const detachedHint = detached.split('\n\n')[2];
   assert.notEqual(detachedHint, legacyHint, 'the hint paragraph did change');
   assert.equal(detached.replace(detachedHint, legacyHint), SINGLE_LEGACY_BYTES);
-  // Single mode carries no workspace block in either mode.
   assert.doesNotMatch(detached, /## Workspace projects/);
   assert.doesNotMatch(detached, /Run root \(your cwd\)/);
 });
 
-// ── generic fanOutDirective: the §8.21 omitProjectAgents flag ─────────────────
 test('fanOutDirective: default keeps the project-agents clause; omitProjectAgents changes exactly that paragraph', async () => {
   await checkRows([
     { name: 'fanOutDirective: default is byte-identical to today and keeps the project-agents clause', run: () => {
@@ -267,7 +233,6 @@ test('fanOutDirective: default keeps the project-agents clause; omitProjectAgent
       assert.doesNotMatch(omit, /`\.claude\/agents`/, 'the project path is never promised');
       assert.match(omit, /`~\/\.claude\/agents`/, 'personal agents remain promised (inherited env)');
       assert.match(omit, /general-purpose/);
-      // The ONLY delta is the sub-agent sentence: every other paragraph is identical.
       const para = (s) => s.split('\n\n');
       const [po, pk] = [para(omit), para(keep)];
       assert.equal(po.length, pk.length, 'same paragraph count');
@@ -278,7 +243,6 @@ test('fanOutDirective: default keeps the project-agents clause; omitProjectAgent
   ]);
 });
 
-// ── workspace fan-out directives: git -C repos/<key> ─────────────────────────
 test('workspaceFanOutDirective: detached variants use git -C repos/<key>; legacy (no options) stays byte-identical', async () => {
   await checkRows([
     { name: 'workspaceFanOutDirective: detached variants operate in place with git -C repos/<key>', run: () => {
@@ -305,7 +269,6 @@ test('workspaceFanOutDirective: detached variants use git -C repos/<key>; legacy
   ]);
 });
 
-// ── manualTestsChecklist / per-member diff hints ─────────────────────────────
 test('workspaceDiffInstruction: per-member git -C lines on detached workspace runs, "" otherwise', async () => {
   await checkRows([
     { name: 'workspaceDiffInstruction: per-member git -C lines on a detached workspace run', run: () => {
@@ -328,7 +291,6 @@ test('workspaceDiffInstruction: per-member git -C lines on detached workspace ru
   ]);
 });
 
-// ── genericIoBlock: the runroot handle renders per member (§5.8) ──────────────
 test('genericIoBlock: runroot handle names each member checkout + diff base; worktree handle hint unchanged', async () => {
   await checkRows([
     { name: 'genericIoBlock: a runroot code handle names each member checkout + its diff base', run: () => {
@@ -370,7 +332,6 @@ test('workspaceFanOutDirective: endpointRouted swaps the explore arm off Explore
 });
 
 test('workspaceFanOutDirective serial: the same per-unit work done by the agent itself, no sub-agents', () => {
-  // A node on an engine with no grantable sub-agent tool (codex) gets this variant.
   for (const strategy of ['explore', 'task', 'review']) {
     for (const relative of [false, true]) {
       const d = workspaceFanOutDirective(strategy, WS, { relative, serial: true });
@@ -394,7 +355,6 @@ test('taskHeader on cursor: the skills hint names the .agents/skills mount and s
   assert.doesNotMatch(h, /are listed for you/);
 });
 
-// test/phases-workspace.test.mjs — append (its import from '../src/core/phases.mjs' gains `folderRunNote` and `diffInstruction`)
 import { changesInstruction } from '../src/core/graph/executor.mjs';
 
 test('Folder members: the workspace block, the diff hints and the run-root handle name a copy and its changes file, never a git command', () => {
@@ -403,7 +363,6 @@ test('Folder members: the workspace block, the diff hints and the run-root handl
   const WS_F = { ...WS_D, projects: [WS_D.projects[0], { projectKey: 'notes-9c8d7e6f', projectName: 'notes',
     worktreeDir: `${RUN_ROOT}/repos/notes-9c8d7e6f`, graphInstruction: '', workMode: 'folder', changesPatch: PATCH }] };
   withMode('detached', () => {
-    // A mixed workspace is a git run (orchestrator._nodeCtx passes workMode: 'git'); its Folder member rides the channel.
     const ctx = wsCtx({ projectDir: RUN_ROOT, runRoot: RUN_ROOT, workMode: 'git', workspace: WS_F });
     const h = taskHeader(ctx, 'Review');
     assert.ok(h.includes(`- **notes** (\`notes-9c8d7e6f\`): copy \`repos/notes-9c8d7e6f\` (Folder, no git), changes so far \`${PATCH}\``));
@@ -420,9 +379,7 @@ test('Folder members: the workspace block, the diff hints and the run-root handl
       { projectKey: 'iam-1a2b3c4d', relDir: 'repos/iam-1a2b3c4d', checkpointRef: 'sha-iam' },
       { projectKey: 'notes-9c8d7e6f', relDir: 'repos/notes-9c8d7e6f', workMode: 'folder', changesPatch: PATCH }] } }, {}),
     /repos\/iam-1a2b3c4d \(diff base sha-iam\), repos\/notes-9c8d7e6f \(Folder: read \/mh\/store\/workspaces\/wks-x\/pipelines\/p\/members\/notes-9c8d7e6f\/changes\.patch\)/);
-    // An all-git workspace keeps today's bytes.
     assert.ok(!taskHeader(wsCtx({ projectDir: RUN_ROOT, runRoot: RUN_ROOT, workMode: 'git' }), 'Review').includes('Folder'));
-    // P1a's single-run folder arms never name one pipeline-dir patch for a workspace, even an all-Folder one.
     const allFolder = wsCtx({ projectDir: RUN_ROOT, runRoot: RUN_ROOT, workMode: 'folder', pipelineDir: '/mh/p',
       workspace: { ...WS_F, projects: [WS_F.projects[1]] } });
     assert.equal(folderRunNote(allFolder), NOTE);
@@ -433,7 +390,6 @@ test('Folder members: the workspace block, the diff hints and the run-root handl
 });
 
 test('Folder members: every workspace fan-out and serial directive keeps git (and the sub-agents it dispatches) out of a Folder member', () => {
-  // The task header's Folder note reaches the lead only; the per-member sub-agents see this directive's routing.
   const RULE = 'A Folder member (`Folder, no git` under `## Workspace projects`) has no git and no checkpoint: never run git ' +
     'there, and never let a sub-agent run it there — read that member\'s files and its changes file (named on its line; ' +
     'missing or empty means no changes yet). Pass this rule on to every sub-agent you dispatch for a Folder member.\n\n';
@@ -455,7 +411,6 @@ test('Folder members: every workspace fan-out and serial directive keeps git (an
 });
 
 test('Folder members on a read-only scan (no changes file on the channel): the prompts never point at a changes file', () => {
-  // S51: a scan writes no Changes, so its channel carries no changesPatch for a Folder member.
   const WS_S = { ...WS_D, projects: [WS_D.projects[0], { projectKey: 'notes-9c8d7e6f', projectName: 'notes',
     worktreeDir: `${RUN_ROOT}/repos/notes-9c8d7e6f`, graphInstruction: '', workMode: 'folder' }] };
   withMode('detached', () => {
@@ -470,8 +425,6 @@ test('Folder members on a read-only scan (no changes file on the channel): the p
   });
 });
 
-// #411: a member's checkout dir can be a shortened projectKey (worktree.mjs boundCheckoutName), so the
-// relative render names the dir on disk — basename(worktreeDir) — never the projectKey.
 test('detached workspace renders: a shortened checkout is named by its dir, not its projectKey', () => {
   const ws = { ...WS_D, projects: [{ ...WS_D.projects[0], projectKey: 'identity-access-management-1a2b3c4d',
     worktreeDir: `${RUN_ROOT}/repos/ident-1a2b3c4d` }] };

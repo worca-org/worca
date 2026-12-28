@@ -1,5 +1,3 @@
-// test/ui-ask-page-chips.test.mjs — Ask worca beside the page (Task 3): the composer's page chips, the context minus the
-// chips left out, and the project or workspace a page is about.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pageChips, withoutChips, pageScopeOf } from '../ui/public/ask-page-chips.mjs';

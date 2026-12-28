@@ -1,6 +1,3 @@
-// test/engine-settings-repaint-leak.test.mjs — Settings repaints the Engines and Ask Worca cards on every entry and
-// every settings-changed broadcast. Their hosts outlive the repaints, so the status listeners must be bound once: a
-// listener per paint kept every earlier build of the card alive (perf audit §6.1) and ran the count N times.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,7 +9,6 @@ const CATALOG = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude', efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex', efforts: ['minimal', 'low', 'medium', 'high'] },
 ];
-/** The host's own addEventListener calls (not its children's). */
 const countListeners = (host) => { let n = 0; const add = host.addEventListener.bind(host); host.addEventListener = (...a) => { n += 1; return add(...a); }; return () => n; };
 
 for (const [name, render] of [

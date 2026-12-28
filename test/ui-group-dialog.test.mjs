@@ -1,5 +1,3 @@
-// test/ui-group-dialog.test.mjs — the shared group dialog (group-dialog.mjs) with a Runs adapter: the run noun,
-// Smart naming through the adapter, the name source, the whole answer to onDone, no rename needed for create.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

@@ -1,10 +1,7 @@
-// test/ui-inspector-engine.test.mjs — the composer inspector's Model field is the columns picker's trigger
-// (models/model-columns.mjs): inherit, a soft pick's model alone, a pinned pick's harness mark and model, and the
-// Effort list the picked model takes on the picked harness (pickEffortsOn).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { renderNodeInspector } from '../ui/public/graph/inspector.mjs';
@@ -44,7 +41,6 @@ test('a pick the catalog lost reads "<id> (not in the catalog)" and keeps its ha
   assert.deepEqual([t.querySelector('.mdl-pick-text').textContent, t.dataset.engine], ['gone-1 (not in the catalog)', 'codex']);
 });
 
-// ── node time limits (#1646) ──
 const LIMITS = [['timeLimitMinutes', 'Time limit (min)'], ['idleLimitMinutes', 'Idle limit (min)']];
 const agentPanel = (config) => renderNodeInspector({ id: 'n_impl', kind: 'agent', key: 'planner', config }, opts([MODELS[0]]));
 const limitField = (el, key) => {
@@ -122,11 +118,12 @@ test('R-ux-4, R-ux-5: script and flow node settings show no limit field', () => 
 });
 
 test('R-ux-4: no other screen (Settings, New run, project agent settings) offers a node limit', () => {
-  const ui = fileURLToPath(new URL('../ui/public/', import.meta.url));
-  const allowed = new Set(['graph/inspector.mjs', 'graph/composer.mjs']);
-  const hits = readdirSync(ui, { recursive: true }).filter((f) => /\.(mjs|js|html)$/.test(f))
-    .filter((f) => /timeLimitMinutes|idleLimitMinutes|Time limit \(min\)|Idle limit \(min\)/.test(readFileSync(join(ui, f), 'utf8')))
-    .map((f) => relative(ui, join(ui, f)).replaceAll('\\', '/')).filter((f) => !allowed.has(f));
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const allowed = new Set(['ui/public/graph/inspector.mjs', 'ui/public/graph/composer.mjs', 'src/shared/graph/validate.mjs']);
+  const hits = ['ui/public', 'src/shared'].flatMap((dir) => readdirSync(join(root, dir), { recursive: true }).map((f) => join(dir, String(f))))
+    .filter((f) => /\.(mjs|js|html)$/.test(f))
+    .filter((f) => /timeLimitMinutes|idleLimitMinutes|Time limit \(min\)|Idle limit \(min\)/.test(readFileSync(join(root, f), 'utf8')))
+    .map((f) => f.replaceAll('\\', '/')).filter((f) => !allowed.has(f));
   assert.deepEqual(hits, []);
 });
 
@@ -139,7 +136,7 @@ test('R-ux-6: an edit that ends on the same invalid text brings the error back o
     f.input.value = 'abcz';
     f.input.dispatchEvent(new win.Event('input', { bubbles: true }));
     assert.equal(el.querySelector('.field-error'), null, 'typing clears the message');
-    f.input.value = 'abc';   // the text the field had when focused: the browser fires no change event
+    f.input.value = 'abc';
     f.input.dispatchEvent(new win.Event('input', { bubbles: true }));
     commit(f.input);
     const err = f.wrap.querySelector('.field-error');

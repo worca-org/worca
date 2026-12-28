@@ -1,5 +1,3 @@
-// test/secrets-vault-child.test.mjs — the vault across processes: two writers under one lock, and the test switch
-// of the OS store honoured only with the node:test runner marker.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

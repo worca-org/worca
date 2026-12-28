@@ -1,6 +1,3 @@
-/* ── marketplace ticket updates ── */
-/* Ticket updates in the installed plugin sheet (plans/ticket-updates-design.md §8, boards 1–6): the section, the move select
-   (board 4) and the projects popover (board 3). Tokens and scale sizes only, so the dark theme (board 2) needs nothing more. */
 .mk-tu{display:flex;flex-direction:column;gap:12px;padding-top:12px;border-top:1px solid var(--line);}
 .mk-tu[hidden]{display:none;}
 .mk-tu-head{align-items:baseline;gap:8px;margin:0;}
@@ -33,9 +30,7 @@
 .mk-tu-move:hover{border-color:var(--hover-outline);}
 .mk-tu-move-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .mk-tu-move-ic{flex:none;transform:rotate(90deg);color:var(--ink-2);}
-/* box-shadow:var(--shadow-menu) as the group-picker and label-picker popovers; the P6 and P7 blocks ban it for their own sheets,
-   and their tests read only those blocks */
-.mk-tu-pop{position:fixed;z-index:60;max-width:calc(100vw - 16px);max-height:60vh;overflow:auto;padding:4px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--menu);box-shadow:var(--shadow-menu);}
+.mk-tu-pop{max-height:60vh;overflow:auto;padding:4px;}
 .mk-tu-projpop{width:320px;padding:8px;display:flex;flex-direction:column;gap:6px;}
 .mk-tu-list,.mk-tu-plist{display:flex;flex-direction:column;}
 .mk-tu-opt{display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 8px;border-radius:var(--r-xs);cursor:pointer;}
@@ -68,8 +63,6 @@
 .mk-tu-pname{min-width:0;overflow-wrap:anywhere;}
 .mk-tu-pfoot{display:flex;align-items:center;gap:8px;padding-top:6px;border-top:1px solid var(--line);font-size:var(--fs-meta);color:var(--ink-2);}
 .mk-tu-pcount{flex:1;min-width:0;}
-/* Board 6: a rule stacks (its name and remove button on one line, the select below at full width), chips are 36 px with 32 px
-   × buttons, and every button, select, listbox option and popover row is 44 px tall (decided 2026-10-30). */
 @media (max-width:600px){
 .mk-tu-rule{grid-template-columns:minmax(0,1fr) 44px;}
 .mk-tu-rule>.mk-tu-movewrap{grid-column:1 / -1;grid-row:2;}

@@ -1,8 +1,3 @@
-// test/broker-upstream-env-proxy.test.mjs
-// The broker's model upstream follows HTTP(S)_PROXY on a Node without
-// http.setGlobalProxyFromEnv (useEnvProxy's undici fallback, which only covers fetch):
-// an outside upstream goes through the proxy as a CONNECT, a NO_PROXY host and a loopback
-// upstream go direct.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -19,12 +14,10 @@ const seen = [];
 let proxy; let up; let broker; let base; let envProxy;
 
 before(async () => {
-  // The proxy only records what it was asked for (CONNECT or absolute-form), then refuses.
   proxy = http.createServer((req, res) => { seen.push(req.url); res.writeHead(502).end(); });
   proxy.on('connect', (req, socket) => { seen.push(`CONNECT ${req.url}`); socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); });
   await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
   const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
-  // api: {} = a Node without setGlobalProxyFromEnv: only fetch gets the proxy.
   envProxy = useEnvProxy({ env: { HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, NO_PROXY: 'direct.upstream.test' }, api: {} });
   assert.equal(envProxy.status, 'on');
 
@@ -65,14 +58,14 @@ async function call(slot, path) {
 test('an outside upstream goes through HTTPS_PROXY as a CONNECT', async () => {
   seen.length = 0;
   const r = await call('anthropic', '/v1/models');
-  assert.equal(r.status, 502, r.text);   // the fake proxy refuses the tunnel
+  assert.equal(r.status, 502, r.text);
   assert.deepEqual(seen, ['CONNECT api.upstream.test:443']);
 });
 
 test('a NO_PROXY upstream goes direct', async () => {
   seen.length = 0;
   const r = await call('openai', '/v1/models');
-  assert.equal(r.status, 502, r.text);   // .test never resolves
+  assert.equal(r.status, 502, r.text);
   assert.deepEqual(seen, []);
 });
 
@@ -91,8 +84,6 @@ test('fetchUpstream: destroy() without a reason errors the response, or the requ
   const at = (p) => new URL(`http://127.0.0.1:${srv.address().port}${p}`);
   try {
     const a = fetchUpstream(at('/stream'));
-    // Every wait is bounded, so a missing event fails the test and `finally` still closes srv
-    // (an unbounded wait outlives the test timeout and keeps the file from exiting).
     const within = () => ({ signal: AbortSignal.timeout(2000) });
     const responded = once(a, 'response', within());
     a.end();
@@ -135,8 +126,6 @@ test('fetchUpstream: timeout fires after `timeout` ms without bytes, and destroy
   }
 });
 
-// The broker keeps reading a reply the agent hung up on, so its usage is booked in full (service.mjs `clientGone`); the
-// slot is free again once the upstream ends, not held until the idle timeout.
 test('an agent that hangs up mid-stream frees its concurrency slot once the reply ends (more aborts than the per-token limit, then a 200)', { timeout: 20000 }, async () => {
   const stall = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('data: {}\n\n'); setTimeout(() => res.end('data: [DONE]\n\n'), 20); });
   await new Promise((r) => stall.listen(0, '127.0.0.1', r));
@@ -160,7 +149,6 @@ test('an agent that hangs up mid-stream frees its concurrency slot once the repl
       });
       statuses.push(res.status);
       if (res.status === 200) { await res.body.getReader().read(); ac.abort(); } else await res.text();
-      // The hang-up reaches the broker's request 'close' asynchronously.
       await new Promise((r) => setTimeout(r, 50));
     }
     assert.deepEqual(statuses, Array(10).fill(200));

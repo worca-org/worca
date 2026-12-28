@@ -1,4 +1,3 @@
-// test/source-reach.test.mjs — A6-D11's reach sentence, shared by Requirements and Ticket updates (plans/ticket-updates-design.md §5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PluginOpError } from '../src/core/plugin-shim.mjs';

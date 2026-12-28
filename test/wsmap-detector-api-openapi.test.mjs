@@ -28,7 +28,6 @@ const SWAGGER_JSON = `{
   }
 }
 `;
-// web keeps a copy of billing's spec for client generation: servers point at billing.
 const CLIENT_COPY = `openapi: "3.1.0"
 servers:
   - url: http://billing:8080
@@ -44,13 +43,10 @@ before(async () => {
     ledger: { 'swagger.json': SWAGGER_JSON },
     web: {
       'clients/billing.yaml': CLIENT_COPY, 'test/fixtures/spec.yaml': 'openapi: 3.0.0\npaths:\n  /mock:\n    get: {}\n',
-      // Nested: the file layer skips a third_party/ folder at the member root before any detector runs (M8).
       'clients/third_party/stripe/openapi.yaml': 'openapi: 3.0.0\nservers:\n  - url: https://api.stripe.com\npaths:\n  /v1/charges:\n    post: {}\n',
     },
     broken: { 'openapi.yaml': 'openapi: 3.0.0\npaths:\n  /a:\n    get: [\n' },
-    // billing-api's own spec lists the in-cluster name `billing` and its public host; a member named `billing` exists.
     'billing-api': { 'api/openapi.yaml': 'openapi: 3.0.0\nservers:\n  - url: http://billing:8080\n  - url: https://billing.acme.com/v1\npaths:\n  /payments:\n    get: {}\n' },
-    // payments' own API is published under the billing domain; `billing` is another member.
     payments: { 'openapi.yaml': 'openapi: 3.0.0\nservers:\n  - url: https://billing.acme.com/payments/v1\npaths:\n  /refunds:\n    post: {}\n' },
     mini: { 'openapi.json': '{"openapi":"3.0.0","paths":{"/a":{"get":{}}}}', 'api/spec/openapi.yaml': 'openapi: 3.0.0\npaths:\n  /b:\n    get: {}\n' },
   });

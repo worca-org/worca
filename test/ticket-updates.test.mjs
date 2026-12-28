@@ -1,5 +1,3 @@
-// test/ticket-updates.test.mjs — Ticket updates' provider-neutral rules (plans/ticket-updates-design.md D2, D4, D7, D9, D14,
-// §4, §6): the move a finished run passes, the save's checks, the projects filter and Report back's words.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

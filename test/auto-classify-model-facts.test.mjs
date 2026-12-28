@@ -1,5 +1,3 @@
-// test/auto-classify-model-facts.test.mjs — the Auto classifier's model lines carry the picking facts (model-tiers.mjs)
-// and its tuning guide states the SAME picking policy the Ask rules do. checkShapeModels is untouched.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildClassifierSystemPrompt } from '../src/core/auto/classify.mjs';

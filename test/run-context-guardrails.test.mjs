@@ -1,4 +1,3 @@
-// test/run-context-guardrails.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
@@ -24,8 +23,6 @@ test('discoverProjectSettings: parses the permissions key — DENY only (strings
   });
   const s = await discoverProjectSettings(dir);
   assert.deepEqual(s.keys, ['hooks', 'permissions']);
-  // allow/ask are NOT lifted: user-scope --settings would apply them past the
-  // workspace-trust gate and widen the run beyond --allowedTools.
   assert.deepEqual(s.permissions, { deny: ['Read(.env*)'] });
 });
 

@@ -92,7 +92,7 @@ test('git-submodules: git never borrows an origin — not from an enclosing repo
   const { join } = await import('node:path');
   const relative = () => ({ subs: [{ name: 'm', url: '../m.git', urlLine: 3, rel: '.gitmodules', lines: [] }] });
   const call = (dir) => detector.finish({ member: { key: 'plain', name: 'plain', dir, projectDir: dir }, members: [], files: ['.gitmodules'], state: relative() });
-  const inner = join(member('web').dir, 'vendored-plain'); // a plain dir inside web's checkout (web has an origin)
+  const inner = join(member('web').dir, 'vendored-plain');
   await mkdir(inner, { recursive: true });
   assert.deepEqual(call(inner).unresolved.map((u) => u.reason), ['relative submodule url without origin'], 'GIT_CEILING_DIRECTORIES: never the enclosing repo\'s origin');
   const outside = tmpDir('worca-cc-wsmap-nogit-');

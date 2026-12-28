@@ -1,10 +1,3 @@
-// src/shared/chat-widgets/check.mjs
-// The widget record (README S3) and the first layer of its checker (S5): the
-// record's shape, limits and words. Pure: no imports, safe in the browser.
-// Whether a run, a file, an attachment or a sequence exists is the server's
-// second layer (src/core/chat-widgets/targets.mjs); ids of those are not
-// checked for form here (plan 01 D5).
-
 export const CHAT_WIDGET_LIMITS = Object.freeze({ widgets: 6, rows: 12, buttons: 2, shownRows: 12,
   id: 32, title: 40, label: 80, value: 24, buttonLabel: 28, proposalChars: 4000 });
 export const WIDGET_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
@@ -12,7 +5,6 @@ export const ROW_STATES = Object.freeze(['done', 'wait', 'ask', 'failed']);
 export const BUTTON_TOOLS = Object.freeze(['propose_run', 'propose_run_sequence']);
 export const BIND_NAMES = Object.freeze(['run', 'steps', 'files', 'group']);
 
-// Plan 01 C2, word for word. `{…}` is filled from the vars.
 const TEXTS = Object.freeze({
   bad_call: 'Send { "widgets": [ … ] }: a list of at most 6 widgets, each an object, and "show" only as a list of widget ids.',
   too_many_widgets: 'The column holds 6 widgets and you sent {n}. Nothing was changed. Drop one or merge two, then send the list again.',
@@ -38,10 +30,8 @@ const TEXTS = Object.freeze({
   proposal_too_long: 'The proposal on the button "{bid}" is too long ({n} characters; the limit is 4,000). Point at a file with plan instead of pasting text.',
   proposal_refused: 'The button "{bid}" of "{id}" carries a proposal that does not hold: {reason}',
   show_not_asked: 'Only the person can bring back a widget they hid. Do it when they ask for it in a message.',
-  // Chat flow C11: what a widget is about, so the column docks it in that run's group.
   bad_about: 'The widget "{id}" can be about one run ({ "run": id }) or one run sequence ({ "group": id }).',
   about_missing: 'The widget "{id}" is about a run or a run sequence this chat cannot reach.',
-  // Chat flow C20: a written row's picture.
   bad_piece: 'Row {n} of "{id}" has a piece that does not hold: cells is 1 to 24 of done, work, wait, failed; ring is { done, total }; changes is { added, removed, files }; clock is { since } or { until } with a time.',
 });
 
@@ -55,13 +45,6 @@ function reasonText(reason) {
   return text.endsWith('.') ? text : `${text}.`;
 }
 
-/**
- * One refusal: its code, its message filled in, and where it is.
- * `vars.widget`, `vars.row`, `vars.button` name the place when the message's
- * own vars do not (an `unknown_key`); else `id` is the widget, `n` the row
- * (row codes only: elsewhere `n` is a count) and `bid` the button.
- * @returns {{ code: string, message: string, widget?: string, row?: number, button?: string }}
- */
 export function widgetError(code, vars = {}) {
   const v = { ...vars };
   let text = TEXTS[code];
@@ -79,11 +62,8 @@ export function widgetError(code, vars = {}) {
   return out;
 }
 
-// "One line": no control character, no line or paragraph separator. Written
-// with escapes on purpose (a raw U+2028 in a regex literal is a SyntaxError).
 const NOT_ONE_LINE = /[\u0000-\u001f\u007f\u2028\u2029]/;
 const WIDGET_KEYS = Object.freeze(['id', 'title', 'rows', 'buttons', 'about']);
-/** Chat flow C20: the pictures a written row may carry, one at most; only `cells` goes with a value. */
 export const PIECE_KEYS = Object.freeze(['cells', 'ring', 'changes', 'clock']);
 export const CELL_STATES = Object.freeze(['done', 'work', 'wait', 'failed']);
 const WRITTEN_KEYS = Object.freeze(['label', 'state', 'value', 'open', ...PIECE_KEYS]);
@@ -94,7 +74,6 @@ const PATH_MAX = 512;
 const BIND_ID_MAX = 64;
 const CELLS_MAX = 24;
 const RING_MAX = 9999;
-/** An ISO 8601 date and time with its zone: a clock's time means the same on the server and in every browser. */
 const ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/;
 
 const isPlain = (v) => {
@@ -104,7 +83,6 @@ const isPlain = (v) => {
 };
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const trimmed = (v) => (typeof v === 'string' ? v.trim() : v);
-/** A trimmed string of 1 to `max` characters on one line, or null. */
 const lineOf = (v, max) => {
   if (typeof v !== 'string') return null;
   const s = v.trim();
@@ -132,14 +110,9 @@ function checkOpen(open) {
 }
 
 const count = (v) => Number.isSafeInteger(v) && v >= 0;
-/** True when a plain object holds `need` and nothing outside `need` and `may`. */
 const keysOk = (o, need, may = []) => isPlain(o) && need.every((k) => has(o, k))
   && Object.keys(o).every((k) => need.includes(k) || may.includes(k));
 
-/**
- * One piece (chat flow C20), canonical: `cells` trimmed, `ring` and `changes` in key order, a clock's time as one ISO
- * form. Null when it does not hold.
- */
 function checkPiece(key, v) {
   if (key === 'cells') {
     if (!Array.isArray(v) || v.length < 1 || v.length > CELLS_MAX) return null;
@@ -180,8 +153,6 @@ function checkBind(bind, label) {
 
 function checkRow(row, n, id, errors) {
   const at = { n, id };
-  // A row with bind is bound (its label, if any, is checked by the bound rules, S3 W7);
-  // else a row with label is written; else it is neither.
   if (!isPlain(row) || (!has(row, 'label') && !has(row, 'bind'))) {
     errors.push(widgetError('bad_row', at));
     return null;
@@ -218,7 +189,6 @@ function checkRow(row, n, id, errors) {
     out.open = checkOpen(row.open);
     if (!out.open) fail('bad_open');
   }
-  // Chat flow C20: at most one piece, last; a value goes only with cells.
   const pieces = PIECE_KEYS.filter((k) => row[k] !== undefined);
   if (pieces.length > 1) fail('bad_piece');
   else if (pieces.length === 1) {
@@ -271,7 +241,6 @@ function checkButton(button, k, id, seen, errors) {
   return ok ? { id: bid, label, propose: { tool, input } } : null;
 }
 
-/** `{ run: id }` or `{ group: id }` (chat flow C11), the id trimmed; null for any other shape. */
 function checkAbout(about) {
   if (!isPlain(about)) return null;
   const keys = Object.keys(about);
@@ -296,7 +265,6 @@ function checkWhole(entry, errors) {
   }
   if (Array.isArray(rows) && Array.isArray(buttons)) {
     if (rows.length === 0 && buttons.length === 0) errors.push(widgetError('empty', { id }));
-    // A row with a picture (chat flow C20) is more than a line.
     const plainLine = rows.length === 1 && isPlain(rows[0]) && has(rows[0], 'label') && !has(rows[0], 'bind')
       && !PIECE_KEYS.some((k) => has(rows[0], k));
     if (plainLine && buttons.length === 0) errors.push(widgetError('decoration', { id }));
@@ -312,16 +280,6 @@ function checkWhole(entry, errors) {
   return { id, title, rows: outRows, buttons: outButtons, about };
 }
 
-/**
- * The first layer of the checker (S5): the call's shape and every record's.
- * Never throws; lists every fault. An entry with only an id keeps the stored
- * record with that id (not checked again). Every string is trimmed; records
- * come back canonical (keys in one order, `rows` and `buttons` always lists).
- * @param {unknown} input  `{ widgets, show? }` as the tool got it
- * @param {{ stored?: object[] }} [opts]  the stored records, and `{ id, title }` for each hidden id
- * @returns {{ ok: true, widgets: object[], show: string[], whole: string[] }
- *   | { ok: false, errors: ReturnType<typeof widgetError>[] }}
- */
 export function checkWidgetInput(input, { stored = [] } = {}) {
   const errors = [];
   let badCall = false;

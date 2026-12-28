@@ -1,25 +1,14 @@
-// tools/split-by-feature/html.mjs
-// Cuts ui/public/index.html into per-feature text slices at its block starts (#919), named by their view or dialog id
-// (file-names.mjs). The slices concatenate to the original bytes; a part is a text slice, not a standalone document.
 import { featureForHtml } from './plan.mjs';
 import { lineCount } from './css.mjs';
 import { NAMING_DEFAULTS, NameError, checkName, markupName } from './file-names.mjs';
 
-// A line that starts a markup block and must be claimed by the map: a `<!-- ===` marker at the view indent, or a
-// modal, template or dialog at the body indent. Settings' `<!-- ===== TAB:` markers sit deeper and stay inside it.
 const BLOCK_START = [/^ {0,8}<!-- =+ /, /^ {0,4}<div class="viewer-modal"/, /^ {0,4}<(template|dialog)\b/];
-// A second top-level view after a block start starts its own part, in the enclosing block's feature (D10).
 const VIEW = /^ {0,8}<section class="view\b/;
 
-/**
- * Parts: [{ feature, file, text, line }] in source order; problems for unclaimed block starts and over-cap blocks.
- * naming.views files a view under another feature; a block under naming.minLines joins a contiguous same-feature
- * neighbour (the previous one, else the next).
- */
 export function splitHtml(html, map, cap = 1000) {
   const naming = { ...NAMING_DEFAULTS, ...map?.naming };
   const lines = html.split('\n'); const problems = [];
-  const starts = [];                                     // { line (0-based), feature (null: the enclosing block's) }
+  const starts = [];
   let offset = 0; const offsets = [];
   for (const l of lines) { offsets.push(offset); offset += l.length + 1; }
   let viewSeen = false;
@@ -38,7 +27,7 @@ export function splitHtml(html, map, cap = 1000) {
   }
   runs.forEach((r, k) => {
     r.end = k + 1 < runs.length ? runs[k + 1].start : html.length;
-    r.name = r.opened ? markupName(html.slice(r.start, r.end), naming) : null;     // the text before the first block has none
+    r.name = r.opened ? markupName(html.slice(r.start, r.end), naming) : null;
     r.feature = (r.name && naming.views[r.name]) ?? r.mapFeature;
   });
   const merged = [];

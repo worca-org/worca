@@ -1,9 +1,10 @@
-// test/exec-env-relay-route.test.mjs
-// remoteModelRoute (src/core/exec-env/relay-route.mjs): which upstream and which auth headers worca adds
-// for one remote Claude spawn, or a refusal. Pure function; no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { remoteModelRoute } from '../src/core/exec-env/relay-route.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const label = 'E2B sandbox';
 const OAUTH = { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' };
@@ -51,6 +52,11 @@ test('keyless third-party gateway never gets the server credential', () => {
   const r = route({ spawnEnv: { ANTHROPIC_BASE_URL: 'https://gw.example/v1' }, serverEnv: { ...OAUTH, ANTHROPIC_API_KEY: 'k' } });
   assert.deepEqual(r.authHeaders({}), {});
   assert.deepEqual(r.secrets, []);
+});
+
+test('a host whose name only starts like Anthropic\'s never gets the server credential', () => {
+  const r = route({ spawnEnv: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com.gw.example' }, serverEnv: { ...OAUTH, ANTHROPIC_API_KEY: 'k' } });
+  assert.deepEqual([r.authHeaders({}), r.secrets, r.firstParty], [{}, [], false]);
 });
 
 test('broker slot: wbt_ token as Bearer, upstream as given', () => {
@@ -133,7 +139,6 @@ test('a base URL with userinfo is refused', () => {
   refusal({ spawnEnv: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com@evil.example' }, serverEnv: OAUTH }, /user name or password/);
 });
 
-// I3: a worca server whose own env names a gateway (ANTHROPIC_BASE_URL) signs it with the server's own gateway key.
 const GW = 'https://gw.example/v1';
 
 test('server-env gateway: the server\'s ANTHROPIC_AUTH_TOKEN as Bearer, trimmed, a secret (I3)', () => {
@@ -159,12 +164,10 @@ test('server-env gateway without a gateway key is refused, and the OAuth token i
 });
 
 test('the server-env gateway rule needs the same URL and no model base URL (I3)', () => {
-  // A model entry naming the same gateway itself is the entry's route: keyless, never the server's key.
   const own = route({ spawnEnv: { ANTHROPIC_BASE_URL: GW }, modelEnv: { ANTHROPIC_BASE_URL: GW }, serverEnv: { ANTHROPIC_BASE_URL: GW, ANTHROPIC_API_KEY: 'gw-key-1' } });
   assert.deepEqual(own.authHeaders({}), {}); assert.equal(own.signed, false);
   const other = route({ spawnEnv: { ANTHROPIC_BASE_URL: 'https://other.example' }, serverEnv: { ANTHROPIC_BASE_URL: GW, ANTHROPIC_API_KEY: 'gw-key-1' } });
   assert.deepEqual(other.authHeaders({}), {});
-  // The server env pointing at api.anthropic.com is the first-party route, OAuth included.
   const first = route({ spawnEnv: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }, serverEnv: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com', ...OAUTH } });
   assert.equal(first.authHeaders({}).authorization, 'Bearer sk-ant-oat01-x');
 });
@@ -185,4 +188,15 @@ test('a base URL with a query string or fragment is refused (Minor 4)', () => {
 test('a lowercase secret-named model setting is refused too (Minor 5)', () => {
   refusal({ modelEnv: { my_api_key: 's' }, serverEnv: OAUTH }, /This model's setting my_api_key holds a secret/);
   refusal({ modelEnv: { Gateway_Token: 's' }, serverEnv: OAUTH }, /Gateway_Token/);
+});
+
+test('loading the relay brings in the broker\'s wire rules, never its vault, tokens, limits or service', () => {
+  const log = join(tmpDir('worca-relay-imports-'), 'imports.log');
+  const url = (p) => new URL(p, import.meta.url).href;
+  const load = ['relay-route', 'model-relay'].map((m) => `await import(${JSON.stringify(url(`../src/core/exec-env/${m}.mjs`))});`).join('');
+  const r = spawnSync(process.execPath, ['--import', url('helpers/import-recorder.mjs'), '--input-type=module', '-e', load],
+    { encoding: 'utf8', env: { ...process.env, WORCA_TEST_IMPORT_LOG: log } });
+  assert.equal(r.status, 0, r.stderr);
+  const broker = [...new Set(readFileSync(log, 'utf8').split('\n').map((l) => /\/src\/broker\/(.+)$/.exec(l)?.[1]).filter(Boolean))].sort();
+  assert.deepEqual(broker, ['scrub.mjs', 'wire.mjs']);
 });

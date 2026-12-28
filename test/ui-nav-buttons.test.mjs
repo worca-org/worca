@@ -1,6 +1,3 @@
-// test/ui-nav-buttons.test.mjs — sidebar menu items are buttons, not links.
-// They must drive the hash router exactly like the anchors did (reload restore,
-// back/forward, deep links), while producing no browser status-bar link preview.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -10,7 +7,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -53,8 +49,6 @@ const live = (runId, extra = {}) => ({
   startedAt: '10:00:00', pendingQuestion: null, ...extra,
 });
 
-// ---- behavior: buttons drive the same hash router ----
-
 test('sidebar buttons route via the hash, and back/forward (a plain hashchange) still routes', async () => {
   const { window } = await boot();
   const doc = window.document;
@@ -78,13 +72,11 @@ test('sidebar buttons route via the hash, and back/forward (a plain hashchange) 
       click(window, doc.querySelector('.nav button[data-nav="workflows"]'));
       await tick();
       assert.equal(window.location.hash, '#workflows', 'the Workflows row routes');
-      window.location.hash = 'runs';                          // what Back does
+      window.location.hash = 'runs';
       window.dispatchEvent(new window.Event('hashchange'));
       await tick();
       assert.equal(hidden(doc, 'runs'), false, 'Back restored the Runs view');
     } },
-    // Settings lives in the account menu: app.js's navLinks takes #acct-settings beside the
-    // `.nav button[data-nav]` rows, so it routes and lights like them.
     { name: 'Settings in the account menu routes via the hash, lights while open, and closes the menu', run: async () => {
       click(window, doc.getElementById('side-acct'));
       assert.equal(doc.getElementById('acct-menu').hidden, false);
@@ -115,7 +107,7 @@ test('sidebar buttons route via the hash, and back/forward (a plain hashchange) 
 test('reload on #running/<id> keeps the Runs view (no reset to New)', async () => {
   const { window } = await boot('http://localhost:4317/#running/auth-fix');
   const doc = window.document;
-  await tick(); await tick();   // let boot's showView + the detail mount settle
+  await tick(); await tick();
   assert.equal(hidden(doc, 'new'), true, 'must not fall back to the New view');
   assert.equal(hidden(doc, 'runs'), false, 'Runs view restored from the deep link');
   assert.ok(doc.querySelector('#run-shell').classList.contains('detail-open'),

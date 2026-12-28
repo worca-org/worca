@@ -1,15 +1,3 @@
-// test/artifacts-workspace-scope.test.mjs — what a workspace row says about its
-// members.
-//
-// ROUND 3, F7. listAllPipelines tags a workspace pipeline with the PRIMARY
-// member's path as `projectDir` and nothing else about the others. Chat's /direct
-// scopes by project — `lastPathSegment(projectDir) === scope || projectNames
-// includes scope` — and the live runs-Map entry has carried `projectNames` all
-// along, so the scoping worked while the run was live and stopped working the
-// moment it left the Map (any server restart). From a non-primary member's chat
-// the run then vanished and /direct refused a direction that postDirection, which
-// has no project scope at all, accepts with a 201 — the same drift between the two
-// surfaces that DIRECTABLE was widened to end.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -48,8 +36,6 @@ test('a workspace history row names every member, not just the primary', async (
   assert.equal(row.projectDir, MEMBERS[0], 'projectDir is still the primary member');
   assert.deepEqual(row.projectNames, ['worca-api', 'worca-web', 'worca-docs']);
 
-  // The scope test /direct actually applies, for every member — the non-primary
-  // ones are what regressed.
   const inScope = (r, scope) => !scope
     || String(r.projectDir || '').split(/[\\/]/).filter(Boolean).pop() === scope
     || (r.projectNames || []).includes(scope);

@@ -1,5 +1,3 @@
-// src/core/workflow-versions-routes.mjs — HTTP for workflow versions and history (plans/workflow-tests-plan.md
-// Task 6; #721's routes for workflows). Every route is behind the workflowTests flag.
 import { requireFlag } from './flags.mjs';
 import { actorOf as identityActorOf } from './identity.mjs';
 import { createVersion, useVersion, restoreRevision, versionsOverview } from './workflow-versions.mjs';
@@ -15,7 +13,6 @@ function send(res, err) {
   return res.status(500).json({ error: message });
 }
 
-/** @param {import('express').Express} app @param {{agentsDir?: string, actorOf?: (req) => string|null}} [opts] */
 export function registerWorkflowVersionRoutes(app, { agentsDir, actorOf = (req) => identityActorOf(req) || null } = {}) {
   const gate = requireFlag('workflowTests');
   const base = '/api/workflows/:id';

@@ -1,6 +1,3 @@
-// test/workflow-test-project-key.test.mjs — workflow tests 3a, Task 1 (D42, D52): the prototype. A git run in Worca's own
-// copy of a project runs under the real project's key, reads the real project's settings, and only reads the person's
-// repository.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -11,14 +8,11 @@ import { templateRepo } from './helpers/git-dir.mjs';
 import { repoSnapshot } from './helpers/repo-snapshot.mjs';
 import { runSettled } from './helpers/run-settled.mjs';
 
-// worcaHome() is <WORCA_HOME>/.worca-cc (src/core/projects.mjs worcaHome), not WORCA_HOME itself.
 const home = join(useTempHome(after, 'worca-cc-wftkey-'), '.worca-cc');
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const cleanup = [];
 let real, key, copy, store, artifacts, config, server;
 
-// wf_default parks at its clarify gate whatever humanInLoop says (run-harness.mjs: the switch only changes an Auto run):
-// runSettled answers it as auto mode would (the api-run-no-project pattern).
 let settled;
 
 before(async () => {
@@ -37,7 +31,7 @@ before(async () => {
   await config.setHumanInLoop(real, false);
   artifacts = await import('../src/core/artifacts.mjs');
   server = await import('../ui/server.mjs');
-  settled = runSettled({ runs: server.runs, answerRun: server._testing.answerRun });
+  settled = runSettled({ runs: server._testing.ctx.runs, answerRun: server._testing.answerRun });
 });
 after(() => {
   delete process.env.WORCA_MOCK;
@@ -74,18 +68,17 @@ test('a git run in the copy: the real key, a checkout under its run root, and th
   assert.equal(artifacts.readStoreMeta(key), null, 'the project never ran');
   const out = await server._testing.invokeStartRun({ projectDir: copy, sourceBranch: sha, prompt: 'Add a feature', title: 'Prototype try' }, null, {});
   assert.equal(out.status, 200, JSON.stringify(out.body));
-  const { runId } = out.body;                     // the body carries only runId; the entry has the pipeline id
+  const { runId } = out.body;
   const { pipelineId } = await settled(runId);
   const row = artifacts.findPipelineRowById(pipelineId);
   assert.equal(row.project_key, key);
   const br = JSON.parse(row.branch);
   assert.equal(br.baseSha, sha, 'the run started at the pinned commit');
-  // createWorktree records the checkout under the realpath of its run root (macOS: /private/var, where tmpdir() says /var).
   assert.ok(String(br.worktreeDir).toLowerCase().startsWith(join(realpathSync(home), 'runs', pipelineId, 'repos', key).toLowerCase()), br.worktreeDir);
   assert.ok(br.feature, 'the run made its own branch');
   assert.ok(git(copy, 'rev-parse', '--verify', `refs/heads/${br.feature}`), 'in the copy');
   assert.throws(() => git(real, 'rev-parse', '--verify', '--quiet', `refs/heads/${br.feature}`), 'never in the person\'s repository');
   const meta = artifacts.readStoreMeta(key);
-  assert.ok(!meta || meta.path !== copy, 'the copy is never recorded as the project');
+  assert.ok(!meta || realpathSync(meta.path) !== realpathSync(copy), 'the copy is never recorded as the project');
   assert.equal(repoSnapshot(real), was, 'nothing in the person\'s repository changed');
 });

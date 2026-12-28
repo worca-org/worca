@@ -1,8 +1,8 @@
-// test/git-free-github.test.mjs — the one GitHub REST client of the git-free transports (P6 Task 2).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { githubRepoOf, createGithubClient, resolveCommit, resolveBranch, _testing } from '../src/core/git-free/github.mjs';
 import { fakeGithub } from './helpers/fake-github.mjs';
+import { noAnswerUntilAborted } from './helpers/no-answer.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { rmSync, readFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
@@ -71,7 +71,7 @@ test('errors: one code each, a message that names no secret', async () => {
     const soon = Math.floor(Date.now() / 1000) + 1800;
     gh.rateLimitOnce(soon);
     await assert.rejects(resolveCommit(c, 'main'), { code: 'GITHUB_RATE_LIMITED', message: `GitHub rate limit reached (resets ${new Date(soon * 1000).toISOString().slice(11, 16)} UTC)` });
-    _testing.reset(); _testing.setFetch(gh.fetch);   // the token stays refused for half an hour otherwise
+    _testing.reset(); _testing.setFetch(gh.fetch);
     gh.failOnce(401);
     await assert.rejects(resolveCommit(c, 'main'), { code: 'GITHUB_AUTH', message: 'GitHub rejected the token (HTTP 401)' });
     gh.failOnce(403, 'Resource not accessible by integration');
@@ -115,7 +115,7 @@ test('errors: 429 + retry-after is the rate limit; conflicts keep status and the
     const e = await resolveCommit(c429, 'main').then(() => null, (x) => x);
     assert.equal(e?.code, 'GITHUB_RATE_LIMITED');
     assert.ok([hhmm(before + 3_600_000), hhmm(Date.now() + 3_600_000)].map((t) => `GitHub rate limit reached (resets ${t} UTC)`).includes(e.message), e.message);
-    _testing.reset(); _testing.setFetch(gh.fetch);   // anonymous calls stay refused for the hour otherwise
+    _testing.reset(); _testing.setFetch(gh.fetch);
     const c = createGithubClient({ owner: 'acme', repo: 'err2' });
     gh.failOnce(409, 'Git Repository is empty.');
     await assert.rejects(resolveCommit(c, 'main'), { code: 'GITHUB_CONFLICT', status: 409, apiMessage: 'Git Repository is empty.', message: 'GitHub (HTTP 409): Git Repository is empty.' });
@@ -133,7 +133,7 @@ test('errors: a secondary limit waits retry-after, not the primary reset; an ano
     const sec = createGithubClient({ owner: 'acme', repo: 'sec', fetchImpl: async () => new Response('{"message":"You have exceeded a secondary rate limit"}',
       { status: 403, headers: { 'retry-after': '60', 'x-ratelimit-remaining': '4870', 'x-ratelimit-reset': String(Math.floor(before / 1000) + 3300) } }) });
     const e = await sec.json('GET', '').then(() => null, (x) => x);
-    _testing.reset(); _testing.setFetch(gh.fetch);   // anonymous calls stay refused for the minute otherwise
+    _testing.reset(); _testing.setFetch(gh.fetch);
     assert.equal(e?.code, 'GITHUB_RATE_LIMITED');
     assert.ok(e.resetAtMs >= before + 60_000 && e.resetAtMs <= Date.now() + 60_000, `${e.resetAtMs - before} ms`);
     assert.ok([hhmm(before + 60_000), hhmm(Date.now() + 60_000)].map((t) => `GitHub rate limit reached (resets ${t} UTC)`).includes(e.message), e.message);
@@ -165,7 +165,7 @@ test('errors: a bare 429, or a 403 secondary limit without retry-after, is the r
         assert.equal(calls, 1, `${status}: fetches`);
       }
     });
-  } finally { _testing.reset(); _testing.setFetch(gh.fetch); }   // the shared guard: anonymous calls stay refused for the minute otherwise
+  } finally { _testing.reset(); _testing.setFetch(gh.fetch); }
 });
 
 test('errors: a reset more than an hour away (a garbled header, a clock far off) waits an hour, never an invalid date', async () => {
@@ -184,7 +184,7 @@ test('errors: a reset more than an hour away (a garbled header, a clock far off)
         assert.ok([before, Date.now()].map((t) => `GitHub rate limit reached (resets ${hhmm(t + 3_600_000)} UTC)`).includes(e.message), `${label}: ${e.message}`);
       }
     });
-  } finally { _testing.reset(); _testing.setFetch(gh.fetch); }   // anonymous calls stay refused for the hour otherwise
+  } finally { _testing.reset(); _testing.setFetch(gh.fetch); }
 });
 
 test('githubRepoOf refuses . and .. and names GitHub cannot hold; refs are path-encoded', async () => {
@@ -304,7 +304,7 @@ test('rate limit: the same credentials fail fast until the reset, without a requ
     assert.equal(await resolveCommit(createGithubClient({ owner: 'acme', repo: 'rl' }), 'main'), sha);
   });
   await withEnv(NO_CREDS, async () => {
-    gh.rateLimitOnce(1_700_000_000);   // 2023-11-14: already reset
+    gh.rateLimitOnce(1_700_000_000);
     await assert.rejects(resolveCommit(createGithubClient({ owner: 'acme', repo: 'rl' }), 'main'), { code: 'GITHUB_RATE_LIMITED' });
     const n = gh.calls.length;
     assert.equal(await resolveCommit(createGithubClient({ owner: 'acme', repo: 'rl' }), 'main'), sha);
@@ -384,17 +384,14 @@ test('a credential that cannot be read (GitHub App key missing) warns once, with
 test('GitHub App mode: the token is minted through the client\'s fetch, within the timeout of the request that needs it', async () => {
   const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
   const seen = { client: [], global: [] };
-  // Never answers: honours the signal (an aborted one too, as fetch does) and gives up by itself after 3 s.
-  const hang = (who) => (url, init = {}) => new Promise((resolve, reject) => {
+  const hang = (who) => (url, init = {}) => {
     seen[who].push(`${init.method ?? 'GET'} ${new URL(url).pathname}`);
-    if (init.signal?.aborted) return reject(init.signal.reason);
-    const timer = setTimeout(() => reject(new Error('hung')), 3_000);
-    init.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal.reason); });
-  });
+    return noAnswerUntilAborted(init.signal);
+  };
   const warns = [];
   const orig = { warn: console.warn, fetch: globalThis.fetch };
   console.warn = (...a) => { warns.push(a.join(' ')); };
-  globalThis.fetch = hang('global');   // a mint past the client's fetch would reach the network
+  globalThis.fetch = hang('global');
   let ms;
   try {
     await withEnv({ ...NO_CREDS, WORCA_GH_APP_ID: '1', WORCA_GH_APP_KEY_B64: Buffer.from(pem).toString('base64'), WORCA_GH_APP_INSTALLATION_ID: '7' }, async () => {
@@ -404,9 +401,8 @@ test('GitHub App mode: the token is minted through the client\'s fetch, within t
       ms = Date.now() - t0;
     });
   } finally { console.warn = orig.warn; globalThis.fetch = orig.fetch; }
-  // The installation's permissions are read first; that call takes the deadline, so no token is asked for.
   assert.deepEqual(seen, { client: ['GET /app/installations/7', 'GET /repos/acme/app'], global: [] });
-  assert.ok(ms < 950, `${ms} ms`);   // one 500 ms deadline for the mint and the request, never one each
+  assert.ok(ms < 950, `${ms} ms`);
   assert.deepEqual(warns, ['[worca] GitHub credential for acme/app: GitHub API unreachable (timeout); going anonymous']);
 });
 
@@ -414,7 +410,7 @@ test('archive: a reader that stops early (a cap) cancels the download', async ()
   const gz = tarGz(Array.from({ length: 50 }, (_, i) => ({ path: `top/d${i}/`, type: '5' })));
   let cancelled = false;
   const fetchImpl = async () => new Response(new ReadableStream({
-    start(ctl) { ctl.enqueue(gz.subarray(0, gz.length - 30)); },   // never closes: a slow, large download
+    start(ctl) { ctl.enqueue(gz.subarray(0, gz.length - 30)); },
     cancel() { cancelled = true; },
   }), { status: 200 });
   await withEnv(NO_CREDS, async () => {

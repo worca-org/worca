@@ -1,8 +1,3 @@
-// test/workspace-map-agents.test.mjs
-// The Workspace scan's agents (wsmap P2): sidecars exactly as the index pins them, bodies that carry
-// the machine-read markers (the brief's first-line marker, the checker line, <OUT>; the synthesizer
-// never fans out), and the guardrail set every scan runs under (`normal`) leaving that checker
-// runnable through Bash.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -21,7 +16,6 @@ const raw = (key) => JSON.parse(readFileSync(join(AGENTS_DIR, `${key}.meta.json`
 const body = (key) => readFileSync(join(AGENTS_DIR, REG[key].agentFile), 'utf8');
 const ports = (m) => ({ in: m.inputs.map((p) => `${p.id}:${p.type}`), out: m.outputs.map((p) => `${p.id}:${p.type}:${p.filename}`) });
 
-/** The index's agent table (P2). */
 const PINNED = {
   workspaceScanner: { agentFile: 'worca-cc-workspace-scanner.md', mockRole: 'workspace-scan', fanOut: true,
     ports: { in: ['brief:md'], out: ['survey:json:survey.json'] } },
@@ -51,9 +45,6 @@ test('the scan agents: sidecars exactly as the index pins them', () => {
   }
 });
 
-/** The markers code reads in a scan agent body's input: the brief's first-line marker and the checker
- * line (written by extract / catalog / join), plus the <OUT> token the checker command leaves for the
- * agent to replace. The bodies' prose around them is free to change. */
 const CHECKER_MARKERS = ['<!-- worca:check=', 'Replace `<OUT>`'];
 const BODY_MARKERS = [
   { name: 'the usage mapper body: every member, waves of at most 8 in the foreground, evidence rules, the checker loop',

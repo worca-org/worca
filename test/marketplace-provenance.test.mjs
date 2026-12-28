@@ -1,5 +1,3 @@
-// test/marketplace-provenance.test.mjs — install stamps marketplace provenance
-// into the lock; listInstalledPlugins surfaces repo/subdir/marketplace.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -26,8 +24,6 @@ async function git(cwd, ...args) {
   return stdout.trim();
 }
 
-// One fixture repo holds both plugins: plugins/prov is installed with a marketplace,
-// plugins/plain without one.
 test('installPlugin stamps marketplace provenance when given one and writes no marketplace key otherwise', async () => {
   const root = join(scratch, 'repo');
   mkdirSync(join(root, 'plugins', 'prov', 'connector'), { recursive: true });
@@ -66,8 +62,6 @@ test('installPlugin stamps marketplace provenance when given one and writes no m
       await installPlugin({ repoUrl: root, subdir: 'plugins/plain', name: 'plain-plugin', sha });
       assert.ok(!('marketplace' in readPluginsLock()['plain-plugin']));
       assert.equal(listInstalledPlugins().find((p) => p.name === 'plain-plugin').marketplace, null);
-      // E4: not even a null "marketplace" key reaches disk. Scope to THIS plugin's entry —
-      // the whole lock legitimately contains other plugins' marketplace keys in the shared home.
       const onDisk = JSON.parse(readFileSync(pluginsLockFile(), 'utf8'))['plain-plugin'];
       assert.doesNotMatch(JSON.stringify(onDisk), /"marketplace"/);
     } },

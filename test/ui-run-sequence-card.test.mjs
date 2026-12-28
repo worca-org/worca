@@ -1,16 +1,13 @@
-// test/ui-run-sequence-card.test.mjs — plan 05 (05-5, C15; README S19): the card for several runs in a row. Its four
-// lines (the title; the plans with More, which opens the members; the project, the count and the workflow; the source
-// and the branches), its chips, Decline and Start <n> runs to plan 04's door (ctx.startSequence), the door's answers,
-// and the one line after an answer (the sequence's word, View runs). The last rows go through the real panel ctx.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 
-import { SEQUENCE_CARD_TYPE, buildRunSequenceCard, registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
+import { SEQUENCE_CARD_TYPE, buildRunProposalCard, buildRunSequenceCard, createCardHolds, registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
 import { chatCardBuilder, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
+import { PROJECT_CARD } from './fixtures/run-proposal-card.mjs';
 
 const TID = 'ask_00000001';
 const MID = 'askm_00000001';
@@ -37,12 +34,12 @@ const block = (card = SEQ, extra = {}) => ({ kind: 'card', id: 'card_00a0c501', 
 function makeCtx(over = {}) {
   const dom = new JSDOM('<!doctype html><html><body><main id="m"></main></body></html>', { url: 'http://localhost/' });
   const doc = dom.window.document;
-  const rec = { starts: [], posts: [], announced: [], reads: [], intervals: [], cleared: [], subs: 0, unsubs: 0, branchReads: 0, branchOpts: [] };
+  const rec = { starts: [], posts: [], announced: [], reads: [], intervals: 0, subs: 0, unsubs: 0, branchReads: 0, branchOpts: [] };
   const listeners = new Set();
-  dom.window.setInterval = (fn, ms) => { rec.intervals.push({ fn, ms }); return rec.intervals.length; };
-  dom.window.clearInterval = (n) => { rec.cleared.push(n); };
+  dom.window.setInterval = () => { rec.intervals += 1; return rec.intervals; };
   const ctx = {
     doc, win: dom.window,
+    ...(over.now ? { now: over.now } : {}),
     threadId: () => TID,
     announce: (t) => rec.announced.push(t),
     postCard: async (b, body) => { rec.posts.push({ id: b.id, body }); return over.postCard ? over.postCard(body) : { ok: true }; },
@@ -135,8 +132,6 @@ test("line 4: 'dev → 4 branches, each on the one before'", async () => {
   assert.ok(rows[0].contains(c.q('.rpc-branch-from')) && rows[1].contains(c.q('.rpc-seq-branches')));
   assert.equal(rows[1].querySelector('.sr-only').textContent, ' to ');
 });
-
-// ---- a source the person can change: one popover, two trees ----
 
 const REMOTE = { name: 'origin', branches: ['main', 'dev', 'release/2'] };
 const leaf = (c, from, name) => c.doc.querySelector(`.rpc-tree-leaf[data-from="${from}"][data-name="${name}"]`);
@@ -260,7 +255,6 @@ test('Start posts the two ids, and the picked branch when the card named none', 
   assert.deepEqual(p.rec.starts, [{ id: 'card_00a0c501', opts: { sourceBranch: 'dev' } }]);
 });
 
-// #1854, as on a run's card: a choice of one is no choice.
 test('a branch needed in a project with one branch: it is picked, Start is on and sends it', async () => {
   const gate = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: ['acme-web'] } };
   const p = await paint({ ...SEQ, sourceBranch: null }, { runDefaults: () => gate, branchesOf: () => ({ status: 'ok', branches: ['main'], current: 'main' }) });
@@ -308,6 +302,48 @@ test('Start 4 runs reads Starting… and a second press posts nothing', async ()
   assert.equal(startLabel(c), 'Starting…', 'an accepted start waits for the flip frame');
 });
 
+function bothCards(answers) {
+  const start = () => { const r = answers.shift(); return r instanceof Error ? Promise.reject(r) : r; };
+  return [
+    ['a run', buildRunProposalCard, { ...PROJECT_CARD, sourceBranch: null, projectDir: SEQ.projectDir }, { startRun: start }],
+    ['a sequence', buildRunSequenceCard, { ...SEQ, sourceBranch: null }, { startSequence: start }],
+  ];
+}
+test('a run card and a sequence card take a refused start the same way: live again, with the reason or the branch to pick', async () => {
+  const cases = [
+    { name: 'a refusal in words', answer: () => ({ ok: false, status: 403, error: 'total cost limit reached' }), extra: () => 'total cost limit reached', branch: 'main', blocked: false },
+    { name: 'a lost connection', answer: () => new TypeError('Failed to fetch'), extra: (what) => new RegExp(`^The ${what.slice('start the '.length)} may not have started: `), branch: 'main', blocked: false },
+    { name: 'a branch the server asks for', answer: () => ({ ok: false, status: 400, error: 'pick', code: 'source-branch-required', members: [] }), extra: () => SOURCE_BRANCH_TEXT.pick, branch: 'Pick a branch', blocked: true },
+  ];
+  for (const { name, answer, extra, branch, blocked } of cases) {
+    for (const [which, build, card, start] of bothCards([answer(), answer()])) {
+      const say = `${which}, ${name}`;
+      const t = makeCtx();
+      const b = block(card);
+      const picks = new Map(blocked ? [[b.id, { from: 'local', name: 'dev' }]] : []);
+      Object.assign(t.ctx, start, { cardHolds: createCardHolds(), cardPicks: picks });
+      const made = build(b, t.ctx);
+      t.doc.getElementById('m').appendChild(made.el);
+      await settle();
+      const q = (sel) => made.el.querySelector(sel);
+      click(q('.rpc-start'));
+      assert.equal(made.el.dataset.state, 'starting', `${say}: busy while it is out`);
+      assert.ok(q('.rpc-start').hasAttribute('data-busy'), say);
+      await settle();
+      assert.equal(made.el.dataset.state, 'proposed', `${say}: live again`);
+      assert.equal(q('.rpc-start').hasAttribute('data-busy'), false, say);
+      const want = extra(which === 'a run' ? 'start the run' : 'start the runs');
+      if (want instanceof RegExp) assert.match(q('.rpc-extra').textContent, want, say);
+      else assert.equal(q('.rpc-extra').textContent, want, say);
+      assert.equal(q('.rpc-branch-from').textContent, branch, say);
+      assert.equal(q('.rpc-start').getAttribute('aria-disabled'), blocked ? 'true' : null, say);
+      assert.equal(picks.size, 0, say);
+      assert.equal(t.ctx.cardHolds.get(b.id), null, `${say}: the press holds nothing any more`);
+      made.dispose();
+    }
+  }
+});
+
 test('a refusal with code source-branch-required shows Pick a branch and the amber line', async () => {
   const c = await paint({ ...SEQ, sourceBranch: null }, {
     startSequence: () => ({ ok: false, status: 400, error: 'Pick a source branch.', code: 'source-branch-required', members: [] }),
@@ -340,7 +376,7 @@ test("400 'The branch dev does not exist in acme-web.' shows on the extra line; 
   const net = await paint(SEQ, { startSequence: () => { throw new TypeError('Failed to fetch'); } });
   click(net.q('.rpc-start'));
   await settle();
-  assert.match(net.q('.rpc-extra').textContent, /^Could not start the runs/);
+  assert.match(net.q('.rpc-extra').textContent, /^The runs may not have started/);
 });
 
 test('the open-plans warning is the amber line and Start stays on', async () => {
@@ -382,12 +418,13 @@ test('Decline posts dismissed; the line reads Declined with Undo', async () => {
   assert.equal(c.rec.starts.length, 1, 'Undo brings back a live card');
 });
 
-/** How a started line's sequence ended or what it waits for ('' while it works): the anchor's end word. */
 const endWord = (c) => { const e = c.q('.rpc-line-end'); return e && !e.hidden ? e.textContent : ''; };
 
 test('answered: Started runs · title · View runs opens #group/seq_…; pokes of a member run read it again', async () => {
   const view = { id: SEQ_ID, title: 'Team invites and billing', state: 'working', members: [{ position: 1, run: 'p_m1' }, { position: 2, run: null }] };
-  const c = await paint(SEQ, { readSequence: () => view }, { state: 'started', sequenceId: SEQ_ID });
+  let t = 1_000_000;
+  const c = await paint(SEQ, { readSequence: () => ({ ...view }), now: () => t }, { state: 'started', sequenceId: SEQ_ID });
+  const tick = async (ms) => { t += ms; c.made.handle.tick(); await settle(); };
   assert.deepEqual(c.rec.reads, [SEQ_ID]);
   const line = c.q('.rpc-line');
   assert.equal(line.dataset.line, 'started');
@@ -401,8 +438,6 @@ test('answered: Started runs · title · View runs opens #group/seq_…; pokes o
   const act = c.q('.rpc-line-act');
   assert.equal(act.textContent, 'View runs');
   assert.equal(act.getAttribute('href'), `#group/${SEQ_ID}`);
-  assert.equal(c.rec.intervals.length, 1);
-  assert.equal(c.rec.intervals[0].ms, 30_000);
   c.poke('p_other', 'state');
   await settle();
   assert.equal(c.rec.reads.length, 1, "another run's poke reads nothing");
@@ -412,11 +447,44 @@ test('answered: Started runs · title · View runs opens #group/seq_…; pokes o
   assert.equal(c.rec.reads.length, 2);
   assert.equal(c.q('.rpc-line-word').textContent, 'Started runs', 'the word never changes');
   assert.equal(endWord(c), 'Needs you');
+  await tick(29_999);
+  assert.equal(c.rec.reads.length, 2, '30s after the last read, whichever asked for it');
   view.state = 'done';
-  c.rec.intervals[0].fn();
-  await settle();
+  await tick(1);
   assert.equal(c.rec.reads.length, 3);
-  assert.deepEqual(c.rec.cleared, [1], 'done: no more reads');
+  assert.equal(endWord(c), 'Finished');
+  await tick(60_000);
+  assert.equal(c.rec.reads.length, 3, 'done: no more reads');
+  assert.equal(c.rec.intervals, 0, 'the card has no timer of its own: the panel ticks it');
+});
+
+test('answered: a read that is out is waited for, one that failed is made again 30s later, and a disposed card reads nothing', async () => {
+  let t = 1_000_000;
+  let answer = () => ({ id: SEQ_ID, state: 'working', members: [] });
+  const c = await paint(SEQ, { readSequence: () => answer(), now: () => t }, { state: 'started', sequenceId: SEQ_ID });
+  const tick = async (ms) => { t += ms; c.made.handle.tick(); await settle(); };
+  let release = null;
+  answer = () => new Promise((r) => { release = r; });
+  await tick(30_000);
+  assert.equal(c.rec.reads.length, 2);
+  await tick(45_000);
+  assert.equal(c.rec.reads.length, 2, 'one read is out at a time');
+  answer = () => null;
+  release(null);
+  await settle();
+  assert.equal(c.rec.reads.length, 2, 'and none piled up behind it');
+  assert.equal(c.q('.rpc-line').dataset.state, 'working', 'a read that failed keeps the line as it was');
+  await tick(29_999);
+  assert.equal(c.rec.reads.length, 2);
+  await tick(1);
+  assert.equal(c.rec.reads.length, 3);
+  answer = () => ({ id: SEQ_ID, state: 'stopped', members: [] });
+  await tick(30_000);
+  await tick(30_000);
+  assert.equal(c.rec.reads.length, 5);
+  c.made.dispose();
+  await tick(60_000);
+  assert.equal(c.rec.reads.length, 5);
 });
 
 test('answered: the line is the anchor alone: who works now is the chat\'s agents line, never the card', async () => {
@@ -434,19 +502,19 @@ test('answered done: the green check and Finished, the title; canceled: the dark
   assert.equal(c.q('.rpc-line-word').textContent, 'Started runs');
   assert.equal(endWord(c), 'Finished');
   assert.equal(c.q('.rpc-line-title').textContent, 'Team invites and billing');
-  assert.equal(c.rec.intervals.length, 0, 'a finished sequence is never read again');
+  c.made.handle.tick();
+  await settle();
+  assert.equal(c.rec.reads.length, 1, 'a finished sequence is never read again');
   const x = await paint(SEQ, { readSequence: () => ({ id: SEQ_ID, state: 'canceled', members: [] }) }, { state: 'started', sequenceId: SEQ_ID });
   assert.ok(x.q('.rpc-line .status-dot').classList.contains('is-dark-grey'));
   assert.equal(endWord(x), 'Stopped');
   const unread = await paint(SEQ, {}, { state: 'started', sequenceId: SEQ_ID });
   assert.equal(unread.q('.rpc-line').dataset.state, 'starting', 'before the first read');
   assert.equal(endWord(unread), '');
-  // An answer naming another sequence is not this card's: the line keeps what it had.
   const other = await paint(SEQ, { readSequence: () => ({ id: 'seq_0000beef', state: 'canceled', members: [] }) }, { state: 'started', sequenceId: SEQ_ID });
   assert.equal(other.q('.rpc-line').dataset.state, 'starting', 'another sequence\'s view is dropped');
 });
 
-// ---- the real panel ctx: startSequence and readSequence ----
 const THREAD = { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} };
 function api(rec) {
   return (url, opts) => {
@@ -523,7 +591,7 @@ test('the panel: a started card reads GET /api/run-sequences/<id>', async () => 
   const { ctx, rec } = await openWith(SEQ, { state: 'started', sequenceId: SEQ_ID });
   assert.deepEqual(rec.gets, [`/api/run-sequences/${SEQ_ID}`]);
   assert.equal(ctx.doc.querySelector('.rpc-seq .rpc-line-word').textContent, 'Started runs');
-  ctx.panel.destroy();   // the card's 30s re-read goes with it
+  ctx.panel.destroy();
 });
 
 test('the panel: a started run-sequence card is never a run progress card, registered or not (isProgressBlock)', async () => {
@@ -532,8 +600,6 @@ test('the panel: a started run-sequence card is never a run progress card, regis
   ctx.panel.destroy();
 });
 
-// Chat flow C4 (p5-t2): a sequence card Worca is starting by itself (`starting`) and one it held (`held`): the same two
-// looks as the run proposal card. A cleared key stays stored as null, so the card reads both keys for truth.
 const HELD = Object.freeze({ code: 'outside', why: 'This chat read a web page or another outside source, so it asks first.' });
 
 test('starting draws the line with the word Starting and no button; the door\'s flip with its id becomes the row', async () => {
@@ -577,7 +643,6 @@ test('held.why is on the extra line: amber, with its icon, after a refusal and b
   const p = await paint({ ...SEQ, sourceBranch: null }, { runDefaults: () => gate }, { held: { ...HELD } });
   assert.equal(p.q('.rpc-extra').textContent, HELD.why);
   assert.equal(p.q('.rpc-start').getAttribute('aria-disabled'), 'true', 'the pick still holds Start');
-  // Starting that clears into held: the four lines again, with the reason.
   const s = await paint(SEQ, {}, { starting: true });
   s.made.handle.blockChanged(block(SEQ, { starting: null, held: { code: 'refused', why: 'Not started by itself: This card is being started.' } }));
   await settle();
@@ -608,8 +673,6 @@ test('a click that starts a held card clears its line', async () => {
   c.made.dispose();
 });
 
-// Chat flow C16 (p6-t2): a plans-first card. Its one member is the planning run and its top-level workflow is the build
-// workflow's. Every reader of the member count says "plans first", never "1 run".
 const PF_BRIEF = 'Add team invites: invite by email, an accept page, roles and seat limits. An invite expires after seven days, '
   + 'a resend makes a new link, and pending invites count as seats.';
 const PF = Object.freeze({
@@ -620,7 +683,6 @@ const PF = Object.freeze({
   members: [{ position: 1, title: 'Plan: Team invites', brief: PF_BRIEF, workflowId: 'wf_plan_it', dependsOn: [] }],
 });
 const RUN_COUNT = /\b\d+ runs?\b/;
-/** Everything a person reads or hears on the card: its text, every label and every title. */
 const spoken = (el) => [el.textContent, ...[el, ...el.querySelectorAll('*')]
   .flatMap((n) => ['aria-label', 'title'].map((a) => n.getAttribute(a) || ''))].join('\n');
 
@@ -654,7 +716,6 @@ test('plans first: the title, the brief with More, "worca · plans first, then B
   assert.deepEqual(c.rec.starts, [{ id: 'card_00a0c501', opts: {} }]);
   assert.deepEqual(c.rec.announced, ['Starting: plans first']);
   assert.equal(startLabel(c), 'Starting…');
-  // A short brief has no More; a card with no title is the planning run's.
   const short = await paint({ ...PF, title: '', members: [{ ...PF.members[0], brief: 'Add team invites.' }] });
   assert.equal(short.q('.rpc-more'), null);
   const box = short.q('.rpc-brief');
@@ -679,7 +740,6 @@ test('plans first answered: the sequence line (Started runs, the title, View run
   assert.equal(c.q('.rpc-line-act').textContent, 'View runs');
   assert.doesNotMatch(spoken(c.el), RUN_COUNT);
   c.made.dispose();
-  // Declined with the brief open: the line, then Undo brings back the card with the brief closed.
   const d = await paint(PF);
   click(d.q('.rpc-more'));
   click(d.q('.rpc-decline'));
@@ -694,7 +754,6 @@ test('plans first answered: the sequence line (Started runs, the title, View run
   assert.equal(d.q('.rpc-line'), null);
   assert.equal(d.q('.rpc-full').hidden, false);
   assert.equal(startLabel(d), 'Start');
-  // A card with no title: its line names the planning run.
   const untitled = await paint({ ...PF, title: '' }, {}, { state: 'dismissed' });
   assert.equal(untitled.q('.rpc-line-title').textContent, 'Plan: Team invites');
 });

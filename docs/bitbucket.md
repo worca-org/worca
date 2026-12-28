@@ -139,14 +139,14 @@ What works on Bitbucket Server:
   via the Bitbucket Server REST API (`/rest/api/1.0/projects/{key}/repos/{slug}/pull-requests`); an
   already-open PR for the same source+destination branch pair is reused, never duplicated. Draft PRs
   work.
-- **Mark ready / Close** from the run page (draft → ready; decline).
 - **Checks and Watch PR**: the PR card's checks are the commit's build statuses
   (`/rest/build-status/latest/commits/{sha}`, what Jenkins and other CI tools post), and mergeability is
   the PR's merge check (`…/pull-requests/{id}/merge`). Watch PR follows a Server PR as it does a Cloud
   one: a failed build status or a merge conflict starts a fix run, and **Resolve** works. A PR-level
   comment counts as a change request only when its author is on the project's trusted reviewers. Each
   poll reads the newest 500 rows of the PR's activity feed, which covers every comment posted since
-  Watch was turned on unless a PR gets more than 500 activities between two polls.
+  Watch was turned on unless a PR gets more than 500 activities between two polls. Watch PR takes a Server PR's base
+  from the project's **Sync remote**: it does not match the PR's repository to a remote there.
 
 What does not work on Bitbucket Server (yet): replying to **comments** and **threads**, reading a
 failed build's **log** or **re-running** it (build statuses link out to the CI tool instead), and
@@ -193,6 +193,6 @@ failed pipeline and links to it, but has no log.
 
 A private Bitbucket Cloud repository (2026-10-26), with an Atlassian API token: clone, push, Create PR as a draft,
 Watch PR on a failed commit status (fix run, push, green re-run), on a review comment (fix run, push, threaded reply)
-and on a merge conflict (fix run merges the base, push); Mark ready and Close (declined) through the adapter; the
-merged PR on the run page and its team metrics creation and merge dates. Not yet checked against a real repository: a
-failed Bitbucket Pipelines step log, "Request changes" from a second account, and the request count over an hour.
+and on a merge conflict (fix run merges the base, push); the merged PR on the run page and its team metrics creation
+and merge dates. Not yet checked against a real repository: a failed Bitbucket Pipelines step log, "Request changes"
+from a second account, and the request count over an hour.

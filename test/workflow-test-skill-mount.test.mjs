@@ -1,6 +1,3 @@
-// test/workflow-test-skill-mount.test.mjs — workflow tests 3b, final review E2: a Pretend try mounts its skills as copies
-// (`copyMount`), never as links, so stripping their frontmatter hooks never edits the person's or a plugin's real files.
-// Without it the mount is as before.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -16,7 +13,6 @@ after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true 
 const tmp = async (p = 'worca-cc-skm-') => { const d = tmpDir(p); created.push(d); return realpath(d); };
 const SKILL = '---\nname: deploy\nhooks:\n  Stop: []\n---\nbody\n';
 
-/** Run `fn` with HOME/USERPROFILE sandboxed and Worca's settings.json seeded from `settings` (as run-context.test.mjs). */
 async function withSettings(settings, fn) {
   const home = await tmp('worca-cc-skm-home-');
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };

@@ -1,5 +1,3 @@
-// test/review-quality.test.mjs — #990 slice 6: one run's review summary and the totals over many runs come only from
-// structured role-record counts (or, for an old record, finding statuses), never from prose.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -37,24 +35,22 @@ test('rewriting every free-text field leaves the output deepEqual', () => {
 
 test('stored counts win; an old record derives from finding status', () => {
   const s = runReviewStats(fixture());
-  // statuses fixed, disputed, wontfix → 1 fixed, 1 disputed, 1 open
   assert.deepEqual(counts(rowOf(s, 'plan', 'correctness')), { raised: 3, fixed: 1, disputed: 1, open: 1 });
-  // the diff record's findings are all `open`, its stored counts say 1 fixed + 1 disputed
   assert.deepEqual(counts(rowOf(s, 'diff', 'security')), { raised: 2, fixed: 1, disputed: 1, open: 0 });
 });
 
 test('a skipped record adds no review and no finding', () => {
   const s = runReviewStats(fixture());
   const sec = rowOf(s, 'plan', 'security');
-  assert.equal(sec.reviews, 2);                      // 2 of its 3 records; the skipped copy is not counted
+  assert.equal(sec.reviews, 2);
   assert.equal(sec.raised, 3);
-  assert.equal(sec.label, 'Security');               // never the skipped copy's label
+  assert.equal(sec.label, 'Security');
 });
 
 test('plan and diff security are two rows; an old round reads as plan', () => {
   const s = runReviewStats(fixture());
   assert.deepEqual(s.roles.filter((r) => r.role === 'security').map((r) => r.target), ['plan', 'diff']);
-  assert.ok(rowOf(s, 'plan', 'correctness'));        // the old round has no target
+  assert.ok(rowOf(s, 'plan', 'correctness'));
 });
 
 test('runReviewStats returns null for no rounds, only skipped roles, or a non-object', () => {

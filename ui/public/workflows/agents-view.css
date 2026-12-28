@@ -1,7 +1,5 @@
-/* ===== Agents view ===== */
 .agent-card .agent-head { display:flex; align-items:center; gap:14px; cursor:pointer; }
 .agent-card .agent-h-meta { flex:1; min-width:0; }
-/* The fold chevron points down while folded and up while the detail (markdown, forms, editor) is open. */
 .agent-card .agent-head .chev { flex:0 0 auto; transition:transform .15s ease; }
 .agent-card .agent-head[aria-expanded="true"] .chev { transform:rotate(180deg); }
 @media (prefers-reduced-motion:reduce) { .agent-card .agent-head .chev { transition:none; } }
@@ -17,7 +15,6 @@
 .agent-not-placeable { background:var(--amber-bg); color:var(--amber-ink); }
 .agent-not-placeable[hidden] { display:none; }
 
-/* ---------- Agents-view port editor ---------- */
 .row-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;}
 .agent-ports{margin-bottom:16px;}
 .agent-ports-head{display:flex;align-items:center;gap:10px;margin-bottom:8px;}
@@ -38,12 +35,11 @@
 .pf-hint[hidden],.pf-note[hidden]{display:none;}
 .agent-caps,.agent-workspace{display:flex;flex-direction:column;gap:2px;}
 
-/* ===== Agent ask forms (ask-forms spec §11) ===== */
 .agent-forms{display:flex;flex-direction:column;gap:8px;}
 .agent-forms-list{display:flex;flex-direction:column;gap:14px;}
 .agent-form-row{border:1px solid var(--line);border-radius:var(--r-sm);padding:12px;display:flex;flex-direction:column;gap:8px;}
 .afm-head{display:flex;align-items:flex-end;gap:12px;}
-.afm-head .field{margin:0;}   /* .field{margin-bottom:18px} would lift the id input off the Remove button's baseline */
+.afm-head .field{margin:0;}
 .afm-head .afm-f-id{flex:1 1 auto;}
 .afm-remove{flex:0 0 auto;}
 .afm-editor .code-editor{width:100%;}
@@ -58,7 +54,6 @@
 .afv-head{display:flex;align-items:baseline;gap:10px;margin-bottom:8px;}
 @media (max-width:900px){.afm-panes{grid-template-columns:minmax(0,1fr);}}
 
-/* (2) space between the header pills and the expanded markdown body */
 .agent-detail { margin-top:14px; }
 .agent-origin.origin-user { background:var(--slate-bg);color:var(--slate-ink); }
 .agents-group-label { font-size:12px; font-weight:600; opacity:.65; margin:18px 0 8px; }

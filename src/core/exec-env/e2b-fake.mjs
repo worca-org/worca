@@ -1,8 +1,3 @@
-// src/core/exec-env/e2b-fake.mjs
-// A loopback stand-in for the `e2b` SDK subset worca uses: tests and WORCA_MOCK=1 runs.
-// A "sandbox" is a host directory; commands run with real bash there. Never used with
-// real E2B. `onCommand(cmd, opts)` may return { lines, stderr, exitCode } to fake a
-// command (e.g. a canned `claude` stream) instead of running it, or throw to fake an SDK error.
 import { spawn } from 'node:child_process';
 import { appendFileSync, createReadStream, mkdirSync, rmSync } from 'node:fs';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
@@ -14,13 +9,10 @@ export const SandboxNotFoundError = named('SandboxNotFoundError');
 export const SandboxNotRunningError = named('SandboxNotRunningError');
 export const SandboxUnreachableError = named('SandboxUnreachableError');
 export const CommandExitError = named('CommandExitError');
-/** E2B 2.56.0's control-plane error: a 400 at create is a SandboxError with `statusCode` and a "400: <reason>" message. */
 export const SandboxError = named('SandboxError');
 
 const ALL_TRAFFIC = '0.0.0.0/0';
 const isAddress = (entry) => /^[0-9.]+(?:\/\d{1,2})?$/.test(entry) || entry.includes(':');
-/** What the self-hosted E2B 2.56.0 refuses in `network` at create (plans/2026-10-22-e2b-kill-egress-checks.md §2):
- *  a host name in denyOut, and a host name in allowOut without ALL_TRAFFIC in denyOut. null = accepted. */
 function networkRefusal(network) {
   if (!network) return null;
   const allow = network.allowOut || []; const deny = network.denyOut || [];
@@ -33,11 +25,10 @@ function networkRefusal(network) {
 }
 
 export function createFakeE2b({ root, onCommand = null, logFile = null } = {}) {
-  const live = new Map();   // sandboxId -> FakeSandbox
+  const live = new Map();
   const events = [];
   let seq = 0;
   const log = (e) => { const row = { at: Date.now(), ...e }; events.push(row); if (logFile) { mkdirSync(dirname(logFile), { recursive: true }); appendFileSync(logFile, JSON.stringify(row) + '\n'); } };
-  // A command's whole process group: killing only bash would leave e.g. `sleep` holding the pipes open.
   const killGroup = (c) => { try { process.kill(-c.pid, 'SIGKILL'); } catch { c.kill('SIGKILL'); } };
   const toBytes = async (data) => typeof data === 'string' ? Buffer.from(data) : data instanceof Blob ? Buffer.from(await data.arrayBuffer()) : Buffer.from(data);
   const control = (id) => { const sb = live.get(id); if (!sb) throw new SandboxNotFoundError(`sandbox ${id} not found`); return sb; };
@@ -64,7 +55,7 @@ export function createFakeE2b({ root, onCommand = null, logFile = null } = {}) {
     async _run(cmd, { background = false, cwd, envs = {}, user, stdin = false, onStdout, onStderr } = {}) {
       this._alive();
       log({ type: 'command', sandboxId: this.sandboxId, cmd: cmd.slice(0, 400), ...(user ? { user } : {}) });
-      const canned = onCommand ? await onCommand(cmd, { cwd, envs, user, sandbox: this }) : null;   // may throw
+      const canned = onCommand ? await onCommand(cmd, { cwd, envs, user, sandbox: this }) : null;
       let stdout = ''; let stderr = ''; let killed = false; let child = null;
       const done = new Promise((resolveP) => {
         if (canned) {
@@ -73,12 +64,11 @@ export function createFakeE2b({ root, onCommand = null, logFile = null } = {}) {
             resolveP(canned.exitCode ?? 0); });
           return;
         }
-        // node first on PATH: the snapshot (`node -e`) and script nodes need it even when the test
-        // runner was started by absolute path. tools/test.mjs's no-real-claude dir stays on PATH.
         child = spawn('bash', ['-c', cmd], { cwd: cwd || this.pathPrefix, detached: true,
           env: { PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH || ''}`, HOME: join(this.pathPrefix, 'home', 'user'), ...envs } });
         this.children.add(child);
-        child.stdin.on('error', () => {});   // a write after the command closed its stdin (EPIPE) must not crash the process
+        // Why: A write after the command closed its stdin (EPIPE) would crash the process.
+        child.stdin.on('error', () => {});
         child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; onStdout?.(d); });
         child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; onStderr?.(d); });
         child.on('close', (code) => { this.children.delete(child); resolveP(killed ? 137 : code ?? 1); });

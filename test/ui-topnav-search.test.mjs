@@ -1,7 +1,3 @@
-// test/ui-topnav-search.test.mjs — the top bar's "Search or ask" combobox (ui/public/topnav-search.mjs) over
-// the markup index.html ships: ⌘K / Ctrl+K and its guards, Escape and outside presses, the listbox (groups,
-// "No matches", the Ask row), the arrow keys and Enter, hover, what each row does, the lazy sources (once per
-// open), the combobox ARIA, the phone's open / close buttons and the platform's shortcut label.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -10,8 +6,8 @@ import { searchRows } from '../ui/public/global-search.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn, zIndexOf } from './helpers/css-rules.mjs';
 
-// The search exactly as index.html ships it (the `.topnav-c` slot's content).
 const html = readIndexHtml();
 const MARKUP = new JSDOM(html).window.document.querySelector('.topnav-c').innerHTML;
 const PAGE = `<!doctype html><body><button type="button" id="before">Before</button>
@@ -156,7 +152,7 @@ test('Escape closes and restores focus, and no later handler sees it; an outside
     { name: 'Escape in the input: closed, focus back, consumed before a page handler', run: () => {
       const { $, doc, key, search } = setup();
       let leaked = 0;
-      doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') leaked += 1; }, true);   // a page arm added later (app.js)
+      doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') leaked += 1; }, true);
       $('before').focus();
       key(null, 'k', { metaKey: true });
       const e = key($('tsearch-input'), 'Escape');
@@ -291,7 +287,6 @@ test('keys: ↓/↑ move the active option (wrapping, never onto a label), Enter
       const esc = key(input, 'Escape', { isComposing: true });
       assert.equal(esc.defaultPrevented, false);
       assert.equal(search.isOpen(), true, 'no close');
-      // WebKit ends the composition before the committing keydown, which then reads isComposing false, keyCode 229.
       const commit = key(input, 'Enter', { keyCode: 229 });
       assert.equal(commit.keyCode, 229);
       assert.equal(commit.defaultPrevented, false);
@@ -386,6 +381,27 @@ test('a lazy read that fails (rejects or throws) leaves the rows already in memo
   ]);
 });
 
+test('rows that repaint on a late answer keep the chosen row: Enter opens what was picked before the answer came', async () => {
+  for (const late of ['lists', 'chats']) {
+    const answer = {};
+    const { options, settle, key, type, window, $, calls } = setup({ chatsFirst: () => true,
+      lazy: (src) => new Promise((r) => { answer.lists = () => { src.live = [{ ...src.live[0], runId: 'r2', title: 'Login again' }, ...src.live]; r(); }; }),
+      searchChats: () => new Promise((r) => { answer.chats = () => r([{ kind: 'chat', id: 'a1', title: 'Login chat', sub: '', meta: 'Fri', href: '#chat/a1' }]); }) });
+    window.setTimeout = (fn) => { fn(); return 1; };
+    key(null, 'k', { metaKey: true });
+    type('login');
+    key($('tsearch-input'), 'ArrowDown');
+    key($('tsearch-input'), 'ArrowDown');
+    const rows = options().length;
+    await settle();
+    answer[late]();
+    await settle();
+    assert.equal(options().length, rows + 1, `the ${late} brought one more row`);
+    key($('tsearch-input'), 'Enter');
+    assert.deepEqual(calls.navigate, ['#workspaces/wks-1'], late);
+  }
+});
+
 test('combobox ARIA: role, owns the listbox, expanded state, active descendant only while open', () => {
   const { $, key } = setup();
   const input = $('tsearch-input');
@@ -429,14 +445,8 @@ test('the shortcut chip reads ⌘K on a Mac and Ctrl K elsewhere', () => {
   assert.equal(setup({ platform: 'Linux x86_64' }).doc.querySelector('.tsearch-kbd').textContent, 'Ctrl K');
 });
 
-// The look is pinned in the stylesheet (jsdom has no layout): the house ruleBody idiom reads the FIRST
-// rule written exactly as `selector {…}`; the phone rules are read from the "Responsive nav tiers" block.
 const css = readStyleCss();
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
 test('the look: a 34px field with a 1px border and no ring at rest (A2), the open line from the search token, a listbox as wide as the field (360px at least), [hidden] restated', () => {
   assert.match(css, /--search-line:light-dark\(rgba\(221,107,77,\.45\),rgba\(240,154,124,\.45\)\);/);
@@ -447,11 +457,11 @@ test('the look: a 34px field with a 1px border and no ring at rest (A2), the ope
   assert.doesNotMatch(field, /box-shadow/);
   assert.match(ruleBody('.tsearch.is-open .tsearch-field'), /border-color:var\(--search-line\);/);
   assert.doesNotMatch(ruleBody('.tsearch.is-open .tsearch-field'), /box-shadow/);
-  // Both buttons are .btn, whose later display:inline-flex would beat a one-class hide rule: two classes win.
   assert.equal(ruleBody('.tsearch .tsearch-open,.tsearch .tsearch-close'), 'display:none;', 'desktop: no phone buttons');
   assert.equal(ruleBody('.tsearch-kbd:empty'), 'display:none;', 'no empty chip before the script names the chord');
   const pop = ruleBody('.tsearch-pop');
-  assert.match(pop, /position:absolute;z-index:30;top:calc\(100% \+ 8px\);/);
+  assert.match(pop, /position:absolute;z-index:[^;]+;top:calc\(100% \+ 8px\);/);
+  assert.equal(zIndexOf(pop), 30);
   assert.match(pop, /width:100%;min-width:360px;/);
   assert.match(pop, /border-radius:var\(--r-card\);/);
   assert.match(pop, /var\(--shadow-pop\);/);
@@ -469,18 +479,15 @@ test('stacking: open, the whole search sits over the terminal pane, under the ph
   const z = (selector) => {
     const body = ruleBody(selector);
     assert.ok(body, `${selector} is styled`);
-    const m = body.match(/(?:^|;|\s)z-index:(\d+)/);
-    assert.ok(m, `${selector} declares a z-index`);
-    return Number(m[1]);
+    return zIndexOf(body);
   };
-  // .topnav, .main-col and .app make no stacking context, so .tsearch.is-open competes in the root one.
   for (const sel of ['.app', '.main-col', '.topnav']) assert.doesNotMatch(ruleBody(sel), /z-index|transform|filter|opacity|isolation|contain/, `${sel} adds no stacking context`);
   assert.match(ruleBody('.tsearch'), /position:relative;/);
   const open = z('.tsearch.is-open');
   assert.equal(open, 41);
   assert.ok(open > z('.term-pane'), 'over the terminal pane');
   assert.ok(open < z('.nav-fly') && open < z('.guide-scrim') && open < z('.viewer-modal'), 'under the flyouts, a tour and the modals');
-  assert.ok(open < Number(css.match(/\n {2}\.sidebar\{position:fixed;[^}]*z-index:(\d+);/)[1]), 'under the phone drawer');
+  assert.ok(open < zIndexOf(css.match(/\n {2}\.sidebar\{(position:fixed;[^}]*)\}/)[1]), 'under the phone drawer');
 });
 
 test('phones: the pill folds into a 32px search button; open, the input is a full-width row over the bar and the listbox spans the screen less 16px', () => {
@@ -489,8 +496,9 @@ test('phones: the pill folds into a 32px search button; open, the input is a ful
   const block = css.slice(start, css.indexOf('\n}\n', start));
   assert.match(block, /\n {2}\.tsearch-field\{display:none;\}/);
   assert.match(block, /\n {2}\.tsearch \.tsearch-open\{display:inline-flex;\}/, 'a 32px square: .btn .btn-icon in markup');
-  assert.match(block, /\n {2}\.tsearch\.is-open::before\{content:"";position:fixed;top:0;left:0;right:0;z-index:30;height:48px;background:var\(--panel\);\}/);
-  assert.match(block, /\n {2}\.tsearch\.is-open \.tsearch-field\{display:flex;position:fixed;top:7px;left:8px;right:8px;z-index:31;\}/);
+  const bar = block.match(/\n {2}\.tsearch\.is-open::before\{content:"";position:fixed;top:0;left:0;right:0;z-index:([^;]+);height:48px;background:var\(--panel\);\}/);
+  const field = block.match(/\n {2}\.tsearch\.is-open \.tsearch-field\{display:flex;position:fixed;top:7px;left:8px;right:8px;z-index:([^;]+);\}/);
+  assert.deepEqual([zIndexOf(bar?.[1]), zIndexOf(field?.[1])], [30, 31], 'the field over the bar it lies on');
   assert.match(block, /\n {2}\.tsearch\.is-open \.tsearch-open\{visibility:hidden;\}/, 'the covered search button is no Tab stop while the row is open');
   assert.match(block, /\n {2}\.tsearch\.is-open \.tsearch-close\{display:inline-flex;/);
   assert.match(block, /\n {2}\.tsearch-pop\{position:fixed;top:56px;left:8px;right:8px;width:auto;min-width:0;transform:none;/);

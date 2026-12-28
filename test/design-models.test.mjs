@@ -1,8 +1,3 @@
-// test/design-models.test.mjs
-// Design's model picks: the lead (main agent) and the builders (one per section). Who picks (the design's own pill,
-// the Models page's Design row, the role, the engine's default), how a design stores its picks, the routes that take
-// and offer them, the settings key behind the Models page rows, and the pills' pure view.
-
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -56,14 +51,12 @@ async function mkApp(deps = {}) {
 let call;
 before(async () => { call = await mkApp(); });
 
-// ── who picks ───────────────────────────────────────────────────────────────────────────────────────────────────────
 test('the design pick wins, then the Models page row, then the role, then the engine default', () => {
   const settings = () => ({ claude: { lead: { model: 'claude-opus-5', effort: 'xhigh' }, builder: { model: 'claude-haiku-5-5' } } });
   const design = { models: { lead: { model: 'claude-fable-5-1', effort: 'max' } } };
   assert.deepEqual(designModelPick('lead', { engine: 'claude', design, settings }), { model: 'claude-fable-5-1', effort: 'max', source: 'design' });
   assert.deepEqual(designModelPick('builder', { engine: 'claude', design, settings }), { model: 'claude-haiku-5-5', effort: 'medium', source: 'setting' }, 'no effort: the builder default');
   assert.deepEqual(designModelPick('lead', { engine: 'claude', settings }), { model: 'claude-opus-5', effort: 'xhigh', source: 'setting' });
-  // #1450: unset everywhere, the role layer gives Worca's default (Deep thinking / Everyday tasks), never the CLI default.
   assert.deepEqual(designModelPick('lead', { engine: 'codex', settings }), { model: 'gpt-5.6-sol', effort: 'high', source: 'role' }, 'another engine has its own rows');
   assert.deepEqual(designModelPick('builder', { engine: 'claude', settings: () => ({}) }), { model: 'claude-sonnet-5-5', effort: 'medium', source: 'role' });
   assert.deepEqual(designModelPick('builder', { engine: 'copilot', settings: () => ({}) }), { model: null, effort: 'medium', source: 'default' }, 'the tool decides');
@@ -84,7 +77,7 @@ test('"Let Claude Code decide" as the role: no model, the lead and builders keep
     for (const [k, v] of [['HOME', prev.HOME], ['USERPROFILE', prev.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.FLAG]]) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
-    try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch { /* best effort */ }
+    try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {}
   }
 });
 
@@ -97,7 +90,6 @@ test('resolveDesignModel and designBuildModels read the design picks', () => {
   assert.deepEqual(designBuildModels({ engine: 'claude' }), ['claude-opus-5-5', 'claude-sonnet-5-5'], 'no picks, no role: Worca\'s defaults (#1450)');
 });
 
-// ── the store ───────────────────────────────────────────────────────────────────────────────────────────────────────
 test('a design keeps its picks; a patch replaces them, null clears them', () => {
   const d = createDesign({ kind: 'web', models: { lead: { model: 'claude-opus-5-5', effort: 'high' }, builder: null } });
   assert.deepEqual(d.models, { lead: { model: 'claude-opus-5-5', effort: 'high' } });
@@ -111,7 +103,6 @@ test('a design keeps its picks; a patch replaces them, null clears them', () => 
   }
 });
 
-// ── the routes ──────────────────────────────────────────────────────────────────────────────────────────────────────
 test('POST takes picks the engine runs and stores them; a model the engine cannot run is a 400 and makes nothing', async () => {
   const ok = await call('POST', '/api/design', { kind: 'web', models: { lead: { model: 'claude-opus-5-5', effort: 'xhigh' }, builder: { model: 'claude-sonnet-5-5', effort: 'medium' } } });
   assert.equal(ok.status, 201);
@@ -132,16 +123,13 @@ test('POST takes picks the engine runs and stores them; a model the engine canno
 });
 
 test('assertSlotModels: a pick may carry an effort an OpenCode Zen model does not offer — the effort is inert, not refused', async () => {
-  // A Zen `opencode/*` advertises no efforts (OpenCode 2.3.1+ refuses a `#variant`), so a design pick that carries
-  // the default lead/builder effort must be accepted, not refused: the effort is dropped at spawn. The slot-check
-  // HOME is sandboxed (and opted in) just for this catalog seed, then restored.
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, FLAG: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
   const home = tmpDir('worca-design-zen-');
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   const { addGlobalModel, removeGlobalModel } = await import('../src/core/settings.mjs');
   try {
-    await addGlobalModel({ id: 'opencode/big-pickle', label: 'big-pickle', engine: 'opencode', efforts: [] });   // Zen: offers no effort
+    await addGlobalModel({ id: 'opencode/big-pickle', label: 'big-pickle', engine: 'opencode', efforts: [] });
     await addGlobalModel({ id: 'aifarm-msp/DeepSeek-V4-Flash-0731', label: 'DS', engine: 'opencode', efforts: ['medium', 'high'] });
     await assertSlotModels([{ id: 'models.lead', engine: 'opencode', value: { model: 'opencode/big-pickle', effort: 'high' } }]);
     await assertSlotModels([{ id: 'models.builder', engine: 'opencode', value: { model: 'opencode/big-pickle' } }]);
@@ -155,7 +143,7 @@ test('assertSlotModels: a pick may carry an effort an OpenCode Zen model does no
     for (const [k, v] of [['HOME', prev.HOME], ['USERPROFILE', prev.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.FLAG]]) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
-    try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch { /* best effort */ }
+    try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {}
   }
 });
 
@@ -193,7 +181,6 @@ test('GET /models offers the engine models, the design picks and the defaults', 
   assert.equal((await call('GET', '/api/design/d_000000000000/models')).status, 404);
 });
 
-// ── the Models page ─────────────────────────────────────────────────────────────────────────────────────────────────
 test('designModels: per engine, lead and builder, each a model pick or null', () => {
   assert.deepEqual(assertDesignModelsInput({ claude: { lead: { model: 'claude-opus-5-5', effort: 'high' }, builder: null } }),
     { claude: { lead: { model: 'claude-opus-5-5', effort: 'high' }, builder: null } });
@@ -229,7 +216,6 @@ test('DESIGN_ENGINE_NAMES is every engine Design builds on', () => {
   assert.deepEqual([...DESIGN_ENGINE_NAMES].sort(), runs.sort());
 });
 
-// ── the pills ───────────────────────────────────────────────────────────────────────────────────────────────────────
 const OPTS = readOptions({
   engine: 'claude', label: 'Claude', efforts: ['medium', 'high', 'xhigh', 'max'],
   models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'] }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ['medium', 'high'] }],

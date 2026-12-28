@@ -1,4 +1,3 @@
-// test/import-recorder.test.mjs — the builtins-only preload that logs every module a child resolves.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,7 +13,6 @@ const REFS = pathToFileURL(join(REPO, 'src/core/secrets/refs.mjs')).href;
 const ROOT = tmpDir('worca-import-recorder-');
 after(() => rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }));
 
-// The child marks the log, then imports refs.mjs: nothing from the repo may precede the mark.
 const SCRIPT = `import { appendFileSync } from 'node:fs';
 const log = process.env.WORCA_TEST_IMPORT_LOG;
 if (log) appendFileSync(log, 'MARK\\n');

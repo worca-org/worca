@@ -1,6 +1,3 @@
-// test/extension-sidebar-composer.test.mjs — the sidebar's composer is Ask Worca's (the real sidebar.mjs in jsdom):
-// attachments, the area capture's chip, the model and scope pickers, cost + context, Settings' Pinpoint option and the
-// running-Action pre-pin.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootSidebar, stopSidebar, ok, pairedRoutes, SNAP } from './helpers/sidebar-harness.mjs';
@@ -17,7 +14,6 @@ const TAB = { type: 'tab', tabId: 7, readable: true, title: 'Rate limits', url: 
 const dec = (b64) => Buffer.from(b64, 'base64').toString('utf8');
 const MATCH = '/api/extension/actions/match?origin=http%3A%2F%2Flocalhost%3A5173';
 
-/** A paired sidebar whose message POSTs are recorded; `extra` routes first. */
 function rig(extra = null, opts = {}) {
   const posts = [];
   const route = pairedRoutes((p, o, method) => {
@@ -33,7 +29,6 @@ function rig(extra = null, opts = {}) {
   }, { projects: PROJECTS, ...opts });
   return { route, posts };
 }
-/** Type, press Send, and answer the sidebar's page-context request as the service worker would (from the last tab). */
 async function typeAndSend(h, text) {
   const input = h.$('textarea.ask-input');
   input.value = text;
@@ -56,7 +51,7 @@ test('the composer row is Ask\'s, minus voice, plus the capture button', async (
   const { route } = rig();
   const h = await bootSidebar({ storage: STORE, route });
   const row = h.$('.ask-composer-row');
-  const kids = [...row.children].map((c) => (c.matches('input[type=file][hidden]') ? 'file' : c.matches('[data-ask-attach-btn]') ? 'attach' : c.matches('[data-wx-capture-btn]') ? 'capture' : c.className.split(' ').find((k) => !/^btn(-|$)/.test(k))));   // the feature class, not the .btn skin
+  const kids = [...row.children].map((c) => (c.matches('input[type=file][hidden]') ? 'file' : c.matches('[data-ask-attach-btn]') ? 'attach' : c.matches('[data-wx-capture-btn]') ? 'capture' : c.className.split(' ').find((k) => !/^btn(-|$)/.test(k))));
   assert.deepEqual(kids, ['file', 'attach', 'capture', 'ask-scope-btn', 'ask-composer-spacer', 'ask-meter', 'ask-model-btn', 'ask-send', 'ask-stop']);
   assert.ok(h.$('.ask-stop').hidden);
   for (const gone of ['.ask-voice', '[data-ask-mic]', '.wx-scope', '#wx-scope']) assert.equal(h.$(gone), null, gone);
@@ -95,7 +90,6 @@ test('model: the popover lists the catalog; a pick relabels the button, is store
   const items = h.$$('.ask-pop-model .ask-model-item');
   assert.deepEqual(items.map((i) => i.querySelector('.ask-model-name').textContent), ['Opus 5.5', 'Sonnet 5.5']);
   assert.ok(items[0].querySelector('.ask-model-check'), 'the current pick is ticked');
-  // The one menu (docs/design-system.md › Menu), as ask-panel.mjs: .menu draws the box, .menu-item the row.
   assert.ok(h.$('.ask-pop-model').classList.contains('menu'), 'the popover wears .menu');
   assert.ok(items.every((i) => i.classList.contains('menu-item')), 'every row wears .menu-item');
   await h.click(items[1]);
@@ -295,7 +289,6 @@ test('settings: the paired head reveals Settings; the Pinpoint option is stored'
   assert.equal(h.store['worca.pinpointOnSelect'], true);
 });
 
-// ---- review leftovers (run 6680f4ff impl-review cycles 1/2) ------------------------------------------------------
 const uncaught = (h) => { const errs = []; h.win.addEventListener('error', (e) => errs.push(e.error || e.message)); return errs; };
 
 test('effort: with an empty model catalog (no pick), choosing an effort does not throw and stores nothing', async () => {
@@ -313,9 +306,9 @@ test('effort: with an empty model catalog (no pick), choosing an effort does not
 test('attach: an over-limit message is refused BEFORE a new thread is created (no empty thread left behind)', async () => {
   const { route, posts } = rig();
   const h = await bootSidebar({ storage: STORE, route });
-  await pickFiles(h, Array.from({ length: 8 }, (_, i) => new h.win.File(['x'], `n${i}.md`)));   // no page yet: 8 fit
+  await pickFiles(h, Array.from({ length: 8 }, (_, i) => new h.win.File(['x'], `n${i}.md`)));
   assert.equal(fileChips(h).length, 8);
-  await deliverTab(h, TAB);                                                                    // page-context.md makes 9
+  await deliverTab(h, TAB);
   const input = h.$('textarea.ask-input');
   input.value = 'too much';
   input.dispatchEvent(new h.win.Event('input', { bubbles: true }));
@@ -349,7 +342,6 @@ test('running Action: the match cache honours its TTL on the same origin, and is
     await deliverTab(h, { type: 'tab', tabId: 7, readable: true, title: 'Cart 3', url: 'http://localhost:5173/cart?3' });
     assert.equal(matches, 2, 'same origin, but past the TTL: asked again');
     assert.match(h.$('.wx-sends').textContent, /the running worca run it belongs to/, 'the match stays meanwhile');
-    // Saving an address forgets the pairing; pairing again (a fresh token) must not reuse the old Worca's answer.
     await h.click(h.$('.chat-head [data-wx-settings-btn]'));
     const addr = h.doc.getElementById('wx-base-url');
     addr.value = 'http://127.0.0.1:4889';
@@ -398,7 +390,7 @@ test('scope: the last good list names a pin while a later reload fails (a reconn
   await h.click([...h.$$('.ask-pop-scope .ask-scope-item')].find((x) => x.textContent === 'ACME Web'));
   assert.equal(h.$('.ask-scope-label').textContent, 'ACME Web');
   fail = true;
-  h.sockets.at(-1).onclose({ code: 1006 });                                        // the socket drops: probe → enterPaired
+  h.sockets.at(-1).onclose({ code: 1006 });
   await h.tick(1500);
   assert.ok(h.calls.filter((c) => c.includes('/api/projects')).length >= 2, 'the lists were re-read');
   assert.equal(h.$('.ask-scope-label').textContent, 'ACME Web');
@@ -503,4 +495,113 @@ test('a pasted link\'s auto-switch: the 202 `scope` moves the pill with no PATCH
   await typeAndSend(h, 'more');
   await h.flush();
   assert.deepEqual([posts[3].context.pinned, posts[3].context.projectKey], [true, 'acme-web']);
+});
+
+const OTHER = 'askt_00000002';
+const POSTED = `/api/ask/threads/${TID}/messages`;
+const chats = (h) => h.$('.chat-head select[aria-label="Chat"]');
+const pickProject = async (h, name) => { await h.click(h.$('.ask-scope-btn')); await h.click([...h.$$('.ask-pop-scope .ask-scope-item')].find((x) => x.textContent === name)); };
+const giveContext = (h) => h.fromBackground({ type: 'context', id: h.posted.findLast((m) => m.type === 'collect').id, data: null });
+const pressSend = (h, text) => { h.type(text); return h.click(h.$('.ask-send')); };
+const other = (p, o, method) => (p === `/api/ask/threads/${OTHER}` && method === 'GET' ? ok(SNAP(OTHER)) : null);
+const WITH_OTHER = { threads: [{ id: OTHER, title: 'Other chat' }] };
+
+test('scope: a project picked before the first message stays on the pill and goes with every message', async () => {
+  const { route, posts } = rig();
+  const h = await bootSidebar({ storage: STORE, route });
+  await pickProject(h, 'ACME Web');
+  await typeAndSend(h, 'first');
+  assert.equal(h.$('.ask-scope-label').textContent, 'ACME Web');
+  await typeAndSend(h, 'second');
+  assert.deepEqual(posts.map((b) => b.context.projectKey), ['acme-web', 'acme-web']);
+});
+
+test('scope: a reconnect during the first send does not take the message off the picked project', async () => {
+  const { route, posts } = rig();
+  const h = await bootSidebar({ storage: STORE, route });
+  await pickProject(h, 'ACME Web');
+  await pressSend(h, 'first');
+  await h.frame({ type: 'hello' });
+  await giveContext(h);
+  assert.equal(posts[0].context.projectKey, 'acme-web');
+});
+
+test('send: opening another chat while the new one is made or loads sends nothing and keeps the text', async () => {
+  for (const slow of ['POST /api/ask/threads', `GET /api/ask/threads/${TID}`]) {
+    const wait = Promise.withResolvers();
+    const { route } = rig((p, o, method) => (`${method} ${p}` === slow ? wait.promise : other(p, o, method)), WITH_OTHER);
+    const h = await bootSidebar({ storage: STORE, route });
+    await pressSend(h, 'for the new chat');
+    await h.change(chats(h), OTHER);
+    wait.resolve(ok(slow.startsWith('POST') ? { thread: { id: TID, title: null } } : SNAP(TID)));
+    await h.flush();
+    assert.ok(!h.posted.some((m) => m.type === 'collect') && !h.calls.some((c) => c.includes('/messages')), slow);
+    assert.equal(chats(h).value, OTHER, slow);
+    assert.equal(h.$('textarea.ask-input').value, 'for the new chat', slow);
+    assert.equal(h.$('.ask-send').hidden, false, slow);
+    stopSidebar();
+  }
+});
+
+test('send: the message goes to the chat it was written in, also when another one is opened before it leaves', async () => {
+  const { route } = rig(other, { threads: [{ id: TID, title: 'A' }, ...WITH_OTHER.threads] });
+  const h = await bootSidebar({ storage: STORE, route });
+  await h.change(chats(h), TID);
+  await pressSend(h, 'for chat A');
+  await h.change(chats(h), OTHER);
+  await giveContext(h);
+  assert.deepEqual(h.paths().filter((p) => p.endsWith('/messages')), [POSTED]);
+});
+
+test('send: a refused message keeps the text, the quote and the files', async () => {
+  const { route } = rig((p) => (p === POSTED ? ok({ error: 'the disk is full' }, 500) : null));
+  const h = await bootSidebar({ storage: STORE, route });
+  await pickFiles(h, [new h.win.File(['# hi'], 'notes.md')]);
+  await h.fromBackground({ type: 'quote', quote: { text: 'a quoted line' } });
+  await typeAndSend(h, 'half an hour of typing');
+  assert.equal(h.$('.ask-composer-msg').textContent, 'the disk is full');
+  assert.equal(h.$('textarea.ask-input').value, 'half an hour of typing');
+  assert.ok(h.$('.ask-chip-quote'));
+  assert.deepEqual(fileChips(h), ['notes.md']);
+});
+
+test('send: a text that was sent while Worca looked offline does not come back into the composer', async () => {
+  const answer = Promise.withResolvers();
+  let down = false;
+  const { route } = rig((p) => (p === POSTED ? answer.promise : null));
+  const h = await bootSidebar({ storage: STORE, route: (...a) => (down && !a[0].endsWith('/messages') ? 'offline' : route(...a)) });
+  await typeAndSend(h, 'sent once');
+  down = true;
+  h.sockets.at(-1).onclose({ code: 1006 });
+  await h.tick(1500);
+  assert.equal(h.$('textarea.ask-input'), null, 'the offline screen');
+  answer.resolve(ok({ userMessageId: 'askm_u1', attachments: [] }));
+  await h.flush();
+  down = false;
+  await h.tick(5000);
+  assert.equal(h.$('textarea.ask-input').value, '');
+});
+
+test('send: a file added while the message is on its way stays for the next one', async () => {
+  const answer = Promise.withResolvers();
+  const { route } = rig((p) => (p === POSTED ? answer.promise : null));
+  const h = await bootSidebar({ storage: STORE, route });
+  await pickFiles(h, [new h.win.File(['1'], 'sent.md')]);
+  await typeAndSend(h, 'with one file');
+  await pickFiles(h, [new h.win.File(['2'], 'later.md')]);
+  answer.resolve(ok({ userMessageId: 'askm_u1', attachments: [] }));
+  await h.flush();
+  assert.deepEqual(fileChips(h), ['later.md']);
+});
+
+test('running Action: a page that was left before its run was found pins nothing', async () => {
+  const found = Promise.withResolvers();
+  const { route } = rig((p) => (p === MATCH ? found.promise : null));
+  const h = await bootSidebar({ storage: STORE, route });
+  await deliverTab(h, { ...TAB, url: 'http://localhost:5173/cart' });
+  await deliverTab(h, TAB);
+  found.resolve(ok({ match: { url: 'http://localhost:5173', projectKey: 'acme-web', workspaceId: null, runId: 'r1', runTitle: 'Fix checkout' } }));
+  await h.flush();
+  assert.equal(h.$('.ask-scope-label').textContent, 'No project');
+  assert.doesNotMatch(h.$('.wx-sends').textContent, /worca run/);
 });

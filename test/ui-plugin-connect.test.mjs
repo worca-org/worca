@@ -1,10 +1,3 @@
-// test/ui-plugin-connect.test.mjs — the Settings modal's Connect flow in app.js.
-// Two invariants:
-//   1. one result block PER SOURCE — a later source's success must never paint
-//      over an earlier source's failure (one shared slot did exactly that);
-//   2. a channels-only plugin gets NO Connect button at all — every outcome the
-//      button could render ("Add a profile first.") is a lie for a plugin that
-//      cannot have profiles, and validateConfig is a task-source op.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,14 +5,12 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
-// Boot app.js in jsdom with a controllable fetch (mirrors ui-source-pane-mount).
 async function boot(handlers) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4319/' }));
   const { window } = dom;
@@ -58,7 +49,6 @@ async function waitFor(fn, what, { timeoutMs = 3000, everyMs = 10 } = {}) {
   }
 }
 
-// Team policy › Configure… is the one entry that keeps the Settings modal (L2): the section's own delegated listener.
 function openSettings(doc, window, name) {
   const btn = doc.createElement('button');
   btn.className = 'pl-policy-configure';

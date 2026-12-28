@@ -1,5 +1,3 @@
-// test/ask-copilot.test.mjs — an Ask Worca chat on Copilot: the spawn's lockdown options, the MCP child's file tools,
-// the catalog, the prompt, the turn's readiness gate and the panel's engine rules.
 import { test, after } from 'node:test';
 import { rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -16,7 +14,6 @@ import { ASK_CHAT_ENGINES, attachRefusal, pickerGroups, chatEngineOf } from '../
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json lives under $HOME/.worca-cc (the Ask slot, the Ask caps): HOME is a scratch dir too.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 const scratchHome = tmpDir('worca-ask-copilot-home-');
 process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -71,7 +68,7 @@ const ROWS = [
   { id: 'copilot/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'], custom: false, hasEnv: false, engine: 'copilot', builtin: true },
 ];
 const mk = (prefs = { engine: 'claude', slots: {} }, { copilotAvailable = () => true } = {}) => createAskModels({ listModels: async () => ROWS, pluginModels: () => [],
-  secretStatus: () => [], effortless: () => new Set(), askPrefs: () => prefs, codexAvailable: () => true, copilotAvailable, notInstalled: () => null });   // every engine installed: CI has none
+  secretStatus: () => [], effortless: () => new Set(), askPrefs: () => prefs, codexAvailable: () => true, copilotAvailable, notInstalled: () => null });
 
 test('askCatalog: Copilot rows, their default, and askEngine copilot', async () => {
   const cat = await mk({ engine: 'copilot', slots: { copilot: { model: 'copilot/claude-sonnet-5.5', effort: 'high' } } }).askCatalog();
@@ -123,7 +120,6 @@ test('the panel: Copilot\'s own section, its lock, and what it refuses before up
   assert.equal(attachRefusal({ ext: '.png', engine: 'codex' }), null);
 });
 
-// ── the turn ──
 function seed() {
   const thread = createThread();
   const user = appendMessage(thread.id, { role: 'user', text: 'hello' });

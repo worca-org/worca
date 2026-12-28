@@ -1,5 +1,3 @@
-// test/usage-limits.test.mjs — the provider plan-limit store (src/core/usage-limits.mjs): converters, change-only
-// persistence, reset drops, the corrupt-file guard, the usage-limit pause override and the Claude limit events.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,6 +10,7 @@ import {
 } from '../src/core/usage-limits.mjs';
 import { createClaudeNormalizer } from '../src/core/engines/claude-events.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
+import { afterRenameSyncOnce, failRenameSyncOnce } from './helpers/fs-gate.mjs';
 
 useTempHome(after, 'worca-usage-limits-');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,8 +62,6 @@ test('a reading replaces only the kinds it names', () => {
     { kind: 'session', pct: 20, resetsAt: T0 + H }, { kind: 'week', pct: 30, resetsAt: T0 + 100 * H }] }] });
 });
 
-// Review of PR 1933, finding 2: thread A's 100% at 10:00:00 is not replaced by thread B's 97% from 09:58, whichever
-// is recorded last (the poller, or B's own settle after A's).
 test('an older reading never replaces a newer one: no change, no write, no push', () => {
   const calls = [];
   const off = onUsageLimitsChanged((v) => calls.push(v));
@@ -164,7 +161,6 @@ test('a restart reads back the stored reading', () => {
 
 test('another process writing the store is read back and merged, not overwritten', () => {
   recordUsageReading('codex', { observedAt: T0, windows: [{ kind: 'session', pct: 41, resetsAt: T0 + H }] }, { now: T0 });
-  // Another Worca process (a CLI run) writes Claude's reading behind this process's cache.
   const disk = JSON.parse(fs.readFileSync(storeFile(), 'utf8'));
   disk.harnesses.claude = { observedAt: T0, windows: { session: { pct: 12, resetsAt: T0 + H } } };
   fs.writeFileSync(storeFile(), JSON.stringify(disk));
@@ -189,6 +185,15 @@ test('a held store lock skips the file write but keeps the reading in memory', (
   } finally { fs.rmSync(lock, { force: true }); }
 });
 
+test('a reading still counts, and does not throw, when the disk is full', () => {
+  const restore = failRenameSyncOnce((to) => to === storeFile());
+  try {
+    assert.equal(recordUsageReading('codex', { observedAt: T0, windows: [{ kind: 'session', pct: 41, resetsAt: T0 + H }] }, { now: T0 }), true);
+  } finally { restore(); }
+  assert.equal(fs.existsSync(storeFile()), false);
+  assert.equal(usageLimits({ now: T0 }).harnesses[0].windows[0].pct, 41);
+});
+
 test('a stale store lock is broken, the write lands and the lock is gone', () => {
   const lock = `${storeFile()}.lock`;
   fs.mkdirSync(path.dirname(lock), { recursive: true });
@@ -206,16 +211,27 @@ test('two breakers of one stale lock: only the first wins, the second leaves the
   fs.writeFileSync(lock, '');
   const old = new Date(Date.now() - 60_000);
   fs.utimesSync(lock, old, old);
-  const seen = fs.statSync(lock); // both breakers saw the same stale lock
+  const seen = fs.statSync(lock);
   try {
     assert.equal(breakStaleLock(lock, seen), true);
     assert.equal(fs.existsSync(lock), false);
-    fs.closeSync(fs.openSync(lock, 'wx')); // the winner takes a fresh lock
+    fs.closeSync(fs.openSync(lock, 'wx'));
     const fresh = fs.statSync(lock);
     assert.equal(breakStaleLock(lock, seen), false);
     assert.equal(fs.statSync(lock).ino, fresh.ino);
     assert.deepEqual(fs.readdirSync(path.dirname(lock)).filter((n) => n.startsWith('usage-limits.json.lock')), ['usage-limits.json.lock']);
   } finally { fs.rmSync(lock, { force: true }); }
+});
+
+test('a lock that is put back never replaces one that another process took meanwhile', () => {
+  const lock = `${storeFile()}.lock`;
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, 'moved aside');
+  const restore = afterRenameSyncOnce((to) => to.startsWith(`${lock}.`), () => fs.writeFileSync(lock, 'taken meanwhile'));
+  try {
+    assert.equal(breakStaleLock(lock, { ino: 0, dev: 0, mtimeMs: 0 }), false);
+    assert.equal(fs.readFileSync(lock, 'utf8'), 'taken meanwhile');
+  } finally { restore(); fs.rmSync(lock, { force: true }); }
 });
 
 test('a holder whose lock was replaced does not unlink the new holder\'s lock', () => {
@@ -224,8 +240,8 @@ test('a holder whose lock was replaced does not unlink the new holder\'s lock', 
   try {
     assert.equal(withStoreLock(storeFile(), () => {
       ran = true;
-      fs.renameSync(lock, `${lock}.gone`); // a breaker took ours away …
-      fs.writeFileSync(lock, 'other');      // … and another process holds it now
+      fs.renameSync(lock, `${lock}.gone`);
+      fs.writeFileSync(lock, 'other');
     }), true);
     assert.equal(ran, true);
     assert.equal(fs.readFileSync(lock, 'utf8'), 'other');
@@ -271,7 +287,6 @@ test('a gemini pause fills the week ring when the plan reports only a weekly lim
   recordUsageReading('gemini', { observedAt: T0, windows: [{ kind: 'week', pct: 40, resetsAt: T0 + 100 * H }] }, { now: T0 });
   const pauses = [{ engine: 'gemini', resetsAt: T0 + 2 * H, pausedAt: T0 }];
   assert.deepEqual(usageLimitsAnswer({ now: T0, pauses }).harnesses[0].windows, [{ kind: 'week', pct: 100, resetsAt: T0 + 2 * H }]);
-  // Claude keeps its session window whatever its reading holds.
   recordUsageReading('claude', { observedAt: T0, windows: [{ kind: 'week', pct: 12, resetsAt: T0 + 100 * H }] }, { now: T0 });
   const claude = usageLimitsAnswer({ now: T0, pauses: [{ engine: 'claude', resetsAt: T0 + H, pausedAt: T0 }] }).harnesses.find((h) => h.engine === 'claude');
   assert.ok(claude.windows.some((w) => w.kind === 'session' && w.pct === 100));
@@ -288,8 +303,6 @@ test('a stored 100 keeps its own reset under a pause', () => {
   assert.deepEqual(usageLimitsAnswer({ now: T0, pauses: [{ engine: 'claude', resetsAt: T0 + H, pausedAt: T0 }] }).harnesses[0].windows,
     [{ kind: 'session', pct: 100, resetsAt: T0 + 3 * H }]);
 });
-
-// ── Claude ──────────────────────────────────────────────────────────────────
 
 test('Claude: both event shapes', () => {
   const top = limitsOf(line('test/fixtures/ask/plain-text.jsonl', 3));

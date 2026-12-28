@@ -1,6 +1,3 @@
-// test/models-page-tabs.test.mjs — the Models page's tab address grammar and tab strip (models-menu P1 Task 1,
-// contract C1): the tab list, the provider rows, parseModelsParam / modelsHash, and the strip renderModelsTabs builds
-// and paintModelsTabs repaints.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -59,7 +56,6 @@ test('renderModelsTabs builds the strip; paintModelsTabs moves the lit tab and w
     [['catalogue', '#models'], ['jobs', '#models/jobs'], ['providers', '#models/providers']]);
   assert.deepEqual(links.map((a) => a.querySelector('.mdl-tab-name')?.textContent), ['Catalogue', 'Jobs', 'Providers']);
   assert.deepEqual(links.map((a) => a.querySelector('.ic svg')?.innerHTML), [ICONS.layers, ICONS.briefcase, ICONS.cloud]);
-  // SH-2: a 16px line icon before each name (the mock's too; the walk measured 14).
   for (const a of links) assert.deepEqual([a.querySelector('.ic').style.width, a.querySelector('.ic svg').getAttribute('width')], ['16px', '16'], a.dataset.tab);
   assert.deepEqual([...nav.querySelectorAll('[aria-current="page"]')], [links[1]]);
   assert.equal(links[1].getAttribute('aria-current'), 'page');

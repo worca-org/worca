@@ -1,5 +1,3 @@
-// test/db-migrate-v67.test.mjs — v67: the round-of index (plain runs' rounds use it). The old Shaper's notes table
-// and slices.kind left the lists (08-12a).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

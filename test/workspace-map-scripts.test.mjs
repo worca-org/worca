@@ -1,12 +1,3 @@
-// test/workspace-map-scripts.test.mjs
-// The four built-in workspace-map cards (wsmap P2): their sidecars exactly as the index pins them;
-// a REAL chain over two git repos with an npm dependency (extract -> catalog -> join -> render with no
-// agent output on disk — the degraded path every real run can fall back to); the robustness contract
-// (garbage or missing input still writes a valid output and the card exits 0); the hard line
-// budget by member count; the extract card's deadline; and a member key that is no safe file name.
-// The cards run through the real runtime
-// (process.execPath + script-child), each with the test's signal, so a hung card is killed at the
-// test timeout instead of outliving it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -20,6 +11,7 @@ import { runScriptExecution } from '../src/core/graph/script-runner.mjs';
 import { effectiveScriptParams } from '../src/shared/graph/script-meta.mjs';
 import { countLines } from '../src/shared/workspace-map/render.mjs';
 import { edgeId } from '../src/shared/workspace-map/ids.mjs';
+import { emptyOverrides, setEdgeState } from '../src/shared/workspace-map/overrides.mjs';
 import { scanDescriptionBudget } from '../src/shared/workspace-size.mjs';
 import { realAgentMetas } from './helpers/graph-ports.mjs';
 import resynth from '../scripts/workspace-map-resynth.mjs';
@@ -27,7 +19,6 @@ import { STORED_MAP_FILE } from '../src/core/workspace-map/join.mjs';
 import { sampleMap } from './helpers/wsmap-stored.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// A card runs for real whatever the mock flag says (none declares a mock); keep the envelope honest.
 delete process.env.WORCA_MOCK;
 delete process.env.ORCH_MOCK;
 
@@ -43,7 +34,6 @@ const tok = (type, path) => ({ seq: 1, type, path });
 const lines = (path) => readFileSync(path, 'utf8').split(/\r?\n/);
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
 
-/** A committed git repo holding `files` (top-level names only). */
 function gitRepo(label, files) {
   const dir = tmp(`worca-cc-wsmap-${label}-`);
   for (const [rel, text] of Object.entries(files)) writeFileSync(join(dir, rel), text);
@@ -53,7 +43,6 @@ function gitRepo(label, files) {
   return dir;
 }
 
-/** The run harness's workspace channel (run-harness.mjs _workspaceChannel) for `members` [{key, name, dir}]. */
 function channel(name, members) {
   return {
     kind: 'metadata', workspaceDescription: '', workspaceId: 'wks-test-00000000', workspaceName: name,
@@ -61,10 +50,6 @@ function channel(name, members) {
   };
 }
 
-/** A runner ctx the way _execCtx builds one: sidecar ports, outputs allocated in ONE pipeline dir
- *  (the chain reads its neighbours' files there), the given bindings and workspace channel.
- *  `signal` is the test's `t.signal`: node:test aborts it at the test timeout, and the runner then
- *  kills the card's child (a card's own timeout is 30 minutes). */
 function ctxFor(key, { pipelineDir, bindings = {}, workspace = null, signal }) {
   const meta = REG[key];
   const ports = { inputs: meta.inputs, outputs: meta.outputs };
@@ -79,8 +64,6 @@ function ctxFor(key, { pipelineDir, bindings = {}, workspace = null, signal }) {
   };
 }
 
-/** Resolves 'hung' after `ms` without keeping the process alive — the bound of a race that must not
- *  wait for a deadline that never fires. */
 const hung = (ms) => new Promise((res) => setTimeout(() => res('hung'), ms).unref());
 
 test('the four cards: node runtime, placeable:false, a 30-minute timeout, no mock, ports exactly as the index pins', () => {
@@ -117,14 +100,12 @@ test('a real chain over two repos: the npm dependency becomes an edge and a desc
   const extractPath = ex.outputs.extract.path;
   const extract = json(extractPath);
   assert.deepEqual(Object.keys(extract.members).sort(), ['app', 'lib']);
-  // (this channel's checkout IS the live dir; the checkout-vs-live split is pinned by the Task 6 detached test)
   assert.equal(extract.members.app.dir, app, 'extract.json records the member dir it scanned');
   const sb = lines(ex.outputs.brief.path);
   assert.equal(sb[0], '# Workspace survey brief');
   assert.equal(sb[1], `<!-- worca:extract=${extractPath} -->`);
   assert.match(sb[2], /^<!-- worca:check=.*check-cli\.mjs.* survey "<OUT>" --extract .*-->$/);
 
-  // survey.json was never written (a survey agent that failed): tolerated.
   const cat = ctxFor('workspaceMapCatalog', { pipelineDir, workspace, bindings: { extract: tok('json', extractPath), survey: tok('json', join(pipelineDir, 'survey.json')) }, signal: t.signal });
   const r2 = await runScriptExecution(cat);
   assert.match(r2.summary, /2 usage briefs/);
@@ -140,7 +121,6 @@ test('a real chain over two repos: the npm dependency becomes an edge and a desc
     assert.ok(existsSync(join(pipelineDir, 'usage-briefs', `${key}.md`)), `usage-briefs/${key}.md written next to the index`);
   }
 
-  // usage.json was never written: static and candidate edges only.
   const jn = ctxFor('workspaceMapJoin', { pipelineDir, workspace, bindings: { catalog: tok('json', catalogPath), usage: tok('json', join(pipelineDir, 'usage.json')) }, signal: t.signal });
   await runScriptExecution(jn);
   const mapPath = jn.outputs.map.path;
@@ -154,7 +134,6 @@ test('a real chain over two repos: the npm dependency becomes an edge and a desc
   assert.equal(yb[1], `<!-- worca:map=${mapPath} -->`);
   assert.match(yb[2], /^<!-- worca:check=.* synthesis "<OUT>" --map .*-->$/);
 
-  // synthesis.json was never written: fallback overview and roles.
   const rd = ctxFor('workspaceMapRender', { pipelineDir, workspace, bindings: { map: tok('json', mapPath), synthesis: tok('json', join(pipelineDir, 'synthesis.json')) }, signal: t.signal });
   const r4 = await runScriptExecution(rd);
   assert.match(r4.summary, /\(budget 300, 2 members\)$/);
@@ -171,7 +150,6 @@ test('garbage or missing input: every card still writes a valid output and exits
   writeFileSync(garbage, '{ not json');
   const missing = join(pipelineDir, 'missing.json');
 
-  // catalog: garbage extract.json (rebuilt from ctx.workspace as "every member none") + no survey.json
   const cat = ctxFor('workspaceMapCatalog', { pipelineDir, workspace, bindings: { extract: tok('json', garbage), survey: tok('json', missing) }, signal: t.signal });
   assert.match((await runScriptExecution(cat)).summary, /extract\.json is missing or unreadable/);
   const catalog = json(cat.outputs.catalog.path);
@@ -179,7 +157,6 @@ test('garbage or missing input: every card still writes a valid output and exits
   assert.ok(Array.isArray(catalog.entries));
   assert.equal(lines(cat.outputs.brief.path)[0], '# Workspace usage brief');
 
-  // join: garbage catalog.json + garbage usage.json
   const jn = ctxFor('workspaceMapJoin', { pipelineDir, workspace, bindings: { catalog: tok('json', garbage), usage: tok('json', garbage) }, signal: t.signal });
   assert.match((await runScriptExecution(jn)).summary, /catalog\.json is missing or unreadable/);
   const map = json(jn.outputs.map.path);
@@ -188,7 +165,6 @@ test('garbage or missing input: every card still writes a valid output and exits
   assert.equal(map.workspace.name, 'Bad', 'the empty catalog carries the workspace name into the map');
   assert.equal(lines(jn.outputs.brief.path)[0], '# Workspace synthesis brief');
 
-  // render: garbage map + garbage synthesis
   const rd = ctxFor('workspaceMapRender', { pipelineDir, workspace, bindings: { map: tok('json', garbage), synthesis: tok('json', garbage) }, signal: t.signal });
   assert.match((await runScriptExecution(rd)).summary, /\(budget 300, 2 members\)$/);
   const md = readFileSync(rd.outputs.workspace.path, 'utf8');
@@ -238,7 +214,6 @@ test('render holds the description to scanDescriptionBudget(member count): 40 me
   assert.equal(edges.length, 3120);
   const pipelineDir = tmp('worca-cc-wsmap-big-');
   const mapPath = join(pipelineDir, 'workspace-map.json');
-  // BOM-prefixed on purpose: readJsonInput tolerates an editor's leading byte-order mark (the m00 line below proves the map was read).
   writeFileSync(mapPath, String.fromCharCode(0xFEFF) + JSON.stringify({ version: 1, workspace: { name: 'Big' }, scannedAt: '2026-09-25T00:00:00.000Z', runId: 'r', members, edges,
     order: [keys], cycles: [keys], graph: { mode: 'none', file: null, nodes: 0, bridges: 0 },
     stats: { edges: edges.length, byKind: { http: 1560, topic: 1560 }, byConfidence: { exact: 3120 }, candidates: 0, candidatesConfirmed: 0, factsRejected: 0, testFacts: 0 }, errors: [] }));
@@ -252,11 +227,8 @@ test('render holds the description to scanDescriptionBudget(member count): 40 me
   assert.match(md, /^- m00 \(`m00`\): repo: "Service m00"$/m, 'the BOM-prefixed map was read, not rendered as missing');
 });
 
-// The extract card races extractWorkspace against this helper (extractWithin, EXTRACT_DEADLINE_MS):
-// a slow extraction degrades to the "every member none" document instead of pausing the run (spec §7).
 test('withDeadline: the value in time, the fallback after the deadline, a rejection passes through', async () => {
   assert.deepEqual(await withDeadline(Promise.resolve({ ok: 1 }), 1000, null), { ok: 1 });
-  // Bounded: a deadline that never fires fails here in 2 s instead of hanging to the runner's timeout.
   assert.equal(await Promise.race([withDeadline(new Promise(() => {}), 10, 'late'), hung(2000)]), 'late');
   await assert.rejects(withDeadline(Promise.reject(new Error('boom')), 1000), /boom/);
   const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
@@ -287,10 +259,8 @@ test('a member key that is not a safe file name: the brief file, its index line 
   assert.ok(existsSync(join(pipelineDir, 'usage-briefs', 'my_app.md')), 'the file the index line names exists');
 });
 
-// workspaceMapResynth (the partial re-scan's seed): pure file I/O, called in-process. Not in KEYS — it
-// refuses garbage (no frozen map, another member set) instead of degrading to an empty map.
-const seedCtx = (keys) => ({ runId: 'run-resynth', workspace: { id: 'wks-x-00000001', name: 'Shop',
-  members: keys.map((k) => ({ key: k, name: k, dir: `/tmp/${k}`, projectDir: `/tmp/${k}` })), overrides: null } });
+const seedCtx = (keys, overrides = null) => ({ runId: 'run-resynth', workspace: { id: 'wks-x-00000001', name: 'Shop',
+  members: keys.map((k) => ({ key: k, name: k, dir: `/tmp/${k}`, projectDir: `/tmp/${k}` })), overrides } });
 const seedIo = (dir) => ({ outputs: { map: { path: join(dir, 'workspace-map.json') }, brief: { path: join(dir, 'synth-brief.md') } } });
 const noLog = () => {};
 
@@ -310,6 +280,18 @@ test('workspaceMapResynth seeds synth from the frozen stored map: same edges, a 
   assert.equal(brief[1], `<!-- worca:map=${join(dir, 'workspace-map.json')} -->`);
   assert.match(brief[2], /^<!-- worca:check=.*synthesis.*--map/);
   assert.match(r.summary, /2 members, 3 edges/);
+});
+
+test('workspaceMapResynth leaves a link that a person rejected out of the brief', async () => {
+  const dir = tmp('wsmap-resynth-');
+  const { map } = sampleMap({ keys: ['ka', 'kc'], names: ['a', 'c'] });
+  writeFileSync(join(dir, STORED_MAP_FILE), JSON.stringify({ map }));
+  const [http, ...kept] = map.edges;
+  const rejected = setEdgeState(emptyOverrides(), http, 'rejected', '2026-09-25T00:00:00.000Z');
+  await resynth({ inputs: {}, ...seedIo(dir), ctx: seedCtx(['ka', 'kc'], rejected), log: noLog });
+  const brief = readFileSync(join(dir, 'synth-brief.md'), 'utf8');
+  assert.ok(!brief.includes(http.display));
+  for (const e of kept) assert.ok(brief.includes(e.display), e.display);
 });
 
 test('workspaceMapResynth drops a graph the run could not copy; its last-resort guard never writes a map', async () => {

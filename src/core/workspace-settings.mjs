@@ -1,8 +1,3 @@
-// src/core/workspace-settings.mjs
-// A workspace's own settings (workspaces.settings_json, v86). Today one id: `pr.open`, the workspace layer of
-// "open a PR when a run finishes". Workspace runs have no project layer, so this is the only place a workspace
-// can say it.
-
 import { getDb, prepare, tx } from './db.mjs';
 import { PR_OPEN } from '../shared/pr-auto.mjs';
 
@@ -11,7 +6,6 @@ export const WORKSPACE_SETTING_IDS = Object.freeze(['pr.open']);
 const refuse = (status, message) => Object.assign(new Error(message), { status });
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** The stored settings: `{}` when the column is NULL or invalid, null when the workspace is unknown. */
 export function readWorkspaceSettings(id) {
   getDb();
   const row = prepare('SELECT settings_json FROM workspaces WHERE id = ?').get(id);
@@ -19,7 +13,6 @@ export function readWorkspaceSettings(id) {
   try { const v = JSON.parse(row.settings_json); return isObj(v) ? v : {}; } catch { return {}; }
 }
 
-/** Apply `{ [id]: value | null }` (null clears). Every check runs before the single UPDATE. Returns the stored settings. */
 export function writeWorkspaceSettings(id, patch) {
   const current = readWorkspaceSettings(id);
   if (!current) throw refuse(404, 'unknown workspace');

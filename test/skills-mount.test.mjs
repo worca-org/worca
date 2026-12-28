@@ -1,9 +1,3 @@
-// test/skills-mount.test.mjs
-// Skills registry §4.1: materializeSkillMount — one generated plugin per set under <base>/<pluginName>, the manifest,
-// a dereferenced copy (no symlinks, nested ones included), links out of a skill refused, explicit group-readable modes
-// (0750 / 0640, exec bit kept, setgid kept), names re-validated before they become path segments, the limits and `.git`,
-// the base guard (a `skills` folder, or one folder right under it: Ask mounts per message; never a .claude folder, the
-// Claude config dir's skills / plugins or the skill library), and idempotent re-materialization.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -12,14 +6,13 @@ import { join, relative, sep } from 'node:path';
 import { PLUGIN_MANIFEST, materializeSkillMount } from '../src/core/skills-registry/mount.mjs';
 import { skillsDir } from '../src/core/skills-registry/library.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = process.platform !== 'win32';
 const dirs = [];
 const tmp = () => { const d = tmpDir('worca-skills-mount-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const put = (file, text, mode) => { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, text); if (mode) chmodSync(file, mode); };
-/** Every path under `root` (relative, sorted), dirs with a trailing slash, symlinks marked `@`. */
 const tree = (root) => {
   const out = [];
   const walk = (d) => {
@@ -34,7 +27,6 @@ const tree = (root) => {
   walk(root);
   return out;
 };
-/** A skill folder with SKILL.md (+ files). */
 const skill = (root, name, files = {}) => {
   const dir = join(root, name);
   put(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name}\n---\nBody\n`);
@@ -112,6 +104,20 @@ test('materializeSkillMount: under a setgid shared folder every mount folder kee
   }
 });
 
+test('materializeSkillMount: a skill folder typed in another spelling keeps the file its own absolute link names; a link out of it is still refused', { skip: POSIX ? RESPELLED.skip : 'symlinks need privileges on Windows' }, () => {
+  const { disk, typed } = respelledTmpDir('worca-skills-mount-typed-');
+  put(join(disk, 'outside.txt'), 'secret');
+  const good = skill(disk, 'good', { 'data/real.txt': ['real'] }); const bad = skill(disk, 'bad');
+  for (const { how, path } of typed) for (const [folder, said] of [[path, disk], [disk, path]]) {
+    symlinkSync(join(said, 'good', 'data', 'real.txt'), join(good, 'alias.txt')); symlinkSync(join(said, 'outside.txt'), join(bad, 'leak.txt'));
+    const base = join(tmp(), 'skills');
+    const r = materializeSkillMount({ base, result: resultOf(['good', 'bad'].map((n) => mountRow('billing', 'billing', n, join(folder, n)))) });
+    assert.deepEqual([r.plugins.map((p) => p.skills), r.failed.map((f) => f.name)], [[['good']], ['bad']], how);
+    assert.equal(readFileSync(join(base, 'billing', 'skills', 'good', 'alias.txt'), 'utf8'), 'real', how);
+    rmSync(join(good, 'alias.txt')); rmSync(join(bad, 'leak.txt'));
+  }
+});
+
 test('materializeSkillMount: links are dereferenced, never copied; a link out of the skill, a loop or a broken link drops that skill only', { skip: POSIX ? false : 'symlinks need privileges on Windows' }, async () => {
   const src = tmp();
   const outside = join(src, 'outside.txt');
@@ -119,8 +125,8 @@ test('materializeSkillMount: links are dereferenced, never copied; a link out of
   const good = skill(src, 'good', { 'data/real.txt': ['real'], 'nested/deeper/target.md': ['deep'] });
   symlinkSync(join(good, 'data', 'real.txt'), join(good, 'alias.txt'));
   symlinkSync(join(good, 'data'), join(good, 'data-link'));
-  symlinkSync(join('deeper', 'target.md'), join(good, 'nested', 'rel-link.md'));          // a relative link, nested
-  symlinkSync(join(good, 'alias.txt'), join(good, 'nested', 'deeper', 'chain.txt'));     // a link to a link
+  symlinkSync(join('deeper', 'target.md'), join(good, 'nested', 'rel-link.md'));
+  symlinkSync(join(good, 'alias.txt'), join(good, 'nested', 'deeper', 'chain.txt'));
   const escaping = skill(src, 'escaping');
   symlinkSync(outside, join(escaping, 'leak.txt'));
   const looping = skill(src, 'looping');
@@ -199,7 +205,7 @@ test('materializeSkillMount: each limit bites on its own, a 65-character name is
   const gitty = skill(src, 'gitty', { '.git/config': ['[remote "origin"]\n\turl = https://u:ghp_SECRET@example.com/x.git\n'],
     ...Object.fromEntries(Array.from({ length: 301 }, (_, i) => [`.git/objects/${i}`, ['o']])) });
   const ok = skill(src, 'ok');
-  if (POSIX) execFileSync('mkfifo', [join(ok, 'pipe')]);   // copying a fifo would block the synchronous mount forever
+  if (POSIX) execFileSync('mkfifo', [join(ok, 'pipe')]);
   const long = 'a'.repeat(65);
   const base = join(tmp(), 'skills');
   const r = materializeSkillMount({ base, result: resultOf([mountRow('billing', 'billing', 'many', many),
@@ -232,8 +238,6 @@ test('materializeSkillMount: the base guard, an empty result, and idempotent re-
       assert.throws(() => materializeSkillMount({ base: join(precious, 'skills', 'a', 'b'), result }), refused);
       assert.equal(readFileSync(join(precious, 'keep.txt'), 'utf8'), 'x');
       assert.equal(readFileSync(join(precious, 'skills', 'a', 'b', 'keep.txt'), 'utf8'), 'y');
-      // Relative bases resolve against the cwd (the checkout, which has a real skills/ folder): only names that cannot
-      // exist and an empty result, so even a broken guard can neither delete nor write anything here.
       for (const base of [join('p3-mount-guard-never-exists', 'skills'), '', null]) {
         assert.throws(() => materializeSkillMount({ base, result: { mounted: [], plugins: [] } }), refused);
       }
@@ -242,7 +246,7 @@ test('materializeSkillMount: the base guard, an empty result, and idempotent re-
       const refused = /base must be an absolute path that is or sits right under a "skills" folder/;
       const root = tmp();
       const cfg = tmp();
-      const home = join(tmp(), 'skills', 'worca-home');   // so a `skills` base can hold the library
+      const home = join(tmp(), 'skills', 'worca-home');
       const bases = [join(root, '.claude', 'skills', 'graphify'), join(root, '.claude', 'skills'), join(root, '.CLAUDE', 'skills'),
         join(root, 'repo', '.claude', 'skills'), [root, 'x', '..', 'skills'].join(sep), `${join(root, 'skills')}${sep}`];
       for (const b of bases) put(join(b, 'keep.txt'), 'mine');
@@ -265,7 +269,6 @@ test('materializeSkillMount: the base guard, an empty result, and idempotent re-
         const p4 = join(home, 'store', 'proj', 'pipelines', 'run-1', 'skills');
         const p6 = join(home, 'ask', 'ask_1', 'skills', 'askm_1');
         for (const b of [p4, p6]) assert.deepEqual(materializeSkillMount({ base: b, result }).pluginDirs, [join(b, 'general')]);
-        // A deployment whose CLAUDE_CONFIG_DIR holds the Worca home (one volume): only its skills / plugins are off limits.
         const vol = tmp();
         process.env.CLAUDE_CONFIG_DIR = vol;
         process.env.WORCA_HOME = join(vol, 'worca');

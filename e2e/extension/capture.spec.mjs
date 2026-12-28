@@ -1,10 +1,8 @@
-// Area capture into the chat: the worca-capture command (or the composer's camera) → the Shadow-DOM overlay → a drag →
-// captureVisibleTab + crop in the service worker → an image chip → the thread holds the PNG and page-capture.md.
 import { test, expect, pairedSidebar, snapshotOf, runCommand, stubCapture } from './fixtures.mjs';
 
 test('area capture end to end: overlay → drag → image chip → the thread has the PNG and page-capture.md with URL and selector', async ({ context, sw, extensionId, worca, site }) => {
   const { page, sidebar } = await pairedSidebar({ context, sw, extensionId, worca, site }, { select: null });
-  await page.bringToFront();                                   // captureVisibleTab shoots the window's ACTIVE tab
+  await page.bringToFront();
   await expect(page.locator('[data-worca-pinpoint]')).toHaveCount(1);
   await stubCapture(sw, page);
   await runCommand(sw, page, 'worca-capture');
@@ -49,7 +47,7 @@ test('the camera button starts the same overlay; Esc pressed in the sidebar (whe
   await expect(page.locator('[data-worca-capture] .wx-cap')).toBeVisible();
   await sidebar.keyboard.press('Escape');
   await expect(page.locator('[data-worca-capture]')).toHaveCount(0);
-  await sidebar.locator('[data-wx-capture-btn]').click();                    // and a second capture can start after it
+  await sidebar.locator('[data-wx-capture-btn]').click();
   await expect(page.locator('[data-worca-capture] .wx-cap')).toBeVisible();
   await page.bringToFront();
   await page.keyboard.press('Escape');

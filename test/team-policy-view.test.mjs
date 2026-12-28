@@ -1,5 +1,3 @@
-// test/team-policy-view.test.mjs — pure renderers of ui/public/team-policy-view.mjs (team-policy
-// design §11, boards 2–11) and the team-cap words stats-view.mjs delegates to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -13,7 +11,6 @@ import { FIELDS } from '../src/core/policy/registry.mjs';
 
 const dom = new JSDOM('<!doctype html><body></body>');
 const doc = dom.window.document;
-// Editor listeners construct `new window.Event`; jsdom exposes it on the window the document belongs to.
 globalThis.window = dom.window;
 
 const base = { key: 'gw-0123abcd', name: 'gateway', path: '/p/gateway', exists: true, slug: 'acme/gateway', hasOrigin: true, present: true, docKnown: true, unknownSchema: false, warnings: [], delegateTo: null, delegateState: null, blocked: null, home: 'acme/gateway', sha: '3f2a1bc0', title: 'Gateway team policy', updatedAt: new Date(Date.now() - 3 * 86400_000).toISOString(), updatedBy: 'Mara', fieldCount: 14, carries: true, caps: { pipeline: { kind: 'soft', value: 10, onBreach: 'pause', requireReason: false }, total: { kind: 'soft', value: 150 }, resetPeriod: 'monthly', pooled: null } };
@@ -92,7 +89,6 @@ test('editor (board 5): registry-driven rows, kind segments, docFromEditor round
   assert.equal(period.querySelector('.tp-kind-btn[data-kind="soft"]').disabled, true, 'a default-only field cannot be soft');
   const allowed = root.querySelector('.tp-edit-row[data-key="models.allowed"][data-scope="fields"]');
   assert.equal(allowed.querySelectorAll('.tp-chip').length, 2);
-  // Tabs: the read view's pills, one per subject; the badges count what the policy sets there.
   assert.deepEqual([...root.querySelectorAll('.tp-edit-tabs .tp-tab')].map((b) => [b.dataset.sec, b.querySelector('.tp-tab-badge').hidden ? null : b.querySelector('.tp-tab-badge').textContent]),
     [['document', null], ['cost', '2'], ['ask', null], ['guardrails', null], ['models', '2'], ['plugins', '1'], ['runs', '1'], ['workspace', '1'], ['catalog', '1']]);
   assert.equal(root.querySelector('.tp-edit-tabs .tp-tab.active').dataset.sec, 'document', 'opens on the document');
@@ -102,7 +98,6 @@ test('editor (board 5): registry-driven rows, kind segments, docFromEditor round
   assert.equal(root.querySelector('.tp-edit-sec[data-sec="document"]').hidden, true);
   const ws = root.querySelector('.tp-ws-card');
   assert.equal(ws.querySelector('.tp-edit-row[data-key="cost.pipelineLimitUsd"][data-scope="workspaceRuns"] .tp-val').value, '25');
-  // The catalog is a form, not JSON: the sample's set comes back field by field.
   const gs = root.querySelector('.tp-cat-item[data-cat="guardrailSets"]');
   assert.equal(gs.querySelector('.tp-cat-id').value, 'gateway-normal');
   assert.equal(gs.querySelector('.tp-cat-name').value, 'Gateway normal');
@@ -114,8 +109,6 @@ test('editor (board 5): registry-driven rows, kind segments, docFromEditor round
   assert.equal(root.querySelector('.tp-publish').disabled, true, 'nothing changed yet');
   assert.equal(root.querySelector('.tp-discard'), null, 'no Discard: Cancel editing is the way out');
   assert.equal(root.firstElementChild.className, 'form-msg tp-msg', 'the message line sits at the top, under the header that holds the controls');
-  // The row keeps its first line whatever the kind: unset has its own cell, the soft-only options
-  // are a second line that appears whole or not at all.
   assert.ok(cap.querySelector('.tp-row-unset .tp-unset'));
   assert.equal(cap.querySelector('.tp-extra').hidden, false, 'a soft cap shows its options line');
   assert.equal(cap.querySelector('.tp-extra .tp-src').textContent, 'soft cap: the run pauses (or warns) at the tighter of team and local');
@@ -126,14 +119,11 @@ test('editor (board 5): registry-driven rows, kind segments, docFromEditor round
   assert.deepEqual(back.workspaceRuns, SAMPLE_DOC.workspaceRuns);
   assert.deepEqual(back.catalogs, SAMPLE_DOC.catalogs);
   assert.equal(back.title, 'Gateway team policy');
-  // Edit: unset the pipeline cap, add a marketplace (auto-picks its only kind), flip a kind.
   cap.querySelector('.tp-unset').dispatchEvent(new dom.window.Event('click', { bubbles: true }));
   const mkt = root.querySelector('.tp-edit-row[data-key="plugins.marketplaces"][data-scope="fields"]');
   mkt.querySelector('.tp-add').value = 'acme/worca-plugins';
   mkt.querySelector('.tp-add-btn').dispatchEvent(new dom.window.Event('click', { bubbles: true }));
   assert.equal(mkt.querySelector('.tp-kind-seg .on').dataset.kind, 'default', 'adding a value picks the first allowed kind');
-  // Pick or type: the machine's models, plugins, marketplaces, guardrail sets and workflows arrive as
-  // datalists on the inputs that name such things; without a list the input is plain text.
   const known = renderPolicyEditor(SAMPLE_DOC, { registry: REGISTRY, doc, known: {
     models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'acme-proxy-opus', label: 'Opus via Acme' }],
     plugins: [{ name: 'acme-jira', marketplace: 'acme/worca-plugins' }, { name: 'github-source', marketplace: 'worca-cc' }],
@@ -152,13 +142,11 @@ test('editor (board 5): registry-driven rows, kind segments, docFromEditor round
   assert.equal(known.querySelector('.tp-edit-row[data-key="guardrails.default"] .tp-val').getAttribute('list'), 'tp-known-guardrails');
   assert.equal(known.querySelector('.tp-edit-row[data-key="workflows.default"] .tp-val').getAttribute('list'), 'tp-known-workflows');
   assert.equal(root.querySelector('.tp-edit-row[data-key="models.allowed"] .tp-add').getAttribute('list'), null, 'no list, no attribute');
-  // A plugin picked from the list brings its marketplace along when that field is blank.
   const req = known.querySelector('.tp-edit-row[data-key="plugins.required"]');
   req.querySelector('.tp-plugin-name').value = 'github-source';
   req.querySelector('.tp-add-btn').dispatchEvent(new dom.window.Event('click', { bubbles: true }));
   assert.deepEqual(docFromEditor(known, { registry: REGISTRY }).fields['plugins.required'].value.at(-1), { name: 'github-source', marketplace: 'worca-cc' });
   known.remove();
-  // Add a model through the form: id, label, an effort, one env var.
   root.querySelector('.tp-cat-add[data-cat="models"]').dispatchEvent(new dom.window.Event('click', { bubbles: true }));
   const model = root.querySelector('.tp-cat-item[data-cat="models"]');
   model.querySelector('.tp-cat-id').value = 'acme-proxy-opus';
@@ -170,7 +158,6 @@ test('editor (board 5): registry-driven rows, kind segments, docFromEditor round
   model.querySelector('.tp-env-val').dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   assert.equal(root.querySelector('.tp-tab[data-sec="catalog"] .tp-tab-badge').textContent, '2', 'the badge follows the form');
   assert.deepEqual(docFromEditor(root, { registry: REGISTRY }).catalogs.models, [{ id: 'acme-proxy-opus', label: 'Opus via Acme', efforts: ['high'], env: { ANTHROPIC_BASE_URL: 'https://llm.acme.internal' } }]);
-  // Remove the guardrail set: the catalog empties and the badge follows.
   root.querySelector('.tp-cat-item[data-cat="guardrailSets"] .tp-cat-rm').dispatchEvent(new dom.window.Event('click', { bubbles: true }));
   assert.deepEqual(docFromEditor(root, { registry: REGISTRY }).catalogs.guardrailSets, []);
   const after = docFromEditor(root, { registry: REGISTRY });
@@ -182,8 +169,6 @@ test('editor (board 5): registry-driven rows, kind segments, docFromEditor round
   root.remove();
 });
 
-// Run page restyle plan 2 (C4): the row that needs you says a team-cap pause in these words; costPauseWords hands both
-// team reasons to teamCapPauseWords (run 08: no banner is left to compare them with).
 test('team-cap words: costPauseWords says teamCapPauseWords\' words for both team reasons', () => {
   const PIPE = 'Team cost cap reached';
   const TOTAL = 'Team total cap reached';
@@ -196,6 +181,18 @@ test('team-cap words: costPauseWords says teamCapPauseWords\' words for both tea
       TOTAL, "Estimated spend is $160.00 this month, past the $150.00 total cap set by acme/gateway's team policy. Your own total limit $200.00 still applies. You can continue past the team cap once for this period; the overshoot is recorded to team metrics."],
     [{ pauseReason: 'cost_total_policy', pauseDetail: 'team total cap reached ($1,160.00 >= $1,150.00, acme/gateway)' }, {},
       TOTAL, "Estimated spend is $1,160.00 this period, past the $1,150.00 total cap set by acme/gateway's team policy. You can continue past the team cap once for this period; the overshoot is recorded to team metrics."],
+    [{ pauseReason: 'cost_total_policy', pauseDetail: 'team total cap reached ($1160.50 >= $1150.00 this week, acme/gateway)' }, {},
+      TOTAL, "Estimated spend is $1,160.50 this week, past the $1,150.00 total cap set by acme/gateway's team policy. You can continue past the team cap once for this period; the overshoot is recorded to team metrics."],
+    [{ pauseReason: 'cost_pipeline_policy', pauseDetail: 'team cost cap reached ($2345.60 >= $10.00, acme/gateway)' }, {},
+      PIPE, "This pipeline's estimated cost hit $2,345.60, the per-pipeline cap of $10.00 set by acme/gateway's team policy. You can continue past the team cap for this pipeline; the overshoot is recorded to team metrics."],
+    [{ pauseReason: 'cost_total_policy', pauseDetail: 'team total cap reached ($1160.50 >= $1150.00 this week, acme/gateway)' }, { totalLimitUsd: 2000 },
+      TOTAL, "Estimated spend is $1,160.50 this week, past the $1,150.00 total cap set by acme/gateway's team policy. Your own total limit $2,000.00 still applies. You can continue past the team cap once for this period; the overshoot is recorded to team metrics."],
+    [{ pauseReason: 'cost_pipeline_policy', pauseDetail: 'team cost cap reached ($2345.60 >= $1500.00, acme/gateway)' }, { pipelineLimitUsd: 3000 },
+      PIPE, "This pipeline's estimated cost hit $2,345.60, the per-pipeline cap of $1,500.00 set by acme/gateway's team policy. Your own limit is $3,000.00. You can continue past the team cap for this pipeline; the overshoot is recorded to team metrics."],
+    [{ pauseReason: 'cost_pipeline_policy', pauseDetail: 'team cost cap reached (<$0.01 >= <$0.01, acme/gateway)' }, { pipelineLimitUsd: 1.005 },
+      PIPE, "This pipeline's estimated cost hit <$0.01, the per-pipeline cap of <$0.01 set by acme/gateway's team policy. Your own limit is $1.00. You can continue past the team cap for this pipeline; the overshoot is recorded to team metrics."],
+    [{ pauseReason: 'cost_total_policy', pauseDetail: 'team total cap reached ($1.00 >= $1.00 this month, acme/gateway)' }, { totalLimitUsd: 1.005 },
+      TOTAL, "Estimated spend is $1.00 this month, past the $1.00 total cap set by acme/gateway's team policy. Your own total limit $1.00 still applies. You can continue past the team cap once for this period; the overshoot is recorded to team metrics."],
     [{ pauseReason: 'cost_total_policy', pauseDetail: '' }, {},
       TOTAL, 'This is the total cap set by the team policy for this period; your own limits still apply. You can continue past it once for this period; the overshoot is recorded to team metrics.'],
     [{ pauseReason: 'cost_pipeline_policy' }, null,
@@ -267,7 +264,6 @@ test('requiredAllLabel: the verb follows what is left to do; nothing left → no
   assert.equal(clean.querySelector('.tp-install-all').disabled, true);
 });
 
-// ---- Team policy page: the shared document, this machine, the tabs ---------------------------
 const PAYLOAD = {
   scope: { kind: 'project', id: 'bl-00000001', name: 'billing-api' },
   policy: {
@@ -307,7 +303,6 @@ test('header panel: the published document — title, source, version, notes, an
   assert.equal(edit.textContent, 'Edit policy');
   assert.equal(edit.disabled, true, 'a follower cannot publish from here');
   assert.match(card.querySelector('.tp-head-actions .hint').textContent, /Edit it where gateway is registered/);
-  // The carrier and a workspace read differently, and the version is the only place the id shows.
   const carrier = renderPolicyHeader({ ...PAYLOAD, policy: { ...PAYLOAD.policy, delegated: false, from: 'gateway' }, scope: { kind: 'project', id: 'gw', name: 'gateway' }, canPublish: true }, { doc });
   assert.match(carrier.querySelector('.tp-facts dd').textContent, /^This project's own worca-policy branch$/);
   assert.equal(carrier.querySelector('.tp-edit').disabled, false);
@@ -336,6 +331,16 @@ test('Catalog tab and editor show a Codex model\'s engine', () => {
   assert.equal(root.querySelector('.tp-catalog-models .tp-engine').textContent, 'OpenAI Codex');
   const plain = renderPolicyCatalogPanel(PAYLOAD, { doc });
   assert.equal(plain.querySelector('.tp-catalog-models .tp-engine'), null);
+});
+
+test('editor: what the form does not show of a catalog entry stays in the published policy', () => {
+  const catalogs = {
+    guardrailSets: [{ id: 'gw', name: 'Gateway', addedLater: { a: 1 } }],
+    models: [{ id: 'acme-codex', label: 'Acme Codex', efforts: ['low'], engine: 'codex', addedLater: [2] }],
+  };
+  const root = renderPolicyEditor({ schema: 1, title: 't', fields: {}, workspaceRuns: {}, catalogs }, { registry: REGISTRY, doc });
+  root.querySelector('.tp-cat-label').value = 'Codex via Acme';
+  assert.deepEqual(docFromEditor(root, { registry: REGISTRY }).catalogs, { ...catalogs, models: [{ ...catalogs.models[0], label: 'Codex via Acme' }] });
 });
 
 test('editor: runs.tagDimensions chips, add row adds a dimension, docFromEditor reads them back', () => {
@@ -372,10 +377,35 @@ test('Setup tab: roles and record controls round-trip through docFromEditor; Awa
   const root = renderPolicyEditor(policy, { registry: FIELDS, doc });
   const tabs = [...root.querySelectorAll('[role="tab"]')].map((t) => t.textContent.replace(/\d+$/, '').trim());
   assert.ok(tabs.includes('Setup')); assert.ok(tabs.includes('Away mode')); assert.ok(!tabs.includes('night'));
-  assert.equal(root.querySelectorAll('.tp-edit-row[data-scope="fields"][data-key="models.roles"] .tp-role-row').length, 6);   // the fields scope (workspaceRuns has its own row)
+  assert.equal(root.querySelectorAll('.tp-edit-row[data-scope="fields"][data-key="models.roles"] .tp-role-row').length, 6);
+  const effortsOf = (harness) => [...root.querySelector(`.tp-edit-row[data-scope="fields"][data-key="models.roles"] .tp-role-row[data-harness="${harness}"] .tp-role-effort`).options].map((o) => o.value).filter(Boolean);
+  assert.deepEqual(effortsOf('claude'), ['low', 'medium', 'high', 'xhigh', 'max'], 'the efforts a policy takes for Claude');
+  assert.equal(effortsOf('codex').includes('minimal'), true, 'Codex has its own');
   const out = docFromEditor(root, { registry: FIELDS });
   assert.deepEqual(out.fields['models.roles'].value, { claude: { deep: { model: 'claude-opus-5-5', effort: 'high' } } });
   assert.deepEqual(out.fields['setup.networkWait'].value, { maxWaitMin: 60 });
+});
+
+test('editor: an edit in a number, text, select or checkbox control of a field that is not set yet is published (list fields and night.criteria are not covered)', async () => {
+  const STILL_LOST = ['night.criteria'];
+  const isList = (row) => !!row.querySelector('.tp-list');
+  const valueFor = (c) => (c.tagName === 'SELECT' ? [...c.options].find((o) => o.value).value : c.type === 'number' ? '1' : 'x');
+  const lost = [];
+  for (const field of FIELDS.filter((f) => !STILL_LOST.includes(f.key))) {
+    const registry = [field];
+    const root = renderPolicyEditor(null, { registry, doc });
+    const row = root.querySelector('.tp-edit-row');
+    if (isList(row)) continue;
+    const controls = [...row.querySelectorAll('.tp-control :is(input, select)')].filter((c) => !c.disabled);
+    for (const c of controls) { if (c.type === 'checkbox') c.checked = true; else c.value = valueFor(c); }
+    for (const c of controls) {
+      row.querySelector('.tp-kind-seg .on')?.classList.remove('on');
+      c.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      if (!docFromEditor(root, { registry }).fields[field.key]) lost.push(`${field.key}: ${c.className}`);
+    }
+  }
+  await new Promise((r) => { setTimeout(r, 0); });
+  assert.deepEqual(lost, []);
 });
 
 test('Setup tab: typing a role or a record sub-key gives the row a kind and is a change (webui-2)', () => {

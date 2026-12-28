@@ -1,27 +1,22 @@
-// test/ui-limit-reset.test.mjs — the usage-limit pause notice in the UI: the run page's Overview
-// banner (states A–D), the "Resume at" button and its split-menu item, Cancel, the History
-// detail's notice, the minute countdown tick, the Runs-list row note and the Settings checkbox.
-// Harness: the REAL index.html + app.js booted once for the file (test/helpers/shared-app-boot.mjs), with the URL-armed
-// fetch router of test/ui-resume-at.test.mjs; the History case opens through test/helpers/history-detail-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { detailOn, openDetail, settle as hSettle, ROW as H_ROW, DETAIL as H_DETAIL } from './helpers/history-detail-boot.mjs';
+import { clockTime } from '../src/shared/format.mjs';
+import { whenLabel } from '../ui/public/runs-list.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const PROJECT = '/tmp/proj-limit-reset';
 
-const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const hhmm = (ms) => clockTime(ms, { now: Date.now() });
 const MIN = 60_000;
 const DETAIL_TEXT = 'Claude hit its session limit';
 
-/** Mutable server state the fetch router reads. */
 function makeServer() {
   return { tickets: [], settings: { resumeAfterUsageLimit: false }, resumeStatus: 200, posts: [], deletes: [] };
 }
 
-// The fetch router over the test's server state (boot() swaps it in); the file's answers, at the boot and after.
 let server = makeServer();
 const json = (body, status = 200) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
 function route(url, opts = {}) {
@@ -52,7 +47,6 @@ function route(url, opts = {}) {
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: route });
 const bootDetail = detailOn(app).detail;
 
-// The one shared app, reset to the test's UI level and server state.
 async function boot({ level, server: state = makeServer() } = {}) {
   server = state;
   await app.fresh(level ? { level } : {});
@@ -60,7 +54,6 @@ async function boot({ level, server: state = makeServer() } = {}) {
   return { window: app.window, doc: app.document, recv: app.recv, settle, go: app.go, fetchCalls: app.calls, server };
 }
 
-/** A usage-limit-paused run is open on its run page. */
 async function pausedCard(ctx, { limitResetAt, reason = 'usage_limit', detail = DETAIL_TEXT } = {}) {
   const { doc, recv, settle, go } = ctx;
   go('runs');
@@ -75,7 +68,6 @@ async function pausedCard(ctx, { limitResetAt, reason = 'usage_limit', detail = 
   return page;
 }
 
-// Run page restyle run 07: the notice is the Progress card's row that needs you, case 4 (and the saved page's too).
 const NOTICE = '.rov-lead > .rov-need[data-need="usage-limit"]';
 const copyOf = (page) => page.querySelector(`${NOTICE} .rov-need-text`);
 const iso = (ms) => new Date(ms).toISOString();
@@ -147,7 +139,6 @@ test('C: a schedules-changed frame moves an open page B→C; Cancel deletes the 
   assert.ok(page.querySelector(`${NOTICE} .limit-resume`));
 });
 
-/** Browsers blur a focused button the moment it becomes disabled; jsdom does not. Mimic the browser. */
 function blurOnDisable(btn) {
   const proto = Object.getPrototypeOf(btn);
   const desc = Object.getOwnPropertyDescriptor(proto, 'disabled') || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(proto), 'disabled');
@@ -158,8 +149,6 @@ function blurOnDisable(btn) {
   });
 }
 
-/** The notice lives on Details › Overview, hidden while the run page shows its glance; a hidden
- *  button takes no focus (jsdom 30, as browsers), so the keyboard tests open the Overview first. */
 async function onOverview(ctx) {
   ctx.go('running/r1/details/overview');
   await ctx.settle(8);
@@ -200,7 +189,6 @@ test('keyboard: a later repaint (the schedules-changed frame after the request) 
   await ctx.settle(8);
   const cancel = page.querySelector(`${NOTICE} .limit-cancel`);
   assert.equal(ctx.doc.activeElement, cancel);
-  // The server's broadcast arrives after the POST resolved: schedulesView reloads and the notice repaints.
   ctx.recv({ type: 'schedules-changed' });
   await ctx.settle(10);
   const rebuilt = page.querySelector(`${NOTICE} .limit-cancel`);
@@ -210,9 +198,31 @@ test('keyboard: a later repaint (the schedules-changed frame after the request) 
 
 test('B′: a reset more than the margin past reads "It reset at" with no button', async () => {
   const ctx = await boot({ level: 'simple' });
-  const page = await pausedCard(ctx, { limitResetAt: iso(Date.now() - 10 * MIN) });
-  assert.match(copyOf(page).textContent, /It reset at/);
+  const reset = Date.now() - 40 * 24 * 60 * MIN;
+  const page = await pausedCard(ctx, { limitResetAt: iso(reset) });
+  assert.ok(copyOf(page).textContent.includes(`It reset at ${whenLabel(reset)}`), copyOf(page).textContent);
+  assert.match(whenLabel(reset), /^[A-Z][a-z]{2} \d/, 'its date');
   assert.equal(page.querySelector(`${NOTICE} .limit-resume`), null);
+});
+
+test('run rows: a limit that has just reset is not said to reset', async () => {
+  const ctx = await boot({ level: 'simple' });
+  await pausedCard(ctx, { limitResetAt: iso(Date.now() - 2 * MIN) });
+  ctx.go('runs');
+  await ctx.settle(8);
+  const sub = ctx.doc.querySelector('a.runs-row .runs-row-sub').textContent;
+  assert.match(sub, /[Ll]imit/);
+  assert.doesNotMatch(sub, /resets/);
+});
+
+test('C2: a resume that was missed days ago says which day', async () => {
+  const at = Date.now() - 9 * 24 * 60 * MIN;
+  const ctx = await boot({ level: 'simple' });
+  const page = await pausedCard(ctx, { limitResetAt: iso(at - 5 * MIN) });
+  ctx.server.tickets = [ticket({ runAt: iso(at), status: 'missed' })];
+  ctx.recv({ type: 'schedules-changed' });
+  await ctx.settle(10);
+  assert.match(copyOf(page).textContent, new RegExp(`The scheduled resume at ${whenLabel(at)} was missed\\.`));
 });
 
 test('D: a firing ticket reads "resuming…"', async () => {
@@ -224,7 +234,6 @@ test('D: a firing ticket reads "resuming…"', async () => {
   assert.match(copyOf(page).textContent, /resuming…/);
 });
 
-// The notice, the button and the menu item at one UI level.
 async function noticeAtLevel(level) {
   const ctx = await boot({ level });
   const reset = Date.now() + 2 * 60 * MIN;
@@ -294,7 +303,7 @@ test('countdown: one 60s interval while B is painted, cleared once the run resum
   globalThis.clearInterval = (id) => { cleared.add(id); return clear(id); };
   try {
     const ctx = await boot({ level: 'simple' });
-    const boottime = new Set(made);                    // the budget poller also ticks every 60s
+    const boottime = new Set(made);
     await pausedCard(ctx, { limitResetAt: iso(Date.now() + 2 * 60 * MIN) });
     const mine = made.filter((id) => !boottime.has(id));
     assert.equal(mine.length, 1, 'exactly one minute interval while B is painted');
@@ -324,6 +333,18 @@ test('run rows: the group row reads "resets HH:MM", and "resumes HH:MM" once a t
   assert.match(sub(), new RegExp(`· resumes ${hhmm(at)}$`));
 });
 
+test('a limit that resets on another day: the notice, its button and the row in the list name the day', async () => {
+  const ctx = await boot({ level: 'simple' });
+  const reset = Date.now() + 3 * 24 * 60 * MIN;
+  const page = await pausedCard(ctx, { limitResetAt: iso(reset) });
+  assert.equal(copyOf(page).querySelector('time').textContent, hhmm(reset));
+  assert.notEqual(hhmm(reset), clockTime(reset));
+  assert.equal(page.querySelector(`${NOTICE} .limit-resume`).textContent, `Resume at ${hhmm(reset + 5 * MIN)}`);
+  ctx.go('runs');
+  await ctx.settle(8);
+  assert.ok(ctx.doc.querySelector('a.runs-row .runs-row-sub').textContent.endsWith(`· resets ${hhmm(reset)}`));
+});
+
 test('settings: #budgetLimitResume paints from GET, Save posts resumeAfterUsageLimit, visible at simple', async () => {
   const server = makeServer();
   server.settings = { resumeAfterUsageLimit: true };
@@ -343,7 +364,6 @@ test('settings: #budgetLimitResume paints from GET, Save posts resumeAfterUsageL
   assert.equal(saved.settings.resumeAfterUsageLimit, false);
 });
 
-// The same opt-in boolean pattern, on Settings › Runs › Pull requests.
 test('settings: #prAutoDescribe paints from GET, Save posts autoGeneratePrDescription alone', async () => {
   const server = makeServer();
   server.settings = { autoGeneratePrDescription: false };
@@ -363,8 +383,6 @@ test('settings: #prAutoDescribe paints from GET, Save posts autoGeneratePrDescri
   assert.deepEqual(saved.settings, { autoGeneratePrDescription: true });
 });
 
-// Run page restyle run 07: on the saved page the minute tick and the schedules frames repaint through paintHdLive, whose
-// end repaints the row that needs you (no head paint comes with them).
 test('History: a schedules-changed frame moves the saved row B→C', async () => {
   server = makeServer();
   const reset = Date.now() + 2 * 60 * MIN;

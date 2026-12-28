@@ -1,10 +1,3 @@
-// test/design-mock-pictures.test.mjs — Design pictures (P2 Task B5b): the mock lead's picture tokens.
-// `MOCK_PICTURE=<name>:<shape>` (and `MOCK_PICTURE_FAIL=`, which adds `MOCK_REFUSE` to the description) in a brief make
-// the mock lead run the picture kit through a real `node .kit/picture.mjs` child process, as a real lead does with its
-// shell, but only when its prompt carries the `Picture kit:` line. A `3` (still in the making) is waited on with the
-// name alone. Tests 1-3 run whole builds against the round's picture desk; 4 and 5 run the mock lead alone against a
-// stub kit that records its arguments and answers queued exit codes. Test 2 reaches the real `imagesReady` and
-// `generatePicture` in mock mode, so the file moves `HOME` to its own sandbox (settings.json follows HOME).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -26,7 +19,6 @@ const gen = Object.assign(async (o) => { gen.calls.push(o); return { bytes: png(
 beforeEach(() => { gen.calls.length = 0; });
 const on = { imagesReady: () => true, generatePicture: gen };
 
-/** Resolves after `ms`, or at once when the signal aborts. */
 const sleep = (ms, signal) => new Promise((r) => {
   const t = setTimeout(r, ms);
   signal?.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true });
@@ -48,7 +40,7 @@ test('1 a slow picture: the command ends with 3, the lead waits again with the n
   assert.equal(gen.calls[0].prompt, 'Mock picture of hero, no text');
 });
 test('2 a refused description in mock mode: a failed row and frame, the reason printed, the round goes on', async () => {
-  await updateImages({ service: 'other', baseUrl: 'http://127.0.0.1:9/v1', model: 'mock-model', apiKey: 'mock-key', price: 0.02 });   // the sandbox home's service
+  await updateImages({ service: 'other', baseUrl: 'http://127.0.0.1:9/v1', model: 'mock-model', apiKey: 'mock-key', price: 0.02 });
   assert.equal(imagesReady(), true);
   const d = newDesign(); const texts = [];
   const { build, frames } = newBuild(d, { brief: 'MOCK_SECTIONS=1 MOCK_PICTURE_FAIL=bad:wide MOCK_PICTURE=good:square', deps: { runClaude: seenRun(texts) } });
@@ -69,8 +61,6 @@ test('3 no Picture kit line: the tokens do nothing', async () => {
   assert.doesNotMatch(texts[0], /Pictures:/); assert.equal(gen.calls.length, 0);
 });
 
-// A stub kit in `<w>/.kit/picture.mjs`: it appends its arguments to `<w>/argv.ndjson` and ends with the next code
-// queued in `<w>/codes.json` (0 once the queue is empty); `hang` keeps it alive 30 s.
 const STUB_KIT = [
   "import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';",
   "const at = (f) => new URL(`../${f}`, import.meta.url);",

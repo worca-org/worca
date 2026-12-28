@@ -1,33 +1,11 @@
-// ui/public/design/engine-gate-dialog.mjs — Design P8 Task 2 (L8.1, L8.3, L8.25): the one consent dialog a new design
-// (library.mjs makeDesign, the Chat home format chip's send) opens when POST /api/design answers 409 `engine-gated` or
-// `engine-refused`, before the design exists. It is the short form of the run gate's consent: a person, never a
-// model, presses Allow unguarded. The title names the engine, the server's reasons and notes are plain lines, and the
-// buttons go safe to committing: Cancel, Use Claude, Allow unguarded. Built as the Export dialog is
-// (`.viewer-modal > .card`, layoutDialog, a 'decision' guard: Escape and a backdrop click are its Cancel). Every
-// string reaches the page as text.
-
 import { layoutDialog } from '../dialog-layout.mjs';
 import { guardModal } from '../modal-guard.mjs';
+import { button, h as el } from '../dom.mjs';
 
-let seq = 0;   // ids for the dialog titles on one page
+let seq = 0;
 
-/**
- * Open the dialog on `doc.body`. Title `Build on <label>?` when `overridable`, else `<label> cannot build designs`.
- * `Use Claude` shows only when `onClaude` is a function (the caller leaves it out when the refused engine is Claude
- * itself), `Allow unguarded` only when `overridable`. A button press closes the dialog, then calls its handler; Escape
- * and a backdrop click call `onCancel`. Cancel has the focus, so a stray Enter never consents. `close()` takes the
- * dialog away without calling any handler (for a caller that goes away while it is open), and does nothing the second time.
- * @param {{doc: Document, label: string, overridable: boolean, reasons?: string[], notes?: string[],
- *   onAllow?: () => void, onClaude?: () => void, onCancel?: () => void}} opts
- * @returns {{close: () => void}}
- */
 export function openEngineGateDialog({ doc, label, overridable, reasons = [], notes = [], onAllow, onClaude, onCancel }) {
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const make = (tag, cls, text) => el(doc, tag, cls, text);
   const lines = (list) => (Array.isArray(list) ? list.filter((t) => typeof t === 'string' && t) : []);
   const name = String(label);
 
@@ -60,16 +38,11 @@ export function openEngineGateDialog({ doc, label, overridable, reasons = [], no
     close();
     if (typeof handler === 'function') handler();
   };
-  const button = (cls, text, onClick) => {
-    const b = make('button', cls, text);
-    b.type = 'button';
-    b.addEventListener('click', onClick);
-    return b;
-  };
-  const cancel = button('btn', 'Cancel', choose(onCancel));
+  const cancel = button(doc, 'Cancel', { cls: 'btn', onClick: choose(onCancel) });
   actions.append(cancel);
-  if (typeof onClaude === 'function') actions.append(button(overridable ? 'btn' : 'btn btn-primary', 'Use Claude', choose(onClaude)));
-  if (overridable) actions.append(button('btn btn-primary', 'Allow unguarded', choose(onAllow)));
+  if (typeof onClaude === 'function') actions.append(button(doc, 'Use Claude', { cls: overridable ? 'btn' : 'btn btn-primary',
+    onClick: choose(onClaude) }));
+  if (overridable) actions.append(button(doc, 'Allow unguarded', { variant: 'primary', onClick: choose(onAllow) }));
 
   guard = guardModal(modal, { kind: 'decision', close: choose(onCancel) });
   doc.body.append(modal);

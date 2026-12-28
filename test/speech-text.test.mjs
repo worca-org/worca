@@ -1,7 +1,3 @@
-// test/speech-text.test.mjs
-// Voice mode's pure helpers: markdown → speakable prose, streaming sentence
-// chunking (fences/tables skipped, rewind/divergence never re-speaks), WAV
-// encoding, and transcript cleanup.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { speakableText, createSpeechChunker, encodeWav, cleanTranscript, pauseProfile, sentenceUnfinished, fillerOnly, joinTranscripts, DEFAULT_PAUSE_S, UNFINISHED_HOLD_MS, createSpokenFallback, SPOKEN_FALLBACK_LINE } from '../src/shared/speech.mjs';
@@ -71,10 +67,10 @@ test('chunker: abbreviations/decimals never split, long runs split at a comma, h
 test('chunker: a replay rewind waits, a divergence skips ahead, nothing is spoken twice', () => {
   const c = createSpeechChunker();
   assert.deepEqual(c.push('One. Two. '), ['One.', 'Two.']);
-  assert.deepEqual(c.push(''), []);                 // rewind: text restarts
-  assert.deepEqual(c.push('One. '), []);            // still a prefix of what was seen
+  assert.deepEqual(c.push(''), []);
+  assert.deepEqual(c.push('One. '), []);
   assert.deepEqual(c.push('One. Two. Three. '), ['Three.']);
-  assert.deepEqual(c.push('Different text entirely. '), []); // diverged: realign, do not re-speak
+  assert.deepEqual(c.push('Different text entirely. '), []);
   assert.deepEqual(c.push('Different text entirely. Next. '), ['Next.']);
 });
 
@@ -83,10 +79,10 @@ test('encodeWav writes a 16-bit mono PCM RIFF header and clamps samples', () => 
   const v = new DataView(wav.buffer);
   assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF');
   assert.equal(String.fromCharCode(...wav.slice(8, 12)), 'WAVE');
-  assert.equal(v.getUint16(22, true), 1);           // channels
-  assert.equal(v.getUint32(24, true), 16000);       // sample rate
-  assert.equal(v.getUint16(34, true), 16);          // bits
-  assert.equal(v.getUint32(40, true), 8);           // data bytes
+  assert.equal(v.getUint16(22, true), 1);
+  assert.equal(v.getUint32(24, true), 16000);
+  assert.equal(v.getUint16(34, true), 16);
+  assert.equal(v.getUint32(40, true), 8);
   assert.deepEqual([v.getInt16(44, true), v.getInt16(46, true), v.getInt16(48, true), v.getInt16(50, true)], [0, 32767, -32768, 32767]);
   assert.equal(wav.length, 52);
 });

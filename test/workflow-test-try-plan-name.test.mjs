@@ -1,7 +1,3 @@
-// test/workflow-test-try-plan-name.test.mjs — workflow tests 3b (mock browser check, finding 2): every try's plan (and
-// review, and every output named from the run's base name) is its own file. Tries of one example on two versions run at
-// the same time under the same title, and a long example name is cut before its try number, so a name from the title
-// alone made two tries share one plan file (one try then failed: "did not write output plan"). A normal run is unchanged.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
@@ -14,7 +10,6 @@ import { planPath } from '../src/core/artifacts.mjs';
 useTempHome(after);
 const projectDir = join(tmpdir(), 'wft-plan-name');
 
-/** The plan file a run's first plan goes to, as the graph executor names it (executor.mjs planPath). */
 function planOf({ test: isTest, id, title }) {
   const o = createOrchestrator({ projectDir, claude: { mock: true }, ...(isTest ? { workflowTest: true } : {}) });
   o.workMode = 'git';

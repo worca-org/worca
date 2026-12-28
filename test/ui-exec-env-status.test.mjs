@@ -1,5 +1,3 @@
-// test/ui-exec-env-status.test.mjs — the execution environment status chip (ui/public/exec-env-status.mjs): its words
-// per state, the painter, and the self-updating poll (no buttons) that only fetches while a chip is on screen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

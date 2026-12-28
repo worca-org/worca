@@ -1,7 +1,3 @@
-// test/ui-schedule-dialog.test.mjs
-// The New schedule dialog (boards 6-8): three numbered steps (What should run?, When?, Check), six When presets,
-// the After a run list from the server, the Check sentence, and Schedule. Driven in jsdom with an injected clock
-// (Fri Dec 11 2026 16:20, Europe/Sofia), loadOptions and submit.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +7,7 @@ import { backdropClick, pressEscape, discardPrompt, keepEditing } from './helper
 
 const dialogPath = fileURLToPath(new URL('../ui/public/scheduled-runs/schedule-dialog.mjs', import.meta.url));
 const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
-const NOW = Date.parse('2026-12-11T14:20:00Z');   // Fri Dec 11 2026 16:20 in Sofia
+const NOW = Date.parse('2026-12-11T14:20:00Z');
 const TZ = 'Europe/Sofia';
 const TARGETS = [
   { value: 'p:/code/acme', label: 'acme', kind: 'project', projectDir: '/code/acme' },
@@ -33,7 +29,6 @@ async function open(opts = {}, { now = NOW } = {}) {
   const doc = window.document;
   return { doc, window, done, mod, $: (s) => doc.querySelector(s), $$: (s) => [...doc.querySelectorAll(s)] };
 }
-/** A new-mode dialog with a task, two projects and the workflows. */
 const openNew = (opts = {}, more) => open({ mode: 'new', task: 'Fix the flaky test', targets: TARGETS, target: TARGETS[0].value, workflows: WORKFLOWS, workflowId: 'wf_default', ...opts }, more);
 const press = (win, el, detail = 1) => el.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, detail }));
 const setVal = (win, el, v, ev = 'input') => { el.value = v; el.dispatchEvent(new win.Event(ev, { bubbles: true })); };
@@ -43,7 +38,6 @@ const sentence = (doc) => doc.querySelector('.sx-ns-sentence').textContent;
 const bold = (doc) => doc.querySelector('.sx-ns-sentence b').textContent;
 const errText = (doc) => { const e = doc.querySelector('.sx-ns-err'); return e.hidden ? '' : e.textContent; };
 const shown = (el) => !!el && !el.closest('[hidden]');
-/** `done` within `ms`, else close the dialog and fail: a Schedule that never resolves fails fast instead of hanging. */
 async function within(done, mod, ms = 2000) {
   let timer;
   const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`the dialog did not resolve within ${ms} ms`)), ms); });
@@ -231,14 +225,12 @@ test('After a run: the server\'s options and words, the first picked, the wire s
   const out = await done;
   assert.deepEqual(out, { after: { kind: 'pipeline', id: 'p1', title: 'Refactor' }, afterPolicy: 'done', sourceFromPrevious: true,
     task: 'Fix the flaky test', target: { kind: 'project', projectDir: '/code/acme' }, workflowId: 'wf_default' });
-  // Unchecked: no sourceFromPrevious at all.
   const b = await openNew({ gitOn: true, loadOptions: async () => OPTIONS });
   press(b.window, b.$('.sx-ns-chip[data-preset="after"]'));
   await tick(2);
   check(b.window, b.$('#sx-ns-branch'), false);
   b.$('.sx-ns-ok').click();
   assert.equal('sourceFromPrevious' in (await b.done), false);
-  // No box (git off): none either, even when the example asked for it.
   const c = await openNew({ gitOn: false, loadOptions: async () => OPTIONS, initial: { after: null, afterPolicy: 'done', sourceFromPrevious: true } });
   assert.equal(c.$('#sx-ns-branch'), null, 'the box shows only with git on');
   assert.deepEqual(pressed(c.$$('.sx-ns-chip[data-preset]')), ['after'], 'after: null opens on After a run');
@@ -246,7 +238,6 @@ test('After a run: the server\'s options and words, the first picked, the wire s
   assert.equal(bold(c.doc), 'when ‘Migrate billing’ finishes', 'no box: the run does not join the row');
   c.$('.sx-ns-ok').click();
   assert.equal('sourceFromPrevious' in (await c.done), false);
-  // when: a picked ticket with If it fails on Start anyway is sent as the sheet's wire shape, kind and policy kept.
   const d = await open({ mode: 'when', loadOptions: async () => OPTIONS });
   press(d.window, d.$('.sx-ns-chip[data-preset="after"]'));
   await tick(2);
@@ -362,13 +353,11 @@ test('a stored predecessor that is not an option stays first as Your current cho
   assert.equal(bold(doc), 'when ‘Old’ finishes');
   $('.sx-ns-ok').click();
   assert.deepEqual(await done, { after: { kind: 'pipeline', id: 'p9', title: 'Old' }, afterPolicy: 'done' });
-  // A stored pick the answer holds stays picked, wherever it is in the list.
   const b = await open({ mode: 'when', loadOptions: async () => OPTIONS, initial: { after: { kind: 'ticket', id: 't1', title: 'Nightly lint' }, afterPolicy: 'done' } });
   await tick(2);
   assert.equal(b.$$('.sx-ns-opt').length, 4, 'nothing kept: it is in the answer');
   assert.equal(b.$('.sx-ns-opt.is-on').dataset.key, 'ticket:t1');
   b.mod.closeScheduleDialog(); await b.done;
-  // new: the kept pick belongs to the project the dialog opened on.
   const c = await openNew({ loadOptions: async () => OPTIONS, initial: { after: { kind: 'pipeline', id: 'p9', title: 'Old' }, afterPolicy: 'done' } });
   await tick(2);
   assert.equal(c.$('.sx-ns-opt').dataset.key, 'pipeline:p9');
@@ -539,7 +528,6 @@ test('Schedule refuses an empty task, a missing target, a missing date, a past t
     } },
   ]);
   assert.equal(sent, 0);
-  // A memory defragment needs no task: Schedule with the box empty submits.
   const { $, done } = await openNew({ submit, task: '', workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag' });
   $('.sx-ns-ok').click(); await tick();
   assert.equal(sent, 1);
@@ -694,6 +682,75 @@ test('the modal guard: the backdrop never closes; Escape closes while untouched;
       assert.equal($('#schedule-dialog'), null);
       assert.equal(doc.activeElement, doc.getElementById('opener'));
     } },
+    { name: 'a task typed and taken back is no change, whenever the list of runs came', run: async () => {
+      for (const early of [true, false]) {
+        const list = deferred();
+        const { doc, window, $, $$, done } = await openNew({ loadOptions: () => list.promise });
+        press(window, $('.sx-ns-chip[data-preset="after"]'));
+        await tick();
+        if (!early) { list.resolve(OPTIONS); await tick(2); }
+        setVal(window, $('#sx-ns-task'), 'Something else');
+        if (early) { list.resolve(OPTIONS); await tick(2); }
+        assert.equal($$('.sx-ns-opt').length, OPTIONS.length, 'the list is there');
+        pressEscape(window);
+        assert.ok(discardPrompt(doc), 'changed');
+        keepEditing(doc);
+        await tick();
+        setVal(window, $('#sx-ns-task'), 'Fix the flaky test');
+        press(window, $('.sx-ns-chip[data-preset="once"]'));
+        pressEscape(window);
+        assert.equal(discardPrompt(doc), null);
+        assert.equal(await done, null);
+      }
+    } },
+    { name: 'a look at the time zone, by Change and Done, is no change', run: async () => {
+      const { doc, window, $, done } = await openNew();
+      for (const hidden of [false, true]) { press(window, $('.sx-ns-tz-change')); assert.equal($('#sx-ns-tz').hidden, hidden); }
+      pressEscape(window);
+      assert.equal(discardPrompt(doc), null);
+      assert.equal(await done, null);
+    } },
+    { name: 'a look at After a run, whose list came while Once was picked, is no change', run: async () => {
+      const list = deferred();
+      const { doc, window, $, $$, done } = await openNew({ loadOptions: () => list.promise });
+      const kind = (preset) => press(window, $(`.sx-ns-chip[data-preset="${preset}"]`));
+      kind('after'); await tick();
+      kind('once');
+      list.resolve(OPTIONS); await tick(2);
+      kind('after');
+      assert.equal($$('.sx-ns-opt').length, OPTIONS.length);
+      kind('once');
+      pressEscape(window);
+      assert.equal(discardPrompt(doc), null);
+      assert.equal(await done, null);
+    } },
+    { name: 'a look at "More than once a day" that ends at Once again is no change; one that stays is', run: async () => {
+      const { doc, window, $, done } = await openNew();
+      const kind = (preset) => press(window, $(`.sx-ns-chip[data-preset="${preset}"]`));
+      kind('daily');
+      press(window, [...doc.querySelectorAll('button')].find((b) => b.textContent === 'More than once a day'));
+      pressEscape(window);
+      assert.ok(discardPrompt(doc));
+      keepEditing(doc);
+      kind('once');
+      pressEscape(window);
+      assert.equal(discardPrompt(doc), null);
+      assert.equal(await done, null);
+    } },
+    { name: '"Once a day" over a schedule with several times drops them: it asks', run: async () => {
+      const times = { freq: 'daily', interval: 1, times: ['09:00', '13:00', '17:00'], tz: TZ, anchor: '2026-12-01', end: { type: 'never' } };
+      const { doc, window, $, done, mod } = await open({ mode: 'edit', task: 'Nightly lint', targetLabel: 'acme',
+        initial: { rule: times, overlap: 'skip', maxFailures: 3, ifMissed: 'run', graceMin: 60 }, submit: async () => ({ ok: true }) });
+      const more = [...doc.querySelectorAll('button')].find((b) => b.textContent === 'Once a day');
+      press(window, more);
+      assert.equal(bold(doc), 'every day at 09:00');
+      pressEscape(window);
+      assert.ok(discardPrompt(doc));
+      keepEditing(doc);
+      assert.ok($('#schedule-dialog'));
+      mod.closeScheduleDialog();
+      assert.equal(await done, null);
+    } },
     { name: 'Close closes at once after a change', run: async () => {
       const { doc, window, $, done } = await openNew();
       setVal(window, $('#sx-ns-task'), 'Something else');
@@ -713,7 +770,7 @@ test('the modal guard: the backdrop never closes; Escape closes while untouched;
       const page = doc.createElement('div');
       doc.body.prepend(page);
       page.append(doc.getElementById('opener'));
-      page.classList.add('hidden');   // its page left the screen while the dialog was open
+      page.classList.add('hidden');
       mod.closeScheduleDialog();
       assert.equal(await done, null);
       assert.notEqual(doc.activeElement, doc.getElementById('opener'));
@@ -737,7 +794,7 @@ test('closeScheduleDialog resolves null; a second open closes the first', async 
   mod.closeScheduleDialog();
   assert.equal(await second, null);
   assert.equal(doc.getElementById('schedule-dialog'), null);
-  mod.closeScheduleDialog();   // nothing open: a no-op
+  mod.closeScheduleDialog();
 });
 
 test('Project lists projects, then workspaces; a change reloads the options', async () => {
@@ -764,7 +821,6 @@ test('Project lists projects, then workspaces; a change reloads the options', as
   assert.equal(asked.length, 2);
   assert.equal(asked[1].workspaceId, 'ws1');
   mod.closeScheduleDialog(); await done;
-  // Only projects: no Workspaces group.
   const b = await openNew();
   assert.deepEqual([...b.$('#sx-ns-project').querySelectorAll('optgroup')].map((g) => g.label), ['Projects']);
   b.mod.closeScheduleDialog(); await b.done;
@@ -893,7 +949,6 @@ test('opened on a scoped workflow, the first focus is the pressed scope chip', a
   b.mod.closeScheduleDialog(); await b.done;
 });
 
-// ── PR 1923 review fixes, Task 5 (findings 10, 11) ───────────────────────────────────────────────────────────────
 const FOLDER = { value: 'p:/code/plain', label: 'plain', kind: 'project', projectDir: '/code/plain', folder: true };
 
 test('a Folder target has no branch box and sends no sourceFromPrevious', async () => {
@@ -906,7 +961,6 @@ test('a Folder target has no branch box and sends no sourceFromPrevious', async 
   const out = await within(a.done, a.mod);
   assert.equal('sourceFromPrevious' in out, false);
   assert.deepEqual(out.target, { kind: 'project', projectDir: '/code/plain' });
-  // Moving to a git target shows the box again, checked as it was.
   const b = await openNew({ gitOn: true, targets: [FOLDER, ...TARGETS], target: FOLDER.value, loadOptions: async () => OPTIONS });
   press(b.window, b.$('.sx-ns-chip[data-preset="after"]'));
   await tick(2);
@@ -920,7 +974,6 @@ test('a Folder target has no branch box and sends no sourceFromPrevious', async 
   assert.equal((await within(b.done, b.mod)).sourceFromPrevious, true);
 });
 
-/** Open the zone field and set it to `zone`. */
 const setZone = (d, zone) => {
   press(d.window, d.$('.sx-ns-change'));
   press(d.window, d.$('.sx-ns-tz-change'));
@@ -946,7 +999,6 @@ test('a selected quick pick moves with the zone', async () => {
   assert.deepEqual([d.$('#sx-ns-date').value, d.$('#sx-ns-date-time').value], ['2026-12-11', '10:20']);
   d.$('.sx-ns-ok').click();
   assert.equal((await within(d.done, d.mod)).scheduledFor, '2026-12-11T15:20:00.000Z');
-  // A date and time the person typed stay as typed, with no pick pressed.
   const t = await openNew();
   setVal(t.window, t.$('#sx-ns-date'), '2026-12-20');
   setVal(t.window, t.$('#sx-ns-date-time'), '10:00');
@@ -958,8 +1010,6 @@ test('a selected quick pick moves with the zone', async () => {
 });
 
 test('a zone change redraws the quick picks: a pick that is gone in the new zone is deselected and the fields stay', async () => {
-  // 00:30 UTC on Sunday Dec 13: Sunday 02:30 in Sofia, where Tomorrow and Monday are one instant (Monday drops);
-  // Saturday 19:30 in New York, where all four picks exist.
   const now = Date.parse('2026-12-13T00:30:00Z');
   const ids = (d) => d.$$('.sx-ns-chip[data-quick]').map((b) => b.dataset.quick);
   const d = await openNew({}, { now });

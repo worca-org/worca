@@ -1,11 +1,3 @@
-// src/core/exec-env/backends/docker-fake.mjs
-// A stand-in for the `docker` CLI (mock mode, WORCA_MOCK=1, and the tests): the docker client (docker.mjs) runs
-// unchanged against it. A "container" is a host directory exposed as the client's pathPrefix; `docker exec` runs the
-// command with real bash on this machine. It is faithful where the client's guarantees live: an exec is its own host
-// process in its own session, so killing the host side does NOT end what the command started (as on real Docker),
-// and only the client's kill script does; a removed container answers "No such container" with exit 1; an unknown
-// image fails `image inspect`. It has no network relay (`network: false`) and enforces no hardening: it records the
-// `docker run` arguments, which the tests check.
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -13,12 +5,10 @@ import { PassThrough } from 'node:stream';
 import { delimiter, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-// docker run / exec flags that take a value (the client's own argv shapes).
 const VALUE_FLAGS = new Set(['--name', '--label', '--network', '--ipc', '--user', '-u', '--cap-drop', '--cap-add', '--security-opt',
   '--pids-limit', '--memory', '--memory-swap', '--cpus', '--ulimit', '--hostname', '--runtime', '-e', '--env', '--entrypoint',
   '--pull', '-w', '--workdir', '--filter', '--format', '--type', '-t', '--build-arg']);
 
-/** A child-like object for a CLI call that runs no process: emits `stdout`/`stderr` and closes with `code`. */
 function synthetic(code, stdout = '', stderr = '', { onStdin = null } = {}) {
   const child = new EventEmitter();
   child.stdout = new PassThrough(); child.stderr = new PassThrough();
@@ -39,10 +29,10 @@ function synthetic(code, stdout = '', stderr = '', { onStdin = null } = {}) {
 
 export function createFakeDocker({ root, failBuild = false, missingImages = false } = {}) {
   mkdirSync(root, { recursive: true });
-  const containers = new Map();   // name -> { name, id, dir, labels, env, running, children: Set }
+  const containers = new Map();
   const images = new Set();
-  const runs = [];                // every `docker run` argv (the hardening tests read them)
-  const calls = [];               // every argv
+  const runs = [];
+  const calls = [];
   const prefix = (name) => join(root, name);
   const noSuch = (n) => synthetic(1, '', `Error response from daemon: No such container: ${n}\n`);
 
@@ -70,7 +60,6 @@ export function createFakeDocker({ root, failBuild = false, missingImages = fals
       if (v === undefined) continue;
       env[k] = k === 'HOME' ? join(ct.dir, v) : v;
     }
-    // Its own session: like a process inside a container, it outlives the host side being killed.
     const child = spawn(file, argv, { cwd: ct.dir, env, detached: true, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     ct.children.add(child);
     child.on('close', () => ct.children.delete(child));
@@ -103,7 +92,7 @@ export function createFakeDocker({ root, failBuild = false, missingImages = fals
     const ct = containers.get(name);
     if (!ct) return false;
     ct.running = false;
-    for (const c of ct.children) { try { process.kill(-c.pid, 'SIGKILL'); } catch { try { c.kill('SIGKILL'); } catch { /* gone */ } } }
+    for (const c of ct.children) { try { process.kill(-c.pid, 'SIGKILL'); } catch { try { c.kill('SIGKILL'); } catch {} } }
     containers.delete(name);
     rmSync(ct.dir, { recursive: true, force: true });
     return true;

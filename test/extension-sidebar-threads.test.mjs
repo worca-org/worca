@@ -1,5 +1,3 @@
-// test/extension-sidebar-threads.test.mjs — the sidebar's thread list: a new thread appears and is selected, titles
-// repaint, "New chat" is always a real change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

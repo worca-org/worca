@@ -1,13 +1,7 @@
-// test/publish-api.test.mjs
-// Publish branch (#618): POST /api/runs/:id/publish pushes a finished run's feature branch
-// (git push -u) and opens no PR; GET reports each member's published state from refs only.
-// The remote checks are POST /api/pr's own (unknown remote 400, Azure fork 422). Git runs
-// through the git-info runner seam against a tiny fake ref table that a push updates.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { app } from '../ui/server.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
@@ -64,7 +58,6 @@ after(async () => {
 
 beforeEach(() => {
   gitInfo.reset(); gitSync.reset();
-  // Each test starts unpublished: no recorded push, no remembered remotes, no audit lines.
   getDb().prepare('DELETE FROM pipeline_events').run();
   getDb().prepare('DELETE FROM project_config').run();
   for (const rid of [id, wsId]) {
@@ -86,11 +79,7 @@ const GH_REMOTES_V = [
   'upstream\tgit@github.com:up/repo.git (fetch)', 'upstream\tgit@github.com:up/repo.git (push)',
 ].join('\n') + '\n';
 
-/**
- * A fake repo per cwd: `refs` maps a full ref name to its sha; `git push -u <r> <b>` copies
- * refs/heads/<b> to refs/remotes/<r>/<b>. Every call lands in `seen` with its cwd.
- */
-function stubRepo(seen, { remotesV = GH_REMOTES_V, refs = {}, failPush = false, getUrl = null, counts = null } = {}) {
+function stubRepo(seen, { remotesV = GH_REMOTES_V, refs = {}, failPush = false, silent = false, getUrl = null, counts = null } = {}) {
   const table = (cwd) => (refs[cwd] ||= {});
   gitInfo.setRunner((cmd, args, opts = {}) => {
     seen.push({ argv: [cmd, ...args], cwd: opts.cwd });
@@ -99,6 +88,7 @@ function stubRepo(seen, { remotesV = GH_REMOTES_V, refs = {}, failPush = false, 
     if (args[0] === 'remote' && args[1] === 'get-url') return done(`${getUrl ? getUrl(args[args.length - 1]) : ''}\n`);
     if (args[0] === 'remote') return done(remotesV);
     if (args[0] === 'for-each-ref') {
+      if (silent) return Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true });
       const t = table(opts.cwd);
       const pats = args.slice(2);
       const hit = (ref) => pats.some((p) => (p.includes('*')
@@ -108,10 +98,9 @@ function stubRepo(seen, { remotesV = GH_REMOTES_V, refs = {}, failPush = false, 
         .map((ref) => (args[1].includes('objectname') ? `${ref} ${t[ref]}` : ref));
       return done(out.length ? `${out.join('\n')}\n` : '');
     }
-    // `counts` maps 'remoteSha...localSha' to rev-list's "<only remote>\t<only local>" answer.
     if (args[0] === 'rev-list' && counts) return done(`${counts[args[args.length - 1]] ?? ''}\n`);
     if (args[0] === 'push') {
-      if (failPush) return Promise.resolve({ ok: false, stdout: '', stderr: '! [rejected] (non-fast-forward)', code: 1 });
+      if (failPush) return Promise.resolve({ ok: false, stdout: '', stderr: `${'remote: checking the branch rules\n'.repeat(120)}! [rejected] (non-fast-forward)`, code: 1 });
       const [remote, branch] = args.slice(-2);
       const t = table(opts.cwd);
       t[`refs/remotes/${remote}/${branch}`] = t[`refs/heads/${branch}`];
@@ -160,7 +149,7 @@ test('GET publish: unpublished -> published -> moved (Push changes) -> published
   assert.equal(m.state, 'published');
   assert.equal(m.remote, 'origin');
   assert.equal(m.published.sha, 'aaa');
-  refs[repo][`refs/heads/${FEATURE}`] = 'bbb';          // a local fix during testing
+  refs[repo][`refs/heads/${FEATURE}`] = 'bbb';
   [m] = await read();
   assert.equal(m.state, 'moved');
   const again = await (await publish(id, { projectKey: key })).json();
@@ -176,13 +165,13 @@ test('GET publish: Push changes only when local is strictly ahead; a remote ahea
   const counts = {};
   stubRepo([], { refs, counts });
   const read = async () => (await (await status(id, { projectKey: key })).json()).members[0];
-  counts['rem...loc'] = '0\t2';                          // local commits not on the remote
+  counts['rem...loc'] = '0\t2';
   assert.equal((await read()).state, 'moved');
-  counts['rem...loc'] = '3\t0';                          // the PR's Update branch, a collaborator push: nothing to push
+  counts['rem...loc'] = '3\t0';
   let m = await read();
   assert.equal(m.state, 'published');
   assert.equal(m.remote, 'origin');
-  counts['rem...loc'] = '1\t2';                          // both sides moved: a push would be refused
+  counts['rem...loc'] = '1\t2';
   m = await read();
   assert.equal(m.state, 'diverged');
   assert.equal(m.remote, 'origin');
@@ -248,11 +237,15 @@ test('POST publish error paths: 404 unknown run, 409 for a run still in progress
   r = await publish(id, { projectKey: key });
   assert.equal(r.status, 409);
   assert.match((await r.json()).error, /no longer in the repository/);
+  stubRepo(seen, { refs: { [repo]: { [`refs/heads/${FEATURE}`]: 'aaa' } }, silent: true });
+  r = await publish(id, { projectKey: key });
+  assert.equal(r.status, 500, 'a git that was only slow has not said that the branch is gone');
+  assert.match((await r.json()).error, /^git could not read the branch .*Try again\.$/);
   assert.equal(pushes(seen).length, 0);
   stubRepo(seen, { refs: { [repo]: { [`refs/heads/${FEATURE}`]: 'aaa' } }, failPush: true });
   r = await publish(id, { projectKey: key });
   assert.equal(r.status, 500);
-  assert.match((await r.json()).error, /^git push failed: .*non-fast-forward/);
+  assert.match((await r.json()).error, /^git push failed: [\s\S]*\(non-fast-forward\)$/, 'git says why at the end');
   assert.equal(JSON.parse(findPipelineRowById(id).branch).published, undefined, 'nothing recorded');
   assert.equal(audit(id).length, 0);
 });
@@ -299,7 +292,6 @@ test('a branch dropped as unchanged (07-3 C14): GET reads none and POST pushes n
   assert.deepEqual(members.map((m) => [m.branch, m.state]), [[null, 'none']]);
   let r = await publish(dropId, { projectKey: key, pushRemote: 'origin' });
   assert.equal(r.status, 400);
-  // A workspace member dropped the same way.
   const wm = JSON.parse(findPipelineRowById(wsId).workspace_meta);
   const before = JSON.stringify(wm);
   wm.branches['web-00000002'] = { ...dropped };

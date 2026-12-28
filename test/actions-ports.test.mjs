@@ -28,7 +28,7 @@ test('probePort is false for a bound port (loopback or wildcard)', async () => {
   const s = net.createServer(); await new Promise((r) => s.listen(0, '127.0.0.1', r));
   assert.equal(await probePort(s.address().port), false);
   s.close();
-  const w = net.createServer(); await new Promise((r) => w.listen(0, r));      // wildcard, like most dev servers
+  const w = net.createServer(); await new Promise((r) => w.listen(0, r));
   assert.equal(await probePort(w.address().port), false);
   w.close();
 });
@@ -39,4 +39,15 @@ test('probePort is false for a port held on ::1 only (Vite/Storybook on macOS)',
   if (!ok) return t.skip('no IPv6 loopback on this host');
   assert.equal(await probePort(v6.address().port), false);
   v6.close();
+});
+
+test('a port is free on a host without IPv6', async (t) => {
+  const real = net.Server.prototype.listen;
+  let code;
+  t.mock.method(net.Server.prototype, 'listen', function (opts, ...rest) {
+    if (opts.host !== '::1') return real.call(this, opts, ...rest);
+    process.nextTick(() => this.emit('error', Object.assign(new Error('no IPv6'), { code })));
+    return this;
+  });
+  for (code of ['EADDRNOTAVAIL', 'EAFNOSUPPORT']) assert.equal(await probePort(0), true, code);
 });

@@ -1,18 +1,25 @@
-// test/github-as-person.test.mjs
-// "Push as me" on worca's side (src/core/github-credentials.mjs): with WORCA_GH_AS_PERSON
-// a write call (push, pull request) gets the acting person's own GitHub token from the
-// credential broker, for that call only. prefer falls back to worca's own credential;
-// required refuses. A fake broker answers /internal/github-token.
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { githubEnv, asPersonMode, resetPersonTokenCache } from '../src/core/github-credentials.mjs';
 import { resetBrokerClient } from '../src/core/broker-client.mjs';
 import { checkBrokerAtBoot } from '../src/core/broker-boot.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
+import { metricsGitEnv } from '../src/core/team-branch.mjs';
+import { planClone, runClone } from '../src/core/clone-project.mjs';
+import { fetchRemote, _testing as gitSync } from '../src/core/git-sync.mjs';
+import * as gitInfo from '../src/core/git-info.mjs';
+import { pluginGitEnv } from '../src/core/plugin-repo.mjs';
+import { stageImport } from '../src/core/skills-registry/import.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
+
+useTempHome(after);
 
 const SECRET = 'g'.repeat(40);
 let server; let url;
@@ -20,6 +27,8 @@ let slots = [{ id: 'anthropic', auth: 'x-api-key', upstream: 'https://api.anthro
 const asked = [];
 const SAVED = {};
 const KEYS = ['WORCA_BROKER_URL', 'WORCA_BROKER_SECRET', 'WORCA_GH_AS_PERSON', 'GH_TOKEN'];
+const ONLY_GH_TOKEN = Object.fromEntries(['GITHUB_TOKEN', 'WORCA_GH_READ_TOKEN', 'WORCA_GH_WRITE_TOKEN', 'WORCA_GH_APP_ID', 'WORCA_GH_APP_KEY_FILE', 'WORCA_GH_APP_KEY_B64',
+  'WORCA_ADO_TOKEN', 'WORCA_ADO_READ_TOKEN', 'WORCA_ADO_WRITE_TOKEN', 'AZURE_DEVOPS_EXT_PAT'].map((k) => [k, undefined]));
 
 before(async () => {
   server = http.createServer((req, res) => {
@@ -106,9 +115,26 @@ test('asPerson:false (worca\'s own metrics branch) always uses worca\'s credenti
   const r = await githubEnv('write', { base: base({ WORCA_GH_AS_PERSON: 'required' }), person: 'ada@acme.dev', asPerson: false });
   assert.equal(r.env.GH_TOKEN, 'ghs_worcas_own');
   assert.equal(asked.length, 0);
-  const metricsSrc = readFileSync(new URL('../src/core/metrics/sync.mjs', import.meta.url), 'utf8');
-  assert.match(metricsSrc, /githubOnlyEnv\('write', \{[^}]*asPerson: false/);
-  assert.match(metricsSrc, /gitEnvFor\('write', url, \{[^}]*asPerson: false/);
+});
+
+test('team metrics push on worca\'s own credential, whatever origin is, even for a person with GitHub', async (t) => {
+  process.env.GH_TOKEN = 'ghs_worcas_own';
+  process.env.WORCA_GH_AS_PERSON = 'required';
+  const repo = tmpDir('worca-asperson-metrics-');
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  spawnSync('git', ['init', '-q', repo]);
+  spawnSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
+  const rows = [
+    ['nothing to look up', ONLY_GH_TOKEN, 'https://github.com/acme/app.git'],
+    ['a GitHub origin beside an Azure token', { ...ONLY_GH_TOKEN, WORCA_ADO_TOKEN: 'pat' }, 'https://github.com/acme/app.git'],
+    ['an origin that is a folder', { ...ONLY_GH_TOKEN, WORCA_ADO_TOKEN: 'pat' }, '/some/where.git'],
+  ];
+  for (const [label, env, origin] of rows) {
+    spawnSync('git', ['-C', repo, 'remote', 'set-url', 'origin', origin]);
+    const r = await withEnv(env, () => withBillTo('ada@acme.dev', () => metricsGitEnv(repo)));
+    assert.deepEqual([r.error, r.env.GH_TOKEN], [null, 'ghs_worcas_own'], label);
+  }
+  assert.deepEqual(asked, []);
 });
 
 test('boot: WORCA_GH_AS_PERSON warns only when the broker has no GitHub slot (a client ID is not needed); a bad value warns', async () => {
@@ -116,14 +142,11 @@ test('boot: WORCA_GH_AS_PERSON warns only when the broker has no GitHub slot (a 
   const savedHome = process.env.HOME;
   process.env.HOME = home;
   try {
-  // A broker without the github slot (single mode without a client ID, or an older broker): pushes as people can't work.
   slots = [{ id: 'anthropic', auth: 'x-api-key', upstream: 'https://api.anthropic.com' }];
-  // Multi mode: agents under their own user, or worca refuses to start (broker-secret-seal.test.mjs).
   const env = { WORCA_BROKER_URL: url, WORCA_BROKER_SECRET: SECRET, WORCA_GH_AS_PERSON: 'required', HOME: home, WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: join(home, 'agent') };
   const r = await checkBrokerAtBoot({ env, waitMs: 0, log: () => {} });
   assert.deepEqual(r.fatal, []);
   assert.match(r.warnings.join(' '), /WORCA_GH_AS_PERSON=required, but the broker has no GitHub slot.*every push will fail/);
-  // A multi-mode broker has it, with or without a client ID: no warning.
   slots = [...slots, { id: 'github', auth: 'github-user', upstream: 'https://api.github.com' }];
   resetBrokerClient();
   const r2 = await checkBrokerAtBoot({ env, waitMs: 0, log: () => {} });
@@ -138,14 +161,12 @@ test('reads as the person: their clone and fetch reach what their account reache
   for (const mode of ['prefer', 'required']) {
     resetPersonTokenCache();
     asked.length = 0;
-    // No credential of the deployment at all: the person's own GitHub is the only way in.
     const env = { WORCA_BROKER_URL: url, WORCA_GH_AS_PERSON: mode };
     const ada = await withBillTo('ada@acme.dev', () => githubEnv('read', { base: env, repo: 'acme/app', readAsPerson: true }));
     assert.equal(ada.error, null);
     assert.equal(ada.env.GH_TOKEN, 'ghu_adas_own_token');
     assert.equal(ada.env.WORCA_GIT_TOKEN, 'ghu_adas_own_token');
     assert.equal(ada.as, 'ada@acme.dev');
-    // Not connected, expired, or nobody behind the call: worca's own credential (none here), no error, even under required.
     for (const person of ['bob@acme.dev', 'old@acme.dev', null, 'local']) {
       const r = await githubEnv('read', { base: { ...env, GH_TOKEN: 'ghs_worcas_own' }, person, readAsPerson: true });
       assert.equal(r.error, null, `${mode} ${person}`);
@@ -159,7 +180,6 @@ test('reads: opt-in only; asPerson:false (git-free API, metrics), no opt-in (plu
   assert.equal(off.env.GH_TOKEN, 'ghs_worcas_own');
   const own = await githubEnv('read', { base: base({ WORCA_GH_AS_PERSON: 'prefer' }), person: 'ada@acme.dev', asPerson: false, readAsPerson: true });
   assert.equal(own.env.GH_TOKEN, 'ghs_worcas_own');
-  // Opt-in per call site: a read that doesn't ask for it (plugins, skills) stays on worca's credential.
   const shared = await githubEnv('read', { base: base({ WORCA_GH_AS_PERSON: 'prefer' }), person: 'ada@acme.dev' });
   assert.equal(shared.env.GH_TOKEN, 'ghs_worcas_own');
   assert.deepEqual(asked, []);
@@ -180,17 +200,83 @@ test('reads: a person\'s token is kept for a minute, "not connected" for 30 s; w
   assert.deepEqual(asked, ['ada@acme.dev', 'bob@acme.dev', 'ada@acme.dev', 'bob@acme.dev', 'ada@acme.dev']);
 });
 
-test('reads as the person are opted in only where worca acts on a project for them', () => {
-  const src = (f) => readFileSync(new URL(`../src/core/${f}`, import.meta.url), 'utf8');
-  assert.match(src('clone-project.mjs'), /gitEnvFor\('read', plan\.url, \{[^}]*readAsPerson: true/);
-  assert.match(src('git-sync.mjs'), /githubEnv\('read', \{[^}]*readAsPerson: true/);
-  // In git-info only the person's own "pull request already exists" lookup; status, checks, chips (a
-  // shared cache), the watcher and ghApi (automations) stay on worca's credential.
-  const gi = src('git-info.mjs');
-  assert.equal((gi.match(/readAsPerson: true/g) || []).length, 1);
-  const create = gi.slice(gi.indexOf('async function ghCreatePr('), gi.indexOf('async function ghPrMergeable('));
-  assert.match(create, /readAsPerson: true/);
-  // Shared installs keep worca's own credential.
-  assert.doesNotMatch(src('plugin-repo.mjs'), /readAsPerson/);
-  assert.doesNotMatch(src('skills-registry/import.mjs'), /readAsPerson/);
+const ok = (stdout = '') => ({ ok: true, stdout, stderr: '', code: 0, timedOut: false });
+const asAda = (fn) => {
+  process.env.GH_TOKEN = 'ghs_worcas_own';
+  process.env.WORCA_GH_AS_PERSON = 'prefer';
+  return withEnv(ONLY_GH_TOKEN, () => withBillTo('ada@acme.dev', fn));
+};
+
+test('a clone, a fetch and the lookup of their own pull request read as the person', async (t) => {
+  const root = tmpDir('worca-asperson-clone-');
+  t.after(() => { gitSync.reset(); gitInfo._testing.reset(); rmSync(root, { recursive: true, force: true }); });
+  let clone;
+  await asAda(() => runClone(planClone({ url: 'https://github.com/acme/app' }, { projectsRoot: root, env: {} }), { spawnImpl: (_cmd, _args, opts) => {
+    clone = opts.env;
+    const child = new EventEmitter();
+    child.stderr = new EventEmitter();
+    setImmediate(() => child.emit('close', 0));
+    return child;
+  } }));
+  assert.equal(clone.GH_TOKEN, 'ghu_adas_own_token');
+
+  let fetched;
+  gitSync.setRunner(async (args, opts) => {
+    if (args[0] === 'remote') return ok('https://github.com/acme/app.git\n');
+    if (args[0] === 'fetch') fetched = opts.env;
+    return ok();
+  });
+  await asAda(() => fetchRemote(root));
+  assert.equal(fetched.GH_TOKEN, 'ghu_adas_own_token');
+
+  const gh = {};
+  gitInfo._testing.setRunner(async (_cmd, args, opts) => {
+    gh[args[1]] = opts?.env;
+    return args[1] === 'create' ? { ok: false, stdout: '', stderr: 'a pull request already exists', code: 1 } : ok('https://github.com/acme/app/pull/9\n');
+  });
+  const pr = await asAda(() => gitInfo.createPr({ projectDir: root, base: 'main', head: 'feat/x', title: 'T', repo: 'acme/app' }));
+  assert.equal(pr.existed, true);
+  assert.equal(gh.view.GH_TOKEN, 'ghu_adas_own_token');
+});
+
+test('status, checks, the watcher and automations read on worca\'s own credential: their answers are shared', async (t) => {
+  t.after(() => gitInfo._testing.reset());
+  const url = 'https://github.com/acme/app/pull/9';
+  const projectDir = '/repo';
+  const reads = {
+    mergeable: () => gitInfo.prMergeable({ projectDir, prUrl: url }),
+    checks: () => gitInfo.prChecks({ projectDir, prUrl: url }),
+    'lookup and verdict': () => gitInfo.findPrForBranch({ projectDir, head: 'feat/x', prUrl: url, withVerdict: true }),
+    chips: () => gitInfo.ghItemSummaries({ repo: 'acme/app', numbers: [9] }),
+    body: () => gitInfo.readPrBody({ projectDir, prUrl: url }),
+    state: () => gitInfo.prLifecycleState({ projectDir, prUrl: url }),
+    base: () => gitInfo.prBaseOf({ projectDir, prUrl: url }),
+    watcher: () => gitInfo.prWatchSnapshot({ projectDir, prUrl: url }),
+    'job log': () => gitInfo.prWatchJobLog({ projectDir, prUrl: url, databaseId: 7 }),
+    automations: () => gitInfo.ghApi({ repo: 'acme/app', path: 'repos/acme/app' }),
+  };
+  for (const [name, read] of Object.entries(reads)) {
+    const tokens = [];
+    gitInfo._testing.setRunner(async (cmd, args, opts) => {
+      if (cmd === 'gh' && opts?.env) tokens.push(opts.env.GH_TOKEN);
+      return ok(args[1] === 'list' ? JSON.stringify([{ number: 9, url, state: 'OPEN' }]) : '{}');
+    });
+    await asAda(read);
+    assert.ok(tokens.length > 0, `${name} reached gh`);
+    assert.deepEqual([...new Set(tokens)], ['ghs_worcas_own'], name);
+  }
+  assert.deepEqual(asked, []);
+});
+
+test('shared installs, plugins and skills, read on worca\'s own credential', { skip: process.platform === 'win32' && 'a POSIX shell script stands in for git' }, async (t) => {
+  assert.equal((await asAda(() => pluginGitEnv())).GH_TOKEN, 'ghs_worcas_own');
+  const bin = tmpDir('worca-asperson-bin-');
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const log = join(bin, 'log');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$GH_TOKEN$WORCA_ADO_TOKEN$WORCA_JIRA_TOKEN" >> '${log}'\nexit 128\n`, { mode: 0o755 });
+  await assert.rejects(withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}`, WORCA_ADO_TOKEN: 'ado-pat', WORCA_JIRA_TOKEN: 'jira-tok' },
+    () => asAda(() => stageImport({ kind: 'git', url: 'https://github.com/acme/skills' }))));
+  assert.equal(existsSync(log), true);
+  assert.deepEqual([...new Set(readFileSync(log, 'utf8').trim().split('\n'))], ['ghs_worcas_own'], 'and no secret of another host');
+  assert.deepEqual(asked, []);
 });

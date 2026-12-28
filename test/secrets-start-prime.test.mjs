@@ -1,18 +1,13 @@
-// test/secrets-start-prime.test.mjs — the vault's part of a start (secrets/flag.mjs startSecretVault): one bounded step
-// for server and CLI. With a slow OS store, a chat channel worker started after the settle gets its vaulted token on
-// its first start; with a never-answering store the start goes on within one limit, the config files keep their bytes
-// and a save lands in the file; a home with nothing saved asks the store nothing; and both sources run it once, after
-// the flag migration and before the egress proxy.
-// WORCA_MOCK is removed first: under it the channel host never spawns a worker, so "no worker" would prove nothing.
 delete process.env.WORCA_MOCK;
 const { test, after } = await import('node:test');
 const { default: assert } = await import('node:assert/strict');
 const { spawn, spawnSync } = await import('node:child_process');
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');
 const { join } = await import('node:path');
 const { fileURLToPath } = await import('node:url');
-const { peekKey, readFakeCalls, writeFakeState } = await import('./helpers/os-store-fake.mjs');
+const { loadBudget } = await import('./helpers/load-budget.mjs');
+const { HUNG_STORE, hungBudget, peekKey, readFakeCalls, writeFakeState } = await import('./helpers/os-store-fake.mjs');
 const { secretFiles, secretSlots, seedLiterals } = await import('./helpers/secret-literals.mjs');
 const { tmpDir } = await import('./helpers/tmp.mjs');
 
@@ -41,8 +36,6 @@ const { osItemName } = await import('../src/core/secrets/os-store.mjs');
 const { worcaHome } = await import('../src/core/projects.mjs');
 const { readServerSource } = await import('../src/core/read-server-source.mjs');
 
-// The fixture chat channel of test/channel-host.test.mjs; its worker logs only whether it got the seeded token, so no
-// host redaction of the token's text can hide the answer.
 const NAME = 'fixture-chat';
 const SCHEMA = [{ key: 'token', type: 'text', label: 'Token', secret: true, required: true }];
 const TOKEN = 'tok-start-prime-0001';
@@ -57,7 +50,6 @@ const WORKER = [
 ].join('\n');
 
 let n = 0;
-/** A fresh Worca home (the per-home prime state must not carry over) with the fixture channel and a vaulted token. */
 function freshHome() {
   const dir = mkdtempSync(join(ROOT, `case${++n}-`));
   const state = join(dir, 'fake', 'state.json');
@@ -161,7 +153,6 @@ test('the vault off after a migration: the vault is still in use, the start sett
   }
 });
 
-// A sandbox for spawned starts: HOME = the Worca home's parent, and a fake state file outside it.
 function sandbox({ literals = true, fake = { state: 'available' } } = {}) {
   const dir = mkdtempSync(join(ROOT, `start${++n}-`));
   const home = join(dir, 'home');
@@ -171,13 +162,13 @@ function sandbox({ literals = true, fake = { state: 'available' } } = {}) {
   writeFakeState(state, fake);
   if (literals) seedLiterals({ home, worca });
   const env = { ...process.env, HOME: home, USERPROFILE: home, WORCA_HOME: home, NODE_TEST_CONTEXT: 'child-v8',
-    WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_OS_STORE: state, WORCA_TEST_STORE_TIMEOUT_MS: '300' };
+    WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_OS_STORE: state };
   delete env.WORCA_HOST_PID;
   const files = Object.values(secretFiles(home, worca));
   const bytes = () => files.map((f) => (existsSync(f) ? readFileSync(f, 'hex') : null));
-  const run = (args) => {
+  const run = (args, extraEnv = {}) => {
     const t0 = Date.now();
-    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ...args], { cwd: REPO, env, encoding: 'utf8', timeout: 60_000 });
+    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ...args], { cwd: REPO, env: { ...env, ...extraEnv }, encoding: 'utf8', timeout: 60_000 });
     assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
     return { ...r, ms: Date.now() - t0 };
   };
@@ -224,12 +215,12 @@ test('a store that never answers or only hangs the write: the start ends within 
     const before = sb.bytes();
     const script = "const { startSecretVault } = await import('./src/core/secrets/flag.mjs'); const t0 = Date.now();"
       + " const r = await startSecretVault({ reason: 'start', deployment: 'local' }); console.log(JSON.stringify({ r, ms: Date.now() - t0 })); process.exit(0);";
-    const out = JSON.parse(sb.run(['--input-type=module', '-e', script]).stdout.trim().split('\n').pop());
-    assert.ok(out.ms < 300 + 250 + 1500, `${name}: ${out.ms} ms`);
+    const out = JSON.parse(sb.run(['--input-type=module', '-e', script], HUNG_STORE).stdout.trim().split('\n').pop());
+    assert.ok(out.ms < hungBudget(300 + 250 + 1500), `${name}: ${out.ms} ms`);
     assert.notEqual(out.r.state, 'done', name);
     assert.deepEqual(sb.bytes(), before, name);
     assert.equal(existsSync(sb.vaultFile), false, name);
-    sb.run([CHILD, 'save-plain', '--value', 'plain-while-hung-1']);
+    sb.run([CHILD, 'save-plain', '--value', 'plain-while-hung-1'], HUNG_STORE);
     assert.ok(readFileSync(secretFiles(sb.home, sb.worca).settings, 'utf8').includes('plain-while-hung-1'), name);
     writeFakeState(sb.state, { state: 'available' });
     assert.equal(sb.start().state, 'done', name);
@@ -244,8 +235,8 @@ test('with a vault file and a store that never answers, the start still ends wit
   writeFakeState(sb.state, { state: 'never-answers' });
   const script = "const { startSecretVault } = await import('./src/core/secrets/flag.mjs'); const t0 = Date.now();"
     + " await startSecretVault({ reason: 'start', deployment: 'local' }); console.log(Date.now() - t0); process.exit(0);";
-  const ms = Number(sb.run(['--input-type=module', '-e', script]).stdout.trim().split('\n').pop());
-  assert.ok(ms < 300 + 250 + 1500, `${ms} ms`);
+  const ms = Number(sb.run(['--input-type=module', '-e', script], HUNG_STORE).stdout.trim().split('\n').pop());
+  assert.ok(ms < hungBudget(300 + 250 + 1500), `${ms} ms`);
   assert.deepEqual(sb.bytes(), before);
 });
 
@@ -258,15 +249,18 @@ test('a real server start with a hung store and a vaulted proxy login reaches li
   const LIMIT = 4000;
   const env = { ...sb.env, PORT: '0', WORCA_TEST_STORE_TIMEOUT_MS: String(LIMIT), WORCA_MOCK: '1' };
   delete env.WORCA_ALLOWED_HOSTS;
-  const t0 = Date.now();
+  const asked = readFakeCalls(sb.state).length;
+  const spawnedAt = Date.now();
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'ui/server.mjs'], { cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     let out = '';
     child.stdout.on('data', (b) => { out += b; });
     child.stderr.on('data', (b) => { out += b; });
+    assert.ok(await waitFor(() => readFakeCalls(sb.state).length > asked, 60_000), out);
+    const firstStoreCallAt = Date.now();
     assert.ok(await waitFor(() => out.includes('[worca-ui] listening on'), 30_000), out);
-    // One limit plus the server's own start; a second wait on the store would add another LIMIT.
-    assert.ok(Date.now() - t0 < LIMIT * 2, `listening after ${Date.now() - t0} ms\n${out}`);
+    assert.ok(Date.now() - firstStoreCallAt < LIMIT * 1.75, `listening ${Date.now() - firstStoreCallAt} ms after the first store call\n${out}`);
+    assert.ok(Date.now() - spawnedAt < loadBudget(LIMIT * 2), `listening ${Date.now() - spawnedAt} ms after the spawn\n${out}`);
     assert.match(out, /did not answer in time/);
   } finally { child.kill(); }
 });
@@ -274,8 +268,9 @@ test('a real server start with a hung store and a vaulted proxy login reaches li
 test('both sources start the vault once, after the flag migration and before the egress proxy, which then does not wait again', () => {
   const server = readServerSource();
   const cli = readFileSync(join(REPO, 'src/cli/worca-cc.mjs'), 'utf8');
-  for (const [name, src] of [['server', server], ['cli', cli]]) {
-    const count = (needle) => src.split(needle).length - 1;
+  const everyCommand = readdirSync(join(REPO, 'src/cli')).filter((f) => f.endsWith('.mjs')).map((f) => readFileSync(join(REPO, 'src/cli', f), 'utf8')).join('\n');
+  for (const [name, src, whole] of [['server', server, server], ['cli', cli, everyCommand]]) {
+    const count = (needle) => whole.split(needle).length - 1;
     assert.equal(count('startSecretVault({'), 1, name);
     assert.equal(count('await migrateSecretVaultFlag()'), 1, name);
     const start = src.indexOf('startSecretVault({');

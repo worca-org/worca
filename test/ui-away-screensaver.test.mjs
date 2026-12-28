@@ -1,6 +1,3 @@
-// test/ui-away-screensaver.test.mjs — the screensaver (ui/public/away-screensaver.mjs): it shows only while the
-// Settings › Appearance Screensaver switch is on and there has been no input for the chosen Start after minutes; the
-// most pressing run or chat state picks its line; and the input that wakes the window never reaches the page.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -93,7 +90,7 @@ test('the chat tracker never counts an old Shaper card left proposed: it waits f
 function setup(state = {}) {
   const dom = new JSDOM('<!doctype html><body><button id="under">under</button></body>', { url: 'http://localhost:4317/', pretendToBeVisual: true });
   const { window: win } = dom;
-  win.HTMLCanvasElement.prototype.getContext = () => null;   // jsdom has no canvas; the network just does not draw
+  win.HTMLCanvasElement.prototype.getContext = () => null;
   const doc = win.document;
   let focused = true;
   doc.hasFocus = () => focused;

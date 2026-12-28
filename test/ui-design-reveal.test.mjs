@@ -1,6 +1,3 @@
-// The Design stage's reveal pacing (ui/public/design/reveal.mjs): a burst of section text lands in order as true
-// prefixes, at most 3 s after it arrived and at least 125 ms per step, on the shared fake clock
-// (test/helpers/design-clock.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReveal, cutPoints } from '../ui/public/design/reveal.mjs';

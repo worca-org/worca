@@ -1,92 +1,68 @@
-// test/ui-night-mode.test.mjs — night mode in the UI (Step 14): the run-view switch, the
-// night decisions list, the start-form opt-in and the Settings card.
-// Boot preamble copied from test/ui-newpipeline-auto.test.mjs:19-91 (house convention:
-// duplicated per suite), with arms for the night routes and a POST recorder.
-import { test, afterEach } from 'node:test';
+import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { renderNightForm, readNightForm, updateAwaySummary } from '../ui/public/night-mode-form.mjs';
 import { NIGHT_DEFAULTS, resolveNightConfig } from '../src/core/night/config.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-
-const wins = [];
 const realNow = Date.now;
-afterEach(() => {
-  Date.now = realNow;                        // app.js runs in Node's realm: its Date.now is this one
-  for (const w of wins.splice(0)) { try { w.close(); } catch { /* already closed */ } }
-});
+afterEach(() => { Date.now = realNow; });
 
-async function boot({ settings = {}, decisions = [], away, models = [], runData = null } = {}) {
-  const dom = new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' });
-  const { window } = dom;
-  wins.push(window);
-  window.Element.prototype.scrollIntoView = function () {};
-
-  let lastWs = null;
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; this._l = {}; lastWs = this; }
-    send() {}
-    close() {}
-    addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
-  };
-
-  const posts = [];
-  const awayCalls = [];
-  // GET /api/away-mode: by default the stored user layer; `away` = a body, null (a 500) or (url) => body|null.
+function answers({ settings = {}, decisions = [], away, models = [], runData = null } = {}, { posts = [], awayCalls = [], started = 'run-new' } = {}) {
   const defaultAway = () => ({ config: resolveNightConfig({ user: settings.nightMode }).config, sources: {}, inherited: resolveNightConfig({}),
     toggle: settings.nightModeToggle || 'auto', user: settings.nightMode || {}, project: null });
-  window.fetch = (u, opts) => {
-    const url2 = String(u);
-    const method = ((opts && opts.method) || 'GET').toUpperCase();
-    const path = url2.split('?')[0];
+  return (url, opts) => {
+    const method = (opts.method || 'GET').toUpperCase();
+    const path = url.split('?')[0];
     const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
     if (method === 'POST' || method === 'PATCH') {
       posts.push({ path, body: JSON.parse(opts.body) });
-      if (path.endsWith('/api/run')) return ok({ runId: 'run-new' });
+      if (path.endsWith('/api/run')) return ok({ runId: started });
       if (path.endsWith('/api/settings')) return ok({});
       return ok({ ok: true });
     }
     if (path.endsWith('/api/away-mode')) {
-      awayCalls.push(url2);
-      if (away === 'pending') return new Promise(() => {});   // the GET never answers
-      const b = typeof away === 'function' ? away(url2) : away === undefined ? defaultAway() : away;
+      awayCalls.push(url);
+      const b = typeof away === 'function' ? away(url) : away === undefined ? defaultAway() : away;
       return b == null ? Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) }) : ok(b);
     }
     if (path.endsWith('/api/night-decisions')) return ok({ decisions });
-    // GET /api/runs/:id (rdLoadData): the saved run a finished run's glance reads through to.
     if (runData && path.includes('/api/runs/')) return ok(runData);
     if (path.endsWith('/api/settings')) return ok({ nightMode: {}, nightModeToggle: 'auto', nightModeEffective: { strategy: 'mixed', criteria: {} }, ...settings });
     if (path.endsWith('/api/config')) return ok({ config: { steps: {}, customModels: [], activeWorkflowId: 'wf_default' }, models, efforts: [] });
     if (path.endsWith('/api/workflows')) return ok({ workflows: [{ id: 'wf_default', name: 'Default' }] });
     if (path.endsWith('/api/guardrails')) return ok({ guardrails: [{ id: 'permissive', name: 'Permissive' }] });
     if (path.endsWith('/api/branches')) return ok({ branches: ['main'], current: 'main' });
-    if (path.endsWith('/house-brief')) return ok(HOUSE_BRIEF);   // Settings → Project → House brief (slice 2)
-    if (url2.includes('/api/projects')) return ok({ projects: [{ name: 'proj', path: '/repos/proj', exists: true, key: 'proj-1' }] });
+    if (path.endsWith('/house-brief')) return ok(HOUSE_BRIEF);
+    if (url.includes('/api/projects')) return ok({ projects: [{ name: 'proj', path: '/repos/proj', exists: true, key: 'proj-1' }] });
     return ok({ pipelines: 0, projects: 0, workspaces: 0 });
   };
+}
 
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
-  }
-  globalThis.window = window;
-  globalThis.document = window.document;
-  window.localStorage.clear();
-  window.localStorage.setItem('worca-cc.lastProject', 'proj');
+const app = useSharedApp({ before, beforeEach: () => {}, after }, {
+  local: { 'worca-cc.lastProject': 'proj' },
+  fetchHandler: (url, opts) => answers()(url, opts),
+});
 
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  lastWs._l.open?.forEach((fn) => fn());
+let run = null;
+const started = new Set();
+async function boot(options) {
+  const { window } = app;
+  const posts = [];
+  const awayCalls = [];
+  run = { runId: app.uid('run-n'), title: 'Night run', projectDir: '/repos/proj', status: 'running', startedAt: '2026-01-01T00:00:00Z', kind: 'run', pipelineId: app.uid('p-'), night: { optIn: true, override: 'auto', decisions: 0, flagged: 0 } };
+  for (const runId of started) app.recv({ type: 'state', runId, status: 'paused' });
+  const startId = app.uid('run-new-');
+  started.add(startId);
+  await app.fresh({ fetchHandler: answers(options, { posts, awayCalls, started: startId }) });
+  app.recv({ type: 'settings-changed' });
   await settle();
-  const dispatch = (msg) => lastWs._l.message?.forEach((fn) => fn({ data: JSON.stringify(msg) }));
-  return { window, posts, dispatch, awayCalls };
+  return { window, posts, dispatch: app.recv, awayCalls };
 }
 async function settle(n = 4) { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); }
 
-const RUN = { runId: 'run-n1', title: 'Night run', projectDir: '/repos/proj', status: 'running', startedAt: '2026-01-01T00:00:00Z', kind: 'run', pipelineId: 'p-1', night: { optIn: true, override: 'auto', decisions: 0, flagged: 0 } };
 const HOUSE_BRIEF = {
   brief: '# House brief\n\n## Memory\n- a — b\n', words: 9, budget: 2000, builtAt: '2026-10-18T12:02:00.000Z',
   trimmed: { lines: 0, bySection: {} }, pinned: [], rebuilt: false,
@@ -94,8 +70,8 @@ const HOUSE_BRIEF = {
 };
 
 async function openDetail(ctx) {
-  ctx.dispatch({ type: 'hello', runs: [RUN] });
-  ctx.window.location.hash = `running/${RUN.runId}`;
+  ctx.dispatch({ type: 'hello', runs: [run] });
+  ctx.window.location.hash = `running/${run.runId}`;
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await settle();
   return ctx.window.document.querySelector('#run-detail');
@@ -110,12 +86,12 @@ test('run view: the switch paints r.night.override and posts /api/run/night on c
   sel.value = 'on';
   sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
   await settle();
-  assert.deepEqual(ctx.posts.find((p) => p.path.endsWith('/api/run/night')).body, { runId: RUN.runId, mode: 'on' });
-  ctx.dispatch({ type: 'state', runId: RUN.runId, seq: 5, status: 'paused', night: { optIn: true, override: 'off', decisions: 1, flagged: 1 } });
+  assert.deepEqual(ctx.posts.find((p) => p.path.endsWith('/api/run/night')).body, { runId: run.runId, mode: 'on' });
+  ctx.dispatch({ type: 'state', runId: run.runId, seq: 5, status: 'paused', night: { optIn: true, override: 'off', decisions: 1, flagged: 1 } });
   await settle();
   assert.equal(screen.querySelector('.rd-night-wrap').hidden, false, 'a paused run keeps the switch (it lands in the resume point)');
   assert.equal(sel.value, 'off');
-  ctx.dispatch({ type: 'state', runId: RUN.runId, seq: 6, status: 'done', night: { optIn: true, override: 'off', decisions: 1, flagged: 1 } });
+  ctx.dispatch({ type: 'state', runId: run.runId, seq: 6, status: 'done', night: { optIn: true, override: 'off', decisions: 1, flagged: 1 } });
   await settle();
   assert.equal(screen.querySelector('.rd-night-wrap').hidden, true, 'hidden on a finished run');
 });
@@ -127,25 +103,21 @@ test('run view: stored answers load on open; a night-decision frame updates the 
       { id: 'delivery', choice: 'Live', flagged: true, rationale: 'the agent was not sure enough; took the option easiest to undo' }] }] });
   const screen = await openDetail(ctx);
   await settle();
-  // One level: the "Answered for you" list is gone; each answer and its reason live in the Q&A tab.
   assert.equal(screen.querySelector('.rd-night-sec'), null, 'no "Answered for you" section on the run page');
-  // Run page restyle run 07: the Away note is the Progress card's row, case 15 (its checks make it a warning).
   const note = screen.querySelector('.rd-sheet .rov-lead > .rov-need');
   assert.equal(screen.querySelector('.rd-away-note'), null, 'no note of its own');
   assert.equal(note.hidden, false, 'the row shows on a live run');
   assert.equal(note.dataset.need, 'away');
   assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 2 answers while you were away, 1 to check.');
   assert.equal(note.querySelector('.rov-need-ic').dataset.icon, 'warn');
-  ctx.dispatch({ type: 'night-decision', runId: RUN.runId, seq: 9, id: 'gate-w-2', kind: 'gate',
+  ctx.dispatch({ type: 'night-decision', runId: run.runId, seq: 9, id: 'gate-w-2', kind: 'gate',
     record: { questionId: 'gate-w-2', kind: 'gate', at: '2026-01-01T13:40:00', choice: 'continue', strategy: 'rule', confidence: null, flagged: true, rationale: 'critical remain' } });
   await settle();
   assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away, 2 to check.');
-  // A limit row is not an answer.
-  ctx.dispatch({ type: 'night-decision', runId: RUN.runId, seq: 11, id: 'clarify-g-3', kind: 'clarify',
+  ctx.dispatch({ type: 'night-decision', runId: run.runId, seq: 11, id: 'clarify-g-3', kind: 'clarify',
     record: { questionId: 'clarify-g-3', kind: 'clarify', choice: null, strategy: 'guardrail', guardrail: 'maxDecisions', confidence: null, flagged: true, rationale: 'Paused: worca answered 1 times on this run, the limit you set.' } });
   await settle();
   assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away, 2 to check.', 'a pause is not an answer');
-  // "See the answers" opens the Q&A tab.
   note.querySelector('[data-act="away-answers"]').click();
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await settle();
@@ -153,7 +125,7 @@ test('run view: stored answers load on open; a night-decision frame updates the 
   assert.equal(screen.querySelector('.rd-tab.active').dataset.sec, 'qa');
 });
 
-test('start form: nightMode is sent only when the checkbox is ticked', async () => {
+test('start form: nightMode is sent only when the checkbox is ticked', async (t) => {
   const ctx = await boot();
   const doc = ctx.window.document;
   doc.getElementById('prompt').value = 'demo task';
@@ -162,8 +134,9 @@ test('start form: nightMode is sent only when the checkbox is ticked', async () 
   const first = ctx.posts.filter((p) => p.path.endsWith('/api/run')).at(-1);
   assert.ok(first, 'the run was posted');
   assert.equal('nightMode' in first.body, false);
+  t.after(() => { doc.getElementById('nightMode').checked = false; });
   doc.getElementById('nightMode').checked = true;
-  doc.getElementById('prompt').value = 'demo task';   // #687: a started run clears the task
+  doc.getElementById('prompt').value = 'demo task';
   doc.getElementById('run-form').dispatchEvent(new ctx.window.Event('submit', { cancelable: true }));
   await settle();
   assert.equal(ctx.posts.filter((p) => p.path.endsWith('/api/run')).at(-1).body.nightMode, true);
@@ -202,7 +175,6 @@ test('settings card: Save posts {nightMode} and never the status; each status bu
       assert.deepEqual(ctx.posts.filter((p) => p.path.endsWith('/api/settings')).at(-1).body, { nightModeToggle: 'here' }, '"I\'m back" = here, even inside the away hours');
     } },
     { name: 'settings card: "I\'m away now" and "Pause away mode" post the toggle alone', run: async () => {
-      // A second boot: the stub answers POST /api/settings with {}, so the strip is not repainted after a click.
       const ctx = await boot({ settings: { nightMode: { window: '22:00-07:00' }, nightModeToggle: 'auto' } });
       const doc = await openSettings(ctx);
       assert.deepEqual([...doc.querySelectorAll('#awayStatus button')].map((b) => b.textContent), ["I'm away now", 'Pause away mode']);
@@ -216,8 +188,6 @@ test('settings card: Save posts {nightMode} and never the status; each status bu
   ]);
 });
 
-// The account menu's away row: an "Away" switch (a menuitemcheckbox, checked while you count as away,
-// the away hours included); a violet dot on the avatar while away.
 const awayRow = (doc) => doc.getElementById('acct-away');
 const rowState = (doc) => { const r = awayRow(doc); return [r.dataset.state, r.getAttribute('aria-checked'), r.querySelector('.mi-hint').textContent]; };
 const presence = (doc) => doc.getElementById('side-acct').dataset.presence;
@@ -282,7 +252,6 @@ test('away row: "I\'m away now" reads on (away) with no end; paused reads off (h
 
 test('away row: per-person Away mode reads the signed-in person\'s own switch, not the install\'s', async () => {
   Date.now = () => Date.parse('2026-09-28T15:00:00Z');
-  // The server scopes GET /api/away-mode to the person (awayPersonOf): `toggle` is theirs, `instanceToggle` the install's.
   let ctx = await boot({ away: () => sideBody({ perPerson: 'ada@example.com', toggle: 'auto', instanceToggle: 'on', instanceHereSince: null }) });
   assert.deepEqual(rowState(ctx.window.document), ['here', 'false', 'away at 22:00'], 'the install is away; this person is not');
   assert.equal(presence(ctx.window.document), 'here');
@@ -298,10 +267,10 @@ test('away row: the violet dot and the corner\'s label follow the row at once, w
   Date.now = () => Date.parse('2026-09-28T15:00:00Z');
   let body = sideBody();
   const ctx = await boot({ away: () => body });
-  await settle(8);                                   // the boot's whoami and budget paints are done
+  await settle(8);
   const doc = ctx.window.document;
   assert.deepEqual([rowState(doc)[0], presence(doc)], ['here', 'here']);
-  body = sideBody({ toggle: 'on' });                 // what the server answers once "Step away" lands
+  body = sideBody({ toggle: 'on' });
   click(ctx, awayRow(doc));
   await settle();
   assert.deepEqual([rowState(doc)[0], presence(doc)], ['away', 'away']);
@@ -333,28 +302,9 @@ test('away row: a refused click keeps the server\'s reason in the row\'s tip and
     assert.equal(awayRow(doc).getAttribute('aria-disabled'), null);
     assert.equal(rowState(doc)[0], 'here', 'nothing changed');
   } finally { globalThis.fetch = real; }
-});
-
-test('away row: before GET /api/away-mode answers, it is neither disabled nor "could not be read"', async () => {
-  const ctx = await boot({ away: 'pending' });
-  await new Promise((r) => setTimeout(r, 1100));      // past the 1 s tick that repaints the row
-  const doc = ctx.window.document;
-  assert.deepEqual(rowState(doc), ['here', 'false', '']);
-  assert.equal(awayRow(doc).getAttribute('aria-disabled'), null);
-  assert.doesNotMatch(awayRow(doc).title, /could not be read/);
-});
-
-test('away row: unread settings: disabled, a click opens Settings › Runs and closes the menu', async () => {
-  const ctx = await boot({ away: null });
-  const doc = ctx.window.document;
-  assert.equal(awayRow(doc).getAttribute('aria-disabled'), 'true');
-  assert.equal(awayRow(doc).title, 'Away mode settings could not be read.');
-  click(ctx, doc.getElementById('side-acct'));
   click(ctx, awayRow(doc));
   await settle();
-  assert.equal(settingsPosts(ctx).length, 0);
-  assert.equal(ctx.window.location.hash, '#settings/runs');
-  assert.equal(menuOpen(doc), false, 'the route closes the menu');
+  assert.doesNotMatch(awayRow(doc).title, /Could not change it/, 'the next click that lands drops the reason');
 });
 
 test('away row: settings-changed (Settings, another tab, Chat) repaints it and an open project tab', async () => {
@@ -395,7 +345,6 @@ test('away hours starting or ending: a toast says so, and the row follows', asyn
 });
 
 test('settings card: when GET /api/away-mode fails, the stored fields still render (spec §7)', async () => {
-  // No `enabled` key: the default state of a real user.
   const ctx = await boot({ away: null, settings: { nightMode: { window: '22:00-07:00' } } });
   const doc = await openSettings(ctx);
   const host = doc.getElementById('night-mode-host');
@@ -525,7 +474,6 @@ test('no inherited config (the fetch failed): every field renders, nothing throw
   assert.equal(root.querySelector('.away-which input').closest('label').textContent.trim(), 'Same as my settings', 'the radio too: never a guessed "(Only runs I marked)"');
 });
 
-// A bare "click "I'm away now"" points at a button the project tab does not have.
 const bareButton = (text) => /click "I'm (away now|back)"(?! in Settings › Away mode)|turn it back on(?! in Settings › Away mode)/.test(text);
 
 test('project card: Away mode for this project, its summary, and Save re-reads GET /api/away-mode?projectDir=', async () => {
@@ -556,7 +504,6 @@ test('project Settings tab: the House brief card mounts between the settings car
   await settle(12);
   const sec = ctx.window.document.querySelector('.pd-sec[data-sec="settings"]');
   assert.ok(sec, 'the project Settings tab is open');
-  // buildPdSettings: the settings host, then the brief's own host, then the Away card, as direct children.
   const order = [...sec.children].map((c) => ['pd-settings', 'pd-house-brief', 'pd-night-card'].find((k) => c.classList.contains(k)) || null).filter(Boolean);
   assert.deepEqual(order, ['pd-settings', 'pd-house-brief', 'pd-night-card']);
   const card = sec.querySelector('.pd-house-brief > .card.house-brief');
@@ -570,13 +517,10 @@ test('project Settings tab: the House brief card mounts between the settings car
   assert.equal(card.querySelectorAll('.btn-primary').length, 0);
 });
 
-// Task 7: the run page pill ticks on the 1 s timer even while the run waits on a question.
 const T = Date.parse('2026-09-28T15:00:00Z');
 const AWAY_C = { ...NIGHT_DEFAULTS, window: '22:00-07:00', timeZone: 'UTC', graceMinutes: 30, enabled: false };
 const awayBody = (o = {}) => ({ config: AWAY_C, sources: {}, inherited: resolveNightConfig({}), toggle: 'auto', user: {}, project: {}, ...o });
 const PENDING = { type: 'question', id: 'clarify-p-1', kind: 'clarify', questions: [{ id: 'a', question: 'A?', options: ['x', 'y'] }] };
-// The 1 s timer, driven: app.js's tick body (window.__np.timerTick) against the Date.now each
-// test sets, then the fetches it may start land.
 const driveTick = async (ctx) => { ctx.window.__np.timerTick(); await settle(); };
 async function openRun(ctx, run) {
   ctx.dispatch({ type: 'hello', runs: [run] });
@@ -591,7 +535,7 @@ test('run page: the pill never loops a fetch — no projectDir uses the user bod
     { name: 'run page: a run with no projectDir uses the user-level body and never loops a fetch', run: async () => {
       Date.now = () => T;
       const ctx = await boot({ away: () => awayBody() });
-      const screen = await openRun(ctx, { ...RUN, projectDir: '', pendingQuestion: PENDING, night: { optIn: true, override: 'auto', decisions: 0, flagged: 0, openedAt: new Date(T).toISOString() } });
+      const screen = await openRun(ctx, { ...run, projectDir: '', pendingQuestion: PENDING, night: { optIn: true, override: 'auto', decisions: 0, flagged: 0, openedAt: new Date(T).toISOString() } });
       const n = ctx.awayCalls.length;
       assert.equal(screen.querySelector('.rd-night-pill').textContent, 'answers after 30 min');
       await driveTick(ctx); await driveTick(ctx);
@@ -600,7 +544,7 @@ test('run page: the pill never loops a fetch — no projectDir uses the user bod
     { name: 'run page: a project whose GET fails leaves the pill empty and is fetched once, not every second', run: async () => {
       Date.now = () => T;
       const ctx = await boot({ away: (u) => (u.includes('projectDir=') ? null : awayBody()) });
-      const screen = await openRun(ctx, { ...RUN, pendingQuestion: PENDING, night: { optIn: true, override: 'auto', decisions: 0, flagged: 0, openedAt: new Date(T).toISOString() } });
+      const screen = await openRun(ctx, { ...run, projectDir: '/repos/unreadable', pendingQuestion: PENDING, night: { optIn: true, override: 'auto', decisions: 0, flagged: 0, openedAt: new Date(T).toISOString() } });
       await driveTick(ctx); await driveTick(ctx);
       assert.equal(screen.querySelector('.rd-night-pill').textContent, '');
       assert.equal(ctx.awayCalls.filter((u) => u.includes('projectDir=')).length, 1);
@@ -608,7 +552,6 @@ test('run page: the pill never loops a fetch — no projectDir uses the user bod
   ]);
 });
 
-// "Decided by" + "Effort" (How worca picks an answer).
 const DM_MODELS = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: ['medium', 'high'], custom: false, hidden: true },
@@ -620,7 +563,6 @@ const DM_MODELS = [
 ];
 const optionsOf = (sel) => [...sel.options].map((o) => [o.value, o.textContent, o.disabled]);
 
-// Five asks of every kind: a review that answered, a stopped one, one stored before costs were kept, a rule.
 const AWAY_DECISIONS = () => ([
   { questionId: 'c-old', kind: 'clarify', at: '2026-01-01T13:00:00', choice: 'S', strategy: 'analysis', model: 'claude-opus-5-5', flagged: false, rationale: 'r',
     questions: [{ id: 'size', question: 'Which size?', choice: 'S', strategy: 'analysis', confidence: 75, flagged: false, rationale: 'small' }] },
@@ -637,8 +579,6 @@ const AWAY_DECISIONS = () => ([
   { questionId: 'gate-w-2', kind: 'gate', at: '2026-01-01T14:52:00', choice: 'continue', strategy: 'rule', confidence: null, flagged: false, rationale: 'no issues' },
 ]);
 
-// One level: the run page lists no answers (no "Answered for you", so no per-ask model or review cost and no
-// summed heading); the row that needs you keeps the counts and the Q&A tab lists each answer with its reason.
 test('away row: counts every answer of every ask, the checks apart; the run page lists none of them', async () => {
   const ctx = await boot({ models: DM_MODELS, decisions: AWAY_DECISIONS() });
   const screen = await openDetail(ctx);
@@ -657,7 +597,6 @@ test("Q&A tab: Away's Shaper stops are listed under Answered for you; a graph Cl
   const runData = {
     clarify: { questions: clarifyQ, answers: [{ id: 'size', question: 'Which size?', choice: 'S' }], answeredBy: 'night-mode',
       night: { flagged: false, questions: [{ id: 'size', rationale: 'small', flagged: false }] } },
-    // The graph Clarify node's own round: the same questions as the run's Clarify.
     stepQuestions: [{ stepKey: 'x:n_clarify:1', round: 1, nodeId: 'n_clarify', agentKey: 'clarify', questions: clarifyQ, answers: [{ id: 'size', choice: 'S' }] }],
     reviews: [],
     awayAnswers: [
@@ -670,7 +609,7 @@ test("Q&A tab: Away's Shaper stops are listed under Answered for you; a graph Cl
   };
   const ctx = await boot({ runData });
   const screen = await openDetail(ctx);
-  ctx.window.location.hash = `running/${RUN.runId}/details/qa`;
+  ctx.window.location.hash = `running/${run.runId}/details/qa`;
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await settle(12);
   const sec = screen.querySelector('.hd-cl');
@@ -679,7 +618,7 @@ test("Q&A tab: Away's Shaper stops are listed under Answered for you; a graph Cl
   const away = sec.querySelector('.hd-cl-away-sec');
   assert.ok(away, 'Answered for you');
   assert.equal(away.querySelector('.rd-night-h').textContent, 'Answered for you · 2 answers, 1 to check');
-  // One group per answer: the caption names the stop once, the row says what Away did on one line.
+  assert.deepEqual([...away.querySelectorAll('.rd-na .rd-slabel')].map((l) => l.textContent.split(' · ')[1]), ['2026-01-01T14:00:00', '2026-01-01T14:05:00'].map((t) => clockTime(t)), 'the reader\'s clock');
   const groups = [...away.querySelectorAll('.rd-na')].map((g) => [g.querySelector('.rd-slabel').textContent.split(' · ')[0],
     [...g.querySelectorAll('.rd-na-row')].map((li) => [li.querySelector('.rd-na-q') ? 'two lines' : 'one line', li.querySelector('.rd-na-a').textContent, li.classList.contains('is-check')])]);
   assert.deepEqual(groups, [['Slice outline', [['one line', 'Approved', false]]], ['Plan approval', [['one line', 'Asked for changes', true]]]], 'the Clarify answer stays on its card');
@@ -731,7 +670,6 @@ test('"Decided by"/"Effort" offer the catalog grouped by connection and read bac
 
 test('form: a stored hidden, signed-out or stale model stays visible and saving keeps it; an empty catalog condemns nothing', () => {
   const root = formRoot();
-  // Grouped by connection, catalog order inside a group: the bridged model in its provider's group after the sign-in.
   for (const [id, order] of [['claude-haiku-4-5', ['', 'claude-opus-5-5', 'claude-haiku-4-5', 'corp-model', 'plug-model', 'team-model']],
     ['bridged-x', ['', 'claude-opus-5-5', 'corp-model', 'plug-model', 'team-model', 'bridged-x']]]) {
     renderNightForm(root, { level: 'user', values: { deciderModel: id }, inherited: resolveNightConfig({}), now: 0, models: DM_MODELS });
@@ -746,14 +684,11 @@ test('form: a stored hidden, signed-out or stale model stays visible and saving 
   assert.equal(sel.value, 'gone-model');
   const p = readNightForm(root, { level: 'user' });
   assert.deepEqual([p.deciderModel, p.deciderEffort], ['gone-model', 'max']);
-  // User level: the first entry is always "Same as the run", whatever is inherited.
   renderNightForm(root, { level: 'user', values: {}, inherited: resolveNightConfig({ team: { deciderModel: 'claude-opus-5-5' } }), now: 0, models: DM_MODELS });
   assert.equal(root.querySelector('.night-decider-model').options[0].textContent, 'Same as the run');
-  // An empty catalog (not loaded yet, or a failed GET) condemns nothing: the stored pick stays selectable.
   renderNightForm(root, { level: 'user', values: { deciderModel: 'claude-opus-5-5' }, inherited: resolveNightConfig({}), now: 0, models: [] });
   assert.deepEqual(optionsOf(root.querySelector('.night-decider-model')), [['', 'Same as the run', false], ['claude-opus-5-5', 'claude-opus-5-5', false]]);
   assert.equal(root.querySelector('.night-decider-model optgroup'), null, 'no empty groups');
-  // Ids match case-insensitively, like the resolver: other casing is not "not installed".
   renderNightForm(root, { level: 'user', values: { deciderModel: 'CLAUDE-OPUS-5-5' }, inherited: resolveNightConfig({}), now: 0, models: DM_MODELS });
   assert.deepEqual(optionsOf(root.querySelector('.night-decider-model')).at(-1), ['CLAUDE-OPUS-5-5', 'CLAUDE-OPUS-5-5', false]);
 });

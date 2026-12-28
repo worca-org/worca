@@ -1,8 +1,7 @@
-// test/requirements-view-note.test.mjs — the Requirements page's own Start goes through the run setup overlay's note step
-// (Auto included), asks before a second live run, re-sends the note after a NOT_READY, and the runs list shows each start's note.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
 for (const k of ['document', 'location', 'Event', 'HTMLElement', 'window']) Object.defineProperty(globalThis, k, { value: k === 'window' ? window : window[k], configurable: true, writable: true });
@@ -147,6 +146,47 @@ test('a conflicting note started anyway sends noteOverrides; a NOT_READY answer 
 
 const LIVE = [start({ run: { status: 'running', phase: 'plan', costUsd: 0.1, href: '#running/r0' } })];
 
+test('Escape while the note is checked is Cancel: the check is stopped, nothing is asked, and no run starts', async () => {
+  const calls = fakeApi({ ...BASE(() => feature()), 'POST /api/requirements/4/start': STARTED });
+  const answer = globalThis.fetch;
+  let release;
+  let signal = null;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (!url.endsWith('/note-check')) return answer(url, opts);
+    signal = opts.signal;
+    await new Promise((r) => { release = r; });
+    return answer(url, opts);
+  };
+  const { host, view, opened } = make();
+  await view.show('feature/4');
+  host.querySelector('[data-ui="start-go"]').click();
+  await settle();
+  type(ui('runsetup-note'), 'Use the new button');
+  ui('runsetup-go').click();
+  await settle();
+  assert.equal(signal.aborted, false, 'the note check is out');
+  pressEscape(window);
+  await settle(2);
+  assert.equal(discardPrompt(document), null, 'the note is not asked about: the start would go on behind the question');
+  assert.equal(overlay(), null, 'the overlay is closed');
+  assert.equal(signal.aborted, true, 'the charged check is stopped');
+  release();
+  await settle();
+  assert.equal(posts(calls, 'start').length, 0, 'nothing starts after it');
+  assert.deepEqual(opened, []);
+
+  host.querySelector('[data-ui="start-go"]').click();
+  await settle();
+  type(ui('runsetup-note'), 'Use the new button');
+  pressEscape(window);
+  await settle(2);
+  assert.ok(discardPrompt(document), 'a typed note is not dropped without a question');
+  discardChanges(document);
+  await settle(2);
+  assert.equal(overlay(), null);
+  host.remove();
+});
+
 test('a live run: the confirm comes before the overlay, Cancel stops, and confirming sends confirmRunning', async () => {
   const calls = fakeApi({ ...BASE(() => feature({ state: 'ready', starts: LIVE })), 'POST /api/requirements/4/start': STARTED });
   const { host, view } = make();
@@ -170,6 +210,18 @@ test('a live run: the confirm comes before the overlay, Cancel stops, and confir
   host.remove();
 });
 
+test('a last run that has ended asks nothing: Start opens the overlay at once', async () => {
+  fakeApi(BASE(() => feature({ starts: [start()] })));
+  const { host, view } = make();
+  await view.show('feature/4');
+  host.querySelector('[data-ui="start-go"]').click();
+  await settle();
+  assert.equal(ui('run-confirm-go'), null, 'no question about a run that is over');
+  assert.ok(overlay());
+  overlay()?.remove();
+  host.remove();
+});
+
 test('a server RUN_IN_PROGRESS answer stays in the overlay and the next press sends confirmRunning', async () => {
   const calls = fakeApi({ ...BASE(() => feature()),
     'POST /api/requirements/4/start': (c) => (c.body.confirmRunning ? STARTED
@@ -180,7 +232,7 @@ test('a server RUN_IN_PROGRESS answer stays in the overlay and the next press se
   await settle();
   ui('runsetup-go').click();
   await settle();
-  assert.match(overlay().textContent, new RegExp(RUN_IN_PROGRESS_TEXT));
+  assert.ok(overlay().textContent.includes(`${RUN_IN_PROGRESS_TEXT} Press Start again to start another.`), 'it says what the next press does');
   ui('runsetup-go').click();
   await settle();
   assert.deepEqual(posts(calls, 'start').map((c) => c.body), [{ workflowId: 'wf_auto' }, { workflowId: 'wf_auto', confirmRunning: true }]);
@@ -235,7 +287,7 @@ test('a start the guardrails refuse for a step\'s harness asks once; Allow ungua
   ui('runsetup-go').click(); await settle();
   assert.deepEqual([posts(calls, 'start').length, document.querySelector('.req-runsetup-msg').textContent], [1, 'Start cancelled.']);
   m.host.remove();
-  overlay()?.remove();   // a cancelled start leaves the overlay open, on the body
+  overlay()?.remove();
 });
 
 test('a harness refusal the consent cannot lift asks nothing and reads as the server says', async () => {
@@ -248,7 +300,7 @@ test('a harness refusal the consent cannot lift asks nothing and reads as the se
   ui('runsetup-go').click(); await settle();
   assert.deepEqual([asked, posts(calls, 'start').length, document.querySelector('.req-runsetup-msg').textContent, m.opened], [[], 1, hard.error, []]);
   m.host.remove();
-  overlay()?.remove();   // the refusal leaves the overlay open, on the body
+  overlay()?.remove();
 });
 test('a consented resend after a harness refusal keeps the note', async () => {
   const refusal = { error: 'Plan runs on OpenAI Codex.', code: 'engine-refused', overridable: true };
@@ -257,7 +309,7 @@ test('a consented resend after a harness refusal keeps the note', async () => {
   await m.view.show('feature/4');
   m.host.querySelector('[data-ui="start-go"]').click(); await settle();
   type(ui('runsetup-note'), 'Keep it small');
-  ui('runsetup-go').click(); await settle(16);   // note-check, the refusal, the ask, the resend
+  ui('runsetup-go').click(); await settle(16);
   const sent = posts(calls, 'start').map((c) => c.body);
   assert.deepEqual(sent, [{ workflowId: 'wf_auto', note: 'Keep it small' }, { ...sent[0], allowUnguardedEngine: true }]);
   assert.deepEqual([m.opened, overlay()], [['r9'], null]);

@@ -1,24 +1,17 @@
-// tools/parity/crawl-compare.mjs — normalisation, control masks, A-vs-B comparison, coverage and the report (D3, D6).
 const ID = [[/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<uuid>'], [/\bask_[0-9a-f]{8}\b/g, '<thread>'],
   [/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z?\b/g, '<iso>'], [/\b1[6-9]\d{11}\b/g, '<epoch-ms>'],
-  // client-made random ids (a dev-vs-dev smoke masked these): Ask suggestion ids and workflow graph node ids
   [/\bask-suggest-[a-z0-9]{8}\b/g, 'ask-suggest-<id>'], [/\bn_[a-z0-9]{8}\b/g, 'n_<id>'],
-  // every server listens on its own free port, and it leaks into page text (a failed dynamic import names its URL)
   [/\b(127\.0\.0\.1|localhost):\d{2,5}\b/g, '$1:<port>']];
-/** Ids and timestamps only (the request's normalisation); everything else that drifts is the control pass's job. */
 export const normalizeLine = (l) => ID.reduce((s, [re, to]) => s.replace(re, to), l);
 const byId = (recs) => new Map(recs.map((r) => [r.id, r]));
 const domMap = (lines) => new Map(lines.map((l) => { const i = l.indexOf('\t'); return [l.slice(0, i), l.slice(i + 1)]; }));
 const callKey = (n) => n.split(' ').slice(0, 2).join(' ');
-/** The non-GET /api calls a plain load of a screen makes (History's POST /api/history/pr lookup): `mutated` ignores them. */
 export const loadCalls = (net) => new Set(net.filter((n) => { const [m, p = ''] = n.split(' '); return m !== 'GET' && p.startsWith('/api/'); }).map(callKey));
-/** A non-GET /api call the screen's own load does not make dirties the state (D8): the server restarts from the template. */
 export const mutated = (net, load = new Set()) => net.some((n) => { const [m, p = ''] = n.split(' '); return m !== 'GET' && p.startsWith('/api/') && !load.has(callKey(n)); });
 
 export const UNEXPLAINED = 'unexplained';
 const noDigits = (s) => String(s).replace(/\d+/g, '#');
 const noClass = (s) => String(s).replace(/\sclass="[^"]*"/, '');
-/** Why one DOM line differs between A1 and A2 (D10); unexplained fails verify row h. */
 export function domWhy(va, vb) {
   if (va === undefined || vb === undefined) return 'element on one control side only';
   if (noDigits(va) === noDigits(vb)) return 'a number differs (count or time)';
@@ -26,10 +19,6 @@ export function domWhy(va, vb) {
   return UNEXPLAINED;
 }
 
-/**
- * Every field where A1 and A2 (the same tree, twice) differ becomes a mask: { id, field, path?, key?, rect?, message?, why }.
- * `why` is computed from the two values (D10), never typed by hand.
- */
 export function deriveMasks(a1, a2, { pngDiff = null } = {}) {
   const masks = []; const B = byId(a2);
   for (const r of a1) {
@@ -46,10 +35,6 @@ export function deriveMasks(a1, a2, { pngDiff = null } = {}) {
   return masks;
 }
 
-/**
- * A (A1) vs one B. `pngDiff(hashA, hashB, rects)` → { pixels, diff } with masked rects ignored (crawl.mjs gives it).
- * level 'screen' (D7): only A's screen records are compared, so a B crawled without elements is not "missing" them.
- */
 export function compareCrawls(a, b, masks, { pngDiff = null, level = 'full' } = {}) {
   const A = level === 'screen' ? a.filter((r) => r.kind === 'screen') : a;
   const m = (id, field) => masks.filter((x) => x.id === id && x.field === field);
@@ -85,15 +70,8 @@ export const crawlSummary = (r) => `${r.coverage.screens} screens, ${r.coverage.
   + `${r.masks.length} masks; ${r.comparisons.map((c) => `${c.label}${c.level === 'screen' ? ' (screens)' : ''} ${c.diffs.length} diffs`).join(', ')}`;
 
 const md = (s) => String(s ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').replace(/`/g, "'");
-/** Record id `route|variant|flags|element|step` → its five parts. */
 export const idParts = (id) => { const p = String(id).split('|'); return { route: p[0], variant: p[1], flags: p[2], element: p.slice(3, -1).join('|'), step: p.at(-1) }; };
 
-/**
- * report.md: Coverage (screens, routes registered/visited + the unvisited/unfillable list, elements found / exercised /
- * skipped by reason), External apps (stubbed and real launches), Masks (counts per reason, then one row each: record,
- * field, path/key/rect/message, why), per-B Differences (screen, variant,
- * flags, element, step, field, detail, diff image link).
- */
 export function renderCrawlReport(r) {
   const c = r.coverage;
   const out = [`# Differential crawl — ${r.pass ? 'PASS' : 'FAIL'}`, '',

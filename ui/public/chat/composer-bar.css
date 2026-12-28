@@ -1,7 +1,3 @@
-/* ===== Chat: composer bar, compact ===== */
-/* The web app's composer row (ask-panel.mjs buildComposer marks it data-bar="compact"). The browser extension's row and
-   Design's own rows carry no mark, so nothing here reaches them. Tokens only. A tip has no box at rest: a laid-out tip
-   at opacity 0 would add to the hero's scrollable width. */
 .chat-page .ask-composer-row[data-bar="compact"]{gap:2px;}
 .ask-composer-row[data-bar="compact"] > :is(.ask-send,.ask-stop){margin-left:6px;}
 .ask-composer-row[data-bar="compact"] [data-tip]{position:relative;}
@@ -38,12 +34,7 @@
 .ask-composer-row[data-bar="compact"] > .ask-voice > .ask-voice-caret{width:20px;border-color:var(--line-2);border-width:1px 1px 1px 0;border-radius:0 var(--r-sm) var(--r-sm) 0;background:var(--panel);color:var(--ink-2);}
 .ask-composer-row[data-bar="compact"] > .ask-voice > .ask-voice-caret:hover:not(:disabled){background-color:var(--btn-hover);color:var(--ink);}
 .ask-composer-row[data-bar="compact"] > .ask-voice > .ask-voice-mic.is-on + .ask-voice-caret{border-color:var(--ink);}
-/* A Design gear's popup (a design chat's lent one, the home's format gear) sits inside the row: the narrow-conversation and phone rules (chat-shell.css)
-   that hide every .chat-page model-button engine and effort would cut its Lead and Builders words. */
 .ask-composer-row[data-bar="compact"] .dz-set-pop .dz-model-btn > :is(.ask-model-btn-engine,.ask-model-btn-effort):not([hidden]){display:inline;}
-/* Fit (ask-panel.mjs fitBar): chat-shell.css hides the arrow, the effort and the engine by width
-   alone; the compact row measures itself (tips off) and gives up parts one tier at a time. Only the row's own children
-   (">"): the Design gear's popup holds .ask-model-btn pickers. This block stays last. */
 .ask-composer-row[data-bar="compact"][data-measure] [data-tip]::after{display:none;}
 .chat-page .ask-composer-row[data-bar="compact"] > .ask-voice > .ask-voice-caret:not([hidden]){display:inline-flex;}
 .chat-page .ask-composer-row[data-bar="compact"] > .ask-model-btn > .ask-model-btn-effort:not([hidden]){display:inline;}

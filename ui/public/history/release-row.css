@@ -1,4 +1,3 @@
-/* ---------- History detail: the release row (plan 08, slice 08-2: moved out of chat/chat-action.css) ---------- */
 .release-row{display:flex;flex-direction:column;gap:2px;font-size:12px;min-width:0;}
 .release-row-edit{padding:0;border:0;background:none;color:var(--blue-ink-strong);font:inherit;cursor:pointer;}
 .release-row-add{align-self:flex-start;}

@@ -50,7 +50,7 @@ test('applies do not depend on animation frames: a hidden tab still lands text',
   b.send('section', { id: 'hero', rev: 1, html: '<section>a</section>', final: false });
   b.clock.tick(125);
   b.send('section', { id: 'hero', rev: 2, html: '<section>b</section>', final: false });
-  assert.equal(b.of('applied').length, 2);   // clock.frame() was never called
+  assert.equal(b.of('applied').length, 2);
 });
 test('settle: WAAPI on top-most new elements only, at most 250 ms, no attribute added', () => {
   const b = bootBridge({ html: SLOT_HERO, animate: true });
@@ -90,7 +90,6 @@ test('a write that throws inside the beat costs only its own apply-failed: CSS g
   b.send('section', { id: 'hero', rev: 1, html: '<section>new</section>', final: false });
   b.send('css', { file: 'global', rev: 1, text: '.g{x:y}', final: false });
   b.send('section', { id: 'b', rev: 1, html: '<p>b</p>', final: false });
-  // The bridge takes document's methods at boot, so the CSS write is made to fail where it adds its style to <head>.
   const head = b.doc.head;
   head.appendChild = () => { throw new Error('css boom'); };
   b.clock.tick(125);
@@ -103,7 +102,6 @@ test('a write that throws inside the beat costs only its own apply-failed: CSS g
 });
 test('a final the beat already wrote is skipped by the zero-delay timer', () => {
   const b = bootBridge({ html: SLOT_HERO });
-  // Due with the beat but queued before it: the final arrives on the beat's tick, and the beat runs first.
   b.win.setTimeout(() => b.send('section', { id: 'hero', rev: 2, html: '<section>b</section>', final: true }), 125);
   b.send('section', { id: 'hero', rev: 1, html: '<section>a</section>', final: false });
   b.clock.tick(125);

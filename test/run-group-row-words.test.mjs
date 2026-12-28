@@ -1,4 +1,3 @@
-// test/run-group-row-words.test.mjs — the group row's words (group row plan, Task 1 and Task 4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { groupRowLine, groupPrNumber } from '../src/shared/run-group-row-words.mjs';
@@ -6,7 +5,7 @@ import { groupRow } from '../ui/public/runs-list.mjs';
 import { GROUP_ROW_STATES, ROW_TIME, rowAt, NOW } from './fixtures/group-row-states.mjs';
 import { GROUP_CARD_STATES } from './fixtures/group-card-states.mjs';
 
-const opts = { time: ROW_TIME, at: rowAt };
+const opts = { time: ROW_TIME, at: rowAt, now: NOW };
 
 for (const s of GROUP_ROW_STATES) {
   test(`board ${s.board} ${s.key} (${s.kind}): the line`, () => {
@@ -43,6 +42,7 @@ test('archived, planning, growth stop, not-started', () => {
 
 test('paused for another reason, unknown PR, several PRs', () => {
   const p = state('paused');
+  assert.deepEqual(groupRowLine(p, { ...opts, now: NOW + 100 * 60e3 }), { lead: 'Paused at run 3', rest: ['usage limit'] }, 'the limit has reset: the run did not go on');
   const members = p.members.map((m) => (m.model === p.model.current ? { ...m, run: { ...m.run, pauseReason: 'cost_total' } } : m));
   assert.deepEqual(groupRowLine(clone(p, { members }), opts), { lead: 'Paused at run 3', rest: ['total budget'] });
   const r = state('ready');
@@ -51,10 +51,8 @@ test('paused for another reason, unknown PR, several PRs', () => {
   const prs = [11, 12, 13].map((n, i) => ({ ...rv.members[i % rv.members.length], model: { ...rv.members[i % rv.members.length].model, pr: { id: 'ready', number: n, url: `https://x/pull/${n}` } } }));
   const three = groupRowLine(clone(rv, { model: { ...rv.model, pr: null }, members: prs }), opts);
   assert.deepEqual(three.rest, ['3 PRs in review']);
-  // one merged and one open PR: only the open one counts as "in review"
   const mixed = groupRowLine(clone(rv, { model: { ...rv.model, pr: null }, members: prs.slice(0, 2).map((m, i) => ({ ...m, model: { ...m.model, pr: { ...m.model.pr, id: i ? 'merged' : 'ready' } } })) }), opts);
   assert.deepEqual(mixed.rest, ['PR #11 in review']);
-  // a PR already in its base is no group PR
   const inBase = clone(rv, { model: { ...rv.model, pr: { id: 'ready', number: 5, url: 'https://x/pull/5', inBase: true } } });
   assert.equal(groupPrNumber(clone(inBase, { members: inBase.members.map((m) => ({ ...m, model: { ...m.model, pr: { id: 'ready', number: 5, url: 'https://x/pull/5', inBase: true } } })) })), 5);
 });
@@ -126,4 +124,36 @@ test('groupPrNumber and the PR counts skip closed and in-base PRs, and open ones
   const base = (a, b) => clone(rv, { model: { ...rv.model, pr: null }, members: rv.members.map((m, i) => ({ ...m, model: { ...m.model, pr: i === 0 ? a : i === 1 ? b : null } })) });
   assert.deepEqual(groupRowLine(base(pr(7, { inBase: true }), pr(8)), opts).rest, ['PR #8 in review']);
   assert.deepEqual(groupRowLine(base(pr(7, { id: 'closed' }), pr(8)), opts).rest, ['PR #8 in review']);
+});
+
+test('a sequence that will still open its own PR reads Opening on its row, with no current run', () => {
+  const done = (n) => ({ position: n, title: `Run ${n}`, pipelineId: `p${n}`, kind: 'hist', run: { status: 'done' } });
+  const item = groupRow({ id: 'seq_1', groupKind: 'sequence', title: 'T', opens: { mode: 'one', opensItself: true }, members: [done(1), done(2)] }, { now: NOW });
+  assert.deepEqual(groupRowLine(item, opts).lead, 'Opening its pull request');
+});
+
+test('a sequence stopped at a last run that delivered nothing: the list line leads with the stop, never Ready to ship', () => {
+  const run = (st) => GROUP_CARD_STATES.find((s) => s.key === 'ready').row.members[0].run;
+  const row = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', stop: { position: 2, title: 'R2', reason: 'no-changes', waiting: 0, alsoSkips: [] },
+    members: [1, 2].map((i) => ({ position: i, title: `R${i}`, pipelineId: `p${i}`, canPr: true, run: { ...run(), ...(i === 2 ? { nothingChanged: true } : {}) } })) }, { now: NOW });
+  const got = groupRowLine(row, opts);
+  assert.equal(got.lead, 'Run 2 changed nothing');
+  assert.doesNotMatch(JSON.stringify(got), /Ready to ship/);
+});
+
+test('a sequence stopped at run 1 that changed nothing, with 1 run waiting: one short line', () => {
+  const run = GROUP_CARD_STATES.find((s) => s.key === 'ready').row.members[0].run;
+  const row = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', stop: { position: 1, title: 'R1', reason: 'no-changes', waiting: 1, alsoSkips: [] },
+    members: [1, 2].map((i) => ({ position: i, title: `R${i}`, pipelineId: `p${i}`, canPr: true, run: { ...run, ...(i === 1 ? { nothingChanged: true } : {}) } })) }, { now: NOW });
+  const got = groupRowLine(row, opts);
+  assert.equal(got.lead, 'Run 1 changed nothing');
+  assert.match(got.rest[0], /^1 run waits/);
+});
+
+test('a settled sequence with nothing to ship (every run skipped, or none kept a branch) has a row line and no current run', () => {
+  const row = (over) => groupRow({ id: 'g', groupKind: 'sequence', title: 'T',
+    members: [1, 2].map((i) => ({ position: i, title: `R${i}`, pipelineId: `p${i}`, kind: 'hist', run: { status: 'done' }, canPr: false, ...over })) }, { now: NOW });
+  for (const over of [{}, { skipped: true }]) {
+    assert.deepEqual(groupRowLine(row(over), opts), { lead: 'Nothing to ship', rest: [ROW_TIME] });
+  }
 });

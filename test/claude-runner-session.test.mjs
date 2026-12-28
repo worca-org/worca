@@ -1,7 +1,3 @@
-// test/claude-runner-session.test.mjs
-// buildClaudeArgs is a new pure export; the mock runner emits a deterministic
-// session event and logs a resume marker. NOTE: mock markers are `KEY: value`
-// lines (parseMarkers at claude-runner.mjs:341) — NOT `KEY=value`.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, chmod } from 'node:fs/promises';
@@ -22,8 +18,6 @@ after(async () => {
   await Promise.all(tmpDirs.map((d) => rm(d, { recursive: true, force: true })));
 });
 
-// The real-path test below needs mock OFF to exercise the spawn parser; guard
-// against env leakage. (Mock tests are unaffected: they pass `mock: true`.)
 let prevMock, prevOrch;
 beforeEach(() => {
   prevMock = process.env.WORCA_MOCK;
@@ -36,7 +30,6 @@ afterEach(() => {
   if (prevOrch === undefined) delete process.env.ORCH_MOCK; else process.env.ORCH_MOCK = prevOrch;
 });
 
-/** Write an executable fake `claude` that mimics a given stdout/stderr/exit. */
 async function fakeBin(dir, { stdout = '', stderr = '', code = 0 } = {}) {
   const path = join(dir, 'fake-claude.sh');
   const lines = ['#!/bin/sh'];
@@ -50,7 +43,6 @@ async function fakeBin(dir, { stdout = '', stderr = '', code = 0 } = {}) {
   return path;
 }
 
-// Unknown MOCK_ROLE -> runMock's default branch: no filesystem side effects.
 const MOCK_PROMPT = 'do the thing\nMOCK_ROLE: sessiontest\nMOCK_CYCLE: 2';
 
 test('buildClaudeArgs: --resume <sid> only when resumeSessionId is set', async () => {
@@ -78,9 +70,6 @@ test('mock emits a session event with a deterministic id', async () => {
   assert.equal(s.sessionId, 'mock-session-sessiontest-c2');
 });
 
-// Real spawn path (no mock): the stream-json parser must translate the CLI's
-// `{"type":"system","subtype":"init","session_id":...}` line into our
-// `{type:'session', sessionId}` event (claude-runner.mjs:249-251).
 test('real path: system/init surfaces {type:"session", sessionId}', POSIX_SHIM, async () => {
   const dir = await makeTmpDir();
   const bin = await fakeBin(dir, {
@@ -94,7 +83,6 @@ test('real path: system/init surfaces {type:"session", sessionId}', POSIX_SHIM, 
   assert.equal(events.find((e) => e.type === 'session')?.sessionId, 'sess-real-1');
 });
 
-// ── Session groups, Task 39: a host turn reads the runner's RAW envelopes (its demux routes them) ──
 test('rawEvents: the raw envelopes reach onEvent unchanged; without it, only the normalized vocabulary', POSIX_SHIM, async () => {
   const dir = await makeTmpDir();
   const bin = await fakeBin(dir, { code: 0, stdout:

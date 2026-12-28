@@ -9,7 +9,6 @@ function checkGlob(glob) {
   if ((glob.match(/\*+/g) || []).length > MAX_STARS) throw new TypeError('invalid glob');
 }
 
-// Expand the first {a,b} group (nesting supported) into plain alternatives.
 function expandBraces(glob) {
   const open = glob.indexOf('{');
   if (open === -1) return [glob];

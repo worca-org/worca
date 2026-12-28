@@ -1,6 +1,3 @@
-// test/engine-cli-guard.test.mjs — static guard: engine CLIs are only ever started through the shared
-// resolver (exec-cli.mjs for probes, superviseSpawn with `cli:` for runs), never through a raw
-// child_process call or a shell, so a new call site cannot forget to resolve a Windows .cmd shim.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -10,9 +7,6 @@ import { fileURLToPath } from 'node:url';
 const DIR = fileURLToPath(new URL('../src/core/engines/', import.meta.url));
 const files = readdirSync(DIR).filter((f) => f.endsWith('.mjs')).map((f) => [f, readFileSync(join(DIR, f), 'utf8')]);
 
-// spawn.mjs: the one run spawn (+ taskkill). exec-cli.mjs: the one probe execFile.
-// project-files.mjs: `git` via execFileSync — not an engine CLI.
-// mock-design.mjs: the mock lead runs the picture kit with `process.execPath` (node) — not an engine CLI.
 const ALLOWED = new Set(['spawn.mjs', 'exec-cli.mjs', 'project-files.mjs', 'mock-design.mjs']);
 
 test('no engine file imports child_process except the allowlist', () => {

@@ -1,9 +1,3 @@
-// test/ui-workspace-map-tab.test.mjs — jsdom boot tests for the workspace page's Map tab
-// (#workspaces/<id>/map, spec D17): the lazy GET /map, the routes every override calls (PUT / POST /
-// DELETE / render) followed by a reload of the list and the tab, the frames that reload it, the
-// filters (graph pair by click and by keyboard, coverage chip, selects), the add-form draft, focus
-// and scroll that survive a repaint, Regenerate after a description save, and Re-scan from the
-// empty state. Edge ids are real (x_ / m_ + 12 hex): P5 answers 400 to any other id.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,7 +8,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { assertRunIcon } from './helpers/run-icon.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -40,8 +33,6 @@ const MAP = {
   order: [['shared-lib'], ['billing-api'], ['web']], cycles: [], graph: { mode: 'none', file: null, nodes: 0, bridges: 0 }, stats: {}, errors: [],
 };
 const EMPTY_OV = { version: 1, edges: {}, manual: [] };
-// The GET /map payload (P5): the overrides doc from the edge states and the manual edges; edges =
-// P1 effectiveEdges order (from, to, kind, display), a manual edge in P1 v2's synthetic shape.
 const byEdge = (a, b) => `${a.from}|${a.to}|${a.kind}|${a.display}`.localeCompare(`${b.from}|${b.to}|${b.kind}|${b.display}`);
 const payloadOf = ({ states = {}, manual = [], origin = 'generated', map = MAP } = {}) => ({
   map, synthesis: null, descriptionOrigin: origin,
@@ -59,7 +50,6 @@ class WSStub {
 }
 const ok = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
 
-// A tiny server: GET /map answers `server.payload`; every call is logged as "METHOD path body".
 async function boot({ payload = payloadOf(), route = null } = {}) {
   const server = { payload, calls: [], workspaces: WS };
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
@@ -166,7 +156,6 @@ test('frames: map and scan actions reload a built tab; other actions do not; the
   ws().deliver({ type: 'workspaces-changed', action: 'scan-updated' });
   await settle();
   assert.equal(gets(server), 3);
-  // A member change prunes the stored map (a removed member's edges and reviews leave it).
   ws().deliver({ type: 'workspaces-changed', action: 'members' });
   await settle();
   assert.equal(gets(server), 4, 'a member change reloads the map');
@@ -205,7 +194,6 @@ test('filters: a graph pair by click, Enter or Space filters the table (keeping 
       assert.equal(mapSec(doc).querySelector('select.wm-filter[data-filter="kind"]').value, 'pkg');
     } },
     { name: 'Space on a focused pair filters the table like Enter and never scrolls the page', run: async () => {
-      // The first row left a member and a kind filter on: clear them first.
       click(window, mapSec(doc).querySelector('.wm-filters button[data-filter="all"]'));
       await settle(2);
       assert.deepEqual(rows(doc), [`${X_PKG}:auto`, `${X_HTTP}:auto`]);
@@ -292,8 +280,6 @@ test('a second press while the first request runs sends nothing', async () => {
   assert.equal(server.calls.filter((c) => c.startsWith('PUT ')).length, 1);
 });
 
-// Chrome's focus fixup moves the focus off a button that turns disabled; jsdom keeps it (and
-// ignores blur() on a disabled button), so these tests drop it by hand.
 function dropFocus(doc) {
   const away = doc.createElement('input');
   doc.body.append(away);
@@ -313,9 +299,9 @@ test('reload races around an override: a newer frame reload still lands the keyb
           if (opts.method === 'PUT') return putGate.then(() => { s.payload = payloadOf({ states: { [X_PKG]: 'rejected' } }); return ok({ overrides: EMPTY_OV }); });
           if (u !== `/api/workspaces/${ID}/map` || (opts.method || 'GET') !== 'GET') return null;
           maps += 1;
-          if (maps === 1) return null;                                      // the tab's first load answers at once
-          const payload = s.payload;                                         // what the server holds when the GET arrives
-          return new Promise((r) => mapGates.push(() => r(ok(payload))));   // later loads wait for the test
+          if (maps === 1) return null;
+          const payload = s.payload;
+          return new Promise((r) => mapGates.push(() => r(ok(payload))));
         },
       });
       await go(window, `workspaces/${ID}/map`);
@@ -325,13 +311,13 @@ test('reload races around an override: a newer frame reload still lands the keyb
       await settle(2);
       dropFocus(doc);
       putRelease();
-      await settle();                                                        // the override's own GET /map waits
-      ws().deliver({ type: 'workspaces-changed', action: 'map' });           // P5's frame (or another window's)
-      await settle();                                                        // the frame's newer GET /map waits too
-      assert.equal(mapGates.length, 2);
-      mapGates[0]();                                                         // ours answers first: dropped (newest wins)
       await settle();
-      mapGates[1]();                                                         // the frame's answer paints
+      ws().deliver({ type: 'workspaces-changed', action: 'map' });
+      await settle();
+      assert.equal(mapGates.length, 2);
+      mapGates[0]();
+      await settle();
+      mapGates[1]();
       await settle();
       assert.deepEqual(rows(doc), [`${X_PKG}:rejected`, `${X_HTTP}:auto`]);
       assert.equal(doc.activeElement, mapSec(doc).querySelector(`.wm-row[data-edge="${X_PKG}"] .wm-clear`), 'the keyboard lands on the row in the paint that won');
@@ -358,17 +344,17 @@ test('reload races around an override: a newer frame reload still lands the keyb
       click(window, reject);
       await settle(2);
       dropFocus(doc);
-      ws().deliver({ type: 'workspaces-changed', action: 'map' });           // another window: its GET /map starts BEFORE the answer
+      ws().deliver({ type: 'workspaces-changed', action: 'map' });
       await settle();
       assert.equal(mapGates.length, 1);
-      let releaseList; listGate = new Promise((r) => { releaseList = r; });  // hold the override's own list reload
+      let releaseList; listGate = new Promise((r) => { releaseList = r; });
       putRelease();
       await settle();
-      mapGates[0]();                                                         // the older GET answers with the old table and paints
+      mapGates[0]();
       await settle();
       assert.deepEqual(rows(doc), [`${X_PKG}:auto`, `${X_HTTP}:auto`], 'the old table painted');
       releaseList();
-      await settle();                                                        // the override's own GET /map starts and waits
+      await settle();
       assert.equal(mapGates.length, 2);
       mapGates[1]();
       await settle();
@@ -385,7 +371,7 @@ test('a refused override shows the server error on the page header and reloads n
   await go(window, `workspaces/${ID}/map`);
   const before = server.calls.length;
   const btn = mapSec(doc).querySelector(`.wm-confirm[data-edge="${X_HTTP}"]`);
-  dropFocus(doc);                       // the keyboard is nowhere: a mouse press in a browser that does not focus buttons
+  dropFocus(doc);
   click(window, btn);
   await settle();
   const err = doc.querySelector('#ws-detail .pd-error');
@@ -400,7 +386,7 @@ test('an override on an edge that is gone (404) shows the error and reloads the 
   const { window, doc, server } = await boot({
     route: (u, opts, s) => {
       if (opts.method !== 'PUT') return null;
-      s.payload = payloadOf({ map: { ...MAP, edges: [MAP.edges[1]] } });   // another window's re-scan dropped it
+      s.payload = payloadOf({ map: { ...MAP, edges: [MAP.edges[1]] } });
       return ok({ error: `edge not found: ${X_HTTP}` }, 404);
     },
   });
@@ -468,7 +454,7 @@ test('a frame that repaints the tab while an add is in flight: the saved form is
   form().querySelector('[name="wm-display"]').value = 'S3 bucket';
   click(window, form().querySelector('.wm-add'));
   await settle(2);
-  ws().deliver({ type: 'workspaces-changed', action: 'map' });   // another tab's change repaints the form mid-request
+  ws().deliver({ type: 'workspaces-changed', action: 'map' });
   await settle();
   assert.equal(form().querySelector('[name="wm-display"]').value, 'S3 bucket', 'the draft survived that repaint');
   release();
@@ -489,7 +475,7 @@ test('a refused add that answers after a frame repainted the tab shows its error
   form().querySelector('[name="wm-display"]').value = 'S3 bucket';
   click(window, form().querySelector('.wm-add'));
   await settle(2);
-  ws().deliver({ type: 'workspaces-changed', action: 'map' });           // repaints the form while the POST runs
+  ws().deliver({ type: 'workspaces-changed', action: 'map' });
   await settle();
   release();
   await settle();

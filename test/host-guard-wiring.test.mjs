@@ -1,9 +1,3 @@
-// test/host-guard-wiring.test.mjs
-// The host guard reaches every real spawn through the ONE --settings seam
-// (buildSettingsPayload), plus the WORCA_HOST_PID env var and a system-prompt
-// preamble — all injected at the runReal boundary so the pure builders stay
-// byte-identical without the `hostGuard` opt (spawn-args.test.mjs baselines).
-// Kill-switch: WORCA_HOST_GUARD=0/false disables all three.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, chmod } from 'node:fs/promises';
@@ -27,8 +21,6 @@ const withEnv = (kv, fn) => {
   const restore = () => { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
   try { const r = fn(); if (r && typeof r.finally === 'function') return r.finally(restore); restore(); return r; } catch (e) { restore(); throw e; }
 };
-
-// ── the payload ──────────────────────────────────────────────────────────────
 
 test('buildSettingsPayload: hostGuard adds a PreToolUse Bash hook running host-guard.mjs', () => {
   const payload = buildSettingsPayload(null, { hostGuard: true });
@@ -83,9 +75,6 @@ test('planClaudeInvocation: the staged settings.json carries the guard hook', ()
   assert.match(settings.content, /host-guard\.mjs/);
 });
 
-// ── the spawn: env var + system-prompt preamble, end to end ──────────────────
-
-/** Fake claude recording argv (NUL-separated) and WORCA_HOST_PID to files. */
 async function fakeBin(dir, argvFile, envFile) {
   const bin = join(dir, 'fake-claude.sh');
   await writeFile(
@@ -115,7 +104,6 @@ test('runClaude spawns with the guard settings, the preamble, and WORCA_HOST_PID
   assert.equal(await readFile(envFile, 'utf8'), String(process.pid), 'child sees WORCA_HOST_PID');
 });
 
-// Requirements A1.1: a REPLACED system prompt still opens with the host-guard preamble.
 test('runClaude systemPromptMode replace: --system-prompt starts with the preamble and ends with the role prompt', POSIX_SHIM, async () => {
   const dir = await tmp();
   const argvFile = join(dir, 'argv.txt');
@@ -131,8 +119,6 @@ test('runClaude systemPromptMode replace: --system-prompt starts with the preamb
   assert.match(argv[argv.indexOf('--settings') + 1], /host-guard\.mjs/, 'guard hook still in --settings');
 });
 
-// The same gate, runnable on every OS: WORCA_DEBUG_SPAWN logs the exact argv just before the
-// spawn, and a bin that does not exist makes the spawn itself fail (nothing runs).
 test('runClaude systemPromptMode replace reaches the spawn argv with the preamble at its head (spawn-debug, any OS)', async () => {
   const dir = await tmp();
   const events = [];

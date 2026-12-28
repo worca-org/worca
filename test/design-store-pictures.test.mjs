@@ -1,5 +1,3 @@
-// test/design-store-pictures.test.mjs — the Design store's picture rows (design_pictures, D10) and the design's
-// Pictures switch (D7).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { newDesign, useDesignEnv } from './helpers/design-fixture.mjs';

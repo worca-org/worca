@@ -1,7 +1,3 @@
-// test/artifacts-db.test.mjs
-// Phase 3 — artifacts.mjs on node:sqlite (store_meta, ensureMeta, writeState,
-// appendAudit). Each test runs against a throwaway WORCA_HOME with the DB
-// singleton reset so getDb() reopens against it (mirrors 01-db-foundation.md).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, readFile, writeFile, stat } from 'node:fs/promises';
@@ -11,8 +7,8 @@ import { join } from 'node:path';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { readStoreMeta, writeStoreMeta, deleteStoreMeta } from '../src/core/artifacts.mjs';
 import { ensureArtifactDirs, writeState, appendAudit, createPipeline, updatePipelineTitle } from '../src/core/artifacts.mjs';
-import { recordArtifact, listArtifacts } from '../src/core/artifacts.mjs';
-import { writeReview, readReviewRow, readPipelineExtras, readPipelineByKey, writeClarify } from '../src/core/artifacts.mjs';
+import { recordArtifact, forgetMissingArtifacts, forgetOtherKinds, listArtifacts, PIPELINE_COLUMNS } from '../src/core/artifacts.mjs';
+import { writeReview, readReviewRow, readPipelineExtras, readPipelineByKey, writeClarify, _resetSoftWriteWarnsForTests } from '../src/core/artifacts.mjs';
 import { readRunLogText } from '../src/core/artifacts.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { projectKey, projectStorePath } from '../src/core/store.mjs';
@@ -34,16 +30,12 @@ after(async () => {
   await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true })));
 });
 
-// ── Per-step artifacts — attribution columns self-heal ──────────────────────────
-
 test('artifacts table self-heals the step-attribution columns', () => {
   const cols = getDb().prepare('PRAGMA table_info(artifacts)').all().map((c) => c.name);
   for (const c of ['step_key', 'node_id', 'cycle', 'created_at']) {
     assert.ok(cols.includes(c), `expected artifacts.${c} to exist`);
   }
 });
-
-// ── Task 3.1 — store_meta read/write/delete ────────────────────────────────────
 
 test('store_meta: round-trip, unknown -> null, upsert replaces, delete removes', async () => {
   await checkRows([
@@ -68,21 +60,16 @@ test('store_meta: round-trip, unknown -> null, upsert replaces, delete removes',
   ]);
 });
 
-// ── Task 3.2 — ensureMeta/ensureWorkspaceMeta back onto store_meta ──────────────
-
 test('ensureArtifactDirs persists project meta to store_meta and preserves firstSeenAt', async () => {
   const proj = tmpDir('worca-cc-proj-');
   homes.push(proj);
   const p1 = await ensureArtifactDirs(proj);
   assert.equal(p1.meta.key, projectKey(proj));
   assert.ok(p1.meta.firstSeenAt);
-  // Row exists in the DB, not as a meta.json file.
   assert.deepEqual(readStoreMeta(projectKey(proj)), p1.meta);
-  const p2 = await ensureArtifactDirs(proj); // re-run
+  const p2 = await ensureArtifactDirs(proj);
   assert.equal(p2.meta.firstSeenAt, p1.meta.firstSeenAt, 'firstSeenAt preserved');
 });
-
-// ── Task 3.3 — writeState UPSERT pipelines + REPLACE pipeline_steps ─────────────
 
 function fullState(over = {}) {
   return {
@@ -128,7 +115,6 @@ test('writeState replaces pipeline_steps from state.steps[]', async () => {
   const impl = steps.find((s) => s.key === 'implement#1');
   assert.equal(impl.running_since, '1700000000000', 'epoch-ms stored as text is round-trippable');
 
-  // A second writeState with FEWER steps must REPLACE (not merge).
   await writeState('/d-aaaa1111', fullState({ steps: [fullState().steps[0]] }));
   steps = getDb().prepare('SELECT key FROM pipeline_steps WHERE pipeline_id = ?').all('aaaa1111');
   assert.deepEqual(steps.map((s) => s.key), ['plan'], 'old implement#1 row removed on replace');
@@ -150,30 +136,19 @@ test('writeState persists the workspace superset into workspace_meta', async () 
   assert.deepEqual(wm.branches, { p1: { feature: 'f' } });
 });
 
-// A11(a) — the curated ON CONFLICT DO UPDATE SET list MUST NOT clobber the
-// creation-immutable identity columns that the orchestrator's this.state omits
-// (prompt/title/started_at). Simulate: createPipeline's INSERT (full identity)
-// then a _persist()-style re-write whose object is missing prompt/title (as
-// this.state is). The immutable columns must survive; only the mutable columns
-// update.
 test('writeState UPSERT preserves creation-immutable columns absent from a later state (A11a)', async () => {
-  // 1) Initial persist with the full identity (what createPipeline writes).
   await writeState('/d-cccc3333', fullState({
     id: 'cccc3333', prompt: 'ORIGINAL PROMPT', title: 'Orig Title',
     baseName: 'orig-base', datePrefix: '01-06-26', startedAt: '2026-06-01T00:00:00Z',
     status: 'created', phase: 'created',
   }));
-  // 2) A later persist whose object OMITS prompt/title (mirrors orchestrator
-  //    this.state, which never carries them) but mutates status/cost.
   const later = fullState({ id: 'cccc3333', status: 'done', phase: 'done', totalCostUsd: 0.99 });
   delete later.prompt;
-  later.title = undefined; // present-but-undefined, as a partial state object can be
+  later.title = undefined;
   await writeState('/d-cccc3333', later);
   const row = getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get('cccc3333');
-  // Mutable columns updated:
   assert.equal(row.status, 'done', 'status mutates');
   assert.equal(row.total_cost_usd, 0.99, 'cost mutates');
-  // Creation-immutable columns survived (NOT nulled by the second write):
   assert.equal(row.prompt, 'ORIGINAL PROMPT', 'prompt preserved (A11a)');
   assert.equal(row.title, 'Orig Title', 'title preserved (A11a)');
   assert.equal(row.started_at, '2026-06-01T00:00:00Z', 'started_at preserved (A11a)');
@@ -187,15 +162,7 @@ test('started_by_source is written once, read back by rowToState, and survives a
   assert.equal((await readPipelineStateById('cccc4444')).startedBySource, 'header');
 });
 
-// A11(a) + 3.5 fix — base_name/date_prefix are the one createPipeline-owned pair
-// that the orchestrator sets LATER (orchestrator.mjs:351-352), not in
-// createPipeline's INSERT (§0.2). They must FILL from a later writeState
-// (NULL->value, via COALESCE) AND, once set, must NEVER be clobbered back to NULL
-// by a still-later writeState that omits them. This is the dead-NULL bug the 3.5
-// COALESCE(excluded.col, col) guard closes while keeping the anti-clobber promise.
 test('writeState fills base_name/date_prefix from a later state then never clobbers them to NULL (A11a / 3.5)', async () => {
-  // 1) createPipeline-style INSERT: identity set, but NO baseName/datePrefix
-  //    (createPipeline's state object never carries them).
   const created = fullState({
     id: 'ffff6666', prompt: 'CP PROMPT', title: 'CP Title',
     startedAt: '2026-06-01T00:00:00Z', status: 'created', phase: 'created',
@@ -206,8 +173,6 @@ test('writeState fills base_name/date_prefix from a later state then never clobb
   assert.equal(row.base_name, null, 'base_name starts NULL (createPipeline does not set it)');
   assert.equal(row.date_prefix, null, 'date_prefix starts NULL (createPipeline does not set it)');
 
-  // 2) The orchestrator sets this.state.baseName/datePrefix at :351-352, then the
-  //    first _persist(): the COALESCE guard must FILL the NULL columns.
   await writeState('/d-ffff6666', fullState({
     id: 'ffff6666', baseName: 'cp-base', datePrefix: '01-06-26', status: 'running', phase: 'plan',
   }));
@@ -216,8 +181,6 @@ test('writeState fills base_name/date_prefix from a later state then never clobb
   assert.equal(row.date_prefix, '01-06-26', 'date_prefix FILLED from the later state (NULL->value)');
   assert.equal(row.status, 'running', 'status still mutates');
 
-  // 3) A still-later _persist() whose object OMITS baseName/datePrefix (a partial
-  //    state object) must NOT clobber the now-set values back to NULL.
   const partial = fullState({ id: 'ffff6666', status: 'done', phase: 'done' });
   delete partial.baseName; delete partial.datePrefix;
   await writeState('/d-ffff6666', partial);
@@ -227,12 +190,40 @@ test('writeState fills base_name/date_prefix from a later state then never clobb
   assert.equal(row.status, 'done', 'status still mutates on the final write');
 });
 
-// C1 — toPipelineRow derives project_key from projectDir when the object omits
-// projectKey (the orchestrator's this.state carries projectDir, not projectKey).
-// The INSERT arm must satisfy project_key NOT NULL via the derivation.
+const WRITTEN_ELSEWHERE = [
+  'owner_pid', 'owner_host', 'heartbeat_at', 'archived_at', 'deleted_at', 'cost_cap_override', 'credit_key', 'policy_state',
+  'scheduled_for', 'schedule_id', 'pr_url', 'pr_number', 'pr_state', 'pr_checked_at', 'pr_verdict', 'pr_base',
+  'release_version', 'release_target', 'release_at', 'release_url', 'release_error',
+];
+
+test('a later state that holds nothing but the id and the project resets the live columns and no other', async () => {
+  const readRow = () => getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get('gggg7777');
+  await writeState('/d-gggg7777', fullState({
+    id: 'gggg7777', target: 'workspace', workspaceKey: 'wks-1', status: 'done', baseName: 'b', datePrefix: 'd', elapsedMs: 5000, elapsedSince: 7,
+    humanHours: 2, resumePoint: { pausedBy: 'x' }, sourceType: 'jira', sourceMeta: { key: 'J-1' }, guardrailsId: 'g', engine: 2,
+    startedBy: 'ada@example.com', startedBySource: 'header', roleReviews: { rounds: [{ roles: [{ key: 'security' }] }] },
+  }), { runSetup: '{}', prAuto: { on: true }, isTest: true, rerunOf: 'old', planRef: { id: 'p' }, extrasNames: ['a.txt'] });
+  const before = readRow();
+  assert.deepEqual(Object.keys(before).filter((c) => before[c] === null && !WRITTEN_ELSEWHERE.includes(c)), [], 'every column writeState writes holds a value');
+  await new Promise((r) => setTimeout(r, 5));
+  await writeState('/d-gggg7777', { id: 'gggg7777', projectKey: 'other' });
+  const after = readRow();
+  assert.deepEqual(Object.keys(before).filter((c) => before[c] !== after[c]).sort(), [
+    'branch', 'cycle', 'human_hours', 'outcome', 'phase', 'resume_point', 'status', 'stepper', 'tools',
+    'total_active_ms', 'total_cost_usd', 'updated_at', 'workspace_meta',
+  ]);
+});
+
+test('every column of pipelines is in exactly one list: how writeState writes it, or that another writer does', () => {
+  const { insertOnly, live, keptWhenNull, clock } = PIPELINE_COLUMNS;
+  const listed = [...insertOnly, ...live, ...keptWhenNull, ...Object.keys(clock), ...WRITTEN_ELSEWHERE];
+  const inTable = getDb().prepare('PRAGMA table_info(pipelines)').all().map((c) => c.name);
+  assert.deepEqual(listed.sort(), inTable.sort());
+});
+
 test('writeState derives project_key from projectDir when projectKey is absent (C1)', async () => {
   const st = fullState({ id: 'dddd4444' });
-  delete st.projectKey; // mirror orchestrator this.state (projectDir only)
+  delete st.projectKey;
   st.projectDir = '/p';
   await writeState('/d-dddd4444', st);
   const row = getDb().prepare('SELECT project_key FROM pipelines WHERE id = ?').get('dddd4444');
@@ -247,8 +238,6 @@ test('writeState with an id-less state is a no-op (returns the stamped object, i
   assert.equal(after, before, 'no row inserted for an id-less state');
 });
 
-// ── updatePipelineTitle — dedicated post-creation title UPDATE ──────────────────
-
 test('updatePipelineTitle mutates only the title; blank or unknown id is a no-op', async () => {
   await checkRows([
     { name: 'updatePipelineTitle mutates the title column (and only that)', run: async () => {
@@ -260,12 +249,18 @@ test('updatePipelineTitle mutates only the title; blank or unknown id is a no-op
 
       const after = getDb().prepare('SELECT title, prompt, started_at FROM pipelines WHERE id=?').get(p.id);
       assert.equal(after.title, 'Concise LLM Title');
-      assert.equal(after.prompt, before.prompt, 'prompt untouched');         // immutable column preserved
+      assert.equal(after.prompt, before.prompt, 'prompt untouched');
       assert.equal(after.started_at, before.started_at, 'started_at untouched');
+    } },
+    { name: 'a title taken from the request is masked before it is cut, so no part of a login is kept', run: async () => {
+      const p = await createPipeline(process.cwd(), { prompt: `Mirror the repository of the old team from ${'x'.repeat(25)} https://bot:Sup3rSecretPw@git.example.test/repo.git` });
+      const { title } = getDb().prepare('SELECT title FROM pipelines WHERE id=?').get(p.id);
+      assert.equal(title.length, 80);
+      assert.doesNotMatch(title, /bot|Sup/);
     } },
     { name: 'updatePipelineTitle is a no-op for blank input or unknown id', run: async () => {
       const p = await createPipeline(process.cwd(), { prompt: 'Keep me' });
-      updatePipelineTitle(p.id, '');            // blank → ignored
+      updatePipelineTitle(p.id, '');
       updatePipelineTitle('does-not-exist', 'X');
       const row = getDb().prepare('SELECT title FROM pipelines WHERE id=?').get(p.id);
       assert.equal(row.title, 'Keep me');
@@ -293,14 +288,8 @@ test('finished_at is stamped once on done and a later title rename does not move
   assert.equal(inserted.finished_at, inserted.updated_at);
 });
 
-// ── Task 3.4 — appendAudit -> pipeline_events ──────────────────────────────────
-
 test('appendAudit inserts trimmed, ISO-stamped rows resolved from the dir basename id', async () => {
-  // Seed a pipelines row the event can FK to.
-  await writeState('/whatever-aaaa1111', fullState()); // id aaaa1111
-  // A dir whose basename ends in -aaaa1111; the cache is cold for this exact path,
-  // so resolution falls back to the basename regex. The third, padded line is the
-  // trim case.
+  await writeState('/whatever-aaaa1111', fullState());
   await appendAudit('/x/store/k/pipelines/01-06-26-demo-aaaa1111', 'Pipeline created.');
   await appendAudit('/x/store/k/pipelines/01-06-26-demo-aaaa1111', 'Workflow: default.');
   await appendAudit('/x/store/k/pipelines/01-06-26-demo-aaaa1111', '   spaced line   ');
@@ -321,46 +310,34 @@ test('appendAudit inserts trimmed, ISO-stamped rows resolved from the dir basena
 });
 
 test('appendAudit uses the dir->id cache fast path seeded by writeState', async () => {
-  // writeState seeds rememberDir(resolve('/run/01-06-26-x-aaaa1111'), 'aaaa1111').
   await writeState('/run/01-06-26-x-aaaa1111', fullState());
-  // Same path: a cache hit (no regex needed) inserts against the seeded id.
   await appendAudit('/run/01-06-26-x-aaaa1111', 'cached line');
   const rows = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all('aaaa1111');
   assert.deepEqual(rows.map((r) => r.text), ['cached line']);
 });
 
 test('appendAudit no-ops when no id can be resolved (no throw)', async () => {
-  await appendAudit('/no/id/here', 'orphan line'); // basename has no -<8hex>
-  // Nothing inserted, and it did not throw.
+  await appendAudit('/no/id/here', 'orphan line');
   const n = getDb().prepare('SELECT COUNT(*) c FROM pipeline_events').get().c;
   assert.equal(typeof n, 'number');
   assert.equal(n, 0, 'no event row inserted for an unresolvable dir');
 });
-
-// ── Task 3.5 — createPipeline INSERTs the row; keeps human seed files; indexes prompt
-// WORCA_HOME is already a throwaway temp dir (beforeEach) with the DB reset, so
-// createPipeline writes its run dir under that home's store and INSERTs into that DB.
 
 test('createPipeline inserts a pipelines row, mkdirs the run dir, seeds prompt.md', async () => {
   const proj = tmpDir('worca-cc-cp-');
   homes.push(proj);
   const { id, dir, promptText } = await createPipeline(proj, { prompt: 'add pagination', title: 'Add pagination' });
   assert.equal(promptText, 'add pagination');
-  // Run dir + human seed files still on FS.
   await stat(dir);
   assert.ok(existsSync(join(dir, 'prompt.md')), 'prompt.md seeded for humans');
   assert.equal(await readFile(join(dir, 'prompt.md'), 'utf8'), 'add pagination');
-  // M1: the redundant pipeline.md stub is no longer written (pipeline_events is authoritative).
   assert.equal(existsSync(join(dir, 'pipeline.md')), false, 'pipeline.md stub removed');
-  // NO state.json on disk anymore.
   assert.equal(existsSync(join(dir, 'state.json')), false, 'state is in the DB, not state.json');
-  // The pipelines row exists with prompt + project key + status created.
   const row = getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id);
   assert.ok(row, 'pipelines row inserted');
   assert.equal(row.prompt, 'add pagination');
   assert.equal(row.status, 'created');
   assert.equal(row.project_key, projectKey(proj));
-  // The prompt artifact is indexed (dir-relative).
   const arts = getDb().prepare('SELECT kind, rel_path FROM artifacts WHERE pipeline_id = ?').all(id);
   assert.ok(arts.some((a) => a.kind === 'prompt' && a.rel_path === 'prompt.md'));
 });
@@ -382,20 +359,16 @@ test('createPipeline (workspace) inserts workspace_meta + records workspace-desc
   assert.equal(row.target, 'workspace');
   assert.equal(row.workspace_key, WKEY);
   assert.equal(JSON.parse(row.workspace_meta).workspaceName, 'Demo WS');
-  // Frozen snapshot still on FS + indexed.
   assert.equal(await readFile(join(dir, 'workspace-description.md'), 'utf8'), 'lots of detail');
   const arts = getDb().prepare('SELECT kind, rel_path FROM artifacts WHERE pipeline_id = ?').all(id);
   assert.ok(arts.some((a) => a.kind === 'workspace-description' && a.rel_path === 'workspace-description.md'));
 });
 
-// ── Task 3.8 — artifacts index: recordArtifact / listArtifacts ──────────────────
-
 test('recordArtifact indexes a (kind, relPath) and listArtifacts returns them', async () => {
-  await writeState('/d-cccc3333', fullState({ id: 'cccc3333' })); // FK parent
+  await writeState('/d-cccc3333', fullState({ id: 'cccc3333' }));
   await recordArtifact('cccc3333', 'plan', 'plans/01-06-26-demo.md');
   await recordArtifact('cccc3333', 'review', 'reviews/01-06-26-demo-impl-review.md');
   await recordArtifact('cccc3333', 'checklist', 'manual-tests-checklist.md');
-  // Idempotent: same triple twice does not duplicate.
   await recordArtifact('cccc3333', 'plan', 'plans/01-06-26-demo.md');
   const arts = await listArtifacts('cccc3333');
   assert.equal(arts.length, 3);
@@ -405,23 +378,9 @@ test('recordArtifact indexes a (kind, relPath) and listArtifacts returns them', 
      'review:reviews/01-06-26-demo-impl-review.md']);
 });
 
-// ── Task 3.9 — a mock run indexes plan/review/checklist markdown via _artifact ──
-// Binding assertion (3.9 + A16): a REAL mock pipeline populates the artifacts table
-// with prompt + plan + checklist + review (the review row is the A16(5) fix — before
-// it, _publishNodeIo only indexed plan/checklist, leaking the shared review md on
-// delete). WORCA_HOME is the throwaway temp dir from beforeEach; the orchestrator
-// runs against that home's DB.
-
 test('a mock run indexes plan + checklist + review markdown in the artifacts table', async () => {
   const projectDir = tmpDir('worca-cc-art-proj-');
   homes.push(projectDir);
-  // planner -> refiner -> implementer -> reviewer -> manualTestsChecklist:
-  // produces plan (planner/refiner), code (implementer), review md (reviewer:
-  // impl-review), and checklist (manualTestsChecklist). prompt is indexed by
-  // createPipeline.
-  // wf_full-no-decompose: planner -> refiner -> implementer -> reviewer ->
-  // manualTestsChecklist -> manualWebUiTesting, so the run produces plan, code,
-  // a review md and a checklist md — the four kinds this test indexes.
   const tpl = await writeSeedGraph('wf_full-no-decompose', 'wf_art-index');
   const orch = createOrchestrator({ projectDir, prompt: 'demo', auto: true, claude: { mock: true }, workflowId: tpl.id });
   const res = await orch.run();
@@ -434,21 +393,89 @@ test('a mock run indexes plan + checklist + review markdown in the artifacts tab
   assert.ok(kinds.includes('review'), 'review markdown indexed (A16(5))');
 });
 
-// ── Task 3.11 — reviews: per-cycle verdicts into the reviews table ──────────────
-
 test('writeReview upserts a per-cycle verdict keyed (kind,cycle)', async () => {
   await writeState('/d-rrrr4444', fullState({ id: 'rrrr4444' }));
   writeReview('rrrr4444', 'impl', 1, { issues: [{ severity: 'major', title: 'x', detail: '', location: '' }], summary: 's' });
   writeReview('rrrr4444', 'impl', 2, { issues: [], summary: 'clean' });
   assert.equal(readReviewRow('rrrr4444', 'impl', 1).summary, 's');
   assert.equal(readReviewRow('rrrr4444', 'impl', 2).issues.length, 0);
-  // Re-running a cycle replaces its verdict.
   writeReview('rrrr4444', 'impl', 1, { issues: [], summary: 'fixed' });
   assert.equal(readReviewRow('rrrr4444', 'impl', 1).summary, 'fixed');
   assert.equal(readReviewRow('rrrr4444', 'impl', 99), null);
 });
 
-// ── M1.1 — readPipelineExtras enumerates clarify + every review row ──────────────
+test('a failed review, clarify or audit write resolves, warns once with its label, then stays quiet', async () => {
+  const warns = [];
+  const realWarn = console.warn;
+  console.warn = (...a) => { warns.push(a.join(' ')); };
+  try {
+    await checkRows([
+      { name: 'a dropped reviews table: writeReview resolves and warns once, naming the run and the error', run: async () => {
+        _resetSoftWriteWarnsForTests();
+        warns.length = 0;
+        seedPipelineRow({ id: 'sw000001', projectKey: 'proj-00000001', status: 'running' });
+        getDb().exec('DROP TABLE reviews');
+        await assert.doesNotReject(writeReview('sw000001', 'impl', 1, { issues: [], summary: 's' }));
+        assert.equal(warns.length, 1, warns.join('\n'));
+        assert.match(warns[0], /^\[artifacts\] review write dropped \(sw000001\): .*no such table: reviews/);
+        await writeReview('sw000001', 'impl', 2, { issues: [], summary: 's' });
+        assert.equal(warns.length, 1, 'a second failure of the same kind warns no more');
+      } },
+      { name: 'a dropped clarify table: writeClarify resolves and warns once with its own label', run: async () => {
+        _resetSoftWriteWarnsForTests();
+        warns.length = 0;
+        seedPipelineRow({ id: 'sw000002', projectKey: 'proj-00000001', status: 'running' });
+        getDb().exec('DROP TABLE clarify');
+        await assert.doesNotReject(writeClarify('sw000002', { questions: { questions: [] } }));
+        assert.equal(warns.length, 1, warns.join('\n'));
+        assert.match(warns[0], /^\[artifacts\] clarify write dropped \(sw000002\): .*no such table: clarify/);
+        await writeClarify('sw000002', { answers: { answers: [] } });
+        assert.equal(warns.length, 1, 'a second failure of the same kind warns no more');
+      } },
+      { name: 'a dropped events table: appendAudit resolves, with and without a person, and warns once', run: async () => {
+        _resetSoftWriteWarnsForTests();
+        warns.length = 0;
+        seedPipelineRow({ id: 'aaaa0004', projectKey: 'proj-00000001', status: 'running' });
+        getDb().exec('DROP TABLE pipeline_events');
+        const dir = '/x/store/k/pipelines/01-06-26-demo-aaaa0004';
+        await assert.doesNotReject(appendAudit(dir, 'Pipeline created.'));
+        await assert.doesNotReject(appendAudit(dir, 'Paused.', { actor: 'ada@example.com' }));
+        assert.equal(warns.length, 1, warns.join('\n'));
+        assert.match(warns[0], /^\[artifacts\] audit write dropped \(aaaa0004\): .*no such table: pipeline_events/);
+      } },
+      { name: 'a locked database is neither warned nor counted: the next real failure still warns', run: async () => {
+        _resetSoftWriteWarnsForTests();
+        warns.length = 0;
+        seedPipelineRow({ id: 'sw000003', projectKey: 'proj-00000001', status: 'running' });
+        const db = getDb();
+        const realPrepare = db.prepare;
+        db.prepare = () => { throw new Error('database is locked'); };
+        try {
+          await assert.doesNotReject(writeReview('sw000003', 'impl', 1, { issues: [], summary: 's' }));
+        } finally { db.prepare = realPrepare; }
+        assert.equal(warns.length, 0, warns.join('\n'));
+        getDb().exec('DROP TABLE IF EXISTS reviews');
+        await writeReview('sw000003', 'impl', 1, { issues: [], summary: 's' });
+        assert.equal(warns.length, 1, warns.join('\n'));
+      } },
+    ]);
+  } finally {
+    console.warn = realWarn;
+    _resetSoftWriteWarnsForTests();
+  }
+});
+
+test('a busy database never fails the run whose files are being listed', async (t) => {
+  seedPipelineRow({ id: 'busy0001', projectKey: 'proj-00000001', status: 'running' });
+  recordArtifact('busy0001', 'plan', 'plans/a.md');
+  const list = [() => recordArtifact('busy0001', 'plan', 'plans/b.md'), () => forgetMissingArtifacts('busy0001', 'plans', new Set()), () => forgetOtherKinds('busy0001', 'plans/a.md', 'review')];
+  const busy = t.mock.method(getDb(), 'prepare', () => { throw new Error('database is locked'); });
+  for (const write of list) assert.doesNotThrow(write);
+  assert.equal(busy.mock.callCount(), list.length);
+  busy.mock.restore();
+  assert.deepEqual(await listArtifacts('busy0001'), [{ kind: 'plan', relPath: 'plans/a.md' }]);
+});
+
 test('readPipelineExtras returns clarify + ordered reviews, and empty arrays for a bare run', async () => {
   await checkRows([
     { name: 'readPipelineExtras returns clarify {questions,answers} and all review rows', run: async () => {
@@ -464,11 +491,9 @@ test('readPipelineExtras returns clarify + ordered reviews, and empty arrays for
       await writeReview('ex000001', 'refine', 1, { issues: [], summary: 'r-ok' });
 
       const ex = readPipelineExtras('ex000001');
-      // clarify halves are the UNWRAPPED arrays (UI consumes .questions / .answers directly)
       assert.equal(ex.clarify.questions.length, 1);
       assert.equal(ex.clarify.questions[0].question, 'Which DB?');
       assert.equal(ex.clarify.answers[0].choice, 'a');
-      // reviews: flat list, ordered (kind asc, cycle asc), each row carries its verdict
       assert.deepEqual(ex.reviews.map((r) => [r.kind, r.cycle]), [['impl', 1], ['impl', 2], ['refine', 1]]);
       assert.equal(ex.reviews[0].summary, 's1');
       assert.equal(ex.reviews[0].issues[0].severity, 'major');
@@ -498,9 +523,7 @@ test('readPipelineExtras returns clarify + ordered reviews, and empty arrays for
   ]);
 });
 
-// ── Task 3 — readRunLogText + artifacts in the detail payload ───────────────────
 test('readRunLogText returns the NDJSON for a run, null when absent/unknown', async () => {
-  // seed a pipeline row + its run dir, write a live-log.ndjson, then read it back by key+id
   const projectDir = tmpDir('worca-cc-rlr-proj-');
   const { id, dir } = await createPipeline(projectDir, { prompt: 'demo' });
   recordArtifact(id, 'live-log', 'live-log.ndjson');
@@ -521,12 +544,6 @@ test('readPipelineByKey surfaces the artifacts index (so History can show the Li
   assert.ok(data.artifacts.some((a) => a.kind === 'live-log'), 'live-log artifact listed');
 });
 
-// P8a: History decides whether to OFFER Resume from this flag, and the v2 upgrade
-// NULLs every retired v1 resume point — so it must be read from the row, never
-// inferred from the status (an interrupted run may or may not still carry one).
-// The fixture creates the run dir: a real resumable run always has one, and
-// readPipelineByKey gates `resumable` on it (an archived-then-restored run keeps
-// its resume_point but its dir was reclaimed — no dir, no resume).
 test('rowToState reports `resumable` from the row\'s resume_point, not its status', async () => {
   seedPipelineRow({ id: 'rsm00001', projectKey: 'proj-00000001', status: 'paused' });
   const key = 'proj-00000001';
@@ -543,8 +560,6 @@ test('rowToState reports `resumable` from the row\'s resume_point, not its statu
   assert.equal(withPoint.state.resumable, true, 'a live point is resumable');
 });
 
-// Run tags (#718): written once at creation, never touched by writeState (the resume invariant),
-// returned on the detail state and on list entries; project defaults never reach stored runs.
 test('createPipeline stores run tags; writeState, project defaults and lists leave them intact', async () => {
   const { readRunTags } = await import('../src/core/run-tags-store.mjs');
   const { listAllPipelines } = await import('../src/core/artifacts.mjs');

@@ -1,6 +1,3 @@
-// test/azure-boards-ticket-updates.test.mjs — azure-boards-source's Ticket updates (plans/ticket-updates-design.md D1, D4, D6,
-// D11, §3; plans/ticket-updates-pr2-plan.md decisions 3 and 4) against a fake Azure DevOps: the capability, the old setting,
-// a project's statuses with their categories, the ticket's project, and (Task 3) reportResult with a move.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import createTaskSource, { categoryOf } from '../plugins/azure-boards-source/connector/index.mjs';
@@ -64,10 +61,8 @@ test("getTask: meta.project is the work item's own project (System.TeamProject),
   assert.deepEqual(await src.listProjects(), [{ value: 'Shop', label: 'Shop' }], 'listProjects: no `name`, the name is the key');
 });
 
-// ---- reportResult with a move (Task 3) ----
 const RESULT = { status: 'completed', summary: 'done', links: [{ title: 'PR', url: 'https://dev.azure.com/acme/Shop/_git/api/pullrequest/5' }] };
 const HTML = '<p>done</p><ul><li><a href="https://dev.azure.com/acme/Shop/_git/api/pullrequest/5">PR</a></li></ul>';
-/** One report against a fresh fake holding work item 12 (a `type` in `state`). */
 async function report(move, { type = 'Bug', state = 'Active', ...more } = {}) {
   const s = site({ items: [{ id: 12, project: 'Shop', type, state }], ...more });
   const out = await s.src.reportResult('acme/Shop#12', { ...RESULT, move });

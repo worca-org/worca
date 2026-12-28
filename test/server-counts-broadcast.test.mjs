@@ -1,4 +1,3 @@
-// test/server-counts-broadcast.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
@@ -12,7 +11,7 @@ import { templateRepo } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 let srv, httpBase, wsBase, homeDir, prevHome;
-const created = []; // throwaway git repos to clean up
+const created = [];
 
 before(async () => {
   homeDir = tmpDir('worca-cc-bcast-');
@@ -46,12 +45,11 @@ function waitFor(pred, timeoutMs = 4000) {
 function connect() {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   return { ws, msgs };
 }
 const open = (ws) => new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
 
-/** A real git repo so the server's per-member isGitRepo resolution passes. */
 async function freshRepo(prefix = 'worca-cc-bcast-repo-') {
   const dir = templateRepo('bcast-repo', { branch: 'main', user: true, files: { 'README.md': '# hi\n' }, prefix });
   created.push(dir);
@@ -77,13 +75,11 @@ test('project create + delete each broadcast projects-changed to EVERY client', 
   assert.equal(res.status, 200);
   const deletedOn = (c) => c.msgs.find((m) => m.type === 'projects-changed' && m.action === 'deleted');
   await waitFor(() => deletedOn(a) && deletedOn(b));
-  // The frame names the removed project, so every tab can drop what is about it.
   for (const c of [a, b]) assert.deepEqual(deletedOn(c), { type: 'projects-changed', action: 'deleted', key });
 
   a.ws.close(); b.ws.close();
 });
 
-// One client sees both rejected creates, then ONE 60 ms settle covers both negatives.
 test('a rejected (400) project or workspace create does NOT broadcast', async () => {
   const a = connect();
   await open(a.ws);
@@ -133,7 +129,6 @@ test('workspace create + delete each broadcast workspaces-changed to EVERY clien
 });
 
 test('pipeline delete broadcasts pipelines-changed to EVERY client', async () => {
-  // Build the deletable fixture exactly as test/delete-pipeline-api.test.mjs does.
   const KEY = 'beta-00000002';
   const root = join(homeDir, '.worca-cc', 'store', KEY);
   const pdir = join(root, 'pipelines', '04-06-26-my-feature-pp');

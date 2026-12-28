@@ -1,4 +1,3 @@
-// test/marketplace-marketplaces-view.test.mjs — P7: the Marketplaces tab's pure parts (board 4.1, F11).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -7,15 +6,14 @@ import { displayUrl, isLocalPath, repoWebUrl, syncedText, marketplaceNotes, rend
   from '../ui/public/marketplace/marketplaces-view.mjs';
 import { shortDate } from '../ui/public/marketplace/catalog.mjs';
 import { OFFICIAL, EXAMPLE, LOCAL, GITLAB, NOTE0, SKIP } from './helpers/mk-marketplaces-fixtures.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const NOW = Date.parse('2026-10-20T12:00:00Z');
-// A calendar day is the viewer's local day (noon UTC is the next day east of UTC+12): 'Aug 1' / 'Sep 3' in UTC (CI).
 const day = (iso) => shortDate(iso, NOW);
 const kids = (n) => [...n.children].map((c) => c.textContent);
 const actions = (card) => [...card.querySelector('.mk-mkt-actions').children].map((c) => c.className);
-const byId = (root, id) => root.querySelector(`[id="${id}"]`);   // marketplace ids hold dots
+const byId = (root, id) => root.querySelector(`[id="${id}"]`);
 
 test('helpers: display url, local path, web url, Synced text, notes', async () => {
   await checkRows([
@@ -27,6 +25,9 @@ test('helpers: display url, local path, web url, Synced text, notes', async () =
       assert.deepEqual(['https://x-access-token:ghp_abc@github.com/org/m', 'https://user@gitlab.com/a/m.git', 'ssh://git@host/x.git',
         '/srv/git/worca-plugins.git', 'C:\\repos\\m.git', 'file:///Users/dp/mkt.git'].map(displayUrl),
       ['github.com/org/m', 'gitlab.com/a/m', 'host/x', '/srv/git/worca-plugins.git', 'C:\\repos\\m.git', '/Users/dp/mkt.git']);
+    } },
+    { name: 'a password with an @ in it is dropped whole, not only up to its first @', run: () => {
+      assert.deepEqual([displayUrl, repoWebUrl].map((show) => show('https://u:p@ss@host/x.git')), ['host/x', 'https://host/x']);
     } },
     { name: 'displayUrl: a Windows file:// URL reads as its drive or UNC path (cycle 4)', run: () => {
       assert.deepEqual(['file:///C:/repos/m.git', 'file:///d:\\mkt', 'file://srv/share/mkt'].map(displayUrl), ['C:/repos/m.git', 'd:\\mkt', '//srv/share/mkt']);
@@ -162,21 +163,12 @@ test('a card never carries a destructive button; the list keeps the server order
 });
 
 test('the P7 CSS block sits after P6\'s and uses tokens only (SM56, SM69, the chat CSS-slice bans); a long card chip wraps and grows (cycles 4, 5); ⋯ wraps inside the card (cycle 5)', () => {
-  const css = readStyleCss();
-  const p6 = css.indexOf('/* ── marketplace P6 ── */');
-  const at = css.indexOf('/* ── marketplace P7 ── */');
-  assert.ok(p6 > 0 && at > p6, 'after P6');
-  // The block ends at the next one-line section header (`/* ── … ── */`, `/* ---------- … ---------- */`), so a later
-  // feature's stylesheet (Design's, after it in parts.json) is not read as this block.
-  const header = /\n\/\* (?:──|-{3,}) [^\n]*? (?:──|-{3,}) \*\/(?=\n)/g;
-  header.lastIndex = at + 1;
-  const block = css.slice(at, header.exec(css)?.index);
+  const { css, start } = stylePart('marketplace/marketplaces-tab.css');
+  assert.ok(start >= stylePart('marketplace/installed-plugin.css').end, 'after the installed plugin sheet');
+  const block = css.slice(start, stylePart('settings/away-screensaver.css').end);
   assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b|rgba?\(|box-shadow|text-transform|border-left|\bwhite\b(?!-)|\bblack\b(?!-)|isolation:isolate|\b298\b|76px/i);
   assert.deepEqual([...block.matchAll(/font-size:([^;}]+)/g)].map((m) => m[1]).filter((v) => !v.startsWith('var(--fs-')), []);
-  // .badge is nowrap and never shrinks: at 390px a long "Can't reach · …" or branch chip ran past the card (cycle 4).
-  // Its 18px one-line box kept a wrapped text printing over the lines around it (cycle 5, 290–390px): the box grows.
   assert.ok(block.includes('\n.mk-mkt-health > .mk-chip, .mk-mkt-url > .mk-chip{flex:0 1 auto;min-width:0;height:auto;min-height:18px;padding-block:2px;line-height:14px;align-items:flex-start;text-wrap-mode:wrap;overflow-wrap:anywhere;}'));
   assert.ok(block.includes('\n.mk-mkt-health > .mk-chip > .ic, .mk-mkt-url > .mk-chip > .ic{flex:none;margin-top:1px;}'));
-  // At 290px Browse · Needs git · ⋯ ran past the card: the actions wrap, ⋯ stays inside (cycle 5).
   assert.ok(block.includes('\n.mk-mkt-actions{margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px;}'));
 });

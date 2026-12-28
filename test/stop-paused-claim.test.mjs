@@ -1,13 +1,10 @@
-// test/stop-paused-claim.test.mjs — the store half of "stop a paused run": the claim is
-// one atomic UPDATE that only a PAUSED, non-archived row passes (an interrupted run keeps
-// its resume point: it stays resumable), its twin claims a parked row for a resume unless it
-// settled meanwhile, and the resume loader carries the full saved state the stop writes back.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
-import { claimPausedForStop, claimForResume, readPipelineForResume } from '../src/core/artifacts.mjs';
+import * as claims from '../src/core/runs/run-ownership.mjs';
+const { claimPausedForStop, claimForResume, readPipelineForResume, claimForArchive, dropArchiveClaim } = claims;
 
 useTempHome(after);
 
@@ -59,6 +56,48 @@ test('a resume claims a parked row once; a row a stop claimed first is refused u
   assert.equal(claimForResume('aaa00013'), false, 'the resume that comes second loses');
   assert.deepEqual(rowOf('aaa00013'), { status: 'stopped', resume_point: null });
   assert.equal(claimForResume('nope0000'), true, 'no row: the caller\'s snapshot is all there is');
+});
+
+test('an archive and a resume of one parked run: whoever claims the row first has it', () => {
+  const archivedAt = (id) => getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get(id).archived_at;
+  seed('aaa00020', 'paused', { archived: true });
+  assert.equal(claimForResume('aaa00020'), false, 'an archived run has no folder to go on in');
+  assert.equal(rowOf('aaa00020').status, 'paused');
+
+  seed('aaa00021', 'paused');
+  const claim = claimForArchive('aaa00021');
+  assert.equal(archivedAt('aaa00021'), claim);
+  assert.deepEqual([claimForResume('aaa00021'), claimPausedForStop('aaa00021'), claimForArchive('aaa00021')], [false, false, null], 'nobody else gets it');
+  dropArchiveClaim('aaa00021', 'another claim');
+  assert.equal(archivedAt('aaa00021'), claim, 'only the claim itself is given back');
+  dropArchiveClaim('aaa00021', claim);
+  assert.deepEqual([archivedAt('aaa00021'), claimForResume('aaa00021')], [null, true]);
+  assert.deepEqual([claimForArchive('aaa00021'), archivedAt('aaa00021')], [null, null], 'the resumed run is not archived under its feet');
+
+  for (const [i, status] of ['interrupted', 'done', 'stopped', 'error', 'created', 'starting', 'pausing'].entries()) {
+    seed(`aaa0003${i}`, status);
+    assert.equal(!!claimForArchive(`aaa0003${i}`), i < 4, status);
+  }
+  assert.equal(claimForArchive('nope0002'), null, 'no row');
+});
+
+test('a second resume of the same parked run loses: only paused or interrupted rows are claimed', () => {
+  const ownerOf = (id) => getDb().prepare('SELECT owner_pid FROM pipelines WHERE id = ?').get(id).owner_pid;
+  seed('aaa00014', 'paused');
+  assert.equal(claimForResume('aaa00014', { pid: 111 }), true);
+  assert.equal(rowOf('aaa00014').status, 'running');
+  assert.equal(claimForResume('aaa00014', { pid: 222 }), false, 'the second resume loses');
+  assert.equal(rowOf('aaa00014').status, 'running');
+  assert.equal(ownerOf('aaa00014'), 111, 'the loser wrote nothing');
+  for (const [id, status] of [['aaa00015', 'pausing'], ['aaa00016', 'running']]) {
+    seed(id, status);
+    assert.equal(claimForResume(id), false, status);
+    assert.equal(rowOf(id).status, status, `${status}: status kept`);
+  }
+  seed('aaa00017', 'interrupted');
+  assert.equal(claimForResume('aaa00017'), true, 'an interrupted run is resumable');
+  assert.equal(claimForResume('nope0001'), true, 'no row');
+  assert.equal(claimForResume(''), true, 'no id');
 });
 
 test('readPipelineForResume carries the saved state snapshot (the stop writes it back)', () => {

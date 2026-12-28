@@ -1,16 +1,3 @@
-// v41: seed AND refresh the shipped Presentation workflow (wf_presentation) as a
-// v2 row — a fresh DB gains it (a DB stamped lower gains it on the ladder:
-// test/presentation-seed-refresh.test.mjs "but a DB that never reached the seed"), an
-// archived row with the id is not resurrected, and a user's own live row with the
-// id is left untouched.
-//
-// It is v41 because 30..40 are all taken by unrelated upstream steps (36..39 are
-// its attribution ladder, 40 is the workspace map), and a seed on an occupied
-// rung is skipped by every
-// released install. And an `INSERT OR IGNORE` seed writes once, at first reach of
-// its version: a DB already stamped at it would never pick up a later change to
-// the shipped graph, which is exactly how a stored 9-node copy survived the
-// constant gaining a 10th node and started failing validation (V9) at run start.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -25,8 +12,6 @@ const freshMigrated = () => { const db = new DatabaseSync(':memory:'); migrate(d
 
 useTempHome(after);
 
-// Table-driven over the two rows a user can hold under the shipped id: the seed is
-// INSERT OR IGNORE, so neither is resurrected nor rewritten.
 test('INSERT OR IGNORE: an archived row or a user\'s own live row holding the id is never resurrected or rewritten', async () => {
   await checkRows([
     { name: 'INSERT OR IGNORE: an archived row keeps the id and is not resurrected', run: () => {
@@ -58,19 +43,6 @@ test('INSERT OR IGNORE: an archived row or a user\'s own live row holding the id
   ]);
 });
 
-// The refresh replaced the stored graph WHOLESALE. Its guard — "the stored shape
-// is one worca shipped" — is a fingerprint of node ids + wire ids only, so it
-// cannot see a config edit: setWorkflowNodeDefaults writes a model pin straight
-// into graph.nodes[].config without touching ids, `origin` or `archived_at`, and
-// the Composer stores the viewport under `canvas`. Both survived the fingerprint
-// and were then silently discarded, which is not what "a user-edited row is never
-// touched" promises. The refresh exists to fix WIRING; settings the product
-// offers an API to set are not its business.
-// Wires whose id is no longer present in the current constant because a later
-// shape retired them (rather than merely re-pointing them). The v1 fixture
-// references w16, which the deckBundle wiring removed entirely (the export now
-// gates on n_bundle, not on n_review directly) — so the current constant alone
-// can no longer reconstruct it.
 const RETIRED_WIRES = [
   { id: 'w16', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_export', port: 'await' } },
 ];
@@ -83,7 +55,6 @@ test('refresh rewires an older shipped seed WITHOUT discarding node defaults or 
   const allWires = [...t.wires, ...RETIRED_WIRES.filter((w) => !t.wires.some((c) => c.id === w.id))];
 
   const db = freshMigrated();
-  // Put the row back to the older shipped shape, with a user's pin and viewport.
   const nodes = t.nodes.filter((n) => nodeIds.has(n.id)).map((n) => (n.id === 'n_build'
     ? { ...n, config: { ...(n.config || {}), model: 'opus-pinned', askQuestions: false } } : n));
   const wires = allWires.filter((w) => wireIds.has(w.id));

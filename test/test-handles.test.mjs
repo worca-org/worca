@@ -72,7 +72,6 @@ test('the preload acts in the test file\'s own process only: a forked child and 
   try {
     const handles = join(dir, 'handles');
     mkdirSync(handles);
-    // The child and the worker each arm a ref'd timer and are killed by process.exit while it is pending.
     writeFileSync(join(dir, 'child.mjs'), "setTimeout(() => {}, 60_000); setTimeout(() => process.exit(0), 50);\n");
     writeFileSync(join(dir, 'main.mjs'), [
       "import { fork } from 'node:child_process';",
@@ -86,6 +85,33 @@ test('the preload acts in the test file\'s own process only: a forked child and 
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.ok(!r.stdout.includes('test-handles'), 'the preload is gone from execArgv: ' + r.stdout);
     assert.deepEqual(readdirSync(handles), []);
+  } finally { rmSync(dir, rmOpts); }
+});
+
+test('a green test file stays green when its open handles cannot be noted down', async () => {
+  const { preloadUrl } = await H();
+  const { spawnSync } = await import('node:child_process');
+  const dir = tmpDir('worca-cc-handles-');
+  try {
+    writeFileSync(join(dir, 'main.mjs'), 'setTimeout(() => {}, 60_000);\nsetImmediate(() => process.exit());\n');
+    const r = spawnSync(process.execPath, ['--import', preloadUrl(join(dir, 'missing')), join(dir, 'main.mjs')], { encoding: 'utf8', timeout: 30_000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  } finally { rmSync(dir, rmOpts); }
+});
+
+test('what a file wrote arrives whole, also when it exits at once and its reader is slow', async () => {
+  const { preloadUrl } = await H();
+  const { spawn } = await import('node:child_process');
+  const dir = tmpDir('worca-cc-handles-');
+  try {
+    writeFileSync(join(dir, 'main.mjs'), "process.stdout.write('x'.repeat(400_000)); process.exit();\n");
+    const child = spawn(process.execPath, ['--import', preloadUrl(dir), join(dir, 'main.mjs')], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let got = 0;
+    child.stdout.on('data', (d) => { got += d.length; });
+    const closed = new Promise((r) => child.on('close', r));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    await closed;
+    assert.equal(got, 400_000);
   } finally { rmSync(dir, rmOpts); }
 });
 

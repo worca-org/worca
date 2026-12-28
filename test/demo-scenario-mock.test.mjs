@@ -1,5 +1,3 @@
-// test/demo-scenario-mock.test.mjs — with WORCA_DEMO_SCENARIO the Ask mock streams the scripted answer (no "[mock]",
-// no cards), with realistic usage/cost/context; without it the mock is unchanged.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -25,10 +23,8 @@ test('scripted answer streams in several deltas, with cost and a context window'
   await writeFile(f, JSON.stringify({ chunkMs: 0, ask: [{ match: 'start the trial', answer: 'The **Start trial** button sits 6 px low.', costUsd: 0.07,
     usage: { input_tokens: 21000, output_tokens: 380, cache_read_input_tokens: 14000, cache_creation_input_tokens: 0 } }] }));
   process.env.WORCA_DEMO_SCENARIO = f;
-  // "start" would trip the run-proposal arm: the scenario must win before arm detection.
   const { out, events, summary } = await turn('Why does start the trial look off?');
   assert.equal(out.text, 'The **Start trial** button sits 6 px low.');
-  // runClaude hands out normalized events (type 'text' + delta, 'result' with costUsd/modelUsage), not raw frames.
   const deltas = events.filter((e) => e.type === 'text' && e.delta);
   assert.ok(deltas.length >= 3);
   assert.equal(deltas.map((d) => d.text).join(''), out.text);

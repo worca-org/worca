@@ -1,4 +1,3 @@
-// test/graph-template-extras.test.mjs — the session schema: constants, the sparse settings map, the one extras picker.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeTemplate, normalizeSessions, pickTemplateExtras, mintId, TEMPLATE_EXTRAS } from '../src/shared/graph/template.mjs';

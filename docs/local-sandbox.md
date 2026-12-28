@@ -63,7 +63,7 @@ the run is refused with one line that says so.
 
 | Setting | Where | Default | Effect |
 | --- | --- | --- | --- |
-| Where runs execute (`run.execEnv` = `docker`) | New run, project page, Settings › Runs, the setup assistant's How you work › Where agents run (offered once its check finds Docker running) | Local | Runs execute in a container. |
+| Where runs execute (`run.execEnv` = `docker`) | New run, project page, Settings › Runs, the setup assistant's Preferences › Where agents run (offered once its check finds Docker running) | Local | Runs execute in a container. |
 | `dockerMaxSandboxes` | Settings › Runs › Execution environment (Sandboxes at once), `settings.json` | 2 | How many containers run at once. More runs wait. |
 | `dockerMaxWaitMin` | Settings › Runs › Execution environment (Max wait for an answer), `settings.json` | 240 | How long a container waits for an answer before it is released. |
 | `dockerSandbox.memory` | Settings › Runs › Execution environment (Memory per sandbox), `settings.json` | `4g` | Memory per container, no swap. At least `512m`. |
@@ -128,8 +128,14 @@ checks the connection and opens it.
   `api.anthropic.com`, `github.com`, `.github.com`, `.githubusercontent.com`, `registry.npmjs.org`. A leading dot
   means a name and its subdomains.
 
+  `WORCA_SANDBOX_EGRESS_ALLOW` wins over `WORCA_EGRESS_ALLOW` when it is set, even when it is empty. When Worca runs in
+  a box with `compose.egress.yml`, the overlay sets it to the box's own list, so the sandbox and the box follow one
+  list. Set it yourself only to give sandboxes a different list.
+
 In both modes Worca never connects to your own machine: not loopback, not its own addresses, not link-local
-addresses (such as cloud metadata). In Open mode it does not connect to private addresses either (`10.x`,
+addresses (such as cloud metadata), not multicast or reserved addresses (the documentation ranges, `0.0.0.0/8`,
+`240.0.0.0/4`, Teredo, 6to4, site-local, IPv4-compatible IPv6, and a NAT64 address that carries a non-public IPv4
+address). In Open mode it does not connect to private addresses either (`10.x`,
 `172.16.x`, `192.168.x`), so the container cannot reach your local network or Docker Desktop's way to your machine.
 In Allow mode a listed host may be private: someone chose to list it. Worca resolves a name and checks every
 address before it connects.

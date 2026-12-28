@@ -1,8 +1,3 @@
-// test/metrics-status-undiscovered.test.mjs
-// projectMetricsStatus for a registered folder that is not a git repository: it can never
-// record (no origin to push to; the workspace scan refuses it), so the status must say so
-// instead of leaving hasOrigin null — which made the Projects cell offer "Set up team
-// metrics…" for nothing.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

@@ -1,4 +1,3 @@
-// test/http-digest.test.mjs — RFC 7616 / RFC 2617 Digest for the corporate proxy (src/core/http-digest.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -48,8 +47,6 @@ test('-sess variants, no qop, escaping, stale and refusals', () => {
   const noQop = digestAuthorization({ challenge: base, username: 'Domain\\User', password: 'p', method: 'CONNECT', uri: 'github.com:443' });
   assert.match(noQop, /username="Domain\\\\User"/);
   assert.doesNotMatch(noQop, /qop=|nc=|cnonce=/);
-  // -sess (RFC 7616 §3.4.2): HA1 = H(H(user:realm:pass):nonce:cnonce). Computed here from the RFC formula,
-  // independently of the module.
   for (const [algorithm, h] of [['SHA-256-sess', 'sha256'], ['MD5-sess', 'md5']]) {
     const H = (s) => createHash(h).update(s).digest('hex');
     const ha1 = H(`${H('u:r:p')}:n:c`);
@@ -59,7 +56,6 @@ test('-sess variants, no qop, escaping, stale and refusals', () => {
     assert.match(sess, new RegExp(`algorithm=${algorithm}`));
     assert.equal(respOf(sess), want, algorithm);
   }
-  // The ha1 callback (how ProxyCredentials answers, D8a) gives the same header as the password.
   const viaHa1 = digestAuthorization({ challenge: { scheme: 'digest', params: { ...RFC7616, algorithm: 'SHA-256' } },
     username: 'Mufasa', ha1: (realm, alg) => digestHa1({ username: 'Mufasa', realm, password: 'Circle of Life', algorithm: alg }),
     method: 'GET', uri: '/dir/index.html', cnonce: CNONCE, nc: 1 });
@@ -68,7 +64,6 @@ test('-sess variants, no qop, escaping, stale and refusals', () => {
   assert.throws(() => digestAuthorization({ challenge: { scheme: 'digest', params: { realm: 'r' } }, username: 'u', password: 'p', method: 'GET', uri: '/' }), DigestError);
   assert.throws(() => digestAuthorization({ challenge: { scheme: 'digest', params: { ...base.params, userhash: 'true' } }, username: 'u', password: 'p', method: 'GET', uri: '/' }), /userhash/);
   assert.throws(() => digestAuthorization({ challenge: base, username: 'u\r\nX: y', password: 'p', method: 'GET', uri: '/' }), DigestError);
-  // Every value that reaches the header refuses CR/LF (Threats 4).
   const ok = { challenge: { scheme: 'digest', params: { realm: 'r', nonce: 'n', opaque: 'o' } }, username: 'u', password: 'p', method: 'GET', uri: '/' };
   for (const key of ['realm', 'nonce', 'opaque']) {
     assert.throws(() => digestAuthorization({ ...ok, challenge: { scheme: 'digest', params: { ...ok.challenge.params, [key]: 'a\r\nX: y' } } }), DigestError, key);

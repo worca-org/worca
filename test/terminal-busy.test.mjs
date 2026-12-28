@@ -1,4 +1,3 @@
-// test/terminal-busy.test.mjs — a run with an open terminal is busy for the checkout cap and until-pr (#573, D7).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';

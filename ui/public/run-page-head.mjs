@@ -1,12 +1,8 @@
-// ui/public/run-page-head.mjs — the aligned run and group page head (runs navigation, run 3): the group chip's word,
-// the status model without a second PR mention, the breadcrumb and the facts block. Pure DOM over the host's
-// ownerDocument; app.js and group-page.mjs own the data.
 import { icon } from './icons.mjs';
 
 export const RUN_FACTS = Object.freeze([['project', 'Project'], ['branch', 'Branch'], ['group', 'Group']]);
 export const GROUP_FACTS = Object.freeze([['project', 'Project'], ['runs', 'Runs'], ['cost', 'Total cost'], ['labels', 'Tags']]);
 
-/** The group page's kind chip (clarify answer): the group's kind. */
 export function groupKindWord(row) {
   const k = row && row.groupKind;
   return k === 'user' ? 'Group' : k === 'sequence' ? 'Run sequence' : 'Chain';
@@ -14,15 +10,12 @@ export function groupKindWord(row) {
 
 export const groupHrefOf = (row) => `#group/${encodeURIComponent(row.groupId)}`;
 
-/** No second PR mention (D10): the PR bar carries "PR #N", so the page's status line drops " · PR #N". */
 export function pageModel(m) {
   const n = m && m.pr && m.pr.number;
   if (n == null || !m.line || !m.line.includes(` · PR #${n}`)) return m;
   return { ...m, line: m.line.split(` · PR #${n}`).join('') };
 }
 
-/** "Runs › Run tags › Run 2" for a grouped run, "… › Run 2 of 4" for a run sequence's member (plan 04 CC8); [] for a
- *  single run (the bar keeps no crumbs then). */
 export function runCrumbs(home) {
   if (!home || !home.row) return [];
   const of = home.row.groupKind === 'sequence' && home.total != null ? ` of ${home.total}` : '';
@@ -30,7 +23,6 @@ export function runCrumbs(home) {
   return [{ label: 'Runs', href: '#runs' }, { label: home.row.title, href: groupHrefOf(home.row) }, { label: last }];
 }
 
-/** Paint `crumbs` ([{ label, href? }]) into `nav` (idempotent through a signature). Under two crumbs it hides. */
 export function paintCrumbs(nav, crumbs) {
   if (!nav) return;
   const sig = JSON.stringify(crumbs);
@@ -53,13 +45,12 @@ export function paintCrumbs(nav, crumbs) {
     e.textContent = c.label;
     e.title = c.label;
     if (last) e.setAttribute('aria-current', 'page'); else if (c.href) e.setAttribute('href', c.href);
-    if (c.href === '#runs') e.dataset.crumb = 'runs';      // app.js routes it through goRunsList (no split restore)
+    if (c.href === '#runs') e.dataset.crumb = 'runs';
     kids.push(e);
   });
   nav.replaceChildren(...kids);
 }
 
-/** The facts block for a page built in JS (the group page). The run templates carry the same markup statically. */
 export function buildFacts(doc, rows) {
   const dl = doc.createElement('dl');
   dl.className = 'rd-kv';
@@ -81,7 +72,6 @@ export function buildFacts(doc, rows) {
 
 export const factRow = (kv, key) => (kv ? kv.querySelector(`:scope > .rd-kv-row[data-fact="${key}"]`) : null);
 
-/** A plain text value (the group page's rows). `label` renames the row (Feature / Chain / Group). */
 export function setFactText(kv, key, text, label = '') {
   const row = factRow(kv, key);
   if (!row) return;
@@ -91,7 +81,6 @@ export function setFactText(kv, key, text, label = '') {
 }
 
 const filled = (dd) => [...dd.childNodes].some((n) => (n.nodeType === 3 ? n.data.trim() !== '' : n.nodeType === 1 && !n.hidden));
-/** Hide every row whose value holds no text and no shown element (the painters own the values). */
 export function syncFacts(kv) {
   if (!kv) return;
   for (const row of kv.querySelectorAll(':scope > .rd-kv-row')) row.hidden = !filled(row.querySelector('.rd-kv-v'));

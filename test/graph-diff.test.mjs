@@ -1,4 +1,3 @@
-// test/graph-diff.test.mjs — diffGraphs: what changed between two workflow graphs, in plain words.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { diffGraphs, canon } from '../src/shared/graph/diff-graphs.mjs';
@@ -26,7 +25,7 @@ test('model, a new step, a loop budget and a rename read as plain sentences', ()
   const after = g({ name: 'Product brief writer' });
   after.nodes[1] = { ...after.nodes[1], config: { model: 'sonnet' } };
   after.nodes.push({ id: 'n_fact', kind: 'agent', key: 'checker', x: 300, y: 0, config: {} });
-  after.wires[1] = { ...after.wires[1], config: { maxCycles: 2 } };   // the stored shape (composer.mjs, canvas-ops.mjs)
+  after.wires[1] = { ...after.wires[1], config: { maxCycles: 2 } };
   assert.deepEqual(diffGraphs(g(), after, { labelOf }).map((c) => c.text), [
     'Renamed from "Brief writer" to "Product brief writer"',
     'New step Fact check',
@@ -47,10 +46,8 @@ test('C1: a loop budget is read from the stored wire.config (and from a top-leve
   const after = g();
   after.wires[1] = { ...after.wires[1], config: { maxCycles: 7 } };
   assert.deepEqual(diffGraphs(g(), after, { labelOf }).map((c) => c.text), ['Draft brief loop: at most 3 rounds → 7']);
-  // A budget removed from the stored config reads as the default.
   const unset = g(); unset.wires[1] = { ...unset.wires[1] }; delete unset.wires[1].config;
   assert.deepEqual(diffGraphs(g(), unset, { labelOf }).map((c) => c.text), ['Draft brief loop: at most 3 rounds → default']);
-  // The manifest shape (maxCycles at the top level) still compares; config wins when both are present.
   const legacy = g(); legacy.wires[1] = { id: 'w_loop', from: legacy.wires[1].from, to: legacy.wires[1].to, maxCycles: 3 };
   assert.deepEqual(diffGraphs(g(), legacy, { labelOf }), []);
   const both = g(); both.wires[1] = { ...both.wires[1], maxCycles: 9 };

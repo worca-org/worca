@@ -1,5 +1,3 @@
-// test/real-run.test.mjs — the one real-run rule (src/core/real-run.mjs): a run that finished AND cost
-// something, and was not a demo (mock) run. Onboarding and Statistics share it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -55,7 +53,6 @@ test('REAL_RUN_SQL honours the alias and DEMO_RUN_SQL is its demo half', async (
   assert.equal(Number(getDb().prepare(`SELECT COUNT(*) AS n FROM pipelines p WHERE ${DEMO_RUN_SQL()} AND p.id = ?`).get(r.id).n), 1);
 });
 
-// I-5: the consumers take the rule from real-run.mjs and keep no private copy of it.
 test('onboarding.mjs and cost-budget.mjs import real-run.mjs and carry no private real-run predicate', () => {
   const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
   const onboarding = read('src/core/onboarding.mjs');

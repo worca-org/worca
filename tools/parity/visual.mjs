@@ -1,4 +1,3 @@
-// tools/parity/visual.mjs — #919 slice 2: light/dark captures of the main pages and a pixel diff.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodePNG, encodePNG } from '../../assets/promo-kit/tools/analyze.mjs';
@@ -21,7 +20,6 @@ export function diffPng(bufA, bufB) {
   return { pixels, sizeMismatch: false, width: a.width, height: a.height, mark, a };
 }
 
-/** Differing pixels in red over a dimmed copy of A (R-ux-2). */
 export function writeDiffPng(file, d) {
   const out = new Uint8Array(d.a.rgb.length);
   for (let i = 0; i < d.mark.length; i += 1) {
@@ -31,21 +29,12 @@ export function writeDiffPng(file, d) {
   writeFileSync(file, encodePNG(d.width, d.height, out));
 }
 
-/** Server-made ids differ between A and B: mask every element whose text holds one (D17). */
 export const SEED_ID_KEYS = ['runId', 'heldRunId', 'pipelineId', 'threadId', 'heldPipelineId'];
 export const idMasks = (page, seed) => SEED_ID_KEYS.filter((k) => seed[k]).map((k) => page.getByText(seed[k], { exact: false }));
 
-/** No transitions, animations or caret in a shot. A dev-vs-dev CI run showed 1–38 px on rounded corners (the search
- *  box, the "Getting started" pill): focus or hover state caught mid-transition.
- *  The last rule gives a masked element one box: a mask covers its element's box, and the run pages' state line facts
- *  (" · sandbox · started 12:26") are as wide as their text. A and B read the clock a minute apart and its digits differ
- *  in width, so the mask's right edge moved by a pixel (20 px on live-run and history, tree against package). */
 export const PIN_STYLE = '*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}'
   + '.run-state-facts{flex:none!important;width:240px!important}';
 
-/** Settle a page for its shot: the pin style, no focus, no hover, then two frames so the result is painted. Two frames
- *  first, too: Chrome runs a pending `autofocus` at its next rendering update, which on a loaded machine came after the
- *  blur and focused the field again. */
 export async function steady(page) {
   const twoFrames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await page.addStyleTag({ content: PIN_STYLE });
@@ -55,7 +44,6 @@ export async function steady(page) {
   await twoFrames();
 }
 
-/** 9 pages × 2 themes; theme set through the app's setting (D16). Runs before the flows, on the clean seed. */
 export async function capture(page, t, seed, dir, log = () => {}) {
   const shots = [];
   for (const theme of THEMES) {

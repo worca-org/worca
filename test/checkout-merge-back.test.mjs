@@ -1,5 +1,3 @@
-// test/checkout-merge-back.test.mjs — fastForwardSource: a merge back whose source branch is checked out in
-// Worca's own idle checkout of another run (a round's feature, tried locally) fast-forwards in that checkout.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, rm, mkdtemp, mkdir } from 'node:fs/promises';
@@ -14,7 +12,7 @@ import { templateRepo } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { actionsPidFile } from '../src/core/actions/registry.mjs';
-import { checkoutRun, fastForwardSource } from '../src/core/checkout.mjs';
+import { checkoutRun, discardCheckout, fastForwardSource } from '../src/core/checkout.mjs';
 
 useTempHome(after, 'worca-cc-ff-source-');
 
@@ -36,7 +34,6 @@ async function seedDoneRun(repo, feature) {
   return { id, key };
 }
 
-/** A commit on top of `base` that adds next.txt (what the next round committed), made without touching `base`. */
 function nextCommit(repo, base) {
   git(repo, ['checkout', '-q', '-b', `next-${base.replace(/\W/g, '-')}`, base]);
   spawnSync('sh', ['-c', 'echo next > next.txt && git add next.txt && git commit -qm next'], { cwd: repo });
@@ -68,6 +65,30 @@ test("an idle Worca checkout holds the source: it is fast-forwarded there and sh
   assert.equal(sha(repo, 'feat/tried'), to);
   assert.equal(await readFile(join(m.worktreeDir, 'next.txt'), 'utf8'), 'next\n', 'the checkout itself moved');
   assert.equal(git(m.worktreeDir, ['status', '--porcelain']).stdout, '');
+});
+
+test('the checkout that held the source was deleted by hand: a plain fast-forward, no holder', async () => {
+  const repo = freshRepo(); git(repo, ['branch', 'feat/deleted']);
+  const { id } = await seedDoneRun(repo, 'feat/deleted');
+  const { members: [m] } = await checkoutRun({ id });
+  const to = nextCommit(repo, 'feat/deleted');
+  await rm(m.worktreeDir, { recursive: true, force: true });
+  const r = await fastForwardSource({ projectDir: repo, base: 'feat/deleted', to, message, busy: new Set() });
+  assert.deepEqual([r.ok, r.holder, sha(repo, 'feat/deleted')], [true, undefined, to], JSON.stringify(r));
+});
+
+test('a Discard already at work takes the checkout that held the source away first: a plain fast-forward, no holder', async () => {
+  const repo = freshRepo(); git(repo, ['branch', 'feat/let-go']);
+  const { id } = await seedDoneRun(repo, 'feat/let-go');
+  await checkoutRun({ id });
+  const to = nextCommit(repo, 'feat/let-go');
+  let goOn;
+  const seen = new Promise((r) => { goOn = r; });
+  const discarded = discardCheckout({ id, stopServices: () => seen });
+  const r = await fastForwardSource({ projectDir: repo, base: 'feat/let-go', to, message, busy: { has: () => { goOn(); return false; } } });
+  goOn();
+  await discarded;
+  assert.deepEqual([r.ok, r.holder, sha(repo, 'feat/let-go')], [true, undefined, to], JSON.stringify(r));
 });
 
 test('a Worca checkout with a running action or terminal is left alone: in-use, naming its run', async () => {
@@ -124,7 +145,6 @@ test("a worktree that is not Worca's, or a folder Worca only linked, is never fa
   assert.deepEqual([r.ok, r.kind, r.holder], [false, 'in-use', undefined]);
   assert.equal(existsSync(join(wt, 'next.txt')), false);
 
-  // useExisting links the person's own folder: it stays theirs.
   const repo2 = freshRepo(); git(repo2, ['branch', 'feat/linked']);
   const { id } = await seedDoneRun(repo2, 'feat/linked');
   const wt2 = await mkdtemp(join(tmpdir(), 'worca-cc-ffs-linked-')); created.push(wt2);

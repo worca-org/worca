@@ -1,5 +1,3 @@
-// test/workflow-code-graph.test.mjs — a workflow's `codeGraph: false` opt-out (skip the per-run
-// graphify build) survives the store and the JSON share format; absent stays absent.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

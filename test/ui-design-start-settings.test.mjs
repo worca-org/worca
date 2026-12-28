@@ -1,5 +1,3 @@
-// test/ui-design-start-settings.test.mjs — the gear of a new design (ui/public/design/start-settings.mjs), built by the
-// Chat home's armed format chip; every gear of one page shares one in-memory session state (nothing is persisted).
 import { test, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,7 +13,6 @@ const reply = (body, status = 200) => ({ ok: status === 200, status, json: async
 const MODELS = (engine = 'claude') => ({ engine, label: engine, efforts: [], models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: [] }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: [] }],
   picks: {}, defaults: { lead: { model: 'claude-opus-5-5', effort: '', source: 'default' }, builder: { model: 'claude-opus-5-5', effort: '', source: 'default' } } });
 
-/** `limits` is the answer of GET /api/design/limits (absent: the 404). */
 function rig({ images = { configured: true, model: 'img-1' }, engine = () => 'claude', limits } = {}) {
   const dom = trackDom(new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' }));
   const doc = dom.window.document;
@@ -120,13 +117,13 @@ test('Build fast\'s label reads the server\'s cap: up to 12 until the answer, as
   await flush(); await flush();
   assert.equal(cap().textContent, 'up to 6');
   assert.equal(r.gets.filter((u) => u === '/api/design/limits').length, 1, 'asked once');
-  for (const bad of [undefined, { fast: '6', calm: 3 }, { fast: 6 }, { fast: 6.5, calm: 3 }, [6, 3]]) {   // undefined: the 404
+  for (const bad of [undefined, { fast: '6', calm: 3 }, { fast: 6 }, { fast: 6.5, calm: 3 }, [6, 3]]) {
     const b = rig({ limits: bad });
     const h = b.make();
     await flush(); await flush();
     assert.equal(h.el.querySelector('.dz-fast-cap').textContent, 'up to 12', JSON.stringify(bad));
   }
-  g.el.querySelector('.dz-fast-input').click();   // jsdom fires `change` only on an attached checkbox: make() attaches it
+  g.el.querySelector('.dz-fast-input').click();
   assert.equal(cap().hidden, true);
 });
 

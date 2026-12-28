@@ -1,28 +1,13 @@
-// src/core/design/look-source.mjs
-// The `Look source:` line a document's lead writes first in brand.md: which source set the document's look (the
-// brief, the project, a skill, or worca's own), and why. The plan gate and the lint rule both read it here. Pure.
-
 export const LOOK_SOURCES = Object.freeze(['brief', 'project', 'skill', 'worca']);
 
-/** The line as the prompts and the refusals quote it. */
 export const LOOK_LINE = 'Look source: <brief|project|skill|worca> — <why>';
 
 const MAX_READ = 64 * 1024;
 const MAX_WHY = 300;
-// The label, with light markdown tolerated around it: a list bullet or a heading mark first, bold or italics around.
 const LABEL = /^\s*(?:[-*+]\s+|#{1,6}\s+)?(?:\*\*|__|\*|_)?look source(?:\*\*|__|\*|_)?\s*:(?:\*\*|__|\*|_)?(.*)$/i;
-// The source word (markdown marks around it dropped), then what follows it.
 const WORD = /^\s*[*_`]*([^\s*_`:—–-]*)[*_`]*(.*)$/;
-// The dash or colon that leads the why.
 const WHY = /^\s*[—–:-]\s*(.*)$/;
 
-/**
- * Reads brand.md's `Look source:` line. Only the first 64 KiB is read; the why is trimmed and capped at 300 chars.
- * `project` is refused when the lead had no Project line (`hasProject: false`): the one precedence fact worca knows.
- * @param {unknown} text brand.md's text, or anything else when it was not written
- * @param {{ hasProject?: boolean }} [opts]
- * @returns {{ ok: true, source: string, why: string } | { ok: false, errors: string[] }}
- */
 export function readLookSource(text, { hasProject = true } = {}) {
   const refuse = (error) => ({ ok: false, errors: [error] });
   if (typeof text !== 'string') return refuse(`brand.md was not written: its first line is "${LOOK_LINE}"`);

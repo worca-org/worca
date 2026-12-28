@@ -1,7 +1,3 @@
-// test/live/scenarios/20-lifecycle.mjs
-// Runs interrupted on purpose: pause → resume, stop, a hard crash + doctor →
-// resume, a run started on the baseline build and resumed on this one, and the
-// per-pipeline cost cap. Judged on store state, the wire and the oracle.
 import { checkCalcRun, checkRunBookkeeping, checkRunDone, checkWire } from '../lib/checks.mjs';
 import {
   startRun, cliWith, waitRunId, runRow, waitStatus, waitNodeInFlight,
@@ -10,12 +6,9 @@ import {
 import { existsSync } from 'node:fs';
 import { sleep, waitFor } from '../lib/sandbox.mjs';
 
-// Only spawns whose prompt is inline (-p <text>) are matchable while in flight: the tap
-// records a STAGED prompt (bare -p, prompt on stdin) only when the spawn exits.
 const IMPL_SITE = /task: Implementation$/;
 const CLARIFY_SITE = /task: Clarify$/;
 
-/** Steps of the run that recorded a session id, by node. */
 function sessionsByNode(sb, id) {
   const m = new Map();
   for (const s of sb.query('select node_id, key, session_id, status, cost_usd from pipeline_steps where pipeline_id = ? and session_id is not null', id)) {
@@ -25,7 +18,6 @@ function sessionsByNode(sb, id) {
   return m;
 }
 
-/** Shared tail: a resumed run reached done, did the work, and the in-flight node resumed its own session. */
 function checkResumed(t, id, proj, interruptedTap, { costBefore }) {
   const run = checkRunDone(t, t.sb, id);
   checkRunBookkeeping(t, t.sb, id);
@@ -122,7 +114,6 @@ export default [
       if (!tap) { ch.kill('SIGKILL'); return; }
       ch.kill('SIGKILL');
       await ch.done;
-      // The harness child is not ours to reap after a hard crash; record whether it outlived the CLI.
       const orphans = await waitFor(() => { const p = sandboxProcesses(t.sb); return p.length ? null : true; }, { timeoutMs: 30000, everyMs: 2000 });
       const left = sandboxProcesses(t.sb);
       t.note(orphans ? 'harness child exited within 30s of the CLI being SIGKILLed' : `harness processes outlived the SIGKILLed CLI: ${JSON.stringify(left)}`);
@@ -134,11 +125,9 @@ export default [
       t.check('doctor: reconciled one stale run', /reconciled 1 stale/.test(d.stdout), d.stdout.slice(0, 400));
       const row = runRow(t.sb, id);
       t.check('doctor: run is interrupted', row?.status === 'interrupted', JSON.stringify(row));
-      const killed = new Set(t.sb.agentTaps().map((x) => x.seq));   // every spawn up to the crash (finished or killed)
+      const killed = new Set(t.sb.agentTaps().map((x) => x.seq));
       const r = await t.sb.cli(['resume', id, '--yes'], { cwd: proj });
       t.check('resume: exit 0', r.code === 0, `${r.stderr.slice(-600)} ${r.stdout.slice(-600)}`);
-      // By design (orchestrator.mjs _resumeSessions) only PAUSED executions re-attach their
-      // session; a node a crash left running re-runs fresh on resume.
       const after = t.sb.agentTaps().filter((x) => !killed.has(x.seq));
       const rerun = after.find((x) => x.site === tap.site);
       t.check('resume: the crashed node ran again', !!rerun, after.map((x) => x.site).join(' | '));

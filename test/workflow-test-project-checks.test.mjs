@@ -1,5 +1,3 @@
-// test/workflow-test-project-checks.test.mjs — workflow tests 3a, Task 6 (D47, D57, D58, D59): what a project try changed,
-// the command check, and text checks that read a file of the project.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
@@ -68,7 +66,6 @@ test('what changed: board 36\'s counts; a rename is a change; the paths a file c
   assert.equal(isProjectRow({ project_key: 'x-1a2b3c4d', branch: null }), false, 'Part 2\'s seeded rows stay no-project');
 });
 
-/** A finished project try's outcome, as readTryOutcome builds it, on a real folder (no git needed for the checks). */
 function outcome(dir, { status = 'done', files = ['src/feature.mjs'] } = {}) {
   return { pipelineId: null, facts: { status, costUsd: 0, durationMs: 1, sentBack: 0, help: [], failReason: null },
     name: null, text: 'Fixed the rounding.', source: 'end-value', files,
@@ -127,7 +124,7 @@ test('a file reached through a linked folder that leads outside the checkout is 
   mkdirSync(outside, { recursive: true });
   writeFileSync(join(outside, 'secret.md'), 'secret');
   writeFileSync(join(dir, 'docs', 'ok.md'), 'fine');
-  try { symlinkSync(outside, join(dir, 'out'), 'junction'); } catch (e) { return; }   // no link rights here: nothing to test
+  try { symlinkSync(outside, join(dir, 'out'), 'junction'); } catch (e) { return; }
   assert.equal(await readCheckFile(outcome(dir), 'out/secret.md'), null);
   assert.equal(await readCheckFile(outcome(dir), 'docs/ok.md'), 'fine');
   for (const bad of ['/etc/passwd', 'C:/x.md', 'C:\\x.md']) assert.equal(await readCheckFile(outcome(dir), bad), null, bad);
@@ -163,8 +160,6 @@ test('a file path keeps its inner spaces', () => {
   assert.equal(check({ kind: 'mentions', text: 'x', file: ' docs/my  notes.md ' }).file, 'docs/my  notes.md');
 });
 
-// Mock browser check, finding 5 (boards 36, 40, 44): when Worca read the test names or counts, the command's cell says how many
-// passed and failed ("2 passed, 1 failed"), never TAP's plan line ("1..3"); the raw summary line only when nothing was read.
 test('the command\'s value: the tests Worca read as a count; the summary line only when it read none', async () => {
   const fake = (lines, ok) => async (o) => {
     for (const l of lines) o.onLine(l);

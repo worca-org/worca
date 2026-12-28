@@ -1,8 +1,3 @@
-// test/live/lib/sandbox.mjs
-// One isolated world per scenario: a throwaway HOME and WORCA_HOME, a fixture
-// project in its own git repo, and a tapped harness binary. worca runs from a
-// chosen checkout (`repo`: the build under test, or the baseline build), so the
-// same scenario can drive two builds side by side.
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -16,7 +11,6 @@ const TAP = join(HERE, 'tap.mjs');
 const NODE = process.execPath;
 
 const GIT_ID = { GIT_AUTHOR_NAME: 'Live Suite', GIT_AUTHOR_EMAIL: 'live@example.invalid', GIT_COMMITTER_NAME: 'Live Suite', GIT_COMMITTER_EMAIL: 'live@example.invalid' };
-// Ambient switches that would bend a live run; never inherited from the shell.
 const DROP_ENV = /^(WORCA_|ORCH_|LIVE_|NODE_TEST|ANTHROPIC_|CLAUDE_CODE_(?!OAUTH)|CLAUDECODE$|npm_)/;
 
 export async function freePort() {
@@ -29,9 +23,6 @@ export async function freePort() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/**
- * @param {{repo:string, profile:object, outDir:string, label:string, fixture?:string, env?:object, projectName?:string}} o
- */
 export function createSandbox({ repo, profile, outDir, label, fixture = 'calc', env: extraEnv = {}, projectName = 'calc', base: fixedBase = null }) {
   mkdirSync(outDir, { recursive: true });
   const base = fixedBase || mkdtempSync(join(outDir, `${label.replace(/[^\w.-]+/g, '_').slice(0, 60)}-`));
@@ -42,8 +33,6 @@ export function createSandbox({ repo, profile, outDir, label, fixture = 'calc', 
   const binDir = join(base, 'bin');
   for (const d of [home, worca, projects, tapDir, binDir]) mkdirSync(d, { recursive: true });
 
-  // The tapped harness: a wrapper with its config baked in, so it survives
-  // worca's spawn-env scrub (which keeps only an allowlist of keys).
   const realBin = profile.realBin();
   const wrapper = join(binDir, profile.engine);
   writeFileSync(wrapper, `#!/bin/sh\nLIVE_TAP_DIR='${tapDir}' LIVE_TAP_REAL='${realBin}' LIVE_TAP_HOME='${profile.realHome()}' LIVE_TAP_SANDBOX_HOME='${home}' exec '${NODE}' '${TAP}' "$@"\n`);
@@ -63,7 +52,6 @@ export function createSandbox({ repo, profile, outDir, label, fixture = 'calc', 
     base, home, worca, projects, tapDir, repo, profile, env,
     cliPath: join(repo, 'src', 'cli', 'worca-cc.mjs'),
 
-    /** A fixture project as its own git repo; returns its dir. */
     addProject(name = projectName, fx = fixture) {
       const dir = join(projects, name);
       if (existsSync(dir)) return dir;
@@ -80,7 +68,6 @@ export function createSandbox({ repo, profile, outDir, label, fixture = 'calc', 
       return r.stdout;
     },
 
-    /** Run the worca CLI to completion. */
     cli(args, { timeoutMs = 45 * 60 * 1000, cwd = base, env: e = {} } = {}) {
       return new Promise((res) => {
         const t0 = Date.now();
@@ -93,7 +80,6 @@ export function createSandbox({ repo, profile, outDir, label, fixture = 'calc', 
       });
     },
 
-    /** Start the worca CLI and hand back the child (pause/stop/kill scenarios). */
     cliBackground(args, { cwd = base, env: e = {} } = {}) {
       const ch = spawn(NODE, ['--disable-warning=ExperimentalWarning', sb.cliPath, ...args], { cwd, env: { ...env, ...e }, stdio: ['ignore', 'pipe', 'pipe'] });
       ch.out = ''; ch.err = '';
@@ -122,7 +108,6 @@ export function createSandbox({ repo, profile, outDir, label, fixture = 'calc', 
       try { return db.prepare(sql).all(...params); } finally { db.close(); }
     },
 
-    /** Every tapped spawn so far, oldest first, with its wire summary. */
     taps() {
       if (!existsSync(tapDir)) return [];
       return readdirSync(tapDir).filter((f) => f.endsWith('.json')).sort().map((f) => {
@@ -136,7 +121,6 @@ export function createSandbox({ repo, profile, outDir, label, fixture = 'calc', 
     },
     agentTaps() { return sb.taps().filter((t) => !t.probe); },
 
-    /** The UI server on a free port; api(method, path, body) talks to it. */
     async server({ mock = false } = {}) {
       const port = await freePort();
       const ch = spawn(NODE, ['--disable-warning=ExperimentalWarning', join(repo, 'ui', 'server.mjs')], {
@@ -150,11 +134,11 @@ export function createSandbox({ repo, profile, outDir, label, fixture = 'calc', 
         const r = await fetch(url + path, { method, headers: { 'content-type': 'application/json', origin: url, ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
         const text = await r.text();
         let json = null;
-        try { json = JSON.parse(text); } catch { /* not json */ }
+        try { json = JSON.parse(text); } catch {}
         return { status: r.status, json, text };
       };
       for (let i = 0; i < 150; i++) {
-        try { const r = await fetch(`${url}/api/settings`); if (r.ok) break; } catch { /* not up yet */ }
+        try { const r = await fetch(`${url}/api/settings`); if (r.ok) break; } catch {}
         if (ch.exitCode !== null) throw new Error(`server exited: ${log.slice(-2000)}`);
         await sleep(200);
       }
@@ -165,14 +149,12 @@ export function createSandbox({ repo, profile, outDir, label, fixture = 'calc', 
 
     settingsFile: join(home, '.worca-cc', 'settings.json'),
     readSettings() { try { return JSON.parse(readFileSync(sb.settingsFile, 'utf8')); } catch { return {}; } },
-    // The secret vault stays off in every sandbox: a saved token would leave an item in the developer's OS key store.
     writeSettings(obj) { mkdirSync(dirname(sb.settingsFile), { recursive: true }); writeFileSync(sb.settingsFile, JSON.stringify({ secretVault: { enabled: false }, ...obj }, null, 2)); },
   };
   if (!existsSync(sb.settingsFile)) sb.writeSettings({});
   return sb;
 }
 
-/** Poll until fn() returns a truthy value (or time runs out → null). */
 export async function waitFor(fn, { timeoutMs = 600000, everyMs = 2000 } = {}) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {

@@ -1,11 +1,3 @@
-// test/wsmap-fanout-foreground.test.mjs
-// M3 (wsmap fix wave): Claude Code runs an Agent call in the BACKGROUND unless background tasks are
-// off, and a background dispatch escapes CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY — so the scan's cap of 8
-// investigators (D9) holds only when its two fan-out nodes (survey: workspaceScanner, usage:
-// workspaceUsageMapper) also spawn with CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 (fanOutSpawnEnv ->
-// runOpts.spawnEnv -> runClaude -> the child). Every other fan-out node keeps exactly the cap, and a node
-// that cannot fan out gets nothing. With the variable set the CLI drops `run_in_background` from the
-// Agent tool's schema, so the scan bodies must not name that parameter.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, chmod } from 'node:fs/promises';
@@ -21,11 +13,8 @@ import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from '../src/core/agent-registr
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// The host guard adds WORCA_HOST_PID and a --settings hook to every real spawn: off, so the dump below
-// is about THIS variable only (host-guard-wiring.test.mjs covers the guard).
 process.env.WORCA_HOST_GUARD = '0';
 const FLAG = 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS';
-// A developer shell may export either variable: start from neither (the tests that mean one set it).
 delete process.env[FLAG];
 delete process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY;
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
@@ -45,7 +34,6 @@ test('fanOutSpawnEnv: only the scan\'s two fan-out nodes turn background tasks o
   for (const key of ['implementer', 'reviewer', 'refiner', 'planner', 'workspaceReviewer', 'workspaceSynthesizer', undefined]) {
     assert.deepEqual(fanOutSpawnEnv({ node: { fanOut: true, key } }, {}), CAP_ONLY, String(key));
   }
-  // A workspace variant (`scope: 'workspace-only'`, `workspaceVariantOf`) runs under its own key; _execCtx hands its meta.
   assert.deepEqual(fanOutSpawnEnv({ node: { fanOut: true, key: 'myScanner' }, meta: { workspaceVariantOf: 'workspaceScanner' } }, {}), FOREGROUND, 'a variant of the scanner');
   assert.deepEqual(fanOutSpawnEnv({ node: { fanOut: true, key: 'myUsage' }, meta: { workspaceVariantOf: 'workspaceUsageMapper' } }, {}), FOREGROUND, 'a variant of the usage mapper');
   assert.deepEqual(fanOutSpawnEnv({ node: { fanOut: true, key: 'myImpl' }, meta: { workspaceVariantOf: 'implementer' } }, {}), CAP_ONLY, 'a variant of any other agent');
@@ -64,8 +52,6 @@ test('every fan-out node of the default workflow keeps background tasks: its spa
   }
 });
 
-/** runOpts(ctx) -> runClaude against a fake `claude` that dumps its env; the child's FLAG line ('' when
- *  unset), never the whole dump (a host's tokens live there). `ambient` = the parent's own FLAG. */
 async function childFlag(node, { ambient, claudeOpts = {} } = {}) {
   const dir = await tmp();
   const out = join(dir, 'env.txt');
@@ -73,7 +59,7 @@ async function childFlag(node, { ambient, claudeOpts = {} } = {}) {
   await writeFile(bin, `#!/bin/sh\nenv > ${JSON.stringify(out)}\nexit 0\n`, 'utf8');
   await chmod(bin, 0o755);
   const prev = { mock: process.env.WORCA_MOCK, flag: process.env[FLAG] };
-  delete process.env.WORCA_MOCK;                                   // must reach runReal, not runMock
+  delete process.env.WORCA_MOCK;
   if (ambient === undefined) delete process.env[FLAG]; else process.env[FLAG] = ambient;
   try {
     await runClaude({ ...runOpts({ projectDir: dir, claudeOpts: { ...claudeOpts, bin }, node }, CALL), onEvent: () => {} });
@@ -81,6 +67,7 @@ async function childFlag(node, { ambient, claudeOpts = {} } = {}) {
     if (prev.mock === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prev.mock;
     if (prev.flag === undefined) delete process.env[FLAG]; else process.env[FLAG] = prev.flag;
   }
+  // Why: The dump holds this machine's tokens: return only this line, or a failed assert prints them.
   return (await readFile(out, 'utf8')).split(/\r?\n/).filter((l) => l.startsWith(`${FLAG}=`)).join('\n');
 }
 

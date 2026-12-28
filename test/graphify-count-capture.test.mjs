@@ -1,12 +1,8 @@
-// test/graphify-count-capture.test.mjs  (harness copied from skill-capture.test.mjs)
-// Counts how many times an agent/sub-agent INVOKES the `graphify` CLI via the Bash
-// tool. Bash-only by design: the graphify skill itself runs the CLI, so counting the
-// Skill tool too would double-count; the bash invocation is the ground truth and also
-// catches direct CLI use with no skill.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { loadProofCpuMs } from './helpers/cpu-time.mjs';
 
 const ATTR = { nodeId: 'n1', stepIndex: 2, cycle: 1, stepKey: '2:n1' };
 const mainTurn = (blocks) => ({ type: 'assistant', raw: { type: 'assistant', message: { content: blocks } } });
@@ -123,4 +119,11 @@ test('sub-agent graphify bash attaches to the spawned record by parent_tool_use_
   const last = subDeltas.at(-1);
   assert.equal(last.transition, 'update');
   assert.equal(last.graphifyCount, 1);
+});
+
+test('a big script is counted in no time, however many commands it has', () => {
+  const orch = orchWithStep();
+  const ms = loadProofCpuMs(() => orch._onAgentEvent('planner', bash(`graphify update .\n${'a=1\n'.repeat(32_000)}echo done`), ATTR));
+  assert.equal(orch.state.steps[0].graphifyCount, 1);
+  assert.ok(ms < 1000, `${ms.toFixed(0)} ms CPU`);
 });

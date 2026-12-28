@@ -1,6 +1,3 @@
-// test/onboarding-status.test.mjs
-// src/core/onboarding.mjs — every Getting-started tick is DERIVED from product
-// state (store + PATH), never stored; the two stored flags live in settings.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -11,8 +8,6 @@ import { seedPipeline } from './helpers/db-seed.mjs';
 
 const home = useTempHome(after);
 
-// settings.json lives under defaultRoot() = HOME (settings.mjs:58), not WORCA_HOME:
-// point HOME at the temp dir too, or the flags would read/write the real file.
 const REAL_HOME = process.env.HOME;
 process.env.HOME = home;
 after(() => { process.env.HOME = REAL_HOME; });
@@ -23,8 +18,6 @@ const { addProject } = await import('../src/core/projects.mjs');
 const { createThread, appendMessage, finishMessage } = await import('../src/core/ask/store.mjs');
 const { setActiveWorkflow, writeTeamPolicyPrefs } = await import('../src/core/config.mjs');
 const { projectKey } = await import('../src/core/store.mjs');
-
-// ---- claudeReady: pure, injectable, never spawns ----
 
 test('claudeReady (POSIX): a bare name walks PATH (first hit wins); an explicit path is checked as-is', async () => {
   await checkRows([
@@ -46,7 +39,6 @@ test('claudeReady (POSIX): a bare name walks PATH (first hit wins); an explicit 
 test('claudeReady (Windows): a .cmd shim alone is not ready (hint); a real claude.exe is', async () => {
   await checkRows([
     { name: 'claudeReady: Windows — the npm .cmd shim with no native binary is NOT ready and carries the preflight hint', run: () => {
-      // preflight joins with the HOST's path.join, so match on the tail, not the exact string.
       const exists = (p) => /claude\.cmd$/.test(p);
       const r = claudeReady('claude', { platform: 'win32', pathEnv: 'C:\\npm', exists });
       assert.equal(r.ready, false);
@@ -72,8 +64,6 @@ test('claudeReady (Windows): a .cmd shim alone is not ready (hint); a real claud
     } },
   ]);
 });
-
-// ---- onboardingStatus: derived ticks on a fresh store ----
 
 test('derived ticks: project, run, realRun, ask, workflows, teamPolicy (one store, sequential)', async () => {
   await checkRows([
@@ -140,8 +130,6 @@ test('derived ticks: project, run, realRun, ask, workflows, teamPolicy (one stor
     { name: 'a project that resolves a team policy from the cached branch reads ticks "teamPolicy" — no discovery', run: async () => {
       let s = await onboardingStatus();
       assert.equal(s.steps.teamPolicy, false, 'nothing carries a policy yet');
-      // What an enable + fetch leaves behind in project_config.extra.teamPolicy: the branch is present,
-      // its document read. The folder is not even a git repository — the tick never spawns git.
       writeTeamPolicyPrefs(projectKey(join(home, 'proj')), { slug: 'acme/proj', hasOrigin: true, present: true, docKnown: true, headSha: 'abc1234', checkedAt: new Date().toISOString(), doc: { schema: 1, title: 'Acme', fields: {} } });
       s = await onboardingStatus();
       assert.equal(s.steps.teamPolicy, true);
@@ -153,7 +141,7 @@ test('derived ticks: project, run, realRun, ask, workflows, teamPolicy (one stor
 test('the claude block carries where the CLI checked (configDirectory) to /api/onboarding', async () => {
   const detect = async () => ({ ready: true, bin: '/usr/local/bin/claude', hint: null, auth: 'signed-out', connected: false, configDirectory: '/tmp/scratch/.claude' });
   const s = await onboardingStatus({ detect, signedIn: async () => ({ signedIn: false, via: [] }) });
-  assert.deepEqual(s.claude, { bin: '/usr/local/bin/claude', hint: null, auth: 'signed-out', configDirectory: '/tmp/scratch/.claude' });
+  assert.deepEqual(s.claude, { bin: 'claude', hint: null, auth: 'signed-out', configDirectory: '/tmp/scratch/.claude' });
   assert.equal(s.steps.claude, false);
 });
 
@@ -166,8 +154,6 @@ test('claude step ticks for a non-Claude provider ("Connect a model")', async ()
   assert.equal(copilotOnly.steps.claude, true, 'a Copilot-only install ticks the step');
   assert.equal(copilotOnly.providerSignedIn, true);
 });
-
-// ---- stored flags ----
 
 test('onboarding prefs: booleans only, unknown keys refused, all-false drops the key', async () => {
   assert.throws(() => assertOnboardingPrefsInput({ hidden: 'yes' }), /true or false/);
@@ -332,4 +318,9 @@ test('ensureSetupMarker credits a non-fresh install once, leaves a fresh install
       assert.equal(onboardingPrefs().setupFinished, true);
     } },
   ]);
+});
+
+test('/api/onboarding names the command in claude.bin, never the resolved path', async () => {
+  const s = await onboardingStatus({ detect: async () => ({ ready: true, bin: '/opt/secret/bin/claude', hint: null, auth: 'signed-in', connected: true, configDirectory: null }) });
+  assert.equal(s.claude.bin, 'claude');
 });

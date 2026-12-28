@@ -1,5 +1,3 @@
-// test/pr-review-ci-workflow.test.mjs — contract of .github/workflows/pr-review.yml: the trigger, who may
-// run it, which job holds which secret and token, and the pins its guard enforces.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

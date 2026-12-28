@@ -1,6 +1,3 @@
-// `human` on RunRecord v1 (money-saved design §7): an optional TRAILING key, present only when
-// the run earned hours; byPhase mirrors cost.byPhase; policy-less and human-less records keep
-// their exact key list.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildRunRecord, RECORD_FIELDS } from '../src/core/metrics/record.mjs';
@@ -13,7 +10,6 @@ useTempHome(after);
 test('RunRecord.human: hours + byPhase as the trailing key; absent when nothing earned; after policy when both', async () => {
   await checkRows([
     { name: 'hours and byPhase from the steps; key order = RECORD_FIELDS + human', run: () => {
-      // fixture steps: preflight, plan:1, impl:1, rev:1, impl:2, rev:2, done (7)
       const steps = projectDone.steps.map((s, i) => ({ ...s, humanHours: [null, 2.25, 43.05, 11.5, 3.2, 3.9, null][i] }));
       const rec = buildRunRecord({ ...projectDone, steps, humanHours: 56.8 }, { now: new Date(NOW) });
       assert.deepEqual(Object.keys(rec), [...RECORD_FIELDS, 'human']);

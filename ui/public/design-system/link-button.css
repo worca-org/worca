@@ -1,0 +1,9 @@
+.link-btn{background:none;border:0;padding:0;font:inherit;font-weight:600;color:var(--blue-ink-strong);cursor:pointer;text-decoration:underline;text-underline-offset:2px;}
+.link-btn:hover{color:var(--ink);}
+.link-btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:var(--r-sm);}
+.linkish{background:none;border:0;padding:0;color:var(--blue-ink-strong);font:inherit;cursor:pointer;text-decoration:underline;}
+.link-btn-ink{color:var(--ink);}
+.link-btn-quiet{color:var(--ink-2);font-weight:inherit;}
+.link-btn-sm{font-size:var(--fs-meta);}
+.link-btn-tall{min-height:40px;padding:0 4px;font-size:var(--fs-body);}
+.link-btn-line{min-height:24px;font-size:var(--fs-body);}

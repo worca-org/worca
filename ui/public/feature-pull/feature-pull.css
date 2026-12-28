@@ -1,5 +1,3 @@
-/* Pull from Requirements: the New Run button, the Chat composer add-on and the feature picker. Tokens only; the picker sits on
-   the upstream .viewer-modal.req-dlg-wrap overlay (requirements.css), so only its card and rows are styled here. */
 .fp-pull-btn{max-width:100%}
 .fp-pull-btn[hidden]{display:none}
 .fp-chat-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--line-2);border-radius:var(--r-xs);background:var(--panel);color:var(--ink-2);cursor:pointer}
@@ -15,8 +13,6 @@
 .feature-pick-row:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .feature-pick-title{flex:1 1 auto;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:600px){.viewer-modal.req-dlg-wrap .req-dlg.feature-pick{padding:18px 16px}}
-/* Attach: the card strip under the composer, the # popover's disabled rows, the picker's rows and project chooser, the sent
-   feature card with its in-place panel and the agreement list on the run page. Tokens only; the cards sit on the existing .ask-chip. */
 .ask-chip-feature{flex-wrap:wrap;max-width:100%}
 .ask-chip-id,.ask-chip-count{font-size:11px;color:var(--ink-3);white-space:nowrap}
 .ask-chip-status{flex-basis:100%;font-size:11px;color:var(--ink-2)}

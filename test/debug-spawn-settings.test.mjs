@@ -1,8 +1,3 @@
-// test/debug-spawn-settings.test.mjs
-// The stored spawn-diagnostics preference and the ONE precedence rule the runner
-// gate and the settings API share (settings.mjs#effectiveDebugSpawn): a non-empty
-// WORCA_DEBUG_SPAWN wins, otherwise the stored value applies. The setter persists
-// only — it never writes process.env.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
@@ -23,8 +18,6 @@ before(async () => {
   process.env.HOME = home; process.env.USERPROFILE = home;
 });
 
-/** The state every test starts from: no env override, an empty settings.json. A merged
- * test's rows each call it too, since beforeEach runs once per test, not once per row. */
 async function fresh() {
   delete process.env.WORCA_DEBUG_SPAWN;
   await writeFile(settingsFile(), '{}\n', 'utf8');
@@ -41,7 +34,6 @@ after(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-/** Run `fn` with WORCA_DEBUG_SPAWN set to `value` (undefined = unset), restoring after. */
 async function withGate(value, fn) {
   const prev = process.env.WORCA_DEBUG_SPAWN;
   if (value === undefined) delete process.env.WORCA_DEBUG_SPAWN; else process.env.WORCA_DEBUG_SPAWN = value;

@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderPattern, renderBranch, normalizeType, patternProblem, sanitizeRef, DEFAULT_TYPES } from '../src/shared/naming/pattern.mjs';
-import { sanitizeBranchName } from '../src/core/worktree.mjs';
+import { renderPattern, renderBranch, normalizeType, patternProblem, DEFAULT_TYPES } from '../src/shared/naming/pattern.mjs';
 
 test('default pattern renders type/slug', () => {
   assert.equal(renderPattern('{type}/{slug}', { type: 'fix', slug: 'safari-sso-redirect-loop' }), 'fix/safari-sso-redirect-loop');
@@ -29,6 +28,9 @@ test('patternProblem rejects unknown placeholders and a missing {slug}', () => {
   assert.match(patternProblem('{type}/x'), /\{slug\}/);
   assert.equal(patternProblem('{type}/{slug}'), null);
 });
-test('sanitizeRef matches the core gate', () => {
-  for (const s of ['Fix/Café  Bug!', '--a//b__c..', 'x'.repeat(120)]) assert.equal(sanitizeRef(s), sanitizeBranchName(s));
+
+test('addRunId: a long slug is cut so the appended id survives', () => {
+  const out = renderBranch({ pattern: '{slug}', addRunId: true }, { slug: 'a'.repeat(100), id: 'a1b2c3d4' });
+  assert.ok(out.length <= 80);
+  assert.ok(out.endsWith('-a1b2c3d4'));
 });

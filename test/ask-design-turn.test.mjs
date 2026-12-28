@@ -1,10 +1,8 @@
-// Design P5 Task 5: the turn of a chat with a design hands its design tool results to the parent (onDesignAction),
-// never acts from a sub-agent or a turn with no design, and is otherwise a plain chat's turn: Task, the sign-in probe,
-// the title, the suggestion and Ask's card hooks all as any chat (only the Workflows chat is surfaceLocked).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { NO_REAL_CLAUDE_SIGN_IN_CHECK } from './helpers/no-real-claude-sign-in.mjs';
 import { createAskTurn } from '../src/core/ask/turn.mjs';
 import { createThread, appendMessage, getMessage, listMessages, updateCardBlock } from '../src/core/ask/store.mjs';
 
@@ -38,8 +36,7 @@ function makeTurn({ thread, user, asst }, over = {}, deps = {}) {
       onFrame: (f) => frames.push(f),
       onOutOfTurn: (f) => outOfTurn.push(f),
       generateTitle: async () => '',
-      failedBecauseSignedOut: async () => false,   // never ask the real CLI
-      claudeAuthState: async () => 'unknown',      // nor for the sign-in it hands the MCP child
+      ...NO_REAL_CLAUDE_SIGN_IN_CHECK,
       ...deps,
     },
   });
@@ -60,7 +57,7 @@ test('a design turn spawns as a plain chat\'s turn: Task, the sign-in probe, the
       generateSuggestion: async () => { suggested += 1; return ''; },
       suggestionModel: () => 'claude-haiku-4-5', suggestionsEnabled: () => true,
       claudeAuthState: async () => { authed += 1; return 'unknown'; },
-      budgetStatus: () => ({ blocked: false }),   // as ask-turn.test.mjs:2179: never the real settings
+      budgetStatus: () => ({ blocked: false }),
     });
     assert.equal(turn.surfaceLocked, false, 'only the Workflows chat is surface-locked');
     await turn.run();
@@ -117,7 +114,6 @@ test('store: a design card takes a sub-patch', () => {
   assert.deepEqual([b.state, b.card.version, b.card.buildId], ['done', 2, 'b_1']);
 });
 
-// Guard rows (mutation check): each one fails when one guard of the slice is removed.
 const rest = (s) => getMessage(s.asst.id).blocks.filter((b) => b.kind !== 'tool');
 
 test('a design turn: Ask\'s card hooks act as in any chat, and an Ask tool never reaches the design parent', async () => {
@@ -195,7 +191,6 @@ test('M4: a limit or CLI-error exit while the parent still answers: posted sees 
       designAction: async () => {
         await wait(20);
         return { ok: true, block, posted: (added) => {
-          // As chat-actions' posted: a card the reply did not take goes in as a row of its own, then the receipt follows.
           if (!added) appendMessage(s.thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', ...block }] });
           addedAt = added; atPost = copies(s, id).length;
         } };

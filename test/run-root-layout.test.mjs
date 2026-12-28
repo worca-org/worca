@@ -1,18 +1,7 @@
-// test/run-root-layout.test.mjs
-// Phase 1 (run-root plumbing): the §10 flag reader, the detached worktree layout
-// under <worcaHome>/runs/<pipelineId>/repos/<projectKey>, the minimal run.json,
-// the §8.13 removal guard, and BOTH sweeps (§8.12).
-//
-// MODE PINNING (§6 intro): the DEFAULT mode is `legacy` through Phase 4, so every
-// mode-sensitive assertion pins process.env.WORCA_RUN_ROOT per test and restores
-// it in finally. runRootMode() reads the env fresh on every call and the
-// orchestrator consults it exactly once per pipeline (at _setupRunRoot), so a pin
-// that lives only for the duration of one test is sufficient AND necessary — the
-// Phase-5 default flip must change zero test outcomes.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, mkdir, readFile, readdir, realpath } from 'node:fs/promises';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -29,23 +18,24 @@ import {
 } from '../src/core/worktree.mjs';
 import { writeRunManifest, readRunManifest, updateRunManifest, rmGuarded } from '../src/core/run-manifest.mjs';
 import { RESULTS_FILE, DIFF_PATCH_FILE } from '../src/core/results.mjs';
-import { runRootSweepLookups, legacySweepLookups } from '../src/core/artifacts.mjs';
+import { findPipelineRowById, listArtifacts, runRootSweepLookups, legacySweepLookups, writeStoreMeta } from '../src/core/artifacts.mjs';
+import { archivePipeline, discardRetainedWorktrees, purgePipeline, restorePipeline } from '../src/core/pipeline-delete.mjs';
+import { discardCheckout, uncommittedCheckoutsOf } from '../src/core/checkout.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { posix } from './helpers/posix-path.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { withUnopenable } from './helpers/fs-gate.mjs';
+import { agentWorktree, isRegistered, moveAway, worktreeOutOfReach } from './helpers/own-worktree.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 const created = [];
 after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true }))));
 
-// realpath: macOS mkdtemp hands back /var/... while git (and createWorktree's own
-// base canonicalization) reports /private/var/... — canonicalize here so path
-// assertions compare like with like.
 async function tmp(prefix = 'worca-cc-rr-') {
   const dir = tmpDir(prefix);
   created.push(dir);
@@ -61,13 +51,9 @@ function branchList(dir) {
     .stdout.toString().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
 }
 
-// Phase 3's assembleRunContext reads the §5.1 ROOT layer, whose default is the
-// developer's real home. Pin it at an empty dir so these orchestrator-driven tests
-// stay hermetic (a stray ~/CLAUDE.md must never change an assertion).
 const HERMETIC_PROJECTS_ROOT = tmpDir('worca-cc-rr-proot-');
 after(() => rmSync(HERMETIC_PROJECTS_ROOT, { recursive: true, force: true }));
 
-/** Run `fn` with WORCA_RUN_ROOT pinned, restoring the previous value after. */
 async function withMode(mode, fn) {
   const prev = process.env.WORCA_RUN_ROOT;
   const prevRoot = process.env.WORCA_PROJECTS_ROOT;
@@ -83,10 +69,7 @@ async function withMode(mode, fn) {
   }
 }
 
-// ── §10 flag reader: precedence + validation ──────────────────────────────────
-
 test('runRootMode: default is detached, env is read fresh, precedence env > settings > default, invalid values fall back with a warning', async () => {
-  // Sandbox HOME so settingsFile() resolves into a temp dir (mirrors settings.test.mjs).
   const home = await tmp('worca-cc-rr-home-');
   const prev = {
     HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
@@ -102,15 +85,10 @@ test('runRootMode: default is detached, env is read fresh, precedence env > sett
   const origWarn = console.warn;
   console.warn = (...a) => warnings.push(a.join(' '));
   try {
-    // No settings key, no env -> the code constant.
     assert.equal(runRootMode(), DEFAULT_RUN_ROOT_MODE);
-    // The default is detached (the Phase-5 flip landed).
     assert.equal(DEFAULT_RUN_ROOT_MODE, 'detached');
     assert.equal(runRootMode(), 'detached');
 
-    // WORCA_RUN_ROOT is honored and read FRESH on every call: same process, same module
-    // instance, so flipping the env must take effect at once (no module-load caching —
-    // the whole per-test pinning scheme depends on it).
     process.env.WORCA_RUN_ROOT = 'detached';
     assert.equal(runRootMode(), 'detached');
     process.env.WORCA_RUN_ROOT = 'legacy';
@@ -119,19 +97,15 @@ test('runRootMode: default is detached, env is read fresh, precedence env > sett
     assert.equal(runRootMode(), 'detached');
     delete process.env.WORCA_RUN_ROOT;
 
-    // settings.runRootMode is read (unknown keys already survive read-modify-write,
-    // so it is hand-writable from day one).
-    await setWorcaRoot('');                        // ensure the file exists
+    await setWorcaRoot('');
     const cur = JSON.parse(await readFile(settingsFile(), 'utf8'));
     await writeFile(settingsFile(), JSON.stringify({ ...cur, runRootMode: 'detached' }, null, 2));
     assert.equal(runRootMode(), 'detached', 'settings tier is consulted');
 
-    // env beats settings.
     process.env.WORCA_RUN_ROOT = 'legacy';
     assert.equal(runRootMode(), 'legacy', 'env beats settings');
     delete process.env.WORCA_RUN_ROOT;
 
-    // An invalid value falls back to the default WITH a warning naming it.
     warnings.length = 0;
     await writeFile(settingsFile(), JSON.stringify({ ...cur, runRootMode: 'sideways' }, null, 2));
     assert.equal(runRootMode(), DEFAULT_RUN_ROOT_MODE, 'invalid settings value -> default');
@@ -139,7 +113,7 @@ test('runRootMode: default is detached, env is read fresh, precedence env > sett
       `warning names the bad value: ${JSON.stringify(warnings)}`);
 
     warnings.length = 0;
-    process.env.WORCA_RUN_ROOT = 'DETACHED';        // case-sensitive on purpose
+    process.env.WORCA_RUN_ROOT = 'DETACHED';
     assert.equal(runRootMode(), DEFAULT_RUN_ROOT_MODE, 'invalid env value -> default');
     assert.ok(warnings.some((w) => /DETACHED/.test(w)), 'warning names the bad env value');
   } finally {
@@ -154,12 +128,6 @@ test('runRootMode: default is detached, env is read fresh, precedence env > sett
   }
 });
 
-// ── detached layout: worktrees under the run root, nothing in the project ─────
-
-// ONE detached default-workflow run carries the five detached-layout checks. The
-// default workflow declares ZERO skills (`grep requiresSkills agents/` → nothing), so the
-// #411: a projectKey that would push git's fsmonitor socket past sun_path gets a shortened checkout dir,
-// and every agent-facing `repos/<…>` names that dir. Under /tmp: macOS's tmpdir alone is too deep to fix.
 test('detached run: an over-long projectKey gets a shortened checkout dir, and CLAUDE.md names that dir', { skip: process.platform === 'win32' }, async () => {
   const root = await realpath(await mkdtemp('/tmp/wtr-'));
   created.push(root);
@@ -188,14 +156,11 @@ test('detached run: an over-long projectKey gets a shortened checkout dir, and C
   });
 });
 
-// CLAUDE.md row fails if context assembly is ever re-nested under the
-// `if (requiredSkills.length)` guard.
 test('detached single run: worktree under <worcaHome>/runs/<id>/repos/<key>, nothing under <projectDir>/.worca-cc, run.json (minimal + extended) and CLAUDE.md assembled from the real dir, results.json/diff.patch carry the edit', async () => {
   const repo = await freshRepo();
   await writeFile(join(repo, 'CLAUDE.md'), '# real project memory\nMEMBER-TOKEN-1\n');
   spawnSync('git', ['-C', repo, 'add', '-A']);
   spawnSync('git', ['-C', repo, 'commit', '-qm', 'memory']);
-  // An UNCOMMITTED edit: the whole point of assembling from the real dir (E6).
   await writeFile(join(repo, 'CLAUDE.md'), '# real project memory\nUNCOMMITTED-TOKEN-2\n');
 
   await withMode('detached', async () => {
@@ -203,25 +168,21 @@ test('detached single run: worktree under <worcaHome>/runs/<id>/repos/<key>, not
       projectDir: repo, prompt: 'Add login flow', auto: true, claude: { mock: true },
       branch: { source: 'main' },
     });
-    // Capture the worktree path while the run is live (teardown removes it).
     let seen = null;
     orch.on('state', (s) => { if (!seen && s.branch?.worktreeDir) seen = s.branch.worktreeDir; });
-    // Read the minimal manifest at the first state with a worktree — teardown removes the run root.
     let manifest = null;
     orch.on('state', async (s) => {
       if (manifest || !s.branch?.worktreeDir) return;
       manifest = await readRunManifest(join(worcaHome(), 'runs', s.id));
     });
-    // Read CLAUDE.md + the extended manifest once assembly has run.
     let assembled = null;
     orch.on('state', async (s) => {
       if (assembled || !s.branch?.worktreeDir) return;
       const runRoot = join(worcaHome(), 'runs', s.id);
       const text = await readFile(join(runRoot, 'CLAUDE.md'), 'utf8').catch(() => null);
-      if (!text) return;                                   // assembly has not run yet
+      if (!text) return;
       assembled = { text, manifest: await readRunManifest(runRoot) };
     });
-    // Inject an agent-like edit into the worktree so the diff is non-empty.
     let injected = false;
     orch.on('state', (s) => {
       if (injected || !s.branch?.worktreeDir || !existsSync(s.branch.worktreeDir)) return;
@@ -234,7 +195,7 @@ test('detached single run: worktree under <worcaHome>/runs/<id>/repos/<key>, not
       { name: 'detached: the worktree lands at <worcaHome>/runs/<id>/repos/<projectKey>', run: async () => {
         assert.equal(res.status, 'done', JSON.stringify(res));
         const id = orch.getState().id;
-        const expected = join(await realpath(worcaHome()), 'runs', id, 'repos', checkoutNameIn(projectKey(repo), repo));   // #411: a long path shortens it
+        const expected = join(await realpath(worcaHome()), 'runs', id, 'repos', checkoutNameIn(projectKey(repo), repo));
         assert.equal(seen, expected, `worktree under the run root: ${seen}`);
         assert.equal(orch.getState().branch.runRootMode, 'detached', 'the mode pin rides state.branch');
       } },
@@ -262,10 +223,8 @@ test('detached single run: worktree under <worcaHome>/runs/<id>/repos/<key>, not
         assert.match(assembled.text, new RegExp(`^# Worca CC run ${orch.getState().id}\\n`));
         assert.match(assembled.text, /UNCOMMITTED-TOKEN-2/, 'the REAL dir was inlined, not the checkout');
         assert.match(assembled.text, new RegExp(`repos/${checkoutNameIn(projectKey(repo), repo)}`), 'the roster names the checkout path');
-        // §5.4: the roster carries each member's branch and checkpoint ref.
         assert.match(assembled.text, new RegExp(`branch: \`${orch.getState().branch.feature}\``));
         assert.match(assembled.text, /checkpoint: `[0-9a-f]{7,}`/, 'the diff base is in the roster');
-        // The manifest carries the Phase-3 context fields beside the Phase-1 minimal ones.
         const m = assembled.manifest;
         assert.equal(m.pipelineId, orch.getState().id);
         assert.ok(m.bytes && typeof m.bytes.total === 'number' && m.bytes.total > 0, JSON.stringify(m.bytes));
@@ -282,8 +241,6 @@ test('detached single run: worktree under <worcaHome>/runs/<id>/repos/<key>, not
         const dir = orch.getState().pipelineDir;
         const results = JSON.parse(await readFile(join(dir, RESULTS_FILE), 'utf8'));
         const patch = await readFile(join(dir, DIFF_PATCH_FILE), 'utf8');
-        // Single-project OUTPUT shape is byte-identical: ONE results.json with the flat
-        // shape (no perProject rollup) and ONE un-prefixed patch.
         assert.equal(results.perProject, undefined, 'single-project results keep the flat shape');
         const touched = [...(results.newFiles || []), ...(results.changedFiles || [])];
         assert.ok(touched.length > 0, `single-run results must be non-empty: ${JSON.stringify(results)}`);
@@ -318,8 +275,6 @@ test('legacy (pinned): the worktree stays at <projectDir>/.worca-cc/worktrees/<i
         assert.equal(orch.runContext, null, 'no assembly on a legacy run (§10 rollback contract)');
         assert.equal(orch.mcpConfigPath, null, 'so no --mcp-config can reach argv');
         assert.deepEqual(orch.mcpServerGrants, []);
-        // The memory mount is the ONE legacy injected path (mounted in both modes since P1; without
-        // the exclusion a legacy run would commit its memory into the user's branch).
         assert.deepEqual(orch.injectedPaths, { [projectKey(repo)]: [{ path: '.claude/rules/worca', kind: 'memory', source: null }] });
         assert.ok(!existsSync(join(worcaHome(), 'runs', orch.getState().id)));
       } },
@@ -338,7 +293,6 @@ test('createWorktree: baseDir + checkoutName place the checkout; omitting baseDi
   assert.ok(existsSync(join(base, 'repos', 'my-key', 'seed.txt')), 'a real checkout landed there');
   assert.ok(!existsSync(join(repo, '.worca-cc')), 'nothing under the project when baseDir is given');
 
-  // No baseDir/checkoutName -> today's exact path.
   const legacy = await createWorktree({
     projectDir: repo, pipelineId: 'pid2', sourceBranch: 'main', featureBranch: 'worca-cc/b-pid2',
   });
@@ -358,11 +312,8 @@ test('createWorktree: the containment guard rejects a traversal-shaped checkoutN
       `expected rejection for checkoutName ${JSON.stringify(bad)}`,
     );
   }
-  // Nothing was created for any rejected attempt.
   assert.deepEqual(await readdir(base), []);
 });
-
-// ── §8.13 removal guard ──────────────────────────────────────────────────────
 
 test('rmGuarded refuses a path outside <worcaHome>/runs/ or with a mismatched basename', async () => {
   const home = await tmp('worca-cc-rr-guard-');
@@ -383,8 +334,6 @@ test('rmGuarded refuses a path outside <worcaHome>/runs/ or with a mismatched ba
   assert.match(mismatch.reason, /basename/);
   assert.ok(existsSync(good), 'a basename mismatch removes nothing');
 
-  // The run root itself is refused (basename 'runs' !== pipelineId), so a bad
-  // caller can never wipe every run at once.
   const wipeAll = await rmGuarded(runs, { worcaHome: home, pipelineId: 'abc12345' });
   assert.equal(wipeAll.removed, false);
   assert.ok(existsSync(good));
@@ -394,9 +343,6 @@ test('rmGuarded refuses a path outside <worcaHome>/runs/ or with a mismatched ba
   assert.ok(!existsSync(good));
 });
 
-// ── §8.12 sweepRunRoots: the POSITIVE keep-set ───────────────────────────────
-
-/** A run root with a manifest whose single member's worktree is a real checkout. */
 async function seedRunRoot(home, id, repo) {
   const runRoot = join(home, 'runs', id);
   const wt = await createWorktree({
@@ -437,9 +383,33 @@ test('sweep: KEEP running/pausing/paused/interrupted; REMOVE done/stopped/error;
     assert.ok(!existsSync(e.runRoot), `${st} run root must be RECLAIMED`);
     assert.ok(res.removed.includes(e.runRoot), `${st} is reported as removed`);
   }
-  // Every feature branch survives every disposition — only checkouts are disposable.
   const branches = branchList(repo);
   for (const [, e] of byId) assert.ok(branches.includes(e.branch), `branch ${e.branch} KEPT`);
+});
+
+test('sweep: a run.json that names another run\'s checkout, or another run, never costs that run anything', async () => {
+  const home = await tmp('worca-cc-rr-forged-');
+  const repo = await freshRepo();
+  const mine = await seedRunRoot(home, 'forge001', repo);
+  const other = await seedRunRoot(home, 'other001', repo);
+  await writeRunManifest(mine.runRoot, {
+    pipelineId: 'other001', runRootMode: 'detached', isWorkspace: false, injectedPaths: { key1: [{ path: '.claude/skills/demo', kind: 'skill' }] },
+    members: [{ projectKey: 'key1', projectName: 'r', projectDir: repo, worktreeDir: other.worktreeDir }],
+  });
+  const asked = [];
+  const res = await sweepRunRoots({ worcaHome: home, statusOf: (id) => { asked.push(id); return id === 'forge001' ? 'done' : 'running'; }, log: () => {} });
+  assert.deepEqual(asked, ['forge001', 'other001'], 'a run root is its folder\'s run, not the one run.json names');
+  assert.deepEqual([res.removed, res.keep], [[mine.runRoot], [other.runRoot]]);
+  assert.ok(existsSync(join(other.worktreeDir, '.git')), 'the other run\'s checkout stays');
+});
+
+test('sweep: in a copy of a Worca home it leaves the checkouts of the first home alone', async () => {
+  const [home, copy] = [await tmp('worca-cc-rr-first-'), await tmp('worca-cc-rr-copy-')];
+  const e = await seedRunRoot(home, 'copied01', await freshRepo());
+  cpSync(join(home, 'runs'), join(copy, 'runs'), { recursive: true });
+  const res = await sweepRunRoots({ worcaHome: copy, statusOf: () => 'done', log: () => {} });
+  assert.deepEqual(res.removed, [join(copy, 'runs', 'copied01')]);
+  assert.ok(existsSync(join(e.worktreeDir, 'seed.txt')));
 });
 
 test('sweep: retention — a live manifest retain record or a retainOf answer keeps a terminal root; a stale retain record self-clears', async () => {
@@ -518,7 +488,7 @@ test('sweep: a row-less run root WITHOUT a manifest is quarantined ONCE and skip
   const home = await tmp('worca-cc-rr-orphan-');
   const dir = join(home, 'runs', 'orphan01');
   await mkdir(join(dir, 'repos'), { recursive: true });
-  await writeFile(join(dir, 'run.json'), 'not json at all');   // unparseable
+  await writeFile(join(dir, 'run.json'), 'not json at all');
   const logs = [];
   const first = await sweepRunRoots({
     worcaHome: home, statusOf: () => null, log: (lvl, m) => logs.push(`${lvl}:${m}`),
@@ -530,7 +500,6 @@ test('sweep: a row-less run root WITHOUT a manifest is quarantined ONCE and skip
   assert.ok(existsSync(first.quarantined[0]), 'the content survives under the quarantine name');
   assert.ok(logs.some((l) => /quarantine/.test(l)), 'the rename is logged');
 
-  // A second sweep must skip `*.orphan-*` entirely: nothing re-logged forever.
   const logs2 = [];
   const second = await sweepRunRoots({
     worcaHome: home, statusOf: () => null, log: (lvl, m) => logs2.push(`${lvl}:${m}`),
@@ -544,13 +513,11 @@ test('sweep: with run.json deleted it falls back to the injected membersOf callb
   const home = await tmp('worca-cc-rr-fallback-');
   const repo = await freshRepo();
   const e = await seedRunRoot(home, 'nomanif1', repo);
-  await rm(join(e.runRoot, 'run.json'), { force: true });      // manifest gone
+  await rm(join(e.runRoot, 'run.json'), { force: true });
   let asked = 0;
   const res = await sweepRunRoots({
     worcaHome: home,
     statusOf: () => 'done',
-    // The DB fallback: no DB in this unit test, just a stub with the same shape
-    // ui/server.mjs and `worca doctor` build from the pipelines row.
     membersOf: async (id) => { asked++; return [{ projectKey: 'key1', projectDir: repo, worktreeDir: e.worktreeDir }]; },
     log: () => {},
   });
@@ -558,17 +525,53 @@ test('sweep: with run.json deleted it falls back to the injected membersOf callb
   assert.deepEqual(res.removed, [e.runRoot]);
   assert.ok(!existsSync(e.worktreeDir), 'the worktree was removed via the fallback members');
   assert.ok(branchList(repo).includes(e.branch), 'branch KEPT');
-  // git no longer holds a stale registration for the removed checkout.
   const list = spawnSync('git', ['-C', repo, 'worktree', 'list']).stdout.toString();
   assert.doesNotMatch(list, /nomanif1/, 'the worktree registration was pruned');
 });
 
-// ── a LOOKUP FAILURE is not "no row" (the reclaim path must never be reached) ──
-// The row-less disposition is *reclaim*. If a DB that cannot be opened (corrupt file,
-// ABI mismatch after a Node upgrade, bad permissions) collapsed to null, the very next
-// boot would force-remove the worktrees and rm -rf the run roots of every paused /
-// interrupted run — with the rescue triple skipped too, because that only runs when a
-// row exists. These tests pin the three-state contract.
+test('sweep: a run root goes with every worktree an agent made in it, and with the run\'s own checkout that was gone already', async () => {
+  const home = await tmp('worca-cc-rr-inner-');
+  const repo = await freshRepo();
+  const own = worktreeOutOfReach(repo, 'theirs');
+  await writeFile(join(repo, '.git', 'info', 'exclude'), 'sub/\n');
+  const e = await seedRunRoot(home, 'inner001', repo);
+  const inCheckout = agentWorktree(repo, join(e.worktreeDir, 'sub', 'task'), 'agent-task');
+  const beside = agentWorktree(repo, join(e.runRoot, '.scratch', 'copy'), 'agent-copy');
+  const [mine, theirs] = [await seedRunRoot(home, 'gone0001', repo), await seedRunRoot(home, 'moved001', repo)];
+  await rm(mine.worktreeDir, { recursive: true });
+  const putBack = moveAway(theirs.worktreeDir);
+  const roots = { inner001: e, gone0001: mine, moved001: theirs };
+  const [order, inside] = [[], []];
+  const res = await sweepRunRoots({
+    worcaHome: home, statusOf: () => 'done', log: () => {},
+    membersOf: async (id) => [{ projectKey: 'key1', projectDir: repo, worktreeDir: roots[id].worktreeDir, checkout: id === 'moved001' }],
+    lock: async (id, fn) => { order.push(id); const out = await fn(); inside.push(existsSync(roots[id].runRoot)); return out; },
+  });
+  assert.deepEqual([res.warnings, order.sort(), inside], [[], Object.keys(roots).sort(), [false, false, false]], 'each removed inside its run\'s lock');
+  inCheckout.assertForgotten('below the checkout');
+  beside.assertForgotten('beside it, in the run root');
+  assert.equal(isRegistered(repo, mine.worktreeDir), false, 'its branch can be checked out again');
+  spawnSync('git', ['-C', repo, 'switch', mine.branch]);
+  assert.equal(spawnSync('git', ['-C', repo, 'branch', '--show-current']).stdout.toString().trim(), mine.branch);
+  assert.equal(isRegistered(repo, theirs.worktreeDir), true);
+  await mkdir(join(theirs.runRoot, 'repos'), { recursive: true });
+  putBack();
+  assert.equal(spawnSync('git', ['-C', theirs.worktreeDir, 'status']).status, 0, 'the moved checkout works once it is back');
+  own.assertKept('the person\'s own');
+});
+
+test('sweep: the database says whose checkouts these are, whatever the run.json an agent can write says', async () => {
+  const home = await tmp('worca-cc-rr-forged-');
+  const [repo, other] = [await freshRepo(), await freshRepo()];
+  const e = await seedRunRoot(home, 'forged01', repo);
+  await writeRunManifest(e.runRoot, { ...(await readRunManifest(e.runRoot)), members: [{ projectKey: 'key1', projectDir: other, worktreeDir: e.worktreeDir }] });
+  const res = await sweepRunRoots({
+    worcaHome: home, statusOf: () => 'done', log: () => {},
+    membersOf: async () => [{ projectKey: 'key1', projectDir: repo, worktreeDir: e.worktreeDir }],
+  });
+  assert.deepEqual(res.removed, [e.runRoot]);
+  assert.doesNotMatch(spawnSync('git', ['-C', repo, 'worktree', 'list']).stdout.toString(), /forged01/, 'the run\'s own repository forgets the checkout');
+});
 
 test('sweep: a lookup failure (throwing statusOf / retainOf / membersOf, or no statusOf) leaves the root untouched and reports it in failed', async () => {
   await checkRows([
@@ -595,8 +598,6 @@ test('sweep: a lookup failure (throwing statusOf / retainOf / membersOf, or no s
         membersOf: async () => { throw new Error('membersOf must not even be consulted'); },
         log: (lvl, msg) => logs.push(`${lvl}:${msg}`),
       });
-      // Nothing removed, nothing renamed — a transient DB problem must not
-      // orphan-quarantine everything either.
       assert.deepEqual(res.removed, [], 'nothing was removed');
       assert.deepEqual(res.quarantined, [], 'nothing was renamed');
       assert.deepEqual(res.keep, [], 'and it is not silently counted as kept');
@@ -605,7 +606,6 @@ test('sweep: a lookup failure (throwing statusOf / retainOf / membersOf, or no s
       assert.ok(existsSync(e.worktreeDir), 'so does the checkout with its uncommitted work');
       assert.ok(existsSync(join(e.runRoot, 'run.json')), 'and its manifest');
       assert.ok(branchList(repo).includes(e.branch), 'the branch is untouched');
-      // Loud: both the log sink and the durable warnings list name the failure.
       assert.ok(logs.some((l) => l.startsWith('warn:') && /lookup FAILED/.test(l)), `logs: ${JSON.stringify(logs)}`);
       assert.ok(res.warnings.some((w) => /SQLITE_CANTOPEN/.test(w)), `warnings: ${JSON.stringify(res.warnings)}`);
     } },
@@ -613,7 +613,7 @@ test('sweep: a lookup failure (throwing statusOf / retainOf / membersOf, or no s
       const home = await tmp('worca-cc-rr-nocb-');
       const repo = await freshRepo();
       const e = await seedRunRoot(home, 'nocb0001', repo);
-      const res = await sweepRunRoots({ worcaHome: home, log: () => {} }); // no statusOf
+      const res = await sweepRunRoots({ worcaHome: home, log: () => {} });
       assert.deepEqual(res.removed, []);
       assert.deepEqual(res.quarantined, []);
       assert.deepEqual(res.failed, [e.runRoot]);
@@ -623,7 +623,7 @@ test('sweep: a lookup failure (throwing statusOf / retainOf / membersOf, or no s
       const home = await tmp('worca-cc-rr-mfail-');
       const repo = await freshRepo();
       const e = await seedRunRoot(home, 'mfail001', repo);
-      await rm(join(e.runRoot, 'run.json'), { force: true });   // forces the DB fallback
+      await rm(join(e.runRoot, 'run.json'), { force: true });
       const res = await sweepRunRoots({
         worcaHome: home,
         statusOf: () => 'done',
@@ -639,11 +639,52 @@ test('sweep: a lookup failure (throwing statusOf / retainOf / membersOf, or no s
   ]);
 });
 
+test('sweep: a run folder that cannot be opened, or a file in it that cannot be copied out for now, stays for the next sweep; the others still go', async () => {
+  const home = await tmp('worca-cc-rr-unopened-');
+  const repo = await freshRepo();
+  const pipelineDir = await tmp('worca-cc-rr-unopened-pipe-');
+  const bad = await seedRunRoot(home, 'aaaopen1', repo);
+  const stray = await seedRunRoot(home, 'bbbstray', repo);
+  const good = await seedRunRoot(home, 'zzzgood2', repo);
+  await updateRunManifest(bad.runRoot, { injectedPaths: { key1: [{ path: '.claude/skills/demo', kind: 'skill', source: home }] } });
+  await writeFile(join(stray.runRoot, 'notes.md'), 'only here\n');
+  const sweep = () => sweepRunRoots({ worcaHome: home, statusOf: () => 'done', pipelineDirOf: async () => pipelineDir, log: () => {} });
+  const res = await withUnopenable((name) => name === 'aaaopen1' || name === 'notes.md', sweep);
+  assert.deepEqual([res.failed, res.keep, res.removed], [[bad.runRoot], [stray.runRoot], [good.runRoot]]);
+  assert.ok(existsSync(bad.worktreeDir), 'nothing of it is touched');
+  assert.ok(res.warnings.some((w) => w.includes(`${bad.runRoot} cannot be opened (EMFILE)`)), JSON.stringify(res.warnings));
+  assert.equal(await readFile(join(stray.runRoot, 'notes.md'), 'utf8'), 'only here\n');
+  assert.deepEqual((await sweep()).removed, [bad.runRoot, stray.runRoot]);
+  assert.equal(await readFile(join(pipelineDir, 'stray', 'notes.md'), 'utf8'), 'only here\n');
+});
+
+test('sweep: a run.json that names a folder no disk can have does not keep the run folder for good', async () => {
+  const home = await tmp('worca-cc-rr-names-');
+  const repo = await freshRepo();
+  const list = [{ path: '.claude/skills/demo', kind: 'skill', source: home }];
+  const { runRoot } = await seedRunRoot(home, 'aaaname1', repo);
+  await updateRunManifest(runRoot, { injectedPaths: { ['x'.repeat(300)]: list, ['\u00e9'.repeat(200)]: list, 'x\0y': list } });
+  assert.deepEqual((await sweepRunRoots({ worcaHome: home, statusOf: () => 'done', pipelineDirOf: async () => home, log: () => {} })).removed, [runRoot]);
+});
+
+test('sweep: a checkout somebody moved out of the run folder still works after the folder is reclaimed', async () => {
+  const home = await tmp('worca-cc-rr-moved-');
+  const repo = await freshRepo();
+  const e = await seedRunRoot(home, 'moved001', repo);
+  const putBack = moveAway(e.worktreeDir);
+  const res = await sweepRunRoots({ worcaHome: home, statusOf: () => 'done', log: () => {} });
+  assert.deepEqual(res.removed, [e.runRoot]);
+  assert.ok(isRegistered(repo, e.worktreeDir), 'git still knows it, so nobody can delete its branch meanwhile');
+  await mkdir(join(e.worktreeDir, '..'), { recursive: true });
+  putBack();
+  assert.equal(spawnSync('git', ['-C', e.worktreeDir, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).stdout.trim(), e.branch);
+});
+
 test('sweep: one root failing classification does not stop the others', async () => {
   const home = await tmp('worca-cc-rr-mixed-');
   const repo = await freshRepo();
-  const bad = await seedRunRoot(home, 'aaabad01', repo);      // sorts first
-  const good = await seedRunRoot(home, 'zzzgood1', repo);     // sorts last
+  const bad = await seedRunRoot(home, 'aaabad01', repo);
+  const good = await seedRunRoot(home, 'zzzgood1', repo);
   const res = await sweepRunRoots({
     worcaHome: home,
     statusOf: (id) => {
@@ -659,9 +700,6 @@ test('sweep: one root failing classification does not stop the others', async ()
 });
 
 test('runRootSweepLookups and legacySweepLookups: a real DB failure (worca-cc.db is a directory) PROPAGATES instead of reading as no row', async () => {
-  // Make <worcaHome>/worca-cc.db a DIRECTORY so node:sqlite cannot open it. This is
-  // the shape of the real hazard (corrupt/unopenable DB), and the contract is that the
-  // callback throws rather than returning null.
   const base = await tmp('worca-cc-rr-realdb-');
   const prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = base;
@@ -670,10 +708,10 @@ test('runRootSweepLookups and legacySweepLookups: a real DB failure (worca-cc.db
     await mkdir(join(base, '.worca-cc', 'worca-cc.db'), { recursive: true });
     await checkRows([
       { name: 'runRootSweepLookups: a real DB failure PROPAGATES instead of reading as "no row"', run: async () => {
-        const { statusOf, membersOf } = runRootSweepLookups();
+        const { statusOf, retainOf, membersOf } = runRootSweepLookups();
         assert.throws(() => statusOf('whatever'), /.+/, 'statusOf must THROW, not return null');
+        assert.throws(() => retainOf('whatever'), /.+/, 'retainOf must THROW, not say that nothing is kept');
         await assert.rejects(() => membersOf('whatever'), /.+/, 'membersOf must REJECT, not resolve null');
-        // And the sweep survives it: a run root under this broken home is skipped whole.
         const runRoot = join(base, '.worca-cc', 'runs', 'brokendb');
         await mkdir(runRoot, { recursive: true });
         await writeRunManifest(runRoot, { pipelineId: 'brokendb', members: [] });
@@ -686,8 +724,6 @@ test('runRootSweepLookups and legacySweepLookups: a real DB failure (worca-cc.db
         assert.ok(existsSync(runRoot), 'an unopenable DB reclaims NOTHING');
       } },
       { name: 'legacySweepLookups: a real DB failure PROPAGATES instead of reading as "no rows"', run: () => {
-        // An unopenable DB must throw out of the factory, so the caller sweeps NOTHING —
-        // rather than handing the sweep a lookup that reads every legacy worktree as row-less.
         assert.throws(() => legacySweepLookups(), /.+/, 'legacySweepLookups must THROW');
       } },
     ]);
@@ -708,20 +744,142 @@ test('both sweep lookups ignore ARCHIVED rows (an archived run may not pin a pat
   assert.equal(runRootSweepLookups().statusOf('arch0001'), 'paused', 'a live row reads normally');
   assert.ok(legacySweepLookups().referencedPaths.has(WT), 'and claims its worktree path');
 
-  // History "Archive" soft-deletes: archived_at is stamped, status/branch stay. The
-  // hard DELETE it replaced made the row VERIFIABLY absent, which is what let both
-  // sweeps reclaim a path that archive-time worktree removal failed to remove (dirty
-  // tree, index.lock). Keeping 'paused' here would pin that path permanently, since
-  // an archived row can never be resumed, re-archived, or seen in History again.
   getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?')
     .run(new Date().toISOString(), 'arch0001');
 
   const rr = runRootSweepLookups();
-  assert.equal(rr.statusOf('arch0001'), null, 'archived reads as row-less, not as paused');
-  assert.equal(await rr.membersOf('arch0001'), null);
+  assert.equal(rr.statusOf('arch0001'), 'archived', 'not paused, which would keep it, and not row-less, which only guesses');
+  assert.equal(rr.statusOf('arch0002'), null, 'only a run nobody recorded is row-less');
   const legacy = legacySweepLookups();
   assert.equal(legacy.statusOf('arch0001'), null);
   assert.ok(!legacy.referencedPaths.has(WT), 'an archived row no longer claims its worktree path');
+});
+
+async function rowedRunRoot(id, repo, { workspace = false, checkout = null } = {}) {
+  const key = projectKey(repo);
+  await mkdir(worcaHome(), { recursive: true });
+  const e = await seedRunRoot(await realpath(worcaHome()), id, repo);
+  const br = { source: 'main', feature: e.branch, worktreeDir: e.worktreeDir, runRootMode: 'detached', ...(checkout ? { checkout } : {}) };
+  if (workspace) {
+    seedPipelineRow({ id, projectKey: key, workspaceKey: 'wks-sweep-0000aaaa', target: 'workspace', status: 'done',
+      workspaceMeta: { runRootMode: 'detached', projects: [{ projectKey: key, projectDir: repo, projectName: 'm' }], branches: { [key]: br } } });
+  } else {
+    writeStoreMeta(key, 'project', { key, name: 'p', path: repo });
+    seedPipelineRow({ id, projectKey: key, status: 'done', branch: br });
+  }
+  return e;
+}
+const sweepHome = async (more = {}) => sweepRunRoots({ worcaHome: await realpath(worcaHome()), ...runRootSweepLookups(), log: () => {}, ...more });
+const CHECKED_OUT = { at: '2026-12-22T00:00:00.000Z', by: 'ada', policy: 'on-demand', setup: { status: 'none' } };
+
+test('sweep with the real lookups: only the record of a check out keeps the registration of a checkout that is gone', async () => {
+  let n = 0;
+  await checkRows([false, true].flatMap((workspace) => [false, true].map((moved) => ({
+    name: `${workspace ? 'a workspace' : 'a project'}: ${moved ? 'one a person checked out and moved away' : 'one that Worca made for the run'}`,
+    run: async () => {
+      const repo = await freshRepo();
+      const e = await rowedRunRoot(`lookup0${++n}`, repo, { workspace, checkout: moved ? CHECKED_OUT : null });
+      if (moved) moveAway(e.worktreeDir); else await rm(e.worktreeDir, { recursive: true });
+      const res = await sweepHome();
+      assert.ok(!existsSync(e.runRoot), JSON.stringify(res));
+      assert.equal(isRegistered(repo, e.worktreeDir), moved);
+    },
+  }))));
+});
+
+test('sweep with the real lookups: a run whose record can only be read in part keeps its folder and its checkout', async () => {
+  const e = await rowedRunRoot('partread', await freshRepo());
+  const db = getDb(); const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => { if (/FROM pipeline_steps/.test(sql)) throw new Error('disk I/O error'); return prepare(sql); };
+  let res;
+  try { res = await sweepHome(); } finally { delete db.prepare; }
+  assert.deepEqual([res.removed, res.failed, existsSync(e.worktreeDir)], [[], [e.runRoot], true]);
+  assert.deepEqual((await sweepHome()).removed, [e.runRoot], 'read whole, it goes');
+});
+
+test('sweep: what an archive left of a run folder goes, whatever is missing in it; it is never kept and never renamed', async () => {
+  const at = (id) => getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+  await checkRows([
+    { name: 'run.json went first: the folder used to be renamed to *.orphan-*, where no later Delete looks', id: 'archcut1', cut: async (e) => { await rm(join(e.runRoot, 'run.json')); } },
+    { name: 'work nobody committed is in its checkout: the archive was asked for with it', id: 'archcut2', cut: async (e) => { await writeFile(join(e.worktreeDir, 'draft.txt'), 'x'); } },
+    { name: 'its run.json says that a checkout is kept: the archive had looked before its claim', id: 'archcut3', cut: async (e) => { await updateRunManifest(e.runRoot, { retain: { reason: 'commit_failed', members: [{ worktreeDir: e.worktreeDir }] } }); } },
+    { name: 'the person had linked a folder of their own, which is there', id: 'archcut5', cut: async (e, repo) => {
+      getDb().prepare("UPDATE pipelines SET branch = json_set(branch, '$.checkout', json(?)) WHERE id = 'archcut5'").run(JSON.stringify({ ...CHECKED_OUT, external: true, dir: repo }));
+    } },
+    { name: 'a workspace', id: 'archcut4', workspace: true, cut: async (e) => { await rm(join(e.runRoot, 'run.json')); } },
+  ].map(({ name, id, workspace, cut }) => ({ name, run: async () => {
+    const repo = await freshRepo();
+    const e = await rowedRunRoot(id, repo, { workspace });
+    const beside = agentWorktree(repo, join(e.runRoot, '.scratch', 'copy'), `agent-${id}`);
+    await cut(e, repo); at(id);
+    const res = await sweepHome();
+    assert.deepEqual([res.removed, res.quarantined, res.keep], [[e.runRoot], [], []]);
+    assert.deepEqual((await readdir(join(worcaHome(), 'runs'))).filter((name) => name.startsWith(id)), []);
+    assert.equal(isRegistered(repo, e.worktreeDir), false);
+    beside.assertForgotten('an agent\'s own, beside the checkout');
+    assert.ok(branchList(repo).includes(e.branch), 'a sweep deletes no branch');
+  } })));
+});
+
+test('sweep: a checkout that was out of sight when its run was archived, and came back, keeps the run folder; Restore and Discard are the way out', async () => {
+  const runs = join(worcaHome(), 'runs');
+  const failed = { commitFailed: { code: 'commit_failed', step: 'commit', message: 'hook', at: '2026-12-22T00:00:00.000Z' } };
+  const patch = (id, more) => getDb().prepare('UPDATE pipelines SET branch = json_patch(branch, ?) WHERE id = ?').run(JSON.stringify(more), id);
+  const moved = (e) => moveAway(e.worktreeDir);
+  const diskAway = () => { renameSync(runs, `${runs}-away`); return () => { rmSync(runs, { recursive: true, force: true }); renameSync(`${runs}-away`, runs); }; };
+  const badLink = () => { renameSync(runs, `${runs}-away`); symlinkSync(join(worcaHome(), 'not-mounted'), runs, process.platform === 'win32' ? 'junction' : undefined); return () => { rmSync(runs); renameSync(`${runs}-away`, runs); }; };
+  await checkRows([
+    { name: 'a checkout the person had moved', id: 'cameback1', checkout: CHECKED_OUT, hide: moved },
+    { name: 'a checkout, the folder of all runs away', id: 'cameback2', checkout: CHECKED_OUT, hide: diskAway },
+    { name: 'a checkout, the folder of all runs on a disk that is not mounted', id: 'cameback3', checkout: CHECKED_OUT, hide: badLink },
+    { name: 'a worktree kept because its commit failed', id: 'cameback4', hide: diskAway, more: failed },
+    { name: 'a worktree kept because its commit failed, moved by hand', id: 'cameback5', hide: moved, more: failed },
+  ].map(({ name, id, checkout, hide, more }) => ({ name, run: async () => {
+    const repo = await freshRepo();
+    const e = await rowedRunRoot(id, repo, { checkout });
+    if (more) patch(id, more);
+    await writeFile(join(e.worktreeDir, 'draft.txt'), 'not committed\n');
+    const key = projectKey(repo);
+    await assert.rejects(archivePipeline({ key, id }), { code: 'RETAINED_WORKTREE' }, 'precondition: Archive refuses while it can see it');
+    const back = hide(e);
+    try { assert.equal((await archivePipeline({ key, id })).archived, true); } finally { if (hide === moved) await mkdir(join(e.runRoot, 'repos'), { recursive: true }); back(); }
+    await writeFile(join(e.runRoot, 'mcp.json'), '{"a":"secret"}');
+    const res = await sweepHome();
+    assert.ok(res.keep.includes(e.runRoot), JSON.stringify(res));
+    assert.ok(res.warnings.some((w) => w.includes(e.worktreeDir) && /came back after the run was archived; restore the run/.test(w)), JSON.stringify(res.warnings));
+    assert.equal(await readFile(join(e.worktreeDir, 'draft.txt'), 'utf8'), 'not committed\n');
+    assert.equal(existsSync(join(e.runRoot, 'mcp.json')), false, 'the secrets in it go, as for any run that is over');
+    assert.match(spawnSync('git', ['-C', e.worktreeDir, 'status', '--porcelain'], { encoding: 'utf8' }).stdout, /draft\.txt/, 'git still works there');
+    await assert.rejects(archivePipeline({ key, id }), (err) => err.code === 'RETAINED_WORKTREE' && err.message.includes(e.worktreeDir) && /restore the run/.test(err.message));
+    await restorePipeline({ key, id });
+    if (checkout) await discardCheckout({ id });
+    else {
+      const out = await discardRetainedWorktrees({ key, id });
+      assert.deepEqual([out.discarded, out.patches.map((p) => existsSync(p)), await listArtifacts(id)], [true, [true], []], 'the run\'s own folder is gone, so the patch is kept beside it and no artifact points at it');
+    }
+    assert.equal(existsSync(e.worktreeDir), false);
+    assert.equal((await archivePipeline({ key, id })).archived, true);
+    assert.equal(existsSync(e.runRoot), false);
+  } })));
+});
+
+test('sweep: a checkout with work nobody committed, that no record says is kept, came back after its run was archived: it stays, and Archive asks once the run is restored', async () => {
+  const runs = join(worcaHome(), 'runs');
+  await checkRows([['archived', 'restore the run, then copy what you need out of there before you archive it again'], ['deleted', 'the run was deleted: copy what you need out of there, then delete that folder']].map(([name, wayOut], i) => ({ name, run: async () => {
+    const repo = await freshRepo(); const id = `cutshort${i}`; const key = projectKey(repo);
+    const e = await rowedRunRoot(id, repo);
+    await writeFile(join(e.worktreeDir, 'draft.txt'), 'not committed\n');
+    renameSync(runs, `${runs}-away`);
+    try { await (name === 'deleted' ? purgePipeline : archivePipeline)({ key, id }); } finally { rmSync(runs, { recursive: true, force: true }); renameSync(`${runs}-away`, runs); }
+    const res = await sweepHome();
+    assert.ok(res.keep.includes(e.runRoot) && res.warnings.some((w) => w.includes(e.worktreeDir) && w.endsWith(wayOut)), JSON.stringify(res));
+    if (name === 'deleted') return;
+    await assert.rejects(archivePipeline({ key, id }), (err) => err.code === 'RETAINED_WORKTREE' && err.message.endsWith(wayOut));
+    await restorePipeline({ key, id });
+    assert.deepEqual(await uncommittedCheckoutsOf(findPipelineRowById(id)), [e.worktreeDir], 'what Archive asks about first');
+    await sweepHome();
+    assert.equal(await readFile(join(e.worktreeDir, 'draft.txt'), 'utf8'), 'not committed\n');
+  } })));
 });
 
 test('sweep: no <worcaHome>/runs dir at all is a silent no-op', async () => {
@@ -730,8 +888,6 @@ test('sweep: no <worcaHome>/runs dir at all is a silent no-op', async () => {
   assert.deepEqual(res, { keep: [], removed: [], quarantined: [], failed: [], warnings: [] });
 });
 
-// ── the legacy sweep (defined + tested HERE; wired at boot in Phase 7) ───────
-
 test('sweepLegacyWorktrees / sweepLegacyWorktreesAll: a TOTAL no-op while the effective mode is legacy', async () => {
   const repo = await freshRepo();
   const wt = await createWorktree({
@@ -739,9 +895,6 @@ test('sweepLegacyWorktrees / sweepLegacyWorktreesAll: a TOTAL no-op while the ef
   });
   await checkRows([
     { name: 'sweepLegacyWorktrees: a TOTAL no-op while the effective mode is legacy', run: async () => {
-      // `done` would normally be removed — but under legacy this dir is the LIVE
-      // location of every active run, so sweeping it would make the documented §10
-      // rollback self-destroying.
       const res = await sweepLegacyWorktrees(repo, { statusOf: () => 'done', mode: () => 'legacy' });
       assert.equal(res.skipped, true, 'the sweep declares itself skipped');
       assert.deepEqual(res.removed, []);
@@ -762,11 +915,13 @@ test('sweepLegacyWorktrees (mode=detached): skips non-terminal ids, prunes termi
   const mk = (id) => createWorktree({
     projectDir: repo, pipelineId: id, sourceBranch: 'main', featureBranch: `worca-cc/${id}`,
   });
-  const kept = await mk('keepme01');      // paused -> KEEP
-  const live = await mk('running01');     // running -> KEEP
-  const gone = await mk('doneme01');      // done -> REMOVE
-  const unknown = await mk('nostatus');   // no row -> quarantine-log, never remove
-  const status = { keepme01: 'paused', running01: 'running', doneme01: 'done' };
+  const kept = await mk('keepme01');
+  const live = await mk('running01');
+  const gone = await mk('doneme01');
+  const dirty = await mk('donedirt');
+  await writeFile(join(dirty.worktreeDir, 'work.txt'), 'x');
+  const unknown = await mk('nostatus');
+  const status = { keepme01: 'paused', running01: 'running', doneme01: 'done', donedirt: 'done' };
   const res = await sweepLegacyWorktrees(repo, {
     statusOf: (id) => status[id] ?? null, mode: () => 'detached', log: () => {},
   });
@@ -774,11 +929,13 @@ test('sweepLegacyWorktrees (mode=detached): skips non-terminal ids, prunes termi
   assert.ok(existsSync(kept.worktreeDir), 'paused is KEPT');
   assert.ok(existsSync(live.worktreeDir), 'running is KEPT');
   assert.ok(!existsSync(gone.worktreeDir), 'done is removed');
+  assert.ok(existsSync(join(dirty.worktreeDir, 'work.txt')), 'uncommitted work is KEPT');
+  assert.ok(res.keep.includes(dirty.worktreeDir) && res.warnings.some((w) => w.includes(dirty.worktreeDir) && /uncommitted work/.test(w)), JSON.stringify(res));
   assert.ok(existsSync(unknown.worktreeDir), 'a row-less dir is quarantine-logged, never removed');
   assert.deepEqual(res.removed, [gone.worktreeDir]);
   assert.deepEqual(res.quarantined, [unknown.worktreeDir]);
   const branches = await listLocalBranches(repo);
-  for (const b of ['worca-cc/keepme01', 'worca-cc/running01', 'worca-cc/doneme01', 'worca-cc/nostatus']) {
+  for (const b of ['worca-cc/keepme01', 'worca-cc/running01', 'worca-cc/doneme01', 'worca-cc/donedirt', 'worca-cc/nostatus']) {
     assert.ok(branches.includes(b), `branch ${b} survives every disposition`);
   }
 });
@@ -790,7 +947,7 @@ test('sweepLegacyWorktrees (mode=detached): a still-referenced path is skipped e
   });
   const res = await sweepLegacyWorktrees(repo, {
     statusOf: () => 'done', mode: () => 'detached',
-    referencedPaths: [wt.worktreeDir],     // a row recorded this path under another id shape
+    referencedPaths: [wt.worktreeDir],
     log: () => {},
   });
   assert.deepEqual(res.removed, []);
@@ -798,8 +955,18 @@ test('sweepLegacyWorktrees (mode=detached): a still-referenced path is skipped e
   assert.ok(existsSync(wt.worktreeDir));
 });
 
-// ── Phase 7: the legacy sweep's THREE-STATE rule, the registry fan-out, and the
-//    DB lookups both wirings (server boot + `worca doctor`) share ────────────────
+test('sweepLegacyWorktrees: a path a row still claims is kept when the project is registered in another spelling', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cc-legacy-typed-');
+  for (const { how, path } of typed) {
+    const repo = await freshRepo();
+    renameSync(repo, join(disk, 'Shop'));
+    const make = (id) => createWorktree({ projectDir: join(disk, 'Shop'), pipelineId: id, sourceBranch: 'main', featureBranch: `worca-cc/${id}` });
+    const [kept, free] = [await make('refd0002'), await make('free0002')];
+    const res = await sweepLegacyWorktrees(join(path, 'Shop'), { statusOf: () => 'done', mode: 'detached', referencedPaths: [kept.worktreeDir], log: () => {} });
+    assert.deepEqual([existsSync(kept.worktreeDir), existsSync(free.worktreeDir), res.keep.length], [true, false, 1], how);
+    rmSync(join(disk, 'Shop'), { recursive: true });
+  }
+});
 
 test('sweepLegacyWorktrees: a THROWING statusOf skips the candidate — never "row-less"', async () => {
   const repo = await freshRepo();
@@ -826,8 +993,8 @@ test('sweepLegacyWorktreesAll: fans out over every given project dir, and is ide
   const mk = (repo, id) => createWorktree({
     projectDir: repo, pipelineId: id, sourceBranch: 'main', featureBranch: `worca-cc/${id}`,
   });
-  const gone = await mk(a, 'faneda01');    // done   -> REMOVE
-  const kept = await mk(b, 'fanepb01');    // paused -> KEEP
+  const gone = await mk(a, 'faneda01');
+  const kept = await mk(b, 'fanepb01');
   const status = { faneda01: 'done', fanepb01: 'paused' };
   const opts = { statusOf: (id) => status[id] ?? null, mode: 'detached', log: () => {} };
 
@@ -839,7 +1006,6 @@ test('sweepLegacyWorktreesAll: fans out over every given project dir, and is ide
   assert.ok(!existsSync(gone.worktreeDir));
   assert.ok(existsSync(kept.worktreeDir));
 
-  // Idempotent: every boot re-runs this, so a second pass must remove nothing new.
   const again = await sweepLegacyWorktreesAll([a, b], opts);
   assert.deepEqual(again.removed, []);
   assert.deepEqual(again.keep, [kept.worktreeDir]);
@@ -848,8 +1014,6 @@ test('sweepLegacyWorktreesAll: fans out over every given project dir, and is ide
 });
 
 test('legacySweepLookups: a snapshot statusOf + every worktree path any row still claims', async () => {
-  // Seeded against the module-level temp home (useTempHome), like the rest of the
-  // DB-touching assertions in this file.
   seedPipelineRow({
     id: 'lkupdn01', status: 'done',
     branch: { feature: 'worca-cc/lkupdn01', worktreeDir: '/tmp/p1/.worca-cc/worktrees/lkupdn01' },
@@ -867,8 +1031,6 @@ test('legacySweepLookups: a snapshot statusOf + every worktree path any row stil
   assert.equal(statusOf('lkupdn01'), 'done');
   assert.equal(statusOf('lkupws01'), 'paused');
   assert.equal(statusOf('no-such-run'), null, 'a VERIFIABLY absent row reads as null');
-  // Single runs record one path; workspace runs record one per member — both are
-  // "still referenced" and must survive the sweep no matter what the status says.
   assert.ok(referencedPaths.has('/tmp/p1/.worca-cc/worktrees/lkupdn01'));
   assert.ok(referencedPaths.has('/tmp/wa/.worca-cc/worktrees/lkupws01'));
   assert.ok(referencedPaths.has('/tmp/wb/.worca-cc/worktrees/lkupws01'));
@@ -890,8 +1052,6 @@ test('same-branch: the worktree sits on an auto-named hidden branch, never the s
   });
 });
 
-// `fix+1` is a valid git branch name (it resolves as a source today), but isSafeBranchName rejects it, so the
-// merge back's syncStatus would refuse it as bad-base only after the whole run. Refuse it before any work.
 for (const [what, ref, make] of [['a tag', 'v1', ['tag', 'v1']], ['a branch name the merge back would refuse', 'fix+1', ['branch', 'fix+1']]]) {
   test(`same-branch: ${what} as the source is refused up front (terminal), nothing created`, async () => {
     const repo = await freshRepo();
@@ -906,3 +1066,25 @@ for (const [what, ref, make] of [['a tag', 'v1', ['tag', 'v1']], ['a branch name
     });
   });
 }
+
+test('sweep with the real lookups: a worktree kept because its commit failed, and then moved by hand, stays registered: what was staged in it is there once it is back', async () => {
+  await mkdir(worcaHome(), { recursive: true });
+  const commitFailed = { code: 'commit_failed', step: 'commit', message: 'hook', at: '2026-12-22T00:00:00.000Z' };
+  await checkRows([false, true].map((workspace) => ({ name: workspace ? 'a workspace' : 'a project', run: async () => {
+    const repo = await freshRepo();
+    const id = workspace ? 'cfmoved2' : 'cfmoved1';
+    const e = await rowedRunRoot(id, repo, { workspace });
+    const [col, more] = workspace ? ['workspace_meta', { branches: { [projectKey(repo)]: { commitFailed } } }] : ['branch', { commitFailed }];
+    getDb().prepare(`UPDATE pipelines SET ${col} = json_patch(${col}, ?) WHERE id = ?`).run(JSON.stringify(more), id);
+    writeFileSync(join(e.worktreeDir, 'new.txt'), 'not committed\n');
+    assert.equal(spawnSync('git', ['-C', e.worktreeDir, 'add', 'new.txt']).status, 0);
+    const putBack = moveAway(e.worktreeDir);
+    const res = await sweepHome();
+    assert.equal(existsSync(e.runRoot), false, JSON.stringify(res));
+    assert.equal(isRegistered(repo, e.worktreeDir), true);
+    await mkdir(join(e.runRoot, 'repos'), { recursive: true });
+    putBack();
+    assert.equal(spawnSync('git', ['-C', e.worktreeDir, 'diff', '--cached', '--name-only'], { encoding: 'utf8' }).stdout.trim(), 'new.txt');
+    rmSync(e.runRoot, { recursive: true, force: true });
+  } })));
+});

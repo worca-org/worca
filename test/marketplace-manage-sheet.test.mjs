@@ -1,4 +1,3 @@
-// test/marketplace-manage-sheet.test.mjs — the installed plugin sheet (board 3.3, F8) over P3's sheet.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -41,6 +40,7 @@ test('"Run checks" runs Doctor; "Run again" re-runs; a failed request is a faile
   await settle();
   assert.equal(m.$('[data-sec="health"] .mk-chip').textContent.trim(), '8 of 8 checks passed');
   assert.equal(m.$('.mk-health-run').textContent.trim(), 'Run again');
+  assert.deepEqual(m.asked.map((c) => c[1]), ['/api/plugins/github-source/doctor'], 'a check stores nothing: a lost answer leaves nothing to look at');
   m.$('.mk-health-run').click();
   await settle();
   assert.equal(m.$('[data-sec="health"] .mk-chip').textContent.trim(), '0 of 1 checks passed');
@@ -366,7 +366,7 @@ test('a pending answer polls every 5 s until it settles; past 5 minutes it stops
 test('closing the sheet stops a running test', async () => {
   let n = 0;
   const gate = deferred();
-  const m = mount({ plugins: [DUAL_ROW], wait: () => gate.p.then(() => new Promise((r) => setTimeout(r, 0))),   // a loop that ignores close yields, so it reds instead of hanging
+  const m = mount({ plugins: [DUAL_ROW], wait: () => gate.p.then(() => new Promise((r) => setTimeout(r, 0))),
     routes: dual(() => { n += 1; return ok({ ok: true, result: { ok: false, pending: true } }); }) });
   await m.manage.open('dual');
   m.$('[data-group="source:alpha"] .mk-test').click();
@@ -478,6 +478,94 @@ test('while Save is out, Escape and Cancel wait; a seeded secret stays blank', a
   assert.equal(m2.$('[data-group="source:github"] [data-key="apiKey"]').value, '', 'a secret is never seeded');
 });
 
+test('while Test connection saves the changes first, no way out asks or closes; the test itself holds nothing', async () => {
+  const put = deferred();
+  const call = deferred();
+  const m = mount({ plugins: [DUAL_ROW], routes: { ...dual(() => call.p), 'PUT /api/plugins/dual/config': () => put.p } });
+  await m.manage.open('dual');
+  pick(m, 'source:alpha', 'token', 'a2');
+  m.$('[data-group="source:alpha"] .mk-test').click();
+  await settle();
+  const state = () => [m.manage.isOpen(), !!m.doc.querySelector('dialog.discard-modal')];
+  escape(m);
+  m.$('[data-act="cancel"]').click();
+  await settle();
+  assert.deepEqual(state(), [true, false]);
+  put.resolve(ok({ ok: true }));
+  await settle();
+  assert.equal(m.$('[data-act="cancel"]').disabled, false);
+  escape(m);
+  await settle();
+  assert.deepEqual(state(), [false, false], 'the change is saved: nothing to ask about');
+  call.resolve(ok({ ok: true, result: { ok: true } }));
+  await settle();
+});
+
+test('two Tests that save at once: the first answer frees nothing, the second one does', async () => {
+  const gates = [deferred(), deferred()];
+  let n = 0;
+  const m = mount({ plugins: [DUAL_ROW], routes: { ...dual(ok({ ok: true, result: { ok: true } })), 'PUT /api/plugins/dual/config': () => gates[n++].p } });
+  await m.manage.open('dual');
+  for (const [group, value] of [['source:alpha', 'a2'], ['source:beta', 'b2']]) {
+    pick(m, group, 'token', value);
+    m.$(`[data-group="${group}"] .mk-test`).click();
+  }
+  await settle();
+  assert.equal(puts(m).length, 2, 'both writes are out');
+  gates[0].resolve(ok({ ok: true }));
+  await settle();
+  escape(m);
+  await settle();
+  assert.deepEqual([m.manage.isOpen(), m.$('[data-act="cancel"]').disabled], [true, true]);
+  gates[1].resolve(ok({ ok: true }));
+  await settle();
+  assert.equal(m.$('[data-act="cancel"]').disabled, false);
+  escape(m);
+  assert.equal(m.manage.isOpen(), false);
+});
+
+test('while Test connection saves the changes first: no Review update, landing link or Remove…', async () => {
+  const gate = deferred();
+  const m = mount({ routes: base({ 'PUT /api/plugins/github-source/config': () => gate.p, 'POST /api/sources/call': ok({ ok: true, result: { ok: true } }) }) });
+  const leave = async () => {
+    m.$('.mk-review-update').click();
+    m.$('.mk-remove').click();
+    m.$('.mk-add-row a.mk-link').click();
+    await settle();
+  };
+  await m.manage.open('github-source');
+  pick(m, 'source:github', 'closeOnDone', 'yes');
+  m.$('[data-group="source:github"] .mk-test').click();
+  await settle();
+  await leave();
+  assert.deepEqual([m.page.acts.length, m.navigated.length, m.doc.querySelector('dialog.discard-modal')], [0, 0, null]);
+  gate.resolve(ok({ ok: true }));
+  await settle();
+  await leave();
+  assert.deepEqual([m.page.acts.map((a) => a[0]), m.navigated], [['openUpdateReview', 'openRemove'], ['#new']], 'the test itself holds nothing');
+});
+
+test('a Save pressed while Test connection saves holds the sheet until its own answer, not the test\'s', async () => {
+  const gates = [deferred(), deferred()];
+  let n = 0;
+  const m = mount({ plugins: [DUAL_ROW], routes: { ...dual(ok({ ok: true, result: { ok: true } })), 'PUT /api/plugins/dual/config': () => gates[n++]?.p ?? ok({ ok: true }) } });
+  await m.manage.open('dual');
+  pick(m, 'source:alpha', 'token', 'a2');
+  m.$('[data-group="source:alpha"] .mk-test').click();
+  await settle();
+  m.$('[data-act="save"]').click();
+  await settle();
+  assert.equal(puts(m).length, 2, 'both writes are out');
+  gates[0].resolve(ok({ ok: true }));
+  await settle();
+  escape(m);
+  await settle();
+  assert.deepEqual([m.manage.isOpen(), m.$('[data-act="cancel"]').disabled], [true, true]);
+  gates[1].resolve(ok({ ok: true }));
+  await settle();
+  assert.equal(m.manage.isOpen(), false);
+});
+
 test('Test connection: a field error is shown on its field only; a test that saved leaves Save nothing to send', async () => {
   const m = mount({ plugins: [DUAL_ROW], routes: dual(() => ok({ ok: true, result: { ok: false, errors: [{ field: 'token', message: 'bad token' }] } })) });
   await m.manage.open('dual');
@@ -584,7 +672,7 @@ test('a re-run keeps "Run again" on the held button; the Enabled switch is held 
   assert.deepEqual([m.$('.mk-health-run').textContent.trim(), m.$('.mk-health-run').disabled, m.$('[data-sec="health"] .mk-chip').textContent.trim()],
     ['Run again', true, 'Running checks…']);
   d.resolve(ok({ ok: true, checks: CHECKS })); await settle();
-  const P = m.window.HTMLInputElement.prototype;      // a browser drops focus from a control that turns disabled
+  const P = m.window.HTMLInputElement.prototype;
   const d0 = Object.getOwnPropertyDescriptor(P, 'disabled');
   Object.defineProperty(P, 'disabled', { configurable: true, get() { return d0.get.call(this); },
     set(v) { if (v && this.ownerDocument.activeElement === this) this.blur(); d0.set.call(this, v); } });
@@ -618,7 +706,7 @@ test('a value typed while a successful Save is out keeps the sheet open with it;
   pick(m, 'source:alpha', 'token', 'a2');
   m.$('[data-act="save"]').click();
   await settle();
-  pick(m, 'source:beta', 'token', 'b2');   // typed while alpha's PUT is out
+  pick(m, 'source:beta', 'token', 'b2');
   gate.resolve(ok({ ok: true }));
   await settle();
   assert.deepEqual([m.manage.isOpen(), m.$('[data-group="source:beta"] [data-key="token"]').value, m.notified.length], [true, 'b2', 1],
@@ -654,9 +742,9 @@ test('a Save still out from a sheet SM70 closed holds nothing in the next openin
     [['openUpdateReview', 'openRemove'], 1, ['#new']], 'the new opening\'s hand-offs, Test connection and landing link work');
   await m.manage.open('github-source');
   pick(m, 'source:github', 'closeOnDone', 'yes');
-  m.$('[data-act="save"]').click();   // this opening's own Save (its PUT is the third)
+  m.$('[data-act="save"]').click();
   await settle();
-  g1.resolve(ok({ ok: true }));   // the first opening's Save answers
+  g1.resolve(ok({ ok: true }));
   await settle();
   m.$('.mk-remove').click();
   assert.deepEqual(m.page.acts.map((a) => a[0]), ['openUpdateReview', 'openRemove'], 'this opening\'s Save is still out: Remove… waits');
@@ -672,7 +760,7 @@ test('a refresh landing while the Enabled switch\'s request is out leaves the sw
   sw.checked = false;
   sw.dispatchEvent(new m.window.Event('change', { bubbles: true }));
   await settle();
-  m.page.emit({ plugins: [ROW] });   // read before the POST landed (e.g. a marketplace refresh): still enabled
+  m.page.emit({ plugins: [ROW] });
   assert.deepEqual([sw.disabled, sw.checked], [true, false]);
   gate.resolve(ok({ ok: true, enabled: false }));
   await settle();
@@ -696,7 +784,6 @@ test('reopening while Doctor still runs shows that run and starts no second one'
     [1, ['Running checks…', true], '8 of 8 checks passed']);
 });
 
-// A browser drops focus from a control that turns disabled (jsdom keeps it): blur first, as Chrome does.
 function blurOnDisable(win, Ctor) {
   const P = win[Ctor].prototype;
   const d0 = Object.getOwnPropertyDescriptor(P, 'disabled');
@@ -743,7 +830,7 @@ test('the Enabled switch takes focus back after its request only when nothing el
   sw.focus(); sw.checked = false; sw.dispatchEvent(new m.window.Event('change', { bubbles: true }));
   await settle(2);
   const next = m.$('.mk-review-update');
-  next.focus();                                        // Tab onward while the request is out
+  next.focus();
   e.resolve(ok({ ok: true, enabled: false }));
   await settle();
   assert.equal(m.doc.activeElement, next);
@@ -766,9 +853,9 @@ test('a refresh that rebuilds the head\'s update row gives its focus to the fres
   const m = mount();
   await m.manage.open('github-source');
   m.$('.mk-review-update').focus();
-  m.page.emit({ plugins: [ROW] });   // e.g. the entry's marketplace refresh landing (seconds after the page opened)
+  m.page.emit({ plugins: [ROW] });
   assert.equal(m.doc.activeElement, m.$('.mk-review-update'), 'the rebuilt button, never <body>');
-  m.page.emit({ plugins: [{ ...ROW, latest: null }] });   // the update landed from another tab
+  m.page.emit({ plugins: [{ ...ROW, latest: null }] });
   assert.equal(m.doc.activeElement, m.$('input.mk-manage-enable'));
 });
 
@@ -826,7 +913,7 @@ test('a profile re-read that fails after "Discard and switch" gives focus back t
     'GET /api/plugins/jira-source': ok({ ...DETAIL, plugin: JIRA, inventory: { taskSources: [{ id: 'jira', displayName: 'Jira' }] } }),
     'GET /api/plugins/jira-source/config': ok(src('work')),
     'GET /api/plugins/jira-source/config?profile=home': fail(500, { error: 'config load failed: EACCES' }) } });
-  m.deps.confirmModal = async () => { m.doc.activeElement?.blur(); return true; };   // the app's confirm leaves focus on <body>
+  m.deps.confirmModal = async () => { m.doc.activeElement?.blur(); return true; };
   await m.manage.open('jira-source');
   pick(m, 'source:jira', 'baseUrl', 'https://typed');
   const sel = m.$('select.mk-profile-sel');
@@ -853,4 +940,53 @@ test('a Save SM70 cut off leaves the next opening un-busy: its Close and Escape 
   assert.equal(m.manage.isOpen(), false, 'the old PUT is still out');
   gate.resolve(ok({ ok: true }));
   await settle();
+});
+
+test('a late answer for one plugin fills no field of the sheet another one has open by then, and Save writes only to that one', async () => {
+  const late = deferred();
+  const m = mount({ plugins: [ROW, DUAL_ROW], routes: { ...base({ 'GET /api/plugins/github-source/config': () => late.p }), ...dual() } });
+  const first = m.manage.open('github-source');
+  await m.manage.open('dual');
+  late.resolve(ok(CONFIG));
+  await first;
+  assert.deepEqual(m.$$('[data-group]').map((g) => g.dataset.group), ['source:alpha', 'source:beta']);
+  pick(m, 'source:alpha', 'token', 'a2');
+  m.$('[data-act="save"]').click();
+  await settle();
+  assert.deepEqual(m.calls.filter((c) => c[0] === 'PUT'), [['PUT', '/api/plugins/dual/config', { sourceId: 'alpha', values: { token: 'a2' } }]]);
+});
+
+test('Clear saved values keeps what is typed in another group, and Save sends it', async () => {
+  const KEY = { key: 'BASE_KEY', type: 'text', label: 'Base key', secret: true, required: false, default: null, help: null, options: [] };
+  let set = true;
+  const m = mount({ routes: base({ 'GET /api/plugins/github-source/config': () => ok({ ...CONFIG, models: { schema: [KEY], values: { BASE_KEY: { set } }, broker: { keyPage: null } } }),
+    'PUT /api/plugins/github-source/config': () => { set = false; return ok({ ok: true }); } }) });
+  await m.manage.open('github-source');
+  pick(m, 'source:github', 'closeOnDone', 'yes');
+  m.$('.mk-clear-secrets').click();
+  await settle();
+  assert.equal(m.$('.mk-clear-secrets'), null, 'cleared');
+  m.$('[data-act="save"]').click();
+  await settle();
+  assert.deepEqual(puts(m).at(-1), { sourceId: 'github', values: { closeOnDone: 'yes' } });
+});
+
+test('a second Test connection while the first one waits: only the newest one goes on asking, and an old answer never wins', async () => {
+  const waits = [];
+  const answers = [];
+  const m = mount({ plugins: [DUAL_ROW], wait: () => { waits.push(deferred()); return waits.at(-1).p; }, routes: dual(() => { answers.push(deferred()); return answers.at(-1).p; }) });
+  await m.manage.open('dual');
+  const press = async () => { m.$('[data-group="source:alpha"] .mk-test').click(); await settle(); };
+  const answer = async (i, result) => { answers[i].resolve(ok({ ok: true, result })); await settle(); };
+  await press();
+  await answer(0, { ok: false, pending: true });
+  await press();
+  await answer(1, { ok: false, pending: true });
+  for (const w of waits) w.resolve();
+  await settle();
+  assert.equal(answers.length, 3, 'two tests and one more question, from the newest');
+  await press();
+  await answer(3, { ok: true, identity: 'new' });
+  await answer(2, { ok: true, identity: 'old' });
+  assert.equal(m.$('[data-group="source:alpha"] .mk-test-out .mk-chip').textContent.trim(), 'Connected · signed in as new');
 });

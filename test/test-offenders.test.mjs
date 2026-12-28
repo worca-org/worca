@@ -1,6 +1,3 @@
-// docs/test-offenders.md: the verdict record of the repeat test offenders. Pins its shape and keeps it in step with
-// test/quarantine.json (through tools/quarantine.mjs) and test/tiers.json (through tools/test.mjs selectFiles).
-// Rows with spec or proof paths (the browser offenders) are accepted by the same rules.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -32,7 +29,6 @@ const PATH = /(test\/[A-Za-z0-9._-]+\.test\.mjs|e2e\/extension\/[A-Za-z0-9._-]+\
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const clean = (cell) => cell.replace(/`/g, '').trim();
 
-/** The body of `## TITLE` up to the next `## ` heading. */
 function section(md, title) {
   const m = new RegExp(`^## ${escapeRe(title)}[ \\t]*$`, 'm').exec(md);
   assert.ok(m, `${RECORD}: no "## ${title}" section`);
@@ -41,14 +37,11 @@ function section(md, title) {
   return next ? rest.slice(0, next.index) : rest;
 }
 
-/** The data rows of every Markdown table in `body` (all `|` lines after the first two; the extra header and
- *  separator lines become unused keys such as `Run` and `---`), each an array of raw cells. */
 function tableRows(body) {
   const lines = body.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('|'));
   return lines.slice(2).map((l) => l.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()));
 }
 
-/** Read per test, so a missing record fails each case on its own. */
 function record() {
   const file = join(ROOT, RECORD);
   assert.ok(existsSync(file), `${RECORD} does not exist`);
@@ -125,7 +118,6 @@ test('green and slow-tier rows cite 3 loaded runs', () => {
   }
 });
 
-// D5/D6: the spec is decided by its own harness, the 4 computed-style tests, in the rounds browser-4 to browser-6.
 test('the spec row is decided by browser-4 to browser-6, never by the whole-file rounds browser-1 to browser-3', () => {
   const { verdicts, runs } = record();
   const spec = verdicts.find((v) => v.path === 'e2e/extension/visual.spec.mjs');
@@ -180,7 +172,6 @@ test('the Post-merge check has a Window column with 5 rows from each slice', () 
   assert.equal((body.match(/from slice 6 merge/g) ?? []).length, 5);
 });
 
-// R-qa-5's example: "`test/ui-ask-side-shell.test.mjs`: flaky, timing; failed 3 of 20 loaded runs, 0 of 20 alone".
 test('each node offender\'s evidence gives its alone runs and its loaded runs (R-qa-5)', () => {
   const { verdicts } = record();
   for (const p of NODE_OFFENDERS) {

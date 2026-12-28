@@ -1,38 +1,7 @@
 #!/usr/bin/env node
-// src/core/egress-proxy.mjs — the outbound network policy proxy.
-//
-// A forward proxy (HTTP CONNECT + plain HTTP) that relays only to hosts the policy allows. It
-// serves two setups from one file:
-//
-// 1. The Docker egress overlay (docker/compose.egress.yml, plans/container-isolation-design.md
-//    §8.3). The image copies this file to /usr/local/lib/worca-egress-proxy.mjs and the `egress`
-//    sidecar runs it on both the internal network worca is confined to and the default network.
-//    Anything in the worca container that ignores HTTPS_PROXY cannot reach the internet at all:
-//    the internal network has no route out.
-//
-//      WORCA_EGRESS_ALLOW   comma-separated hostnames; a leading "." allows every subdomain
-//                           (".github.com" -> api.github.com, ...) and the name itself.
-//                           Empty -> DEFAULT_ALLOW.
-//      WORCA_EGRESS_PORT    listen port (default 3128)
-//
-// 2. A hosting platform's per-instance policy (WORCA_EGRESS_MODE set). worca itself starts this
-//    proxy on loopback and points every child process at it (src/core/egress-policy.mjs). There
-//    is no internal network there, so a tool that ignores the proxy variables is not covered.
-//
-//      WORCA_EGRESS_MODE    open | block | allow. Anything else fails closed as `allow`.
-//      WORCA_EGRESS_ALLOW   read in `allow` mode only; DEFAULT_ALLOW never applies.
-//      WORCA_EGRESS_DENY    always wins. ".invalid" is the platform's "nothing listed".
-//      Under a mode, ".example.com" means the subdomains only, not example.com itself.
-//
-// Dependency-free (node:http + node:net only): the image runs this one file on its own, outside
-// the package. The pure parts are exported for the tests; the server only starts when this file
-// is the entry point.
 
 import http from 'node:http';
 import net from 'node:net';
-// The global `process`, never `import process from 'node:process'`: that ESM facade reads every getter, process.stdin
-// too, which turns a piped stdin non-blocking in each process importing this file (the e2b backend does, for the
-// sandbox allow list) — a later readFileSync(0) there then fails with EAGAIN.
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -42,24 +11,37 @@ export const DEFAULT_ALLOW = Object.freeze([
   'registry.npmjs.org',
 ]);
 
-export const EGRESS_MODES = Object.freeze(['open', 'block', 'allow']);
-
-/** A host as the policy compares it: lower case, no IPv6 brackets, no trailing dot. */
 export function normalizeHost(host) {
   let h = String(host ?? '').trim().toLowerCase();
   if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
   return h.replace(/\.+$/, '');
 }
 
-/** The client's headers minus the hop-by-hop proxy ones, for a direct route behind a connector. */
-function withoutProxyHeaders(headers) {
+const ONE_HOP = Object.freeze(['proxy-authorization', 'proxy-connection', 'connection', 'upgrade', 'keep-alive', 'te', 'trailer']);
+const KEPT = new Set(['content-length', 'transfer-encoding', 'host']);
+
+export function endToEndHeaders(headers) {
   const out = { ...headers };
-  delete out['proxy-authorization'];
-  delete out['proxy-connection'];
+  const named = String(out.connection || '').split(',').map((h) => h.trim().toLowerCase()).filter((h) => h && !KEPT.has(h));
+  for (const h of [...ONE_HOP, ...named]) delete out[h];
   return out;
 }
 
-/** "host", "host:443", "[::1]:443" -> { host, port } (port null when absent). */
+export function sendBody(req, up) {
+  const drained = () => up.emit('drain');
+  const idle = () => up.destroy();
+  const gone = () => { if (!req.complete) up.destroy(); };
+  up.on('socket', (s) => s.on('drain', drained).on('timeout', idle));
+  up.on('response', () => req.socket.on('close', gone));
+  up.on('close', () => {
+    up.socket?.off('drain', drained).off('timeout', idle);
+    req.socket.off('close', gone);
+    req.unpipe(up); req.resume();
+  });
+  req.pipe(up);
+}
+export const KEEP_OPEN = Object.freeze({ connection: 'keep-alive' });
+
 export function splitHostPort(target) {
   const s = String(target ?? '').trim();
   const v6 = /^\[([^\]]*)\](?::(\d+))?$/.exec(s);
@@ -69,7 +51,6 @@ export function splitHostPort(target) {
   return { host: normalizeHost(s), port: null };
 }
 
-/** One list entry: trimmed, lower case, port and trailing dot dropped (".x.com." -> ".x.com"). */
 function normalizeEntry(entry) {
   const raw = String(entry ?? '').trim();
   if (!raw) return '';
@@ -78,7 +59,6 @@ function normalizeEntry(entry) {
   return host ? (dot ? `.${host}` : host) : '';
 }
 
-/** "a.com, .B.org ,," -> ['a.com', '.b.org'] (normalised, blanks and duplicates dropped). */
 export function parseHostList(str) {
   const out = [];
   for (const part of String(str ?? '').split(',')) {
@@ -88,16 +68,11 @@ export function parseHostList(str) {
   return out;
 }
 
-/** The overlay's list: parseHostList, and an empty value means DEFAULT_ALLOW. */
 export function parseAllow(str) {
   const list = parseHostList(str);
   return list.length ? list : [...DEFAULT_ALLOW];
 }
 
-/**
- * Does `host` match `entry`? An exact entry matches that host only. A leading-dot entry matches
- * every subdomain, and the name itself too unless `subdomainsOnly` (the platform's contract).
- */
 export function hostMatches(host, entry, { subdomainsOnly = false } = {}) {
   const h = normalizeHost(host);
   const e = String(entry || '');
@@ -106,18 +81,10 @@ export function hostMatches(host, entry, { subdomainsOnly = false } = {}) {
   return h.endsWith(e) || (!subdomainsOnly && h === e.slice(1));
 }
 
-/** The overlay's check: any entry matches, ".x.com" also allowing "x.com". */
 export function isAllowed(host, allow) {
   return (allow || []).some((a) => hostMatches(host, a));
 }
 
-/**
- * The policy in `env`.
- *   enforced: false              no WORCA_EGRESS_MODE (or `open`): no proxy, nothing changes.
- *   mode: 'block'                everything except deny.
- *   mode: 'allow'                only allow, minus deny. An unknown mode lands here (invalidMode).
- * @returns {{mode: 'open'|'block'|'allow', enforced: boolean, allow: string[], deny: string[], invalidMode?: string}}
- */
 export function readEgressPolicy(env = process.env) {
   const raw = String(env.WORCA_EGRESS_MODE ?? '').trim();
   const allow = parseHostList(env.WORCA_EGRESS_ALLOW);
@@ -130,12 +97,6 @@ export function readEgressPolicy(env = process.env) {
   return { mode: 'allow', enforced: true, allow, deny, invalidMode: raw };
 }
 
-/**
- * Is `host` allowed under `policy`? DENY wins over ALLOW. Ports never matter.
- * @param {string} host
- * @param {{mode: string, allow: string[], deny?: string[]}} policy
- * @returns {{ok: boolean, rule: 'deny'|'allow'|'not-allowed'|'open'}}
- */
 export function decide(host, policy) {
   const h = normalizeHost(host);
   if (!h) return { ok: false, rule: 'not-allowed' };
@@ -146,7 +107,6 @@ export function decide(host, policy) {
   return { ok: false, rule: 'not-allowed' };
 }
 
-/** The 403 body an agent sees for a refused host. */
 export function refusalText(host, policy) {
   if (!policy) return `egress denied: ${host}\n`;
   const why = policy.mode === 'block' || (policy.deny || []).some((e) => hostMatches(host, e, { subdomainsOnly: true }))
@@ -156,38 +116,22 @@ export function refusalText(host, policy) {
     + `blocks this host (${why}). Ask an administrator to change the policy if this host is needed.\n`;
 }
 
-/** Resource limits. The proxy runs inside worca on a hosted instance, so no request may crash it
- *  or hold memory or sockets without bound. */
 export const PROXY_LIMITS = Object.freeze({
-  maxConnections: 512,          // accepted sockets, tunnels included; more are refused at accept
-  maxHeaderSize: 16 * 1024,     // a larger request head is answered 431 and dropped
-  headersTimeoutMs: 30_000,     // a request head must arrive within this (slow-loris)
-  connectTimeoutMs: 30_000,     // upstream DNS + TCP connect
-  idleTimeoutMs: 10 * 60_000,   // a client or upstream socket silent this long is closed
+  maxConnections: 512,
+  maxHeaderSize: 16 * 1024,
+  headersTimeoutMs: 30_000,
+  connectTimeoutMs: 30_000,
+  idleTimeoutMs: 10 * 60_000,
 });
 
 const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '::1']);
 const validPort = (n) => Number.isInteger(n) && n >= 1 && n <= 65535;
-// A DNS name or an IPv4/IPv6 literal (brackets already stripped).
 const HOST_RE = /^(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)*|[0-9a-f:.]*:[0-9a-f:.]*)$/;
 
-/**
- * Build (not start) the proxy server. `log` receives one line per decision.
- * @param {{allow?: string[], policy?: {mode: string, allow: string[], deny: string[]},
- *   log?: (line: string) => void, limits?: Partial<typeof PROXY_LIMITS>,
- *   connector?: null | {route: (host: string) => 'direct'|'upstream', directAgent?: import('node:http').Agent,
- *     tunnel: (t: {host: string, port: number}) => Promise<{socket: import('node:net').Socket, rest?: Buffer}>,
- *     forward: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, t: {host: string, port: number, url: URL}) => void}}} opts
- *   `policy` (a platform mode) or `allow` (the overlay's list, legacy matching).
- *   `connector` (src/core/upstream-proxy.mjs, networkProxy.enabled): hosts it routes to the
- *   upstream go through it; the policy still decides first. null: everything direct, as before.
- *   server.useConnector(next, limits) swaps it for new connections (D7); server.connector() reads it.
- */
 export function createProxy({ allow, policy = null, log = () => {}, limits = {}, connector: first = null }) {
   const BASE = { ...PROXY_LIMITS, ...limits };
-  const L = BASE;   // server-level limits keep their boot values
-  let current = { connector: first, L: BASE };   // swapped whole by useConnector (D7)
-  /** Open connections per connector; a retired one closes when its count reaches 0. */
+  const L = BASE;
+  let current = { connector: first, L: BASE };
   const uses = new Map();
   const retired = new Set();
   const take = (c) => { if (c) uses.set(c, (uses.get(c) || 0) + 1); };
@@ -196,11 +140,9 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     const n = (uses.get(c) || 1) - 1;
     if (n > 0) { uses.set(c, n); return; }
     uses.delete(c);
-    if (retired.delete(c)) { try { c.close(); } catch { /* already gone */ } }
+    if (retired.delete(c)) { try { c.close(); } catch {} }
   };
-  /** Pin `cur` to this connection's lifetime: released once, on the first close. */
   const pin = (cur, ...emitters) => {
-    // An emitter already closed would never fire 'close': do not count it (a retired connector would leak).
     if (emitters.some((e) => e.destroyed || e.closed)) return () => {};
     take(cur.connector);
     let done = false;
@@ -208,14 +150,9 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     for (const e of emitters) e.once('close', release);
     return release;
   };
-  // The proxy's own agent for a plain-HTTP request it relays direct. Never http.globalAgent: inside worca,
-  // useEnvProxy() (env-proxy.mjs) may install the process-global proxy from HTTP_PROXY, and that is this very
-  // proxy. A relay through the global agent came back in here as a new request for the same host, over and over
-  // until maxConnections, and the client got a 502 ("<host> did not answer"): every allowed http:// upstream (the
-  // credential broker's private URL) failed while CONNECT tunnels (net.connect) worked. A fresh Agent has no proxy.
   const ownAgent = new http.Agent({ keepAlive: false });
   const permits = policy ? (host) => decide(host, policy).ok : (host) => isAllowed(host, allow);
-  const say = (line) => { try { log(line); } catch { /* a logger must not take the proxy down */ } };
+  const say = (line) => { try { log(line); } catch {} };
   const verdict = (ok, method, target) => say(`${new Date().toISOString()} ${ok ? 'ALLOW' : 'DENY'} ${method} ${target}`);
   const refusal = (host) => {
     const body = refusalText(host, policy);
@@ -223,12 +160,9 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
   };
   const rawReply = (socket, status, headers = {}, body = '') => {
     const lines = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join('');
-    try { if (socket.writable) socket.end(`HTTP/1.1 ${status}\r\n${lines}connection: close\r\n\r\n${body}`); } catch { /* gone */ }
+    try { if (socket.writable) socket.end(`HTTP/1.1 ${status}\r\n${lines}connection: close\r\n\r\n${body}`); } catch {}
     socket.destroy?.();
   };
-  // A tunnel through the corporate proxy: the connector logs in on the upstream socket, then the
-  // two sockets are piped exactly like a direct tunnel. Its refusals keep their status (407
-  // "proxy needs login", 502, 504) and say why in plain text.
   function upstreamTunnel(cur, clientSocket, head, host, port) {
     let up = null;
     clientSocket.on('close', () => { if (up) up.destroy(); });
@@ -254,8 +188,6 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
       }, body);
     });
   }
-  // The proxy relaying to itself would loop; nothing legitimate asks for that. Its own ports: the one it listens on,
-  // plus any a later listener hands sockets from (egress-policy.mjs listenAlso, via server.addSelfPort).
   const selfPorts = new Set();
   const isSelf = (host, port) => {
     const a = server.address();
@@ -266,7 +198,7 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     const cur = current;
     pin(cur, res);
     const { connector, L } = cur;
-    req.socket.setTimeout(L.idleTimeoutMs);   // the head is in: from now on, only idleness counts
+    req.socket.setTimeout(L.idleTimeoutMs);
     req.on('error', () => res.destroy());
     let url;
     try { url = new URL(req.url); } catch { url = null; }
@@ -276,7 +208,6 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     }
     const host = normalizeHost(url.hostname);
     const port = url.port ? Number(url.port) : 80;
-    // The header tells another Worca that this port is a Worca local proxy (fixed port, D12).
     if (isSelf(host, port)) { res.writeHead(400, { 'x-worca-proxy': 'local' }).end(); return; }
     if (!permits(host)) {
       verdict(false, req.method, url.host);
@@ -287,7 +218,7 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     verdict(true, req.method, url.host);
     if (connector && connector.route(host) === 'upstream') { connector.forward(req, res, { host, port, url }); return; }
     const up = http.request({ host, port, method: req.method, path: url.pathname + url.search,
-      headers: connector ? withoutProxyHeaders(req.headers) : req.headers, timeout: L.connectTimeoutMs,
+      headers: { ...endToEndHeaders(req.headers), ...KEEP_OPEN }, timeout: L.connectTimeoutMs,
       agent: connector && connector.directAgent ? connector.directAgent : ownAgent });
     up.on('timeout', () => up.destroy(new Error('upstream timeout')));
     up.on('error', () => {
@@ -297,11 +228,11 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     up.on('response', (ur) => {
       up.setTimeout(L.idleTimeoutMs);
       ur.on('error', () => res.destroy());
-      try { res.writeHead(ur.statusCode, ur.headers); } catch { res.destroy(); up.destroy(); return; }
+      try { res.writeHead(ur.statusCode, endToEndHeaders(ur.headers)); } catch { res.destroy(); up.destroy(); return; }
       ur.pipe(res);
     });
     res.on('close', () => { if (!res.writableFinished) up.destroy(); });
-    req.pipe(up);
+    sendBody(req, up);
   }
 
   function onConnect(req, clientSocket, head) {
@@ -309,7 +240,6 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     const { connector, L } = cur;
     clientSocket.on('error', () => clientSocket.destroy());
     clientSocket.setTimeout(L.idleTimeoutMs, () => clientSocket.destroy());
-    // CONNECT always names host:port (RFC 9110 §9.3.6); anything else is refused, not guessed.
     const { host, port } = splitHostPort(req.url);
     if (!host || port === null || !validPort(port) || !HOST_RE.test(host)) {
       verdict(false, 'CONNECT', String(req.url).slice(0, 200));
@@ -352,21 +282,16 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
   const server = http.createServer({
     maxHeaderSize: L.maxHeaderSize,
     headersTimeout: L.headersTimeoutMs,
-    requestTimeout: 0,   // a large upload (git push) may take long; idleness is bounded below
+    requestTimeout: 0,
   }, (req, res) => {
-    try { onRequest(req, res); } catch { try { res.destroy(); } catch { /* gone */ } }
+    try { onRequest(req, res); } catch { try { res.destroy(); } catch {} }
   });
   server.maxConnections = L.maxConnections;
   server.addSelfPort = (p) => { selfPorts.add(p); };
-  server.setTimeout(L.idleTimeoutMs);   // no 'timeout' listener: an idle socket is destroyed
-  // A new connection gets headersTimeout to send its first head (slow loris), enforced on the socket
-  // itself: Node's own headersTimeout check did not drop a half-sent first head. onRequest and
-  // onConnect switch the socket to the idle timeout once a head is in.
+  // Why: Add no 'timeout' listener here: with one, Node leaves an idle socket open and they pile up.
+  server.setTimeout(L.idleTimeoutMs);
   server.on('connection', (socket) => { socket.setTimeout(L.headersTimeoutMs); });
 
-  // A client that resets the connection (curl after a 403, an aborted tunnel) or sends a broken or
-  // oversized head raises 'clientError'; without a listener the proxy (and the worca it runs in)
-  // would die. Answer what can still be answered, then drop the socket.
   server.on('clientError', (err, socket) => {
     const status = err && err.code === 'HPE_HEADER_OVERFLOW' ? '431 Request Header Fields Too Large'
       : err && err.code === 'ERR_HTTP_REQUEST_TIMEOUT' ? '408 Request Timeout' : '400 Bad Request';
@@ -376,15 +301,13 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     try { onConnect(req, clientSocket, head); } catch { clientSocket.destroy(); }
   });
 
-  /** D7: swap the upstream. New connections use `next`; open ones finish on the old connector,
-   *  which closes once idle. null = everything direct. @returns the replaced connector */
   server.useConnector = (next = null, nextLimits = {}) => {
     const prev = current.connector;
     current = { connector: next, L: { ...BASE, ...nextLimits } };
-    if (next) retired.delete(next);   // swapped back in before its tunnels ended: never close it under new traffic
+    if (next) retired.delete(next);
     if (prev && prev !== next) {
       if (uses.get(prev)) retired.add(prev);
-      else { try { prev.close(); } catch { /* already gone */ } }
+      else { try { prev.close(); } catch {} }
     }
     return prev;
   };
@@ -393,8 +316,6 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
   return server;
 }
 
-// The image runs a copy of this file (/usr/local/lib/worca-egress-proxy.mjs); compare real paths
-// so a symlinked entry point still counts.
 function isEntryPoint() {
   if (!process.argv[1]) return false;
   try { return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href; } catch { return false; }
@@ -403,7 +324,6 @@ function isEntryPoint() {
 if (isEntryPoint()) {
   const port = Number(process.env.WORCA_EGRESS_PORT) || 3128;
   const policy = readEgressPolicy(process.env);
-  // The sidecar keeps its overlay meaning unless a platform mode is set; `open` relays everything.
   const opts = String(process.env.WORCA_EGRESS_MODE ?? '').trim()
     ? { policy }
     : { allow: parseAllow(process.env.WORCA_EGRESS_ALLOW) };

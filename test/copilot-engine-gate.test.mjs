@@ -1,5 +1,3 @@
-// test/copilot-engine-gate.test.mjs — a run on the GitHub Copilot CLI engine (engines/copilot.mjs): the run-start
-// gate (refusals and the degradation audit), the models a node spawn gets, the MCP check, the fan-out directive.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

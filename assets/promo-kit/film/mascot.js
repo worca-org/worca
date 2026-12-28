@@ -1,5 +1,6 @@
-/* mascot.js — the mascot crew: round clay creatures in profile (one eye, a long nose that does the work,
-   two antennae, stubby legs — no arms or hands, like the reference), drawn in SVG with clay shading. API: CONTRACT.md "Mascot API" (+ a few extras, see the bottom).
+/* mascot.js - the mascot ENGINE. It animates whatever character the film registers (film/character.js calls
+   Mascot.register(def)): poses, locomotion, FX, headwear, props, speech bubbles. It draws no creature of its own.
+   API: CONTRACT.md "Mascots" (+ a few extras, see the bottom).
 
    How it works: while a scene builds, every action records data — locomotion segments, additive effects,
    pose layers, FX — in plain JS. One per-frame hook (pushed into F.hooks) evaluates the whole rig as a pure
@@ -44,13 +45,6 @@
   }
   const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 
-  /* ---------- colour ---------- */
-  const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
-  /** k > 0 mixes toward white, k < 0 toward black */
-  const tint = (c, k) => '#' + rgb(c).map((v) => clamp(Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k)), 0, 255).toString(16).padStart(2, '0')).join('');
-  /** warm shadow: toward a deep red-brown rather than black, like clay */
-  const shade = (c, k) => { const [r, g, b] = rgb(c); const T = [70, 22, 12]; return '#' + [r, g, b].map((v, i) => clamp(Math.round(lerp(v, T[i], k)), 0, 255).toString(16).padStart(2, '0')).join(''); };
-
   /* ---------- SVG helpers ---------- */
   function S(tag, attrs, parent) {
     const e = document.createElementNS(SVGNS, tag);
@@ -62,15 +56,6 @@
   function setSt(e, k, v) { const c = e.__s || (e.__s = {}); if (c[k] !== v) { c[k] = v; e.style[k] = v; } }
   function vis(e, on) { setA(e, 'display', on ? 'inline' : 'none'); }
   const circleD = (cx, cy, r) => `M${f2(cx - r)} ${f2(cy)}a${f2(r)} ${f2(r)} 0 1 0 ${f2(2 * r)} 0a${f2(r)} ${f2(r)} 0 1 0 ${f2(-2 * r)} 0Z`;
-  /** tapered capsule between circle (x1,y1,r1) and (x2,y2,r2) */
-  function capsule(x1, y1, r1, x2, y2, r2) {
-    const dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy);
-    if (d <= Math.abs(r2 - r1) + 0.01) { const big = r2 >= r1 ? [x2, y2, r2] : [x1, y1, r1]; return circleD(big[0], big[1], big[2]); }
-    const th = Math.atan2(dy, dx), al = Math.acos(clamp((r1 - r2) / d, -1, 1));
-    const P = (cx, cy, r, a) => f2(cx + r * Math.cos(a)) + ' ' + f2(cy + r * Math.sin(a));
-    return `M${P(x1, y1, r1, th + al)}L${P(x2, y2, r2, th + al)}A${f2(r2)} ${f2(r2)} 0 ${r2 > r1 ? 1 : 0} 0 ${P(x2, y2, r2, th - al)}`
-      + `L${P(x1, y1, r1, th - al)}A${f2(r1)} ${f2(r1)} 0 ${r1 > r2 ? 1 : 0} 0 ${P(x1, y1, r1, th + al)}Z`;
-  }
   /** 2D affine [a b c d e f] (SVG matrix order) */
   const mat = {
     id: () => [1, 0, 0, 1, 0, 0],
@@ -82,34 +67,14 @@
     str: (m) => `matrix(${m.map((v) => f2(v)).join(' ')})`,
   };
 
-  /* ---------- the crew ---------- */
-  // body tint, default headwear (slots: head / face / neck), default prop
-  const VARIANTS = {
-    clarifier: { body: '#F0A276', head: 'beanie', prop: 'sign-q' },
-    planner:   { body: '#E9A23B', face: 'glasses', prop: 'blueprint' },
-    refiner:   { body: '#B4572F', head: 'grad', prop: 'pencil' },
-    builder:   { body: '#D9805F', head: 'cap', prop: 'cart' },
-    reviewer:  { body: '#D8474F', head: 'detective', prop: 'magnifier' },
-    boss:      { body: '#B25A3B', head: 'flatcap', neck: 'tie', lanyard: true, prop: 'clipboard' },
-    plain:     { body: '#D9805F' },
-  };
   const HAT_SLOT = { cap: 'head', hardhat: 'head', beret: 'head', detective: 'head', fedora: 'head', crown: 'head', party: 'head',
     beanie: 'head', grad: 'head', mortarboard: 'head', flatcap: 'head', glasses: 'face', tie: 'neck' };
   const HAT_ALIAS = { fedora: 'detective', mortarboard: 'grad' };
   const PROP_NAMES = ['sign-q', 'magnifier', 'clipboard', 'blueprint', 'cart', 'hammer', 'pencil', 'whistle', 'stamp', 'coffee', 'flag', 'wrench'];
 
-  /* ---------- rig (units: body height = 100, ground point = 0,0, facing right) ---------- */
-  const R = 42;                 // ball radius
-  const LEG = 16;               // visible leg below the ball
-  const BALL_Y = -(LEG + R);    // ball centre at rest (-58)
-  const LEG_W = 11;             // leg thickness (round caps)
-  const FOOT_Y = -LEG_W / 2;    // leg end point when planted
-  const HIP_IN = 7;             // hips sit this far inside the ball, above its bottom
-  const HIPS = [-5, 6];         // [near, far] hip x in facing coords (ball centre = 0)
-  const NOSE = { x: 15, y: 16, len: 35, r0: 6.4, r1: 7.7, ang: 5 };
-  const EYE = { x: 28, y: -8, rx: 6.5, ry: 8.4 };
-
-  // base pose (no arms: the nose, antennae and body do all the gesturing)
+  /* ---------- pose channels (abstract: the character's draw() reads what it wants) ----------
+     face: eS pS lx ly lidT lidB lidA hap spiral squeeze brO brA brY blush sweat; crest: antD antP antL antW;
+     pointer: nA nL pRot; body: tilt sq by rot ox oy shk; misc: shadow cartDx whistle lens tick pDx pDy pS2 */
   const BASE = { pRot: 0, pDx: 0, pDy: 0, pS2: 1, nA: 0, nL: 1, eS: 1, pS: 1, lx: 0, ly: 0,
     lidT: 0, lidB: 0, lidA: 0, brO: 0, brA: 0, brY: 0, blush: 0, hap: 0, spiral: 0, squeeze: 0, sweat: 0, antD: 0, antP: 0,
     sq: 0, by: 0, tilt: 0, rot: 0, ox: 0, oy: 0, shk: 0, shadow: 1, cartDx: 0, whistle: 0, lens: 0, antW: 0, antL: 0, tick: 0 };
@@ -124,7 +89,7 @@
     angry: { brO: 1, brA: 26, brY: 2.2, lidT: 0.32, lidA: 18, pS: 0.88, antP: 0.85, tilt: 3 },
   };
   const EXPR_ALIAS = { sad: 'worried', shocked: 'surprised', smug: 'proud', mad: 'angry', joy: 'happy', calm: 'neutral', tired: 'sleepy' };
-  const GAITS = {   // L target (units), foot lift, body bob, contact squash, lean deg, waddle deg, nose bob deg, cadence steps/s
+  const GAITS = {   // L target (units), foot lift, body bob, contact squash, lean deg, waddle deg, pointer bob deg, cadence steps/s
     walk:  { L: 7.5, lift: 4.8, bob: 2.4, sq: 0.055, lean: 5, waddle: 3.2, arm: 3, cad: [3.6, 7.4], amp: 1 },
     run:   { L: 10.5, lift: 7.5, bob: 6.5, sq: 0.1, lean: 12, waddle: 2.2, arm: 5, cad: [5.6, 11], amp: 1 },
     march: { L: 7, lift: 8, bob: 2.8, sq: 0.06, lean: 0, waddle: 1.4, arm: 4, cad: [3, 6], amp: 1 },
@@ -183,11 +148,11 @@
     names() { return [this.v0, ...this.ev.map((e) => e.v), ...this.ov.map((o) => o.v)]; }
   }
 
-  /* ---------- headwear (facing coords, ball centre = 0,0). ant: antenna [base, ctrl, tip] pairs ---------- */
+  /* ---------- headwear: drawn around the origin of a head of width 84 (the head's top is (4,-44)); the engine moves
+     and scales it onto the character's own `head` point by its head width ---------- */
   const lg = (id, stops, o = {}) => ({ id, stops, ...o });   // gradient spec, materialised per mascot
   const HATS = {
     cap: {
-      ant: [[-7, -47, -7, -61, -17.5, -66], [8, -50, 8.5, -63, 10, -74]],
       grads: [lg('cap', [[0, '#55555e'], [0.45, '#26262b'], [1, '#111113']], { radial: true, cx: 0.34, cy: 0.22, r: 0.9 })],
       build(g, u) {
         S('path', { d: 'M14 -27.4C34 -30.6 52 -27 61 -20.5C62.6 -19 61 -16.9 58 -17C47 -18.5 30 -20.8 14 -21.6Z', fill: '#141416' }, g);
@@ -199,7 +164,6 @@
       },
     },
     beanie: {
-      ant: [[-16, -49, -17, -61, -26.5, -65], [13, -51, 14, -63, 16, -72]],
       grads: [lg('knit', [[0, '#F8F1E4'], [1, '#DED0B6']], { x2: 0, y2: 1 })],
       build(g, u, e) {
         S('path', { d: 'M-41.5 -14C-45 -42 -22 -55 0 -54.5C22 -54 44 -42 41.5 -16C14 -11.5 -14 -11.5 -41.5 -14Z', fill: u('knit') }, g);
@@ -214,7 +178,6 @@
       update(e, sp) { setA(e.pom, 'transform', `translate(${f2(-3 + sp.x * 0.5)} ${f2(-58.5 + sp.y * 0.3)})`); },
     },
     grad: {
-      ant: [[-15, -52, -16, -63, -25.5, -67], [17, -55, 18, -66, 20, -75]],
       build(g, u, e) {
         S('path', { d: 'M-38 -22C-41 -40 -20 -50 0 -50C20 -50 39 -40 38 -23C14 -18.5 -14 -18 -38 -22Z', fill: '#202024' }, g);
         S('path', { d: 'M-30 -38C-18 -46 4 -47.5 18 -45', fill: 'none', stroke: '#fff', 'stroke-width': 2, opacity: 0.12, 'stroke-linecap': 'round' }, g);
@@ -231,7 +194,6 @@
       },
     },
     detective: {
-      ant: [[-8, -51, -9, -62, -18.5, -66], [12, -52, 13, -63, 15, -72]],
       grads: [lg('fed', [[0, '#A38B66'], [1, '#76603F']], { x2: 0, y2: 1 })],
       build(g, u) {
         S('path', { d: 'M-27 -30C-30 -44 -22 -55 -6 -56C-1 -53 4 -53 9 -56C25 -55 32 -44 30 -30Z', fill: u('fed') }, g);
@@ -241,7 +203,6 @@
       },
     },
     hardhat: {
-      ant: [[-10, -53, -11, -64, -20.5, -68], [9, -55, 10, -66, 12, -75]],
       grads: [lg('hh', [[0, '#FBDB6A'], [1, '#E0A91F']], { x2: 0, y2: 1 })],
       build(g, u) {
         S('path', { d: 'M-37 -22C-40 -45 -18 -56 2 -55.5C22 -55 38 -45 38 -23Z', fill: u('hh') }, g);
@@ -251,7 +212,6 @@
       },
     },
     beret: {
-      ant: [[-14, -48, -15, -60, -24.5, -64], [12, -51, 13, -63, 15, -72]],
       grads: [lg('ber', [[0, '#7570DD'], [1, '#4842A8']], { x2: 0, y2: 1 })],
       build(g, u) {
         S('path', { d: 'M-40 -31C-46 -44 -14 -55 18 -52C40 -50 50 -40 42 -33C22 -30.5 -18 -27.5 -40 -31Z', fill: u('ber') }, g);
@@ -260,7 +220,6 @@
       },
     },
     crown: {
-      ant: [[-20, -40, -24, -52, -33, -55], [24, -41, 27, -53, 32, -61]],
       grads: [lg('gold', [[0, '#FBDA74'], [1, '#DC9E28']], { x2: 0, y2: 1 })],
       build(g, u) {
         const c = S('g', { transform: 'rotate(7 0 -42)' }, g);
@@ -273,7 +232,6 @@
       },
     },
     party: {
-      ant: [[-17, -39, -21, -51, -30.5, -55], [25, -39, 29, -50, 35, -57]],
       build(g, u, e, id) {
         const cone = 'M-17 -36L8 -92L24 -38C12 -34.5 -6 -34 -17 -36Z';
         const cp = S('clipPath', { id: id + '-party' }, g); S('path', { d: cone }, cp);
@@ -289,7 +247,6 @@
       update(e, sp) { setA(e.pom, 'cx', f2(8 + sp.x * 0.7)); setA(e.pom, 'cy', f2(-93 + sp.y * 0.3)); },
     },
     flatcap: {
-      ant: [[-8, -49, -9, -61, -19, -65], [11, -49, 12, -61, 14, -70]],
       grads: [lg('tweed', [[0, '#86817B'], [1, '#55514D']], { x2: 0, y2: 1 })],
       build(g, u) {
         S('path', { d: 'M-40 -19C-43 -38 -18 -50 6 -49.5C28 -49 43 -39 44 -24C42 -21 36 -20.5 30 -21C10 -18.5 -16 -16.5 -40 -19Z', fill: u('tweed') }, g);
@@ -300,14 +257,13 @@
       },
     },
   };
-  const NO_HAT_ANT = [[-9, -40.4, -9.5, -54, -19.5, -60], [8, -41.2, 8.6, -55, 10.6, -66]];
 
-  /* face + neck accessories */
+  /* face + neck accessories (face art is drawn around an eye at (28,-8), neck art at (30,24)) */
   const FACEWEAR = {
     glasses: {
       build(g) {
         S('path', { d: 'M17.6 -9.6C8 -11.2 -2 -12.4 -11 -14', fill: 'none', stroke: INK, 'stroke-width': 2, 'stroke-linecap': 'round' }, g);
-        S('circle', { cx: EYE.x, cy: EYE.y, r: 10.4, fill: '#DCEFFF', 'fill-opacity': 0.18, stroke: INK, 'stroke-width': 2.2 }, g);
+        S('circle', { cx: 28, cy: -8, r: 10.4, fill: '#DCEFFF', 'fill-opacity': 0.18, stroke: INK, 'stroke-width': 2.2 }, g);
         S('path', { d: 'M21.6 -13.6A7.4 7.4 0 0 1 27 -16.6', fill: 'none', stroke: '#fff', 'stroke-width': 1.7, 'stroke-linecap': 'round', opacity: 0.9 }, g);
         S('path', { d: 'M38.3 -6.6L40.8 -5', stroke: INK, 'stroke-width': 2.2, 'stroke-linecap': 'round' }, g);
       },
@@ -323,10 +279,11 @@
     },
   };
 
-  /* ---------- props — the crew has no hands. Each prop is held at the NOSE TIP ('nose': the frame's x axis runs along
-     the nose, y down), planted on the HEAD like a flag ('head', behind the ball, wobbling on the antennae's spring), or
-     tucked against the BODY SIDE ('side'). Builders draw in their own frame (their "up" = -y); grip = the builder point
-     that sits on the attach point; rot = rotation there at rest (nose frame: 90 points the prop's "up" along the nose). */
+  /* ---------- props - no hands. A prop is held at the character's PROP POINT ('prop': the frame's x axis runs along the
+     point's angle, y down), planted on the HEAD like a flag ('head'), or tucked against the BODY SIDE ('side').
+     Builders draw in their own frame (their "up" = -y); grip = the point of the drawing that sits on the attach point;
+     rot = rotation there at rest (prop frame: 90 points the prop's "up" along the angle). All art is sized for a head
+     of width 84 and scaled by the character's head width. ---------- */
   const PROPS = {
     'sign-q': {
       attach: 'head', at: [-2, -34], rot: -5, wobble: 1,
@@ -335,8 +292,8 @@
         S('path', { d: 'M1 3L1 -56', stroke: '#A97A47', 'stroke-width': 1, opacity: 0.6 }, g);
         S('rect', { x: -16.5, y: -84, width: 33, height: 28, rx: 5.5, fill: '#fff', stroke: INK, 'stroke-width': 2.4 }, g);
         e.glyph = S('g', {}, g); const gi = S('g', { transform: 'translate(0 4)' }, e.glyph);
-        S('path', { d: 'M-5.4 -78.6C-5.4 -84.6 5.4 -84.6 5.4 -78.2C5.4 -73.8 0 -73.4 0 -68.6', fill: 'none', stroke: '#E0784C', 'stroke-width': 3.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, gi);
-        S('circle', { cx: 0, cy: -63.6, r: 2.3, fill: '#E0784C' }, gi);
+        S('path', { d: 'M-5.4 -78.6C-5.4 -84.6 5.4 -84.6 5.4 -78.2C5.4 -73.8 0 -73.4 0 -68.6', fill: 'none', stroke: '#EFA63C', 'stroke-width': 3.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, gi);
+        S('circle', { cx: 0, cy: -63.6, r: 2.3, fill: '#EFA63C' }, gi);
       },
       update(e, sp, f) { setA(e.glyph, 'transform', f < 0 ? 'scale(-1 1)' : ''); },
     },
@@ -356,7 +313,7 @@
       },
     },
     magnifier: {
-      attach: 'nose', grip: [0, 6], rot: 58,
+      attach: 'prop', grip: [0, 6], rot: 58,
       build(g) {
         S('path', { d: 'M0 7L0 -9', stroke: '#8A5A35', 'stroke-width': 4.4, 'stroke-linecap': 'round' }, g);
         S('path', { d: 'M0 -9L0 -12.4', stroke: '#2A2A2E', 'stroke-width': 4.8 }, g);
@@ -386,7 +343,7 @@
       },
     },
     pencil: {
-      attach: 'nose', grip: [0, 15], rot: 116,
+      attach: 'prop', grip: [0, 15], rot: 116,
       build(g) {
         S('rect', { x: -3.3, y: -24, width: 6.6, height: 32, fill: '#F2C230', stroke: '#C99A1E', 'stroke-width': 0.8 }, g);
         S('path', { d: 'M0 -24L0 8', stroke: '#E0AA22', 'stroke-width': 1.3 }, g);
@@ -397,7 +354,7 @@
       },
     },
     hammer: {
-      attach: 'nose', grip: [0, 8], rot: 90, scale: 1.3,
+      attach: 'prop', grip: [0, 8], rot: 90, scale: 1.3,
       build(g) {
         S('path', { d: 'M0 9L0 -20', stroke: '#B07A48', 'stroke-width': 3.8, 'stroke-linecap': 'round' }, g);
         S('path', { d: 'M-0.8 8L-0.8 -18', stroke: '#8F5F34', 'stroke-width': 1, opacity: 0.6 }, g);
@@ -406,11 +363,11 @@
       },
     },
     whistle: {
-      attach: 'nose', grip: [12.6, -3.3], rot: 180, scale: 1.25,
+      attach: 'prop', grip: [12.6, -3.3], rot: 180, scale: 1.25,
       build(g) { drawWhistle(g); },
     },
     stamp: {
-      attach: 'nose', grip: [0, -19.4], rot: 0, scale: 1.2, upright: true,
+      attach: 'prop', grip: [0, -19.4], rot: 0, scale: 1.2, upright: true,
       build(g) {
         S('circle', { cx: 0, cy: -15, r: 4.8, fill: '#9B6A44', stroke: '#7A5132', 'stroke-width': 0.8 }, g);
         S('rect', { x: -2.1, y: -11, width: 4.2, height: 8, fill: '#9B6A44' }, g);
@@ -420,7 +377,7 @@
       },
     },
     coffee: {
-      attach: 'nose', at: [-9, -7.2], grip: [8.5, 3], rot: 0, scale: 1.1, upright: true,
+      attach: 'prop', at: [-9, -7.2], grip: [8.5, 3], rot: 0, scale: 1.1, upright: true,
       build(g, e) {
         S('path', { d: 'M2.4 -7.4C-3.4 -7.4 -3.4 0.6 2.4 0.6', fill: 'none', stroke: INK, 'stroke-width': 1.7 }, g);
         S('rect', { x: 2, y: -11, width: 13, height: 14, rx: 2.2, fill: '#fff', stroke: INK, 'stroke-width': 1.7 }, g);
@@ -437,7 +394,7 @@
       },
     },
     wrench: {
-      attach: 'nose', grip: [0, 7], rot: 92, scale: 1.12,
+      attach: 'prop', grip: [0, 7], rot: 92, scale: 1.12,
       build(g) {
         S('path', { d: 'M0 8L0 -17', stroke: '#8E949C', 'stroke-width': 4.6, 'stroke-linecap': 'round' }, g);
         S('path', { d: 'M-6.4 -22.6A6.4 6.4 0 0 1 -2.5 -28.5L-2.5 -24L2.5 -24L2.5 -28.5A6.4 6.4 0 0 1 6.4 -22.6A6.4 6.4 0 0 1 0 -16.2A6.4 6.4 0 0 1 -6.4 -22.6Z', fill: '#8E949C', stroke: '#6B7178', 'stroke-width': 0.9, 'stroke-linejoin': 'round' }, g);
@@ -453,14 +410,14 @@
     S('rect', { x: 7.6, y: -5, width: 5.4, height: 3.4, rx: 0.8, fill: '#B5BAC2', stroke: '#868C95', 'stroke-width': 0.8 }, g);
     S('circle', { cx: 2.6, cy: -1.6, r: 1.3, fill: '#5E646C' }, g);
   }
-  /** the builder's cart, on the ground in front of the nose (root coords, facing right) */
-  function buildCart(g, hg) {
+  /** the cart, on the ground in front of the character (root coords, facing right); the stripe takes its colour */
+  function buildCart(g, hg, color) {
     const e = {};
     e.handle = S('path', { d: 'M0 0', fill: 'none', stroke: INK, 'stroke-width': 2.4, 'stroke-linecap': 'round' }, hg);
     e.body = S('g', {}, g);
     S('rect', { x: 62, y: -40, width: 36, height: 26, rx: 3.4, fill: '#fff', stroke: INK, 'stroke-width': 2.4 }, e.body);
     S('path', { d: 'M62 -31.6L98 -31.6', stroke: INK, 'stroke-width': 1.8 }, e.body);
-    S('rect', { x: 76.6, y: -40, width: 6.8, height: 8.4, fill: '#D9805F' }, e.body);
+    S('rect', { x: 76.6, y: -40, width: 6.8, height: 8.4, fill: color }, e.body);
     S('path', { d: 'M86 -21.4L93.6 -21.4M89 -18L93.6 -18', stroke: '#8E8E95', 'stroke-width': 1.2, 'stroke-linecap': 'round' }, e.body);
     S('rect', { x: 57, y: -14.4, width: 45, height: 4.4, rx: 2.2, fill: INK }, e.body);
     e.wheels = [66, 92].map((x) => {
@@ -473,19 +430,87 @@
     return e;
   }
 
+  /* ---------- the character: film/character.js registers it (see CONTRACT.md "Mascots") ---------- */
+  let CHARACTER = null, CREATED = 0, NOCHAR_WARNED = false;
+  const NAME_RE = /^[a-z][a-z0-9-]*$/;
+  const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+  const isPt = (p, n) => Array.isArray(p) && p.length >= n && p.slice(0, n).every(finite);
+  const restFrame = () => ({ t: 0, facing: 1, lift: 0, squash: 0, feet: [[0, 0], [0, 0]], hips: [[0, 0], [0, 0]], hat: null, face: null, neck: null, prop: null, sway: 0 });
+  /** what a page without film/character.js shows: a neutral grey box, so scenes still run */
+  const FALLBACK = {
+    name: 'none', box: { w: 60, h: 70, legs: 0, headW: 60 }, variants: { plain: { color: '#9A9AA0' } },
+    build(ctx) { ctx.S('rect', { x: -30, y: -70, width: 60, height: 70, rx: 12, fill: ctx.color, stroke: INK, 'stroke-width': 2.4 }, ctx.layer('body')); return {}; },
+    draw() {},
+    points() { return { prop: [30, -35, 0], head: [0, -70], eye: [14, -48], feet: [0, 0] }; },
+  };
+
+  const SOURCES = ['product', 'attached', 'designed'];
+  /** why a character definition is refused, or null when it is good */
+  function checkDef(def) {
+    if (!def || typeof def !== 'object') return 'is not an object';
+    if (typeof def.name !== 'string' || !NAME_RE.test(def.name)) return 'name is invalid';
+    if (!def.variants || typeof def.variants !== 'object' || !def.variants.plain || typeof def.variants.plain !== 'object') return 'has no plain variant';
+    for (const v in def.variants) if (!NAME_RE.test(v) || !def.variants[v] || typeof def.variants[v] !== 'object') return 'variant name is invalid: ' + v;
+    for (const fn of ['build', 'draw', 'points']) if (typeof def[fn] !== 'function') return fn + ' is not a function';
+    const b = def.box;
+    if (!b || !finite(b.w) || !finite(b.h) || b.w <= 0 || b.h <= 0 || b.h > 100) return 'box needs a finite w and an h from 1 to 100';
+    if ((b.legs != null && (!finite(b.legs) || b.legs < 0)) || (b.headW != null && (!finite(b.headW) || b.headW <= 0))) return 'box legs or headW is invalid';
+    // Where the art came from: the product's own, the person's attached image, or designed for the film.
+    if (def.source !== undefined && !SOURCES.includes(def.source)) return 'source is invalid';
+    let parts;
+    try {
+      const probe = document.createElementNS(SVGNS, 'svg'), g = S('g', {}, probe);
+      parts = def.build({ svg: probe, layer: () => g, S, id: 'probe', variant: 'plain', color: def.variants.plain.color || '#9A9AA0', def: def.variants.plain, rnd: prng(1), grad: (n) => `url(#probe-${n})` }) || {};
+      // An <image> is not waited for (F.pending), so a seeked export frame could come out blank: paths only.
+      if (probe.querySelector('image, feImage, foreignObject')) return 'build draws an <image>: trace the art as paths';
+    } catch (e) { return 'build throws: ' + (e && e.message); }
+    // draw() and points() run every frame: try them on the rest pose, every expression and the extremes of the
+    // pose channels and of the frame, so a character that breaks mid-film is refused here, with a reason
+    for (const P of PROBE_POSES) for (const f of PROBE_FRAMES) {
+      let pts;
+      try { def.draw(parts, { ...P }, { ...f }); } catch (e) { return 'draw throws: ' + (e && e.message); }
+      try { pts = def.points({ ...P }, { ...f }); } catch (e) { return 'points throws: ' + (e && e.message); }
+      if (!pts || !isPt(pts.prop, 3)) return 'points() has no finite prop [x, y, angle]';
+      for (const k of ['head', 'eye', 'feet']) if (!isPt(pts[k], 2)) return `points() has no finite ${k}`;
+    }
+    return null;
+  }
+  const PROBE_POSES = [BASE, ...Object.values(EXPR).map((e) => ({ ...BASE, ...e })),
+    { ...BASE, nA: -40, nL: 1.3, pRot: -104, tilt: 16, sq: 0.75, by: 4, eS: 1.45, pS: 1.12, lx: 1, ly: 1, lidT: 1, lidB: 1, whistle: 1, lens: 1, tick: 1 },
+    { ...BASE, nA: 32, nL: 0.7, pRot: 30, tilt: -16, sq: -0.38, lx: -1, ly: -1, antD: 1.2, antP: 1, antW: 1, antL: 50, hap: 1, spiral: 1, squeeze: 1, sweat: 1, blush: 1, brO: 1, shk: 1 }];
+  const PROBE_FRAMES = [restFrame(), { ...restFrame(), t: 7.3, facing: -1, lift: 20, squash: 0.75, sway: 1, feet: [[-6, -8], [7, 0]], hips: [[-5, -20], [6, -20]],
+    hat: 'cap', face: 'glasses', neck: 'tie', prop: 'magnifier' }];
+  /** a violation the render blocks on (kit.js F.MASCOT_CHARACTER) */
+  function charViolation(msg) {
+    const pre = (window.F && F.MASCOT_CHARACTER) || 'mascot-character: ';
+    if (window.F && F.violation) F.violation(pre + msg); else console.warn('[mascot] ' + pre + msg);
+  }
+  function register(def) {
+    const reason = CREATED > 0 ? 'registered after a mascot was created' : checkDef(def);
+    if (reason) { charViolation('film/character.js was refused: ' + reason); return false; }
+    CHARACTER = def;
+    return true;
+  }
+  const slotOf = (def, name) => (def.wear && def.wear[name] ? def.wear[name].slot : HAT_SLOT[name]);
+
   /* ---------- one mascot ---------- */
   let COUNT = 0;
   const ALL = [];
   const ptOf = (p, fb) => (p == null ? fb : typeof p === 'number' ? [p, fb[1]] : Array.isArray(p) ? [p[0], p[1]] : [p.x ?? fb[0], p.y ?? fb[1]]);
-  const warn = (msg) => { if (window.F && F.violation) F.violation('mascot: ' + msg); else console.warn('[mascot] ' + msg); };
+  function warn(msg) { if (window.F && F.violation) F.violation('mascot: ' + msg); else console.warn('[mascot] ' + msg); }
 
   function create(o = {}) {
     const { tl, cue = () => {}, parent, size = 180, life = true } = o;
+    CREATED++;
+    const DEF = CHARACTER || FALLBACK;
+    if (!CHARACTER && !NOCHAR_WARNED) { NOCHAR_WARNED = true; warn('no character registered (film/character.js)'); }
     let variant = o.variant || 'plain';
-    if (!VARIANTS[variant]) { warn('unknown variant ' + variant); variant = 'plain'; }
-    const V = VARIANTS[variant];
+    if (!DEF.variants[variant]) { warn('unknown variant ' + variant); variant = 'plain'; }
+    const V = DEF.variants[variant];
     const id = 'msc' + COUNT++;
-    const body = o.color || V.body;
+    const body = o.color || V.color || '#9A9AA0';
+    const BOX = { w: DEF.box.w, h: DEF.box.h, legs: DEF.box.legs || 0, headW: DEF.box.headW || DEF.box.w };
+    const SC = BOX.headW / 84;                             // wardrobe and props are drawn for a head of width 84
     const k = size / 100;                                  // px per rig unit
     const rnd = prng(hash(variant + ':' + id + ':' + (o.seed || 0)));
     const x0 = o.x ?? 0, y0 = o.y ?? 0;
@@ -510,89 +535,83 @@
       return g;
     };
     const url = (name) => `url(#${id}-${name})`;
-    const gBody = gradEl('body', { radial: true, cx: 0.42, cy: 0.36, r: 0.7, fx: 0.31, fy: 0.23, stops: [[0, tint(body, 0.42)], [0.3, tint(body, 0.15)], [0.68, body], [1, shade(body, 0.4)]] });
-    gradEl('spec', { radial: true, stops: [[0, '#fff', 0.55], [1, '#fff', 0]] });
-    gradEl('leg', { user: true, x1: 0, y1: -24, x2: 0, y2: 0, stops: [[0, shade(body, 0.45)], [0.5, shade(body, 0.14)], [1, tint(body, 0.06)]] });
-    gradEl('legF', { user: true, x1: 0, y1: -24, x2: 0, y2: 0, stops: [[0, shade(body, 0.58)], [1, shade(body, 0.3)]] });
-    gradEl('nose', { x2: 0, y2: 1, stops: [[0, tint(body, 0.34)], [0.5, body], [1, shade(body, 0.34)]] });
-    gradEl('lid', { x2: 0, y2: 1, stops: [[0, tint(body, 0.08)], [1, shade(body, 0.04)]] });
     gradEl('shadow', { radial: true, stops: [[0, '#2a1f18', 0.34], [0.6, '#2a1f18', 0.16], [1, '#2a1f18', 0]] });
-    gradEl('blush', { radial: true, stops: [[0, '#FF7A7A', 0.7], [1, '#FF7A7A', 0]] });
-    const clipBall = S('clipPath', { id: `${id}-ball` }, defs); S('circle', { cx: 0, cy: 0, r: R }, clipBall);
-    const clipEye = S('clipPath', { id: `${id}-eye` }, defs); S('ellipse', { cx: 0, cy: 0, rx: EYE.rx, ry: EYE.ry }, clipEye);
     const hatGrads = new Set();
     const ensureGrads = (h) => { for (const g of h.grads || []) if (!hatGrads.has(g.id)) { hatGrads.add(g.id); gradEl(g.id, g); } };
 
-    const shadowE = S('ellipse', { cx: 0, cy: -0.4, rx: 31, ry: 4.2, fill: url('shadow') }, svg);
+    const shadowE = S('ellipse', { cx: 0, cy: -0.4, rx: Math.max(10, BOX.w * 0.37), ry: 4.2, fill: url('shadow') }, svg);
     const root = S('g', {}, svg);
-    const legF = S('path', { d: 'M0 0', fill: 'none', stroke: url('legF'), 'stroke-width': LEG_W, 'stroke-linecap': 'round' }, root);
-    const legN = S('path', { d: 'M0 0', fill: 'none', stroke: url('leg'), 'stroke-width': LEG_W, 'stroke-linecap': 'round' }, root);
-    const upper = S('g', {}, root);
-    const back = S('g', {}, upper);
-    const propBackG = S('g', {}, back);
-    const ball = S('circle', { cx: 0, cy: 0, r: R, fill: url('body') }, upper);
-    S('ellipse', { cx: -16, cy: -21, rx: 13, ry: 9, fill: url('spec'), transform: 'rotate(-32 -16 -21)', opacity: 0.55 }, upper);
-    const front = S('g', {}, upper);
-    const shadowsG = S('g', { 'clip-path': `url(#${id}-ball)` }, front);
-    const noseSh = S('path', { d: 'M0 0', fill: shade(body, 0.55), opacity: 0.26 }, shadowsG);
-    const nose = S('path', { d: 'M0 0', fill: url('nose') }, front);
-    const noseHi = S('path', { d: 'M0 0', fill: 'none', stroke: '#fff', 'stroke-width': 2.2, 'stroke-linecap': 'round', opacity: 0.2 }, front);
-    const neckG = S('g', {}, front);
-    const blush = S('ellipse', { cx: EYE.x - 7, cy: EYE.y + 12.8, rx: 7, ry: 3.8, fill: url('blush'), opacity: 0 }, front);
-    const eyeG = S('g', {}, front);
-    const eyeN = S('g', {}, eyeG);
-    S('ellipse', { cx: 0, cy: 0, rx: EYE.rx, ry: EYE.ry, fill: '#fff' }, eyeN);
-    const pupil = S('g', {}, eyeN);
-    S('ellipse', { cx: 0, cy: 0, rx: 4.5, ry: 5.9, fill: '#141416' }, pupil);
-    S('circle', { cx: 1.5, cy: -2.7, r: 1.8, fill: '#fff' }, pupil);
-    S('circle', { cx: -1.5, cy: 2.3, r: 0.8, fill: '#fff', opacity: 0.75 }, pupil);
-    const lids = S('g', { 'clip-path': `url(#${id}-eye)` }, eyeN);
-    const lidT = S('path', { d: 'M0 0', fill: url('lid') }, lids);
-    const lidB = S('path', { d: 'M0 0', fill: url('lid') }, lids);
-    const lidTL = S('path', { d: 'M0 0', fill: 'none', stroke: shade(body, 0.5), 'stroke-width': 1.3, 'stroke-linecap': 'round' }, lids);
-    const lidBL = S('path', { d: 'M0 0', fill: 'none', stroke: shade(body, 0.4), 'stroke-width': 1, 'stroke-linecap': 'round' }, lids);
-    S('ellipse', { cx: 0, cy: 0, rx: EYE.rx, ry: EYE.ry, fill: 'none', stroke: '#141416', 'stroke-width': 1.35 }, eyeN);
-    const eyeCl = S('path', { d: 'M-6.3 0.2Q0 4.8 6.3 0.2', fill: 'none', stroke: '#141416', 'stroke-width': 2.4, 'stroke-linecap': 'round', opacity: 0 }, eyeG);
-    const eyeHap = S('path', { d: 'M-6.4 3Q0 -6.8 6.4 3', fill: 'none', stroke: '#141416', 'stroke-width': 2.6, 'stroke-linecap': 'round', opacity: 0 }, eyeG);
-    const eyeSq = S('path', { d: 'M-4.8 -5.2L4.6 0L-4.8 5.2', fill: 'none', stroke: '#141416', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: 0 }, eyeG);
-    const eyeSp = S('g', { opacity: 0 }, eyeG);
-    S('ellipse', { cx: 0, cy: 0, rx: EYE.rx, ry: EYE.ry, fill: '#fff', stroke: '#141416', 'stroke-width': 1.35 }, eyeSp);
-    const spiral = S('path', { d: 'M0 0C0.9 -1.2 2.6 -0.2 2.2 1.4C1.7 3.4 -1.4 3.6 -2.7 1.8C-4.2 -0.4 -2.8 -3.8 0 -4.4C3.2 -5 5.4 -2 4.9 1.2', fill: 'none', stroke: '#141416', 'stroke-width': 1.5, 'stroke-linecap': 'round' }, eyeSp);
-    const brow = S('path', { d: 'M-7 0.6Q0 -2.6 7 0.6', fill: 'none', stroke: '#141416', 'stroke-width': 2.4, 'stroke-linecap': 'round', opacity: 0 }, front);
-    const sweat = S('path', { d: 'M0 -5C2.4 -1.6 3.6 0.6 3.6 2.2A3.6 3.6 0 0 1 -3.6 2.2C-3.6 0.6 -2.4 -1.6 0 -5Z', fill: '#A6DBF5', stroke: '#5FAAD2', 'stroke-width': 0.8, opacity: 0 }, front);
-    const headG = S('g', {}, front);
-    const antG = S('g', {}, front);
-    const antE = [0, 1].map((j) => S('path', { d: 'M0 0', fill: 'none', stroke: shade(body, j ? 0.1 : 0.22), 'stroke-width': 2.8, 'stroke-linecap': 'round' }, antG));
-    const faceG = S('g', {}, front);
-    const propG = S('g', {}, front);
-    const noseWh = S('g', { display: 'none' }, front); drawWhistle(noseWh);
+    const gLegs = S('g', {}, root);                       // the character's legs: root coords, not squashed
+    const upper = S('g', {}, root);                       // squash, tilt and lift
+    const flipG = S('g', {}, upper);                      // facing
+    const layers = { back: S('g', {}, flipG), body: S('g', {}, flipG), face: S('g', {}, flipG), front: S('g', {}, flipG), legs: gLegs };
+    const neckG = S('g', {}, flipG), faceG = S('g', {}, flipG), headG = S('g', {}, flipG), propG = S('g', {}, flipG);
+    const propBackG = S('g', {}, layers.back);
+    const whistleG = S('g', { display: 'none' }, flipG); drawWhistle(whistleG);
     const fxG = S('g', {}, root);
     const cartH = S('g', { display: 'none' }, svg);
     const cartG = S('g', { display: 'none' }, svg);
     let cart = null;
 
+    const ctx = { svg, layer: (n) => layers[n] || layers.body, S, id, variant, color: body, def: V, rnd, grad: (name, stops) => { gradEl(name, { stops }); return url(name); } };
+    let parts = {};
+    try { parts = DEF.build(ctx) || {}; } catch (e) { warn('character build failed: ' + (e && e.message)); }
+
+    /* ----- the character's attachment points, with defaults from its box ----- */
+    const topY = -(BOX.legs + BOX.h), cenY = -(BOX.legs + BOX.h / 2);
+    const DP = { top: [0, topY], center: [0, cenY], back: [-BOX.w / 2, cenY], front: [BOX.w / 2, cenY], bubble: [BOX.w * 0.65, topY * 0.9],
+      belly: [BOX.w * 0.07, -(BOX.legs + BOX.h * 0.25)], neck: [BOX.w * 0.36, -(BOX.legs + BOX.h * 0.2)] };
+    const HIPX = [-BOX.w * 0.12, BOX.w * 0.14];
+    /** a throw from the character's per-frame code: name it as a blocking violation, then let the frame fail as before */
+    const charThrew = (what, e) => { charViolation(`film/character.js ${what}() throws at t=${f2(lastT)}: ${e && e.message}`); return e; };
+    let lastT = 0;
+    const ptsOf = (P, f) => { try { return { ...DP, ...DEF.points(P, f) }; } catch (e) { throw charThrew('points', e); } };
+    const REST = ptsOf({ ...BASE }, restFrame());
+    const REST_ANG = REST.prop[2] / RAD;
+    // wardrobe art is drawn around a head centre at the origin: head top (4,-44), eye (28,-8), neck (30,24)
+    const artAt = (p, ax, ay) => mat.mul(mat.mul(mat.tr(p[0], p[1]), mat.sc(SC)), mat.tr(-ax, -ay));
+    const headArt = (pts) => artAt(pts.head, 4, -44), eyeArt = (pts) => artAt(pts.eye, 28, -8), neckArt = (pts) => artAt(pts.neck, 30, 24);
+
     // lazily built wardrobe
     const hats = {}, faces = {}, necks = {}, props = {};
-    let lanyard = null;
+    const wearDef = (name) => (DEF.wear && DEF.wear[name]) || null;
+    const propDef = (name) => (DEF.props && DEF.props[name]) || PROPS[name] || null;
     function buildHat(name) {
-      if (hats[name] || !HATS[name]) return;
+      if (hats[name]) return;
+      const w = wearDef(name);
+      if (w) {
+        if (w.slot !== 'head') return;
+        const g = S('g', { display: 'none' }, headG); w.build(g, ctx);
+        hats[name] = { g, e: {}, h: { update: w.update ? (e, sp, f, t, P, fi) => w.update(g, P, fi) : null } }; return;
+      }
+      if (!HATS[name]) return;
       const h = HATS[name]; ensureGrads(h);
       const g = S('g', { display: 'none' }, headG), e = {};
       h.build(g, url, e, id); hats[name] = { g, e, h };
     }
-    function buildFace(name) { if (faces[name] || !FACEWEAR[name]) return; const g = S('g', { display: 'none' }, faceG); FACEWEAR[name].build(g); faces[name] = { g }; }
-    function buildNeck(name) { if (necks[name] || !NECKWEAR[name]) return; const g = S('g', { display: 'none' }, neckG), e = {}; NECKWEAR[name].build(g, e); necks[name] = { g, e, h: NECKWEAR[name] }; }
+    function buildFace(name) {
+      if (faces[name]) return;
+      const w = wearDef(name);
+      if (w) { if (w.slot !== 'face') return; const g = S('g', { display: 'none' }, faceG); w.build(g, ctx); faces[name] = { g, upd: w.update ? (P, fi) => w.update(g, P, fi) : null }; return; }
+      if (!FACEWEAR[name]) return;
+      const g = S('g', { display: 'none' }, faceG); FACEWEAR[name].build(g); faces[name] = { g };
+    }
+    function buildNeck(name) {
+      if (necks[name]) return;
+      const w = wearDef(name);
+      if (w) { if (w.slot !== 'neck') return; const g = S('g', { display: 'none' }, neckG); w.build(g, ctx); necks[name] = { g, e: {}, h: { update: w.update ? (e, sp, f, t, P, fi) => w.update(g, P, fi) : null } }; return; }
+      if (!NECKWEAR[name]) return;
+      const g = S('g', { display: 'none' }, neckG), e = {}; NECKWEAR[name].build(g, e); necks[name] = { g, e, h: NECKWEAR[name] };
+    }
     function buildProp(name) {
       if (!name || props[name]) return;
-      if (!PROPS[name]) { warn('unknown prop ' + name); return; }
-      if (name === 'cart') { if (!cart) cart = buildCart(cartG, cartH); props.cart = { g: cartG, e: cart, def: PROPS.cart }; return; }
-      const g = S('g', { display: 'none' }, PROPS[name].attach === 'head' ? propBackG : propG), e = {};
-      const inner2 = S('g', {}, g); PROPS[name].build(inner2, e); props[name] = { g, e, def: PROPS[name] };
-    }
-    if (V.lanyard) {
-      lanyard = S('g', {}, neckG);
-      S('path', { d: 'M12 24C15 31 18.6 34.6 20.6 35.6', fill: 'none', stroke: '#3A3A44', 'stroke-width': 1.1 }, lanyard);
-      const w = S('g', { transform: 'translate(19 38) rotate(28) scale(0.85)' }, lanyard); drawWhistle(w);
+      const cd = DEF.props && DEF.props[name];
+      if (!cd && !PROPS[name]) { warn('unknown prop ' + name); return; }
+      if (!cd && name === 'cart') { if (!cart) cart = buildCart(cartG, cartH, body); props.cart = { g: cartG, e: cart, def: PROPS.cart }; return; }
+      let inner2 = null;
+      const d = cd ? { ...cd, at: cd.at || [0, 0], build: (g2) => cd.build(g2, ctx), update: cd.update ? (e, sp, f, t, P, fi) => cd.update(inner2, P, fi, t) : null } : PROPS[name];
+      const g = S('g', { display: 'none' }, d.attach === 'head' ? propBackG : propG), e = {};
+      inner2 = S('g', {}, g); d.build(inner2, e); props[name] = { g, e, def: d };
     }
 
     /* ----- recorded state ----- */
@@ -841,7 +860,7 @@
     function fxStars(at, dur, n = 3, scaleK = 1) {
       fx(at, at + dur, (g) => ({ st: Array.from({ length: n }, () => S('path', { d: STAR, fill: '#F2C230', stroke: '#C9921B', 'stroke-width': 0.8, 'stroke-linejoin': 'round' }, g)) }),
         (tau, C, s) => {
-          const c = C.toRoot([2, -R - 7]), op = Math.min(1, tau / 0.12, (dur - tau) / 0.2);
+          const c = C.toRoot([C.pts.top[0] + 2, C.pts.top[1] - 7]), op = Math.min(1, tau / 0.12, (dur - tau) / 0.2);
           s.st.forEach((p, i) => {
             const a = TAU * (0.95 * tau + i / n), depth = Math.sin(a);
             const sc = (0.75 + 0.3 * depth) * scaleK * Math.min(1, tau / 0.15 + 0.3);
@@ -853,7 +872,7 @@
     function fxSparkle(at, dur = 0.65, n = 9) {
       fx(at, at + dur, (g) => ({ p: Array.from({ length: n }, (_, i) => S('path', { d: SPARK, fill: SPARK_C[i % SPARK_C.length] }, g)) }),
         (tau, C, s) => {
-          const c = C.toRoot([4, -R - 6]), u = tau / dur;
+          const c = C.toRoot([C.pts.top[0] + 4, C.pts.top[1] - 6]), u = tau / dur;
           s.p.forEach((p, i) => {
             const a = -Math.PI / 2 + (i / n - 0.5) * Math.PI * 1.7, r = 26 + 40 * p3o(u) + (i % 2) * 8;
             setA(p, 'transform', `translate(${f2(c[0] + Math.cos(a) * r)} ${f2(c[1] + Math.sin(a) * r * 0.85)}) scale(${f2((1 - u) * (0.7 + (i % 3) * 0.25) * Math.min(1, u * 8))})`);
@@ -874,7 +893,7 @@
     function fxSound(at, dur) {
       fx(at, at + dur, (g) => ({ l: [0, 1, 2].map(() => S('path', { d: 'M0 0', stroke: INK, 'stroke-width': 2, 'stroke-linecap': 'round', fill: 'none' }, g)) }),
         (tau, C, s) => {
-          const tip = C.noseTip, d = C.noseDir;
+          const tip = C.propTip, d = C.propDir;
           s.l.forEach((p, i) => {
             const ph = ((tau * 3.2 + i * 0.33) % 1 + 1) % 1, a = (i - 1) * 32 * RAD, r0 = 11 + ph * 10, r1 = r0 + 6;
             const ca = Math.cos(a), sa = Math.sin(a), dx = (d[0] * ca - d[1] * sa), dy = (d[0] * sa + d[1] * ca);
@@ -886,7 +905,7 @@
     function fxZzz(at, dur) {
       fx(at, at + dur, (g) => ({ z: [0, 1, 2].map(() => { const e = S('text', { 'font-family': 'Poppins, sans-serif', 'font-weight': 700, 'font-size': 12, fill: INK, 'text-anchor': 'middle' }, g); e.textContent = 'z'; return e; }) }),
         (tau, C, s) => {
-          const c = C.toRoot([14, -R - 4]);
+          const c = C.toRoot([C.pts.top[0] + 14, C.pts.top[1] - 4]);
           s.z.forEach((e, i) => {
             const ph = ((tau / 1.6 + i / 3) % 1 + 1) % 1, fade = Math.min(1, (dur - tau) / 0.3, tau / 0.3);
             setA(e, 'x', f2(c[0] + C.fs * (8 + 18 * ph) + Math.sin(ph * 7) * 2)); setA(e, 'y', f2(c[1] - 6 - 34 * ph));
@@ -917,29 +936,26 @@
       if (target === 'viewer' || target === 'camera') return { lx: -0.62, ly: 0.06 };
       if (target === 'back') return { lx: -1, ly: 0 };
       const p = ptOf(target, [m.x, m.y]), A = locoAt(at), fs = fsAt(at);
-      const ex = A.x + fs * EYE.x * k, ey = A.gy - A.lift + (BALL_Y + EYE.y) * k;
+      const ex = A.x + fs * REST.eye[0] * k, ey = A.gy - A.lift + REST.eye[1] * k;
       const dx = (p[0] - ex) * fs, dy = p[1] - ey, d = Math.hypot(dx, dy) || 1;
       return { lx: dx / d, ly: (dy / d) * 1.1 };
     }
 
-    /** nose-held prop matrix (facing coords) for a given nose angle offset / length — pure, used by FX anchors too */
-    function noseFrame(P2) {
-      const na = (NOSE.ang + P2.nA) * RAD, nl = NOSE.len * P2.nL * (1 - 0.3 * Math.abs(P2.shk || 0));
-      const tx = NOSE.x + nl * Math.cos(na), ty = NOSE.y + nl * Math.sin(na), e2 = NOSE.r1 - 1.5;
-      return mat.mul(mat.tr(tx + Math.cos(na) * e2, ty + Math.sin(na) * e2), mat.rot(na / RAD));
-    }
-    function propMatrix(d, P2, s, spX) {
-      let base;
-      if (d.attach === 'nose') { base = noseFrame(P2); if (d.at) base = mat.mul(base, mat.tr(d.at[0], d.at[1])); }
-      else base = mat.tr(d.at[0], d.at[1]);
+    /** prop matrix (facing coords) for the pose P2: held at the prop point, planted on the head, or at the body side */
+    function propMatrix(d, P2, s, spX, pts = ptsOf(P2, restFrame())) {
+      const at = d.at || [0, 0];
+      let base, pa = 0;
+      if (d.attach === 'prop') { pa = pts.prop[2]; base = mat.mul(mat.mul(mat.tr(pts.prop[0], pts.prop[1]), mat.rot(pa / RAD)), mat.mul(mat.sc(SC), mat.tr(at[0], at[1]))); }
+      else if (d.attach === 'head') base = mat.mul(headArt(pts), mat.tr(at[0], at[1]));
+      else base = mat.mul(mat.mul(mat.tr(pts.center[0], pts.center[1]), mat.sc(SC)), mat.tr(at[0], at[1]));
       let rot = d.rot + P2.pRot;
-      if (d.upright) rot -= NOSE.ang + P2.nA;
+      if (d.upright) rot -= pa / RAD;
       if (d.wobble || d.upright) rot += clamp(-spX * (d.wobble ? 2.4 : 1.4), -18, 18);
       const g = d.grip || [0, 0];
       return mat.mul(mat.mul(mat.mul(base, mat.rot(rot)), mat.sc(s * (d.scale ?? 1))), mat.tr(-g[0], -g[1]));
     }
     const USES = {
-      stamp(at) {   // head-bob strike: rear back, then drive the nose (and the stamp hanging off it) down
+      stamp(at) {   // head-bob strike: rear back, then drive the prop point (and the stamp on it) down
         equip(at, at + 0.75, 'stamp');
         layer(at, at + 0.75, 0.08, 0.18, (u) => (u < 0.28 ? { nA: lerp(0, -26, sio(u / 0.28)), tilt: lerp(0, -7, sio(u / 0.28)) }
           : u < 0.35 ? { nA: lerp(-26, 24, p2i((u - 0.28) / 0.07)), tilt: lerp(-7, 15, p2i((u - 0.28) / 0.07)) } : { nA: 24, tilt: 15 }));
@@ -957,7 +973,7 @@
         cue(at + 0.48, 'blip', { gain: 0.6, rate: 2.1, pan: panOf(m.x) });
         mark(at + 0.9);
       },
-      hammer(at, o2) {   // the hammer rides along the nose; each hit is a head-bob
+      hammer(at, o2) {   // the hammer rides at the prop point; each hit is a head-bob
         const n = Math.max(1, o2.times ?? 2), per = 0.34, dur = n * per + 0.08;
         equip(at, at + dur, 'hammer', ['wrench']);
         layer(at, at + dur, 0.08, 0.16, (u) => {
@@ -975,7 +991,7 @@
         }
         mark(at + dur);
       },
-      magnify(at, o2) {   // the nose lifts the lens in front of the eye and sweeps it
+      magnify(at, o2) {   // the pointer lifts the lens in front of the eye and sweeps it
         const dur = o2.dur ?? 1.4;
         equip(at, at + dur, 'magnifier');
         layer(at, at + dur, 0.24, 0.22, (u) => ({ nA: -28 + 5 * Math.sin(TAU * 0.9 * u), pRot: -104 + 7 * Math.sin(TAU * 0.9 * u + 0.5), eS: 1.45, pS: 1.12, lx: 0.55, ly: 0.25 * Math.sin(TAU * 0.9 * u + 0.6), brO: 0.8, brY: -3, antL: 18 }));
@@ -986,7 +1002,7 @@
         const dur = o2.dur ?? 1;
         if (st.prop.at(at).v === 'clipboard') {   // ticks appear while the head nods along
           layer(at, at + dur, 0.16, 0.2, (u) => ({ nA: 12 + 5 * Math.sin(TAU * 5 * u), tilt: 5, tick: c01((u - 0.15) / (dur * 0.7)), lx: -0.8, ly: 0.85 }));
-        } else {                                   // a nose scribble with the pencil
+        } else {                                   // a scribble with the pencil
           equip(at, at + dur, 'pencil');
           layer(at, at + dur, 0.14, 0.18, (u) => ({ nA: 9 + 3 * Math.sin(TAU * 6 * u), pRot: -22 + 4 * Math.sin(TAU * 4.5 * u), nL: 1 + 0.05 * Math.sin(TAU * 3 * u), tilt: 5, lx: 0.6, ly: 0.9 }));
           const tipF = mat.ap(propMatrix(PROPS.pencil, Object.assign({}, BASE, { nA: 9, pRot: -22 }), 1, 0), 0, -33.8);
@@ -995,7 +1011,7 @@
         cue(at + 0.1, 'scratch', { gain: 0.5, pan: panOf(m.x) });
         mark(at + dur);
       },
-      push(at, o2) {   // a nose shove
+      push(at, o2) {   // a shove
         const fs = fsAt(at), px = (o2.dist ?? 0.07) * size;
         const lunge = (u) => (u < 0.15 ? -0.4 * sio(u / 0.15) : u < 0.32 ? lerp(-0.4, 1, p2o((u - 0.15) / 0.17)) : u < 0.42 ? 1 : 1 - sio((u - 0.42) / 0.26));
         eff(at, at + 0.68, (u, P) => { const q = lunge(u); P.tilt += 16 * q; P.nL += 0.16 * Math.max(0, q); P.ox += fs * px * Math.max(0, q); P.cartDx += 14 * Math.max(0, q); P.sq -= 0.05 * Math.max(0, q); });
@@ -1003,7 +1019,7 @@
         cue(at + 0.15, 'slide', { gain: 0.7, pan: panOf(m.x) });
         mark(at + 0.68);
       },
-      sip(at, o2) {   // the cup balances on the nose; lift it, eyes shut, bliss
+      sip(at, o2) {   // the cup rides at the prop point; lift it, eyes shut, bliss
         const dur = o2.dur ?? 1.1;
         equip(at, at + dur, 'coffee');
         layer(at, at + dur, 0.22, 0.25, (u) => ({ nA: -22, hap: u > 0.25 ? 1 : 0, blush: 0.6, antP: 0.3, tilt: -4 }));
@@ -1098,10 +1114,10 @@
         if (target && !Array.isArray(target) && typeof target === 'object' && 'at' in target) { dur = target.dur ?? dur; target = target.at; }
         const A = locoAt(at); let fs = fsAt(at);
         const p = target === 'up' ? [A.x + fs * size * 0.3, A.gy - size * 3] : target === 'left' ? [A.x - size * 3, A.gy - size * 0.6] : target === 'right' ? [A.x + size * 3, A.gy - size * 0.6] : ptOf(target, [A.x + fs * size, A.gy - size * 0.5]);
-        const sx = A.x + fs * NOSE.x * k, sy = A.gy - A.lift + (BALL_Y + NOSE.y) * k;
+        const sx = A.x + fs * REST.prop[0] * k, sy = A.gy - A.lift + REST.prop[1] * k;
         if ((p[0] - sx) * fs < -size * 0.15) { fs = -fs; faceTo(at, fs); }
         const ang = clamp(Math.atan2(p[1] - sy, (p[0] - sx) * fs) / RAD, -100, 75);
-        layer(at, at + dur, 0.1, 0.22, (u) => ({ nA: clamp(ang - NOSE.ang, -38, 32) - 6 * bump(c01(u / 0.3)), nL: 1.08 + 0.1 * bump(c01(u / 0.25)), tilt: clamp(ang * 0.2, -10, 8) + 5, antL: clamp((90 + ang) * 0.45, 0, 50), antP: 0.75, brO: 0.6, brY: -2 }));
+        layer(at, at + dur, 0.1, 0.22, (u) => ({ nA: clamp(ang - REST_ANG, -38, 32) - 6 * bump(c01(u / 0.3)), nL: 1.08 + 0.1 * bump(c01(u / 0.25)), tilt: clamp(ang * 0.2, -10, 8) + 5, antL: clamp((90 + ang) * 0.45, 0, 50), antP: 0.75, brO: 0.6, brY: -2 }));
         const lv = lookVec(at, p); layer(at, at + dur, 0.08, 0.2, () => lv);
         mark(at + dur); return m;
       },
@@ -1155,7 +1171,7 @@
         cue(at, 'bubble', { gain: 0.55, pan: panOf(m.x) }); mark(at + dur); return m;
       },
       prop(at, name) {
-        if (name && !PROPS[name]) { warn('unknown prop ' + name); return m; }
+        if (name && !propDef(name)) { warn('unknown prop ' + name); return m; }
         buildProp(name); st.prop.set(at, name || null);
         if (name) cue(at, 'pop', { gain: 0.3, pan: panOf(m.x) });
         mark(at); return m;
@@ -1165,7 +1181,7 @@
           st.head.set(at, null);
           if (name === 'none') { st.faceW.set(at, null); st.neck.set(at, null); }
         } else {
-          const n = HAT_ALIAS[name] || name, slot = HAT_SLOT[name];
+          const n = wearDef(name) ? name : HAT_ALIAS[name] || name, slot = slotOf(DEF, name);
           if (!slot) { warn('unknown hat ' + name); return m; }
           if (slot === 'head') { buildHat(n); st.head.set(at, n); } else if (slot === 'face') { buildFace(n); st.faceW.set(at, n); } else { buildNeck(n); st.neck.set(at, n); }
           cue(at, 'pop', { gain: 0.3, pan: panOf(m.x) });
@@ -1271,13 +1287,13 @@
       for (const e of st.eff) if (t >= e.t0 && t <= e.t1) e.fn(t - e.t0, P, t);
       if (life) { const b = Math.sin((TAU * t) / 2.9 + breathPh); P.sq -= 0.013 * b; P.by += 0.4 * (b + 1) * 0.5; P.nA += 0.9 * Math.sin((TAU * t) / 2.9 + breathPh + 0.7); }
       if (P.hap < 0.5 && P.spiral < 0.5 && P.squeeze < 0.5) { const bl = blinkAt(t); P.lidT = Math.max(P.lidT, bl); P.lidB = Math.max(P.lidB, bl * 0.12); }
-      return { P, L, f, fs, pr, t };
+      return { P, L, f, fs, pr, t, hv: st.head.at(t).v, fv: st.faceW.at(t).v, nv: st.neck.at(t).v };
     }
     function frame(Q, scl) {
       const { P, L, f, fs } = Q;
       const sq = clamp(P.sq, -0.38, 0.75), sy = sq >= 0 ? 1 - 0.85 * sq : 1 - sq, sx = sq >= 0 ? 1 + 0.58 * sq : 1 + 0.5 * sq;
-      const hb = LEG * (1 - 0.85 * Math.max(0, sq) + 0.3 * Math.max(0, -sq)) + P.by;
-      const Mu = mat.mul(mat.mul(mat.mul(mat.tr(0, -hb), mat.rot(P.tilt * fs)), mat.sc(sx, sy)), mat.tr(0, -R));
+      const hb = BOX.legs * (1 - 0.85 * Math.max(0, sq) + 0.3 * Math.max(0, -sq)) + P.by;
+      const Mu = mat.mul(mat.mul(mat.mul(mat.tr(0, -hb), mat.rot(P.tilt * fs)), mat.sc(sx, sy)), mat.tr(0, BOX.legs));
       const shk = clamp(P.shk, -1, 1), fx2 = f * (1 - 0.16 * Math.abs(shk));
       const Fl = mat.mul(mat.tr(-shk * 4.5 * fs, 0), mat.sc(Math.abs(fx2) < 0.02 ? 0.02 * fs : fx2, 1));
       const Mf = mat.mul(Mu, Fl);
@@ -1285,11 +1301,23 @@
       const Mr = mat.mul(mat.tr(0, -liftU), mat.rot(P.rot));
       return { Mu, Fl, Mf, Mr, sx, sy, liftU };
     }
-    const noseOf = (P) => {
-      const na = (NOSE.ang + P.nA) * RAD, nl = NOSE.len * P.nL * (1 - 0.3 * Math.abs(P.shk));
-      return { na, tip: [NOSE.x + nl * Math.cos(na), NOSE.y + nl * Math.sin(na)] };
-    };
-    function headPx(tau) { const L = locoAt(tau), bob = L.gait ? L.gait.bob * L.amp * Math.sin(L.ph) ** 2 : 0; return [L.x, L.gy - L.lift - k * (-BALL_Y + bob)]; }
+    /** what the character's draw() and points() get as `f` (hips and feet in root coords, facing applied) */
+    function fOf(Q, Fm) {
+      const { P, L, fs } = Q;
+      let feet = [[0, 0], [0, 0]], hips = [[0, 0], [0, 0]];
+      if (BOX.legs > 0) {
+        const Gt = L.gait;
+        hips = [0, 1].map((i) => mat.ap(Fm.Mf, HIPX[i], -BOX.legs));
+        feet = [0, 1].map((i) => {
+          const psi = L.ph + i * Math.PI;
+          const px = Q.f * (HIPX[i] + (Gt ? L.amp * L.Lu * Math.cos(psi) : 0)), py = -(Gt ? L.amp * Gt.lift * Math.max(0, -Math.sin(psi)) : 0);
+          const tx = hips[i][0] - fs * 2.6 + (i ? 1.2 : -1.2), ty = hips[i][1] + BOX.legs * 0.94;
+          return [lerp(px, tx, L.air), lerp(py, ty, L.air)];
+        });
+      }
+      return { t: Q.t, facing: fs, lift: Fm.liftU, squash: clamp(P.sq, -0.38, 0.75), sway: life ? Math.sin(TAU * 0.33 * Q.t + swayPh) : 0, feet, hips, hat: Q.hv, face: Q.fv, neck: Q.nv, prop: Q.pr.v };
+    }
+    function headPx(tau) { const L = locoAt(tau), bob = L.gait ? L.gait.bob * L.amp * Math.sin(L.ph) ** 2 : 0; return [L.x, L.gy - L.lift + k * (REST.center[1] - bob)]; }
     function spring(t) {
       const h = 1 / 180, n = 160, span = (n + 1) * h;
       if (!st.segs.some((g) => g.t1 > g.t0 && g.t0 <= t + h && g.t1 >= t - span)) return { x: 0, y: 0 };
@@ -1310,17 +1338,6 @@
       if (s.until < 0.14) { const u = 1 - s.until / 0.14; ty -= 20 * p2i(u); op *= 1 - u; r = -18 * u; }
       return { tr: `translate(0 ${f2(ty)}) rotate(${f2(r)} 0 -40)`, op };
     };
-    function antOf(j, A, P, sp, t) {
-      let [bx, by, cx, cy, tx, ty] = A;
-      const len = Math.hypot(tx - bx, ty - by), pk = clamp(P.antP, 0, 1) * 0.75;
-      cx = lerp(cx, bx + (tx - bx) * 0.12, pk); cy = lerp(cy, by - len * 0.55, pk);
-      tx = lerp(tx, bx + (tx - bx) * 0.3, pk); ty = lerp(ty, by - len * 1.04, pk);
-      const a = (clamp(P.antD, 0, 1.2) * (j ? 52 : -60) + (life ? 3.5 * Math.sin(TAU * 0.33 * t + swayPh + j * 1.7) : 0)
-        + P.antL * (j ? 1 : 0.8) + P.antW * (j ? 34 : 24) * Math.sin(TAU * 3.3 * t + j * 0.9)) * RAD, ca = Math.cos(a), sa = Math.sin(a);
-      const rt = (x, y) => [bx + (x - bx) * ca - (y - by) * sa, by + (x - bx) * sa + (y - by) * ca];
-      const c = rt(cx, cy), tp = rt(tx, ty);
-      return `M${f2(bx)} ${f2(by)}Q${f2(c[0] + sp.x * 0.45)} ${f2(c[1] + sp.y * 0.45)} ${f2(tp[0] + sp.x)} ${f2(tp[1] + sp.y)}`;
-    }
 
     /* ----- render: write the pose into the SVG ----- */
     function render(t) {
@@ -1331,64 +1348,32 @@
       setSt(inner, 'opacity', f2(alpha)); setSt(inner, 'visibility', alpha <= 0.002 || scl <= 0.002 ? 'hidden' : '');
       if (alpha <= 0.002 || scl <= 0.002) return;
       const Fm = frame(Q, scl), sp = spring(t), spF = { x: sp.x * fs, y: sp.y };
-      const flip = mat.str(Fm.Fl);
+      lastT = t;
+      const fi = fOf(Q, Fm), pts = ptsOf(P, fi);
       // shadow + root
       const sh = 1 / (1 + Math.max(0, Fm.liftU) / 40);
       setA(shadowE, 'transform', `scale(${f2(sh * (0.9 + 0.1 * Fm.sx))} ${f2(sh)})`);
       setA(shadowE, 'opacity', f2(clamp(P.shadow, 0, 1) / (1 + Math.max(0, Fm.liftU) / 26)));
       setA(root, 'transform', mat.str(Fm.Mr));
-      // legs
-      const legs = [0, 1].map((i) => {
-        const hip = mat.ap(Fm.Mf, HIPS[i], R - HIP_IN), Gt = L.gait, psi = L.ph + i * Math.PI;
-        const px = f * (HIPS[i] + (Gt ? L.amp * L.Lu * Math.cos(psi) : 0));
-        const py = FOOT_Y - (Gt ? L.amp * Gt.lift * Math.max(0, -Math.sin(psi)) : 0);
-        const hx = hip[0] - fs * 2.6 + (i ? 1.2 : -1.2), hy = hip[1] + (LEG + HIP_IN + FOOT_Y) * 0.94;
-        return `M${f2(hip[0])} ${f2(hip[1])}L${f2(lerp(px, hx, L.air))} ${f2(lerp(py, hy, L.air))}`;
-      });
-      setA(legN, 'd', legs[0]); setA(legF, 'd', legs[1]);
-      // upper body
+      // the character
       setA(upper, 'transform', mat.str(Fm.Mu));
-      setA(back, 'transform', flip); setA(front, 'transform', flip);
-      setA(gBody, 'gradientTransform', `rotate(${f2(-(P.tilt * fs + P.rot))} 0.5 0.5)`);
-      const { na, tip } = noseOf(P), ca = Math.cos(na), sa = Math.sin(na);
-      setA(nose, 'd', capsule(NOSE.x, NOSE.y, NOSE.r0, tip[0], tip[1], NOSE.r1));
-      setA(noseSh, 'd', capsule(NOSE.x + 1.4, NOSE.y + 3.9, NOSE.r0, tip[0] + 1.4, tip[1] + 3.9, NOSE.r1));
-      { const q = (u, r) => [lerp(NOSE.x, tip[0], u) + sa * r, lerp(NOSE.y, tip[1], u) - ca * r];
-        const a = q(0.42, NOSE.r0 * 0.55), b = q(0.9, NOSE.r1 * 0.55); setA(noseHi, 'd', `M${f2(a[0])} ${f2(a[1])}L${f2(b[0])} ${f2(b[1])}`); }
-      // eye
-      setA(eyeG, 'transform', `translate(${EYE.x} ${EYE.y}) scale(${f2(P.eS)})`);
-      const crisp = (v) => smooth((v - 0.42) / 0.16), mH = crisp(P.hap), mS = crisp(P.spiral), mQ = crisp(P.squeeze);
-      const mC = smooth((P.lidT - 0.74) / 0.24) * (1 - Math.max(mH, mS, mQ));
-      setA(eyeN, 'opacity', f2((1 - Math.max(mH, mS, mQ)) * (1 - mC)));
-      setA(eyeCl, 'opacity', f2(mC));
-      setA(eyeHap, 'opacity', f2(mH)); setA(eyeSq, 'opacity', f2(mQ)); setA(eyeSp, 'opacity', f2(mS));
-      if (P.spiral > 0.01) setA(spiral, 'transform', `rotate(${f2((t * 420) % 360)})`);
-      setA(pupil, 'transform', `translate(${f2(1.3 + clamp(P.lx, -1, 1) * 2.3)} ${f2(clamp(P.ly, -1, 1) * 3)}) scale(${f2(P.pS)})`);
-      { const rx = EYE.rx, ry = EYE.ry, yl = -ry + 2 * ry * clamp(P.lidT, 0, 1), yb = ry - 2 * ry * clamp(P.lidB, 0, 1), rot = `rotate(${f2(P.lidA)})`;
-        setA(lidT, 'd', `M${-rx - 3} ${-ry - 4}L${rx + 3} ${-ry - 4}L${rx + 3} ${f2(yl)}Q0 ${f2(yl + 2.4)} ${-rx - 3} ${f2(yl)}Z`); setA(lidT, 'transform', rot);
-        setA(lidTL, 'd', `M${-rx - 1} ${f2(yl)}Q0 ${f2(yl + 2.4)} ${rx + 1} ${f2(yl)}`); setA(lidTL, 'transform', rot); setA(lidTL, 'opacity', P.lidT > 0.04 ? 1 : 0);
-        setA(lidB, 'd', `M${-rx - 3} ${ry + 4}L${rx + 3} ${ry + 4}L${rx + 3} ${f2(yb)}Q0 ${f2(yb - 2.8)} ${-rx - 3} ${f2(yb)}Z`);
-        setA(lidBL, 'd', `M${-rx - 1} ${f2(yb)}Q0 ${f2(yb - 2.8)} ${rx + 1} ${f2(yb)}`); setA(lidBL, 'opacity', P.lidB > 0.06 ? 0.8 : 0); }
-      setA(brow, 'transform', `translate(${EYE.x} ${f2(EYE.y - 13.6 - (P.eS - 1) * 9 + P.brY)}) rotate(${f2(P.brA)})`); setA(brow, 'opacity', f2(clamp(P.brO, 0, 1)));
-      setA(blush, 'opacity', f2(clamp(P.blush, 0, 1) * 0.9));
-      { const ph = ((t * 0.8) % 1 + 1) % 1; setA(sweat, 'transform', `translate(-13 ${f2(-21 + ph * 8)}) scale(${f2(0.9 + 0.2 * ph)})`); setA(sweat, 'opacity', f2(clamp(P.sweat, 0, 1) * Math.min(1, bump(ph) * 2))); }
-      // headwear
+      setA(flipG, 'transform', mat.str(Fm.Fl));
+      try { DEF.draw(parts, P, fi); } catch (e) { throw charThrew('draw', e); }
+      // headwear, glasses, neckwear: placed on the character's own points
+      setA(headG, 'transform', mat.str(headArt(pts))); setA(faceG, 'transform', mat.str(eyeArt(pts))); setA(neckG, 'transform', mat.str(neckArt(pts)));
       const hs = st.head.at(t);
       for (const n in hats) {
         const it = hats[n], on = n === hs.v; vis(it.g, on); if (!on) continue;
         const an = hatAnim(hs); setA(it.g, 'transform', an.tr); setA(it.g, 'opacity', f2(an.op));
-        if (it.h.update) it.h.update(it.e, spF, f, t);
+        if (it.h.update) it.h.update(it.e, spF, f, t, P, fi);
       }
-      { const antC = hs.v && HATS[hs.v] ? HATS[hs.v].ant : NO_HAT_ANT, antP = hs.prev && HATS[hs.prev] ? HATS[hs.prev].ant : NO_HAT_ANT;
-        const wb = smooth(hs.since / 0.3);
-        for (let j = 0; j < 2; j++) { const A = antC[j].map((v, q) => lerp(antP[j][q], v, wb)); setA(antE[j], 'd', antOf(j, A, P, spF, t)); } }
       const fw = st.faceW.at(t);
-      for (const n in faces) { const it = faces[n], on = n === fw.v; vis(it.g, on); if (on) { const s = fw.since < 0.25 ? backOut(fw.since / 0.25, 2.2) : 1; setA(it.g, 'transform', `translate(${EYE.x} ${EYE.y}) scale(${f2(s)}) translate(${-EYE.x} ${-EYE.y})`); } }
+      for (const n in faces) { const it = faces[n], on = n === fw.v; vis(it.g, on); if (on) { const s = fw.since < 0.25 ? backOut(fw.since / 0.25, 2.2) : 1; setA(it.g, 'transform', `translate(28 -8) scale(${f2(s)}) translate(-28 8)`); if (it.upd) it.upd(P, fi); } }
       const nk = st.neck.at(t);
-      for (const n in necks) { const it = necks[n], on = n === nk.v; vis(it.g, on); if (on && it.h.update) it.h.update(it.e, spF); }
-      if (lanyard) vis(lanyard, P.whistle < 0.5);
-      vis(noseWh, P.whistle >= 0.5 && pr.v !== 'whistle');
-      if (P.whistle >= 0.5) setA(noseWh, 'transform', `translate(${f2(tip[0] + ca * 4)} ${f2(tip[1] + sa * 4)}) rotate(${f2(na / RAD)}) scale(0.95)`);
+      for (const n in necks) { const it = necks[n], on = n === nk.v; vis(it.g, on); if (on && it.h.update) it.h.update(it.e, spF, f, t, P, fi); }
+      const [px, py, pa] = pts.prop, ca = Math.cos(pa), sa = Math.sin(pa);
+      vis(whistleG, P.whistle >= 0.5 && pr.v !== 'whistle');
+      if (P.whistle >= 0.5) setA(whistleG, 'transform', `translate(${f2(px + ca * 4)} ${f2(py + sa * 4)}) rotate(${f2(pa / RAD)}) scale(${f2(0.95 * SC)})`);
       // held prop
       let propM = null;
       for (const n in props) {
@@ -1396,31 +1381,32 @@
         const it = props[n], on = n === pr.v; vis(it.g, on); if (!on) continue;
         const d = it.def;
         let s = 1; if (pr.since < 0.24) s = lerp(0.2, 1, backOut(pr.since / 0.24, 2.4)); if (pr.until < 0.1) s *= Math.max(0, pr.until / 0.1);
-        propM = propMatrix(d, P, s, spF.x);
+        propM = propMatrix(d, P, s, spF.x, pts);
         setA(it.g, 'transform', mat.str(propM));
-        if (d.update) d.update(it.e, spF, f, t, P);
+        if (d.update) d.update(it.e, spF, f, t, P, fi);
         if (n === 'clipboard') setA(it.e.tick, 'stroke-dashoffset', f2(30 * (1 - clamp(P.tick || 0, 0, 1))));
       }
-      // the cart rolls on the ground in front of the nose
+      // the cart rolls on the ground in front of the character, pulled from its prop point
       const cartOn = pr.v === 'cart' && cart && Math.abs(f) > 0.25;
       vis(cartG, cartOn); vis(cartH, cartOn);
       if (cartOn) {
         let s = 1; if (pr.since < 0.26) s = backOut(pr.since / 0.26, 2); if (pr.until < 0.12) s *= Math.max(0, pr.until / 0.12);
-        const Mc = mat.mul(mat.mul(mat.rot(P.rot), mat.tr(P.cartDx * fs, 0)), mat.mul(mat.sc(f, 1), mat.mul(mat.tr(80, -6), mat.mul(mat.sc(s), mat.tr(-80, 6)))));
+        const place = mat.mul(mat.tr(pts.front[0] - 42 * SC, 0), mat.sc(SC));
+        const Mc = mat.mul(mat.mul(mat.rot(P.rot), mat.tr(P.cartDx * fs, 0)), mat.mul(mat.sc(f, 1), mat.mul(place, mat.mul(mat.tr(80, -6), mat.mul(mat.sc(s), mat.tr(-80, 6))))));
         setA(cartG, 'transform', mat.str(Mc));
         const deg = ((L.odo / (k * scl) / 6.2) / RAD) % 360;
         for (const w of cart.wheels) setA(w, 'transform', `rotate(${f2(deg)})`);
-        const nt = mat.ap(Fm.Mr, ...mat.ap(Fm.Mf, tip[0] + ca * (NOSE.r1 - 1.5), tip[1] + sa * (NOSE.r1 - 1.5)));
+        const nt = mat.ap(Fm.Mr, ...mat.ap(Fm.Mf, px, py));
         const hb = mat.ap(Mc, 59, -12);
         setA(cart.handle, 'd', `M${f2(nt[0])} ${f2(nt[1])}L${f2(hb[0])} ${f2(hb[1])}`); setA(cart.handle, 'opacity', f2(s));
       }
       // fx + bubbles
       const C = {
-        P, f, fs, t, Mf: Fm.Mf,
+        P, f, fs, t, Mf: Fm.Mf, pts,
         toRoot: (q) => mat.ap(Fm.Mf, q[0], q[1]),
-        noseTip: mat.ap(Fm.Mf, tip[0] + ca * NOSE.r1, tip[1] + sa * NOSE.r1),
-        noseDir: (() => { const a = mat.ap(Fm.Mf, 0, 0), b = mat.ap(Fm.Mf, ca, sa), d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]; })(),
-        propAt: (x, y) => (propM ? mat.ap(Fm.Mf, ...mat.ap(propM, x, y)) : mat.ap(Fm.Mf, tip[0], tip[1])),
+        propTip: mat.ap(Fm.Mf, px, py),
+        propDir: (() => { const a = mat.ap(Fm.Mf, 0, 0), b = mat.ap(Fm.Mf, ca, sa), d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]; })(),
+        propAt: (x, y) => (propM ? mat.ap(Fm.Mf, ...mat.ap(propM, x, y)) : mat.ap(Fm.Mf, px, py)),
       };
       for (const e of st.fx) { const on = t >= e.t0 && t <= e.t1; vis(e.g, on); if (on) e.update(t - e.t0, C, e.s); }
       for (const b of st.says) {
@@ -1428,8 +1414,8 @@
         setSt(b.outer, 'display', on ? 'block' : 'none'); if (!on) continue;
         const u = t - b.t0, out = b.t1 - t;
         let s = u < 0.26 ? backOut(u / 0.26, 2) : 1; if (out < 0.16) s *= out / 0.16;
-        const bq = (pr.v === 'sign-q' || pr.v === 'flag') && propM ? mat.ap(propM, 22, -86) : [33, -48];
-        const a = mat.ap(Fm.Mr, ...mat.ap(Fm.Mf, Math.max(bq[0], 20), Math.min(bq[1], -48)));
+        const bq = (pr.v === 'sign-q' || pr.v === 'flag') && propM ? mat.ap(propM, 22, -86) : pts.bubble;
+        const a = mat.ap(Fm.Mr, ...mat.ap(Fm.Mf, bq[0], bq[1]));
         b.outer.classList.toggle('m-left', fs < 0);
         setSt(b.outer, 'transform', `translate(${f2(a[0] * k)}px, ${f2(a[1] * k - 2 * Math.sin((TAU * u) / 1.7))}px) scale(${f2(Math.max(0.001, s))})`);
         setSt(b.outer, 'opacity', f2(Math.min(1, u / 0.06, out / 0.12)));
@@ -1438,15 +1424,21 @@
 
     /* ----- anchors ----- */
     const HAT_TOP = { cap: -53, beanie: -66, grad: -59, detective: -57, hardhat: -56, beret: -55, crown: -62, party: -98, flatcap: -50 };
+    /** the anchors a scene may ask for; `nose`, `hand` and `tip` are aliases of `prop` */
     function localPoint(name, Q, Fm) {
       const { P, f } = Q;
+      const pts = ptsOf(P, fOf(Q, Fm)), T = (p) => mat.ap(Fm.Mr, ...mat.ap(Fm.Mf, p[0], p[1]));
       if (name === 'feet' || name === 'ground') return [0, 0];
-      if (name === 'nose' || name === 'hand' || name === 'tip') { const { na, tip } = noseOf(P); return mat.ap(Fm.Mr, ...mat.ap(Fm.Mf, tip[0] + Math.cos(na) * NOSE.r1, tip[1] + Math.sin(na) * NOSE.r1)); }
-      if (name === 'hat') { const h = st.head.at(Q.t).v; return mat.ap(Fm.Mr, ...mat.ap(Fm.Mf, 0, HAT_TOP[h] ?? -R)); }
-      if (name === 'cart') return mat.ap(mat.rot(P.rot), f * 80, -40);
-      const q = { head: [4, -R - 2], top: [0, -R], eye: [EYE.x, EYE.y], center: [0, 0], body: [0, 0], back: [-R, 0], front: [R, 0], bubble: [33, -48], belly: [6, 28] }[name];
-      if (!q) { warn('unknown anchor ' + name); return [0, -R]; }
-      return mat.ap(Fm.Mr, ...mat.ap(Fm.Mf, q[0], q[1]));
+      if (name === 'prop' || name === 'nose' || name === 'hand' || name === 'tip') return T(pts.prop);
+      if (name === 'hat') {
+        const w = Q.hv && DEF.wear && DEF.wear[Q.hv], up = w ? (w.top ?? 0) : Q.hv && HAT_TOP[Q.hv] != null ? (HAT_TOP[Q.hv] + 44) * SC : 0;
+        return T([pts.head[0], pts.head[1] + up]);
+      }
+      // the top centre of the cart body (cart art (80,-40)), placed as render() places the cart
+      if (name === 'cart') return mat.ap(mat.rot(P.rot), f * (pts.front[0] + 38 * SC), -40 * SC);
+      const q = { head: pts.head, eye: pts.eye, top: pts.top, center: pts.center, body: pts.center, back: pts.back, front: pts.front, bubble: pts.bubble, belly: pts.belly }[name];
+      if (!q) { warn('unknown anchor ' + name); return T(pts.top); }
+      return T(q);
     }
     Object.assign(m, {
       /** world point of a body part at scene-local time `at`, from everything recorded so far */
@@ -1457,7 +1449,7 @@
       /** static offset of a body part from (x, y) at rest, for this size and the latest facing */
       offset(name) {
         const P = Object.assign({}, BASE);
-        const Q = { P, L: still(0, 0, 0), f: m.facing, fs: m.facing, t: 0 }, Fm = frame(Q, 1), p = localPoint(name, Q, Fm);
+        const Q = { P, L: still(0, 0, 0), f: m.facing, fs: m.facing, t: 0, pr: { v: null }, hv: null, fv: null, nv: null }, Fm = frame(Q, 1), p = localPoint(name, Q, Fm);
         return { x: p[0] * k, y: p[1] * k };
       },
       /** pose state at time `at`: {x, y, facing, lift, visible} */
@@ -1476,8 +1468,13 @@
   }
 
   window.Mascot = {
-    create, stub: false,
-    variants: Object.keys(VARIANTS), props: PROP_NAMES.slice(), hats: Object.keys(HAT_SLOT), exprs: Object.keys(EXPR),
+    create, register, stub: false,
+    /** null until a valid register(); { name, placeholder, variants, source } after (source null when unset) */
+    character: () => (CHARACTER ? Object.freeze({ name: CHARACTER.name, placeholder: CHARACTER.placeholder === true, variants: Object.keys(CHARACTER.variants), source: CHARACTER.source || null }) : null),
+    get variants() { return CHARACTER ? Object.keys(CHARACTER.variants) : []; },
+    get props() { return [...new Set([...PROP_NAMES, ...Object.keys((CHARACTER && CHARACTER.props) || {})])]; },
+    get hats() { return [...new Set([...Object.keys(HAT_SLOT), ...Object.keys((CHARACTER && CHARACTER.wear) || {})])]; },
+    exprs: Object.keys(EXPR),
     uses: ['stamp', 'whistle', 'hammer', 'magnify', 'write', 'push', 'sip'],
     /** render every mascot at absolute time T (only needed without kit's F.hooks) */
     renderAll: (T) => ALL.forEach((m) => m.frame(T)),

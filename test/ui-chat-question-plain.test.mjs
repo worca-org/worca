@@ -1,6 +1,3 @@
-// test/ui-chat-question-plain.test.mjs — the chat question card's opt-in lead (ui/public/chat/question.mjs with
-// src/shared/answerer.mjs): a product lead reads the plain twin; with no options the markup is the entry's own words,
-// whatever lead is saved and whatever the flag says. jsdom, no app boot.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

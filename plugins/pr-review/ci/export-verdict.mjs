@@ -1,6 +1,3 @@
-// plugins/pr-review/ci/export-verdict.mjs — after a headless review run, write the run's last
-// implementation verdict and its outcome as two files for the Post job. Reads Worca's code, changes
-// none; the verdict is NOT validated here (`worca pr post` does that in Post).
 // Usage: --worca-app <dir> --log <file> --exit <n> --out <dir>. Always exits 0.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';

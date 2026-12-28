@@ -1,21 +1,3 @@
-// test/design-planted-links.test.mjs
-// Design P8 fix cycle (review C1, C2, M2): work/ is the owner's agents' to write (hosted: 2770 in the run group; locally
-// a Codex lead's sandbox), so an agent can plant a link or a FIFO under it. Whatever the server then removes, makes,
-// stages or reads there never goes through such a link and never waits on such a FIFO: a `sections` link or a
-// `sections/<id>` link is removed, never followed, by the round's clears and tidies and by the read bundle; plan.json,
-// round.json and integration.json read through `readConfined` (a link or a FIFO reads as not written); a planted
-// `.asks` in a section is replaced. POSIX: links to folders and FIFOs. Fix cycle 2 (review C-1): a `sections` an agent
-// swaps for a link AFTER the check redirects no removal, retries included (Linux: through the open folder; other POSIX
-// systems: moved into a worca-only trash and checked first), and a section link planted during the lead stage never
-// becomes a builder's folder. Fix cycle 3: a restore removes and writes in work/ only through folders held open, a
-// snapshot and dist read it by descriptor, shell.html is renamed over (never written through a link), a question file
-// is read and removed through its folders held open, and a folder another user owns under work/ is set aside. Fix
-// cycle 4: a name read from disk may hold a backslash (POSIX), a restore puts each file in by rename (a name an agent
-// fills meanwhile never stops it) and sets aside what it cannot remove, without retrying, every copy gets a fixed mode,
-// and dist and a snapshot skip an entry worca cannot read or whose copy's path is too long. Fix cycle 5: a name an
-// agent fills again after its set-aside is cleared again, a bounded number of times, the start folder of a dist asset
-// copy is skipped like the entries below it, and a copy stops at the size its source had when it began. Fix cycle 6:
-// a failed rename or removal at a name looks again at whatever stands there by then, while the folder above is the same.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -30,6 +12,7 @@ import { assembleDesign } from '../src/core/design/assemble.mjs';
 import { DesignBuild } from '../src/core/design/build.mjs';
 import {
   asksDir, designDir, designWorkDir, distDir, ensureDesignFolders, inWorkFolder, removeSectionDir, sectionDir, versionDir,
+  versionsDir,
 } from '../src/core/design/paths.mjs';
 import { validatePlan } from '../src/core/design/plan.mjs';
 import { asksFileFor, readAskFile, removeAskFile } from '../src/core/design/questions.mjs';
@@ -41,26 +24,20 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useDesignEnv(after);
 const POSIX = { skip: process.platform === 'win32' ? 'POSIX: folder links and FIFOs' : false };
-/** Only where a removal moves the folder first: Linux removes through the open `sections` (no move), Windows by path. */
 const MOVES = { skip: ['win32', 'linux'].includes(process.platform) ? 'the trash move runs on POSIX systems other than Linux' : false };
-/** Only where work/ is walked through `/proc/self/fd`: a folder swapped after it was opened changes nothing there. */
 const VIA_FD = { skip: process.platform !== 'linux' ? '/proc/self/fd (Linux only)' : false };
-/** Only where a level below work/ is reached by path: Linux reaches it through the one above held open. */
 const BY_PATH = { skip: ['win32', 'linux'].includes(process.platform) ? 'work/ is walked by path on POSIX systems other than Linux' : false };
 const fs = createRequire(import.meta.url)('node:fs');
-/** Replaces node:fs `name` with wrap(original) for every ESM importer, this file's own included; returns restore(). */
 function patchSync(name, wrap) {
   const orig = fs[name];
   fs[name] = wrap(orig);
   syncBuiltinESMExports();
   return () => { fs[name] = orig; syncBuiltinESMExports(); };
 }
-/** The `.trash-*` folders left in a design's folder. */
 const trashOf = (id) => readdirSync(designDir(id)).filter((n) => n.startsWith('.trash-'));
 const mockRun = (o) => runClaude({ ...o, mock: true });
 const inSection = (o, id) => o.cwd.endsWith(`${sep}sections${sep}${id}`);
 
-/** A folder outside every design holding `<name>/keep.txt` for each name; removed after the file. */
 function outside(...names) {
   const dir = realpathSync(tmpDir('dpl-outside-'));
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -70,9 +47,7 @@ function outside(...names) {
   }
   return dir;
 }
-/** Each `<name>/keep.txt` of `dir` still there, with its text. */
 const untouched = (dir, names) => names.map((n) => existsSync(join(dir, n, 'keep.txt')) && readFileSync(join(dir, n, 'keep.txt'), 'utf8'));
-/** Replaces work/sections with a link to `target` (the real folder kept aside). */
 function linkSections(designId, target) {
   const sections = join(designWorkDir(designId), 'sections');
   renameSync(sections, `${sections}-real`);
@@ -138,7 +113,6 @@ test('C1: the read bundle never stages or removes through a planted section link
   const work = designWorkDir(d.id);
   const hero = sectionDir(d.id, 'hero');
   writeFileSync(join(work, 'tokens.css'), ':root{}');
-  // The section folder linked out, its target holding a .ctx: staging removes the link and stages into a real folder.
   const out = outside('.ctx');
   symlinkSync(out, hero, 'dir');
   const r = stageReadBundle({ designId: d.id, sectionId: 'hero' });
@@ -147,14 +121,12 @@ test('C1: the read bundle never stages or removes through a planted section link
   assert.ok(lstatSync(r.dir).isDirectory());
   assert.deepEqual(untouched(out, ['.ctx']), ['keep .ctx'], 'nothing removed from the target');
   assert.deepEqual(readdirSync(join(out, '.ctx')), ['keep.txt'], 'nothing written into it');
-  // Planted again before the removal: only the link goes.
   rmSync(hero, { recursive: true });
   symlinkSync(out, hero, 'dir');
   removeReadBundle({ designId: d.id, sectionId: 'hero' });
   assert.deepEqual(untouched(out, ['.ctx']), ['keep .ctx']);
   assert.equal(isLink(hero), false);
 
-  // The whole sections folder linked out, its target's hero holding a .ctx: neither removal nor staging reaches it.
   const parent = outside('hero');
   mkdirSync(join(parent, 'hero', '.ctx'));
   writeFileSync(join(parent, 'hero', '.ctx', 'keep.txt'), 'keep ctx');
@@ -171,6 +143,24 @@ test('C1: the read bundle never stages or removes through a planted section link
   assert.ok(lstatSync(join(hero, '.ctx')).isDirectory(), 'staged into a real folder');
 });
 
+test('a link planted in the read bundle, or in its place, while worca fills it is never written through', POSIX, () => {
+  const d = newDesign();
+  writeFileSync(join(designWorkDir(d.id), 'tokens.css'), ':root{}');
+  const theirs = join(outside('theirs'), 'theirs');
+  const staged = (onMake) => {
+    const restore = patchSync('mkdirSync', (orig) => (p, ...a) => (basename(String(p)) === '.ctx' ? onMake(p, () => orig(p, ...a)) : orig(p, ...a)));
+    try { return stageReadBundle({ designId: d.id, sectionId: 'hero' }); } finally { restore(); }
+  };
+  assert.throws(() => staged((ctx, make) => { make(); symlinkSync(join(theirs, 'keep.txt'), join(ctx, 'tokens.css')); }), { code: 'EEXIST' });
+  let planted = false;
+  const { dir, files } = staged((ctx, make) => {
+    if (!planted) { planted = true; symlinkSync(theirs, ctx, 'dir'); }
+    return make();
+  });
+  assert.deepEqual([planted, files, isLink(dir)], [true, ['tokens.css'], false]);
+  assert.deepEqual([readdirSync(theirs), readFileSync(join(theirs, 'keep.txt'), 'utf8')], [['keep.txt'], 'keep theirs']);
+});
+
 test('C1: making the design\'s folders replaces a planted sections link, never making anything through it', POSIX, () => {
   const d = newDesign();
   const out = outside();
@@ -182,7 +172,6 @@ test('C1: making the design\'s folders replaces a planted sections link, never m
 });
 
 test('C-1: sections swapped for a link after the check: a section\'s removal and a read bundle\'s never reach the link\'s target, retries included', POSIX, () => {
-  // The agent swaps `sections` while rmSync runs: every retry of a removal by path resolves `sections` again.
   const swapOnRemove = (designId, target, fn) => {
     let swaps = 0;
     const restore = patchSync('rmSync', (rm) => (p, o) => {
@@ -282,7 +271,6 @@ test('C2: a plan.json linked to another design\'s valid plan is not this design\
   assert.equal(calls.length, 2, 'one fix resume, no builder');
   assert.equal(framesOf(frames, 'design-plan').length, 0, 'another design\'s plan is never sent');
 
-  // A change round, a Continue's snapshot and a start's pins read it the same way.
   const mine = await firstBuild();
   const minePlan = join(designWorkDir(mine.id), 'plan.json');
   rmSync(minePlan);
@@ -354,11 +342,10 @@ test('m4: a file planted as a done section\'s .asks does not reopen it on Contin
 
 test('critical 1: a restore removes work/ through folders held open: sections swapped for a link while it is removed loses nothing outside, and nothing is copied through it', POSIX, async () => {
   const d = await firstBuild();
-  assert.equal(await snapshotVersion({ designId: d.id }), 1, 'the version to restore');   // a build's own snapshot is the registry's dep
+  assert.equal(await snapshotVersion({ designId: d.id }), 1, 'the version to restore');
   const sections = join(designWorkDir(d.id), 'sections');
   const out = outside('store');
   let swaps = 0;
-  // Linux removes `sections` through the open work/; elsewhere it is first moved into a .trash-* folder.
   const restore = patchSync('rmSync', (rm) => (p, o) => {
     const reached = basename(String(p)) === 'sections' || (basename(String(p)).startsWith('.trash-') && existsSync(join(p, 'sections')));
     if (swaps === 0 && reached) {
@@ -414,8 +401,6 @@ test('critical 1: a link planted at a version\'s folder after its place in work/
   const hero = join(designWorkDir(d.id), 'sections', 'hero');
   const out = outside();
   let plants = 0;
-  // Right after the restore cleared hero's place (lstat elsewhere, rmSync through the open sections on Linux), before
-  // it makes the folder again: the copy must not go into what stands there then.
   const plantAfter = (orig) => (p, ...a) => {
     let r;
     try {
@@ -441,8 +426,6 @@ test('critical 1: a link planted at a version\'s folder after its place in work/
   assert.ok(existsSync(join(hero, 'index.html')));
 });
 
-/** A design whose work/assets/img holds a.png, a folder outside holding secret/keep.txt, and swap() to put a link to
- *  it in img's place (unswap() puts img back). */
 async function imgWorld() {
   const d = await firstBuild();
   const img = join(designWorkDir(d.id), 'assets', 'img');
@@ -462,13 +445,10 @@ async function imgWorld() {
   w.snapshot = async () => join(versionDir(d.id, await snapshotVersion({ designId: d.id })), 'assets', 'img');
   return w;
 }
-/** Nothing of `out` reached the copy at `p`: no link there and no secret below it. */
 const noSecret = (p) => !isLink(p) && !existsSync(join(p, 'secret'));
 
 test('critical 1: dist and a snapshot copy nothing through a folder an agent swaps for a link after it was looked at', POSIX, async () => {
   const w = await imgWorld();
-  // The walk before this fix looked (cp's and cpSync's filters), then walked by path: the swap lands after that look.
-  // The walk now opens each level itself without following a link, so the swap lands right before that open.
   let inCp = false;
   const undo = [
     patchFs('lstat', (lstat) => async (p, ...a) => { const st = await lstat(p, ...a); if (!w.swapped && p === w.img) w.swap(); return st; }),
@@ -550,7 +530,6 @@ test('critical 2: a shell.html swapped for a link after a change round read it i
   const victim = join(outside(), 'worca.db');
   writeFileSync(victim, 'precious');
   let swaps = 0;
-  // plan.json is written between the shell's read and its write: the agent's swap lands there.
   const restore = patchSync('renameSync', (rename) => (from, to) => {
     const r = rename(from, to);
     if (swaps === 0 && String(to).endsWith(`${sep}plan.json`)) {
@@ -579,7 +558,7 @@ test('critical 3: a question file is read and removed through its folders held o
   const question = { questions: [{ id: 'q1', text: 'Which?', options: [{ label: 'A', value: 'a' }, { label: 'B', value: 'b' }] }] };
   writeFileSync(theirs, JSON.stringify(question));
   const d = newDesign({ engine: 'codex' });
-  const section = sectionDir(d.id, 'work');   // a section id that makes sections/work/.asks the victim's work/.asks
+  const section = sectionDir(d.id, 'work');
   mkdirSync(section);
   symlinkSync(outside(), join(section, '.asks'), 'dir');
   const file = asksFileFor({ row: { confine: 'sandbox' }, designId: d.id, sectionId: 'work', agentId: 'a_00000001' });
@@ -595,9 +574,7 @@ test('critical 3: a question file is read and removed through its folders held o
   });
   try {
     removeAskFile(file);
-  } catch {
-    // Off Linux the removal of the planted .asks may meet the victim's folder by path and refuse it (not recursive).
-  } finally {
+  } catch {} finally {
     restore();
   }
   assert.equal(swaps, 1, 'the planted .asks was removed with rmSync');
@@ -622,10 +599,7 @@ test('major 2: a folder another user owns under work/ is set aside and made agai
   assert.throws(() => inWorkFolder(d.id, ['sections', `a${sep}b`]), /not a folder name/);
 });
 
-/** POSIX and not root: a folder or file worca itself cannot read or empty. */
 const LOCKED = { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'POSIX, not root: an unreadable or locked folder' : false };
-/** Every folder below `dir` made writable and readable again (a row's locked folder, wherever a restore left it), so
- *  the design's temp home can be removed. */
 function unlockAll(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (!e.isDirectory()) continue;
@@ -633,7 +607,6 @@ function unlockAll(dir) {
     unlockAll(join(dir, e.name));
   }
 }
-/** `fn()` with console.warn captured: `[what it returned, the lines]`. */
 async function warned(fn) {
   const lines = [];
   const warn = console.warn;
@@ -644,7 +617,6 @@ async function warned(fn) {
     console.warn = warn;
   }
 }
-/** A change round whose lead adds the section `add` after hero (the mock lead's MOCK_ROUND_ADD). */
 const changeRound = (d, add = 'faq') => newBuild(getDesign(d.id), { kind: 'change', brief: `MOCK_ROUND_ADD=${add}:hero`, sections: [], needsLead: true }).build.run();
 const modeOf = (p) => lstatSync(p).mode & 0o7777;
 
@@ -671,10 +643,8 @@ test('cycle 4 major 1: a file or a folder an agent makes at a name while a resto
   const work = designWorkDir(d.id);
   const hero = join(work, 'sections', 'hero');
   const v1 = (...p) => readFileSync(join(versionDir(d.id, 1), ...p), 'utf8');
-  /** `p` is `<work>/<rel>`, or on Linux `/proc/self/fd/<n>/<last part of rel>`: the restore's own place for it. */
   const at = (p, ...rel) => String(p) === join(work, ...rel) || (String(p).startsWith('/proc/self/fd/') && basename(String(p)) === rel.at(-1));
   const plants = [];
-  /** An agent's process that outlived its build fills the name just before the restore makes or puts it. */
   const plant = (p) => {
     if (!plants.includes('hero') && at(p, 'sections', 'hero') && !existsSync(hero)) {
       plants.push('hero');
@@ -731,13 +701,30 @@ test('cycle 4 major 1: a folder worca cannot empty (an agent\'s 0555 folder hold
   }
 });
 
+test('a locked folder with a 250-byte name does not stop a restore: it is set aside under a short name', LOCKED, async () => {
+  const d = await firstBuild();
+  assert.equal(await snapshotVersion({ designId: d.id }), 1);
+  const work = designWorkDir(d.id);
+  const long = join(work, 'x'.repeat(250));
+  mkdirSync(long);
+  writeFileSync(join(long, 'f.txt'), 'x');
+  chmodSync(long, 0o555);
+  try {
+    const [restored] = await warned(() => restoreVersion({ designId: d.id, n: 1 }));
+    assert.deepEqual([restored, existsSync(long)], [{ version: 2, restoredFrom: 1 }, false]);
+    const aside = readdirSync(work).filter((n) => existsSync(join(work, n, 'f.txt')));
+    assert.ok(aside.length === 1 && aside[0].length < 50, aside.join());
+  } finally {
+    unlockAll(designDir(d.id));
+  }
+});
+
 test('cycle 4 major 1: a folder worca cannot remove, made at a version folder\'s name after the clear, is set aside too', LOCKED, async () => {
   const d = await firstBuild();
   assert.equal(await snapshotVersion({ designId: d.id }), 1);
   const hero = join(designWorkDir(d.id), 'sections', 'hero');
   const from = join(versionDir(d.id, 1), 'sections');
   let plants = 0;
-  // Once the restore made sections again and lists the version's: an agent's hero, 0555, holding a folder.
   const restore = patchSync('readdirSync', (readdir) => (p, ...a) => {
     if (plants === 0 && p === from) {
       plants += 1;
@@ -767,12 +754,10 @@ test('cycle 4 major 1: a folder swapped for a link while a restore removes it is
   const out = outside('hero');
   let swaps = 0;
   const undo = [
-    // An agent's folder at hero once the restore made sections again...
     patchSync('readdirSync', (readdir) => (p, ...a) => {
       if (p === from && !existsSync(join(sections, 'hero'))) mkdirSync(join(sections, 'hero'));
       return readdir(p, ...a);
     }),
-    // ...and sections swapped for a link between the look at hero and its move into the trash.
     patchSync('renameSync', (rename) => (src, to) => {
       if (swaps === 0 && src === join(sections, 'hero') && basename(dirname(to)).startsWith('.trash-')) {
         swaps += 1;
@@ -832,6 +817,21 @@ test('cycle 4 major 1: a version\'s file swapped for a link after it was checked
   assert.deepEqual(readdirSync(work).filter((n) => n.endsWith('.tmp')), [], 'a failed rename removes its temp');
 });
 
+test('a work/ that goes away after the snapshot checked it fails the snapshot: no version, not an empty one', async () => {
+  const d = await firstBuild();
+  const before = readdirSync(versionsDir(d.id)).sort();
+  const work = designWorkDir(d.id);
+  const restore = patchFs('mkdir', (orig) => async (p, ...rest) => {
+    if (String(p) === versionsDir(d.id)) renameSync(work, `${work}-away`);
+    return orig(p, ...rest);
+  });
+  try { await assert.rejects(snapshotVersion({ designId: d.id }), { code: 'ENOTDIR' }); } finally { restore(); }
+  renameSync(`${work}-away`, work);
+  assert.deepEqual(readdirSync(versionsDir(d.id)).filter((n) => !n.endsWith('.tmp')).sort(), before);
+  assert.equal(await snapshotVersion({ designId: d.id }), getDesign(d.id).version);
+  assert.deepEqual(readdirSync(versionsDir(d.id)).filter((n) => n.endsWith('.tmp')), [], 'the next snapshot sweeps the leftover');
+});
+
 test('cycle 4 major 1: a copy never keeps its source\'s mode: 0600 in versions/ and dist/, 0660 back in work/, never setuid', POSIX, async () => {
   const d = await firstBuild();
   const work = designWorkDir(d.id);
@@ -856,8 +856,6 @@ test('cycle 4 major 2: an entry worca cannot read, or whose copy\'s path would b
   writeFileSync(join(img, 'a.png'), 'png');
   writeFileSync(join(assets, 'b.png'), 'png');
   writeFileSync(join(assets, 'keep.png'), 'png');
-  // A path that fits under work/ but not under dist.tmp-<8 hex>/ or versions/<n>.tmp/ (13 and 10 bytes longer). Sized
-  // from the real path: macOS counts a link it expands on the way (/var → /private/var) toward PATH_MAX.
   const pathMax = process.platform === 'linux' ? 4096 : 1024;
   const room = pathMax - 1 - 6 - Buffer.byteLength(join(realpathSync(assets), 'long', 'f.png'));
   const count = Math.ceil(room / 201);
@@ -885,9 +883,7 @@ test('cycle 4 major 2: an entry worca cannot read, or whose copy\'s path would b
   }
 });
 
-/** placeWorkFile's own temp (`.<12 hex>.tmp`): a gate keyed on it never fires on a set-aside or a trash move. */
 const isTemp = (p) => /^\.[0-9a-f]{12}\.tmp$/.test(basename(String(p)));
-/** `p` is `<dir>/<name>`, or on Linux `/proc/self/fd/<n>/<name>`. */
 const atName = (p, dir, name) => String(p) === join(dir, name) || (String(p).startsWith('/proc/self/fd/') && basename(String(p)) === name);
 
 test('cycle 5 major 1: a folder an agent makes at a file\'s name again after its set-aside, or removes before the look, never stops a restore', POSIX, async () => {
@@ -896,7 +892,6 @@ test('cycle 5 major 1: a folder an agent makes at a file\'s name again after its
   const work = designWorkDir(d.id);
   const shell = join(work, 'shell.html');
   const kept = readFileSync(join(versionDir(d.id, 1), 'shell.html'), 'utf8');
-  // Restore 1: an agent's folder at shell.html before the first rename over it and again before the second.
   let plants = 0;
   let undo = patchSync('renameSync', (rename) => (from, to) => {
     if (plants < 2 && isTemp(from) && atName(to, work, 'shell.html')) {
@@ -916,7 +911,6 @@ test('cycle 5 major 1: a folder an agent makes at a file\'s name again after its
   assert.deepEqual(restored, { version: 2, restoredFrom: 1 });
   assert.equal(readFileSync(shell, 'utf8'), kept, 'the version\'s file, not the agent\'s folder');
   assert.equal(getDesign(d.id).status, 'done');
-  // Restore 2: the folder fails the rename, then is gone before the look at the name.
   let looks = 0;
   undo = patchSync('renameSync', (rename) => (from, to) => {
     if (looks === 0 && isTemp(from) && atName(to, work, 'shell.html')) {
@@ -961,8 +955,6 @@ test('cycle 5 major 1: a name an agent fills before every rename fails the resto
   }
   assert.ok(plants > 2 && plants < 50, `${plants} tries, then the restore gives up`);
   assert.deepEqual(readdirSync(work).filter((n) => n.endsWith('.tmp')), [], 'the temp is removed');
-  // A file at the name and a rename that fails anyway (EIO): tried again a bounded number of times (cycle 6 major 1: a
-  // folder that became a file meanwhile is one rename away), then the restore fails.
   let calls = 0;
   undo = patchSync('renameSync', (rename) => (from, to) => {
     if (isTemp(from) && atName(to, work, 'shell.html')) {
@@ -988,7 +980,6 @@ test('cycle 5 major 1: a level an agent makes again after each set-aside is set 
   const sections = join(work, 'sections');
   const other = process.getuid() + 1;
   const aside = () => readdirSync(work).filter((n) => n.startsWith('.sections-')).length;
-  /** inWorkFolder(['sections']) as user `other` with `limit` folders made at the name just before worca makes it. */
   const held = (limit) => {
     let plants = 0;
     const undo = patchSync('mkdirSync', (mkdir) => (p, ...a) => {
@@ -1020,7 +1011,6 @@ test('cycle 6 major 1: an agent\'s folder at a file\'s name that becomes a file 
   const work = designWorkDir(d.id);
   const shell = join(work, 'shell.html');
   const kept = readFileSync(join(versionDir(d.id, 1), 'shell.html'), 'utf8');
-  /** work/'s entries a version holds (a restore clears the dot names, `.asks` and `.crew.json`). */
   const plain = () => readdirSync(work).filter((n) => !n.startsWith('.')).sort();
   const before = plain();
   let swaps = 0;
@@ -1058,7 +1048,6 @@ test('cycle 6 major 1: a file at a level\'s name that becomes a folder before wo
   const want = readdirSync(join(versionDir(d.id, 1), 'sections')).sort();
   let planted = false;
   let swapped = false;
-  // After the restore cleared work/, an agent's file at `sections` when worca looks, swapped for a folder before the rm.
   const undoL = patchSync('lstatSync', (lstat) => (p, ...a) => {
     if (!planted && atName(p, work, 'sections') && new Error().stack.includes('realFolder') && !existsSync(sections)) {
       planted = true;
@@ -1096,7 +1085,7 @@ test('cycle 6 major 1: a level whose make fails because the folder above was swa
   const undo = patchSync('mkdirSync', (mkdir) => (p, ...a) => {
     if (swaps === 0 && String(p) === join(sections, 'work')) {
       swaps += 1;
-      linkSections(d.id, designDir(victim.id));   // sections/work is now the victim's work/: the make finds it there
+      linkSections(d.id, designDir(victim.id));
     }
     return mkdir(p, ...a);
   });
@@ -1140,7 +1129,6 @@ test('cycle 7 major 1: a temp an agent removes before its rename is written agai
   const plain = () => readdirSync(work).filter((n) => !n.startsWith('.')).sort();
   const before = plain();
   const sections = readdirSync(join(v1, 'sections')).sort();
-  // The first file the restore puts back: its temp is unlinked between its write and its rename.
   let removed = null;
   const undo = patchSync('renameSync', (rename) => (from, to) => {
     if (removed === null && isTemp(from)) {
@@ -1162,8 +1150,6 @@ test('cycle 7 major 1: a temp an agent removes before its rename is written agai
   for (const s of sections) assert.ok(existsSync(join(work, 'sections', s, 'index.html')), `${s} restored`);
   assert.deepEqual(readdirSync(work).filter((n) => n.endsWith('.tmp')), [], 'no temp left');
   assert.equal(getDesign(d.id).status, 'done');
-  // Restore 2: the temp is replaced by an agent's folder and a file is put at the name, so the rename fails (ENOTDIR):
-  // the folder is not worca's temp, so a new one is written, and the agent's folder stays where the agent made it.
   let replaced = null;
   let filled = null;
   const undo2 = patchSync('renameSync', (rename) => (from, to) => {
@@ -1246,11 +1232,8 @@ test('cycle 5 major 2: a section\'s assets folder worca cannot read, or the sect
     chmodSync(hero, 0o755);
     chmodSync(heroAssets, 0o755);
   }
-  // Only what worca may not read is skipped: a listing that fails otherwise (EIO), or a dist copy that cannot be
-  // written, still fails the round, the old dist kept.
   const fail = (code) => Object.assign(new Error(`${code}: injected`), { code });
   const { ino } = lstatSync(heroAssets);
-  /** `p` is sections/hero/assets, by path or (Linux) as `/proc/self/fd/<n>` of the folder held open. */
   const isHeroAssets = (p) => { try { return statSync(String(p)).ino === ino; } catch { return false; } };
   const gates = [
     ['readdirSync', isHeroAssets, 'EIO'],
@@ -1309,7 +1292,6 @@ test('cycle 5 minor 2: a file an agent keeps appending to is copied at the size 
   assert.equal(statSync(join(versionDir(d.id, n), 'assets', 'big.png')).size, 300 * 1024);
 });
 
-// Last: a reverted reader blocks on the FIFO for good, so every other row has reported by then.
 test('C2: a FIFO as plan.json or round.json reads as not written, never blocking the server', POSIX, async () => {
   const d = await firstBuild();
   const plan = join(designWorkDir(d.id), 'plan.json');

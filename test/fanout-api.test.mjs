@@ -1,4 +1,3 @@
-// test/fanout-api.test.mjs — fanOut passthrough on the config endpoints.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -15,13 +14,9 @@ before(async () => {
   homeDir = tmpDir('worca-cc-fanout-home-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  // /api/config (POST step + PATCH node) drives setStep/setNodeModel, persisting
-  // fanOut to the DB. Reset the db.mjs singleton so it reopens against THIS home
-  // before the first request and again in teardown, isolating these writes in the
-  // shared `node --test` run.
   _resetForTests();
   proj = tmpDir('worca-cc-fanout-proj-');
-  const { app } = await import('../ui/server.mjs'); // imported => no port bind
+  const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -87,8 +82,6 @@ test('PATCH /api/config persists a node fanOut and subagentModel; GET ships the 
     } },
   ]);
 });
-
-// ── the sub-agent model policy rides the same two endpoints ──────────────────
 
 test('an off-vocabulary sub-agent model is a 400 on both writers', async () => {
   const post = await fetch(`${base}/api/config`, {

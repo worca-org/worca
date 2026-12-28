@@ -1,6 +1,3 @@
-// test/azure-credentials.test.mjs
-// src/core/azure-credentials.mjs: worca's own Azure DevOps calls get the PAT for their role, per call,
-// through a credential helper (git) or a Basic header (REST); no child ever gets one.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -52,8 +49,6 @@ test('readAzureCredentials / azureEnv / azureAuthHeader', async () => {
   ]);
 });
 
-// Design §8: the *.visualstudio.com credential key must match through git's urlmatch (git ≥ 2.13).
-// The helper is a POSIX shell function: skip on Windows, exactly as github-credentials.test.mjs does.
 const POSIX = { skip: process.platform === 'win32' ? 'the helper is a POSIX shell function' : false };
 test('git answers an Azure credential prompt from the helper, for dev.azure.com and *.visualstudio.com', POSIX, () => {
   for (const host of ['dev.azure.com', 'acme.visualstudio.com']) {

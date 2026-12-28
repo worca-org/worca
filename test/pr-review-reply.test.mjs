@@ -1,4 +1,3 @@
-// test/pr-review-reply.test.mjs — the PR-review reply agent (and, later, the other reply files).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve, dirname } from 'node:path';
@@ -11,7 +10,7 @@ import { parseThreadTask } from '../plugins/pr-review/reply/thread.mjs';
 import { REPLY_PLACEHOLDERS, DISPOSITION_LINES, validateReplyTemplate, renderReply } from '../plugins/pr-review/reply/template.mjs';
 import replyGate from '../plugins/pr-review/scripts/pr-review-reply-gate.mjs';
 import replyAssemble from '../plugins/pr-review/scripts/pr-review-reply-assemble.mjs';
-import { threadText } from '../src/core/automations.mjs';
+import { threadText } from '../src/core/automation-reviews.mjs';
 import { validatePluginDir } from '../src/core/plugin-manifest.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -61,7 +60,6 @@ test("names: no person's name, approval wording or home path in the reply files"
   }
 });
 
-// ── thread, gate, template, assemble ────────────────────────────────────────────────────────
 const MARK = '<!-- pr-review:issue abcdef012345 -->';
 const q = (t) => t.split('\n').map((l) => `> ${l}`).join('\n');
 const ROOT_BODY = `**major**: Unchecked input\n\nThe value is used raw.\n\nConsequence: it can crash.\n\n${MARK}`;
@@ -217,7 +215,6 @@ test('assemble: a base-branch reply.md replaces the default; the PR head\'s copy
   assert.match(text, /^BASE: Unchecked input\n\nhello/);
   assert.doesNotMatch(text, /HEAD COPY/);
   assert.match(text, /Template: \.worca\/pr-review\/reply\.md on pr-base/);
-  // an invalid base copy falls back to the default, with a warning
   git(cwd, 'checkout', '-q', 'pr-base');
   writeFileSync(join(cwd, '.worca', 'pr-review', 'reply.md'), 'no placeholder');
   git(cwd, 'commit', '-q', '-am', 'bad');

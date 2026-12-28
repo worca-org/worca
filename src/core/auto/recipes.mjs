@@ -1,11 +1,3 @@
-// The ONE Auto-path module where agent keys may appear (spec D23): prompt
-// guidance for the classifier and the canned shapes the offline mock answers
-// with. The assembler and the orchestrator never read these keys — they read
-// port meta.
-
-// Rendered into BOTH selection paths — the Ask system prompt (prompt.mjs renderCatalog)
-// and the classifier system prompt (classify.mjs) — so the sizing principle is stated
-// here once: build UP from the implementer, one rung per concrete signal (2026-09-07 ladder).
 export const RECIPE_GUIDE = [
   '## Recipes (starting points — adapt them to the task)',
   'Sizing: build the workflow UP from the implementer and add a stage only when a concrete signal in the task itself demands it — every extra stage must earn its cost in time and money; when unsure between two shapes, take the lighter one. Never inflate "size" or "signals" to justify a stage.',
@@ -24,8 +16,6 @@ export const RECIPE_GUIDE = [
   'Rules: only a clarifier stage asks the user up front; a verifier loops automatically to the nearest earlier stage that can take its verdict (declare "loops" only to override, "loop": false to suppress); give "selfLoop": true to every stage whose card says it can loop on itself; use "parallel" only for stages that do not depend on each other; a stage after a parallel group waits for the whole group on every cycle; a verifier after a group loops back to a stage BEFORE the group unless it reads a member\'s output directly (the assembler enforces this — never loop into a member the verifier does not read); plugin and user agents (the card\'s origin field: plugin:<name> or user) fit wherever their ports match.',
 ].join('\n');
 
-// Rendered by the classifier system prompt when the run targets a workspace, and ONCE in the
-// Ask catalog (prompt.mjs) so a hand-authored workspace shape follows the same rule (D-W4).
 export const WORKSPACE_GUIDE = [
   '## Workspace targets (several repositories)',
   'On a workspace the engine already spreads the work: planner, refiner, planReviewer and implementer fan out per project or per plan task (the implementer runs one sub-agent per plan task, cap 8), and reviewer runs as the workspace reviewer. Never add stages to split the work by repository.',
@@ -35,9 +25,7 @@ export const WORKSPACE_GUIDE = [
 const S = (agent, extra = {}) => ({ agent, ...extra });
 const REFINER = () => S('refiner', { selfLoop: true });
 
-/** Every rung × modifier the classifier is taught, as shapes the tests run offline. */
 export const RECIPE_SHAPES = Object.freeze([
-  // the ladder
   { id: 'trivial', shape: { name: 'Quick fix', taskKind: 'prompt', stages: [S('implementer')] } },
   { id: 'small', shape: { name: 'Implement + review', taskKind: 'prompt', stages: [S('implementer'), S('reviewer')] } },
   { id: 'needs-plan', shape: { name: 'Clarify, plan, implement + review', taskKind: 'prompt', stages: [S('clarify'), S('planner'), S('implementer'), S('reviewer')] } },
@@ -46,14 +34,11 @@ export const RECIPE_SHAPES = Object.freeze([
   { id: 'plan-complete-detailed', shape: { name: 'Implement + review the plan', taskKind: 'plan-complete-detailed', stages: [S('implementer'), S('reviewer')] } },
   { id: 'plan-complete-large', shape: { name: 'Refine, implement + review the plan', taskKind: 'plan-complete-detailed', stages: [REFINER(), S('implementer'), S('reviewer')] } },
   { id: 'plan-complete-small', shape: { name: 'Implement the plan', taskKind: 'plan-complete-small', stages: [S('implementer')] } },
-  // modifiers
   { id: 'prompt+web', shape: { name: 'Clarify, plan, refine, implement + web tests', taskKind: 'prompt', stages: [S('clarify'), S('planner'), REFINER(), S('implementer'), S('reviewer'), S('manualTestsChecklist'), S('manualWebUiTesting')] } },
   { id: 'prompt+large', shape: { name: 'Clarify, plan, refine, decompose, implement + review', taskKind: 'prompt', stages: [S('clarify'), S('planner'), REFINER(), S('decomposer'), S('implementer', { fanOut: true }), S('reviewer')] } },
   { id: 'prompt+risky', shape: { name: 'Clarify, plan + plan review, refine, implement + review', taskKind: 'prompt', stages: [S('clarify'), S('planner'), S('planReviewer'), REFINER(), S('implementer'), S('reviewer')] } },
   { id: 'plan-partial+web+large', shape: { name: 'Plan, refine, decompose, implement + web tests', taskKind: 'plan-partial', stages: [S('planner'), REFINER(), S('decomposer'), S('implementer', { fanOut: true }), S('reviewer'), S('manualTestsChecklist'), S('manualWebUiTesting')] } },
   { id: 'plan-complete-detailed+web', shape: { name: 'Implement, review + web tests', taskKind: 'plan-complete-detailed', stages: [S('implementer'), S('reviewer'), S('manualTestsChecklist'), S('manualWebUiTesting')] } },
-  // A group may sit anywhere; a verifier after it loops to a stage the whole group
-  // depends on (or to a member it reads) — the assembler refuses anything else.
   { id: 'parallel-end', shape: { name: 'Plan, refine, implement, review ∥ checklist', taskKind: 'plan-partial', stages: [S('planner'), REFINER(), S('implementer'), { parallel: [S('reviewer'), S('manualTestsChecklist')] }] } },
   { id: 'parallel-mid', shape: { name: 'Plan, refine, implement, review ∥ checklist, web tests', taskKind: 'plan-partial', stages: [S('planner'), REFINER(), S('implementer'), { parallel: [S('reviewer'), S('manualTestsChecklist')] }, S('manualWebUiTesting')] } },
 ]);
@@ -62,16 +47,10 @@ const WEB_RE = /\b(web|ui|page|button|css|react|vue|svelte|browser|frontend|fron
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const byId = (id) => clone(RECIPE_SHAPES.find((r) => r.id === id).shape);
 
-/** Plan 03 C6: Auto's answer for a run given a plan, in its first round (no classifier call): a fresh copy of the
- *  `plan-complete-detailed` recipe, "Implement + review the plan". */
 export function givenPlanShape() {
   return { ...byId('plan-complete-detailed'), reasoning: 'The run was given a plan to build as written.' };
 }
 
-/**
- * The offline classifier: cheap, deterministic heuristics over the task text.
- * Never spawns anything — `npm run smoke`-style runs and the test suite depend on it.
- */
 export function mockShapeFor(taskText, { humanInLoop = true } = {}) {
   const text = String(taskText || '').trim();
   const hasHeading = /^#{1,3}\s+\S/m.test(text);

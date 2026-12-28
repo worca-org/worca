@@ -1,6 +1,3 @@
-// test/ask-metrics-proposal.test.mjs
-// The propose_metrics_change validator (docs/team-metrics.md "Chat") over fake readers, the
-// four kinds and their refusals, and the card's event / notice text. Pure — no DB, no git.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -59,7 +56,6 @@ test('enable (here / delegate): defaults, attribution, owner/repo slug, refusal 
       const r = await validate({ kind: 'enable', projectKey: 'console-00000003', mode: 'delegate', delegateTo: 'acme/gateway' });
       assert.deepEqual([r.ok, r.card.mode, r.card.delegateTo, r.card.attribution, r.card.change], [true, 'delegate', 'acme/gateway', null, false]);
       assert.equal(r.card.summary, 'Enable team metrics on console, delegate to acme/gateway');
-      // D23: an Azure metrics home is a multi-segment slug; an older spelling is canonicalised
       const az = await validate({ kind: 'enable', projectKey: 'console-00000003', mode: 'delegate', delegateTo: 'dev.azure.com/acme/shop/api' });
       assert.deepEqual([az.ok, az.card.delegateTo], [true, 'dev.azure.com/acme/shop/api']);
       const old = await validate({ kind: 'enable', projectKey: 'console-00000003', mode: 'delegate', delegateTo: 'Acme.VisualStudio.com/Shop/Api' });
@@ -94,7 +90,6 @@ test('workspace_home and route_members: valid homes, clear, refusals naming the 
       assert.deepEqual(await validate({ kind: 'workspace_home', workspaceId: WS.id, homeProjectKey: 'zzz-00000009' }), { ok: false, errors: ['homeProjectKey "zzz-00000009" is not a member of this workspace'] });
       const clear = await validate({ kind: 'workspace_home', workspaceId: WS.id, homeProjectKey: '' });
       assert.deepEqual([clear.ok, clear.card.homeProjectKey, clear.card.homePath, clear.card.summary], [true, null, null, 'Clear the metrics home of Team']);
-      // A workspace with no home yet: gateway becomes settable, clearing is refused.
       const v2 = createMetricsChangeValidator({
         listProjects: async () => PROJECTS, readWorkspace: async () => ({ ...WS, metricsProject: null }),
         readPrefs: (key) => PREFS[key] ?? null, projectKeyOf: (path) => PROJECTS.find((p) => p.path === path).key,

@@ -1,5 +1,3 @@
-// test/away-answers-question.test.mjs — awayAnswersQuestion (plan 06 C15, D8): Away mode owns a run's open question
-// when describeRun reads `now` or `after` for it; then the chat is not woken for it. Pure, with fakes for the settings.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { awayAnswersQuestion } from '../src/core/ask/away-deps.mjs';
@@ -7,7 +5,6 @@ import { awayAnswersQuestion } from '../src/core/ask/away-deps.mjs';
 const NOW = Date.parse('2026-12-04T12:00:00Z');
 const OPENED = new Date(NOW - 60_000).toISOString();
 
-/** A runs-Map entry with a live orchestrator whose state carries `night` (run-harness _nightSnapshot's shape). */
 function entryWith(night, { owner = 'ada' } = {}) {
   return { projectDir: '/p/app', orch: { state: night === undefined ? {} : { night }, awayOwner: () => owner } };
 }

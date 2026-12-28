@@ -1,23 +1,8 @@
-// src/core/workspace-map/graph.mjs
-// graphify enriches, never discovers (spec D14, D15). Pure Node — no python, no graphify CLI:
-//   loadMemberGraph      one member's <checkout>/graphify-out/graph.json (+ its code root), or null
-//   enclosingSymbol      the code node a cited line sits in (same file, nearest start ≤ line)
-//   callersOf            up to N labels of nodes that `calls` it
-//   enrichMap            edge.context {symbol, callers} per end + coverage.graph, FRESH graphs only
-//   mergeWorkspaceGraph  a graphify-compatible cross-repo graph (graphify's own `<repo>::<id>`
-//                        scheme) with one bridge link per map edge (one carrying state
-//                        'rejected' is skipped) — full when small enough, else a 2-hop
-//                        neighbourhood of the bridge ends, else none
-// graphify writes source_file relative to the common directory of the files it extracted, not
-// always the checkout root: lookups go through each graph's resolved root. Text copied out of a
-// checkout passes redactSecrets (spec D21).
-// Memory: member graphs are loaded ONE AT A TIME (never all at once); the merged output is
-// streamed to disk in ~1 MiB chunks (nodes to the file, links to a side file appended at the end).
-
-import { createReadStream } from 'node:fs';
-import { lstat, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { lstat, open, rename, rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
+import { atomicTmpName } from '../fs-atomic.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { hash64 } from '../../shared/workspace-map/ids.mjs';
 import { LIMITS } from '../../shared/workspace-map/limits.mjs';
 import { redactSecrets } from '../../shared/workspace-map/redact.mjs';
@@ -29,24 +14,19 @@ const WRITE_CHUNK = 1024 * 1024;
 const CONFIDENCE_SCORE = Object.freeze({ exact: 1, verified: 0.9, heuristic: 0.6, inferred: 0.4 });
 const CONFIDENCE_TAG = Object.freeze({ exact: 'EXTRACTED', verified: 'EXTRACTED', heuristic: 'INFERRED', inferred: 'AMBIGUOUS' });
 const INDEX = new WeakMap();
-const ROOTS = new Map(); // `${path}\0${size}\0${mtimeMs}` → graphRoot (one listing per member per process)
+const ROOTS = new Map();
 const byStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-const msg = (err) => redactSecrets(String((err && err.message) || err || 'unknown error')).slice(0, 300); // redact, then clip (D21)
+const msg = (err) => redactSecrets(String((err && err.message) || err || 'unknown error')).slice(0, 300);
 const posix = (f) => String(f ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
 const FOLD = process.platform === 'win32' || process.platform === 'darwin';
 const foldCase = (p) => (FOLD ? p.toLowerCase() : p);
 
-/** graphify writes source_file relative to the common directory of the files it extracted (code
- *  and markdown) — the checkout root only when they sit in two or more top-level entries (all of
- *  them under src/ → "src/api.ts" is written "api.ts"; a root README.md keeps "src/api.ts").
- *  → the member-relative POSIX prefix ('' or e.g. 'src/') under
- *  which the most of the graph's files exist in the checkout. */
 async function graphRoot(nodes, dir) {
   const files = [...new Set(nodes.map((n) => posix(n.source_file)).filter((f) => f && !f.startsWith('/') && !/^[A-Za-z]:/.test(f) && !f.split('/').includes('..')))].sort(byStr);
   if (!files.length) return '';
   try {
     if ((await stat(join(dir, ...files[0].split('/')))).isFile()) return '';
-  } catch { /* not at the checkout root */ }
+  } catch {}
   const { files: listed } = await listMemberFiles(dir);
   const have = new Set(listed.map(foldCase));
   const score = (p) => files.reduce((n, f) => n + (have.has(foldCase(p + f)) ? 1 : 0), 0);
@@ -68,9 +48,6 @@ async function cachedRoot(key, compute) {
   return ROOTS.get(key);
 }
 
-/** → { path, nodes, links, builtAtCommit, bytes, root } | null (absent, unreadable, not a graph,
- *  > maxBytes, a symlink, or a real path outside the member — P1's readAbsText containment).
- *  root: see graphRoot — enclosingSymbol strips it from member-relative paths. */
 export async function loadMemberGraph(dir, { maxBytes = GRAPH_LOAD_MAX_BYTES } = {}) {
   const memberDir = String(dir ?? '');
   const path = join(memberDir, 'graphify-out', 'graph.json');
@@ -97,14 +74,12 @@ export async function loadMemberGraph(dir, { maxBytes = GRAPH_LOAD_MAX_BYTES } =
   }
 }
 
-/** Lazily built lookups over one loaded graph (cached per graph object). */
 function indexOf(graph) {
   let ix = INDEX.get(graph);
   if (ix) return ix;
   const links = Array.isArray(graph.links) ? graph.links : [];
-  // graphify labels a method ".submit()"; its class owns it through a `method` link (class → method).
   const owner = new Map();
-  const classes = new Set(); // sources of `method` / `inherits` links, targets of `inherits`
+  const classes = new Set();
   for (const l of links) {
     if (l.relation === 'method' || l.relation === 'inherits') classes.add(String(l.source));
     if (l.relation === 'inherits') classes.add(String(l.target));
@@ -128,13 +103,10 @@ function indexOf(graph) {
     const file = posix(n.source_file);
     if (!loc || !file) continue;
     const isFile = basename(file) === n.label;
-    // graphify also emits variable / constant nodes (block-locals of callbacks included): only the
-    // file node, callables (label "…)") and classes may enclose a line.
     if (!isFile && !String(n.label ?? '').endsWith(')') && !classes.has(id)) continue;
     if (!byFile.has(file)) byFile.set(file, []);
     byFile.get(file).push({ loc: Number(loc[1]), id, label: labelOf(id), isFile });
   }
-  // Ascending start line; on a tie the file node sorts first so the symbol wins the scan.
   for (const list of byFile.values()) list.sort((a, b) => a.loc - b.loc || Number(b.isFile) - Number(a.isFile) || byStr(a.id, b.id));
   const folded = new Map([...byFile.keys()].map((f) => [foldCase(f), f]));
   const callers = new Map();
@@ -149,8 +121,6 @@ function indexOf(graph) {
   return ix;
 }
 
-/** → { id, label } | null — the code node of `file` (member-relative; graph.root stripped) with
- *  the greatest start line ≤ line. */
 export function enclosingSymbol(graph, file, line) {
   if (!graph || !Array.isArray(graph.nodes) || !Number.isInteger(line) || line < 1) return null;
   const ix = indexOf(graph);
@@ -170,8 +140,6 @@ export function enclosingSymbol(graph, file, line) {
   return best ? { id: best.id, label: best.label } : null;
 }
 
-/** → string[] labels of the nodes that call `nodeId` (relation 'calls', target = nodeId);
- *  EXTRACTED before INFERRED, then by label; unique; at most n. */
 export function callersOf(graph, nodeId, n = LIMITS.CALLERS_PER_END) {
   if (!graph || !Array.isArray(graph.links)) return [];
   const ix = indexOf(graph);
@@ -181,7 +149,6 @@ export function callersOf(graph, nodeId, n = LIMITS.CALLERS_PER_END) {
   return [...new Set(list.map((c) => c.label))].slice(0, Math.max(0, n));
 }
 
-/** The first evidence item of `side` that sits in a code node → { sym, ev }, else null. */
 function endSymbol(g, e, side) {
   for (const ev of Array.isArray(e?.evidence?.[side]) ? e.evidence[side] : []) {
     const sym = ev ? enclosingSymbol(g, ev.file, ev.line) : null;
@@ -202,9 +169,6 @@ async function isFresh(g, dir) {
   return !!head && head === g.builtAtCommit;
 }
 
-/** members: [{key, dir}] → a new map with edge.context {from?, to?: {symbol, callers}} and
- *  members[].coverage.graph = {nodes, bytes, fresh, used} (null when absent). A stale graph
- *  (built_at_commit ≠ HEAD) is never used. Loads one member graph at a time. */
 export async function enrichMap(map, { members, loader = loadMemberGraph, limits = LIMITS } = {}) {
   if (!map || typeof map !== 'object' || !Array.isArray(map.edges)) return map;
   const out = {
@@ -214,7 +178,6 @@ export async function enrichMap(map, { members, loader = loadMemberGraph, limits
   };
   const byKey = new Map(out.members.map((m) => [m.key, m]));
   for (const m of sortedMembers(members)) {
-    // P5: a Folder member has no graph (graphify never runs on a copy) and no HEAD to check one against.
     const g = m.workMode === 'folder' ? null : await loader(m.dir);
     const fresh = await isFresh(g, m.dir);
     let used = 0;
@@ -235,7 +198,6 @@ export async function enrichMap(map, { members, loader = loadMemberGraph, limits
   return out;
 }
 
-/** Undirected BFS from `seeds` up to `hops`; every seed is kept, expansion stops at `max`. */
 function neighbourhood(graph, seeds, hops, max) {
   const adj = new Map();
   for (const l of graph.links) {
@@ -263,18 +225,11 @@ function neighbourhood(graph, seeds, hops, max) {
   return keep;
 }
 
-/** graphify's source_file → member-relative POSIX (the graph root + graphify's path); null for an
- *  empty or absolute path (the caller keeps it as it is). */
 function memberPath(root, f) {
   const sf = posix(f);
   return sf && !sf.startsWith('/') && !/^[A-Za-z]:/.test(sf) ? root + sf : null;
 }
 
-/** A member node as the merged graph carries it: a worca-made id `<key>::<lid>` (lid = 12 hex of
- *  hash64 — graphify's ids are slugs of checkout text) plus `repo` and `local_id`; `source_file`
- *  member-relative POSIX (so it matches the map's evidence); every string attribute through
- *  redactSecrets (spec D21 — rationale and document labels are free text from the checkout, and
- *  the merged graph leaves it). */
 function mergedNode(n, key, lid, root) {
   const out = {};
   for (const [k, v] of Object.entries(n)) out[k] = typeof v === 'string' ? redactSecrets(v) : v;
@@ -283,22 +238,20 @@ function mergedNode(n, key, lid, root) {
   return { ...out, id: `${key}::${lid}`, repo: key, local_id: lid };
 }
 
-/** Streams a node-link JSON document: nodes into the target's temp file, links into a side
- *  file (each buffered, written in ~1 MiB chunks), joined on close; then an atomic rename. */
-async function graphWriter(outPath, meta) {
-  const tmp = `${outPath}.tmp`;
-  const tmpLinks = `${outPath}.links.tmp`;
+async function graphWriter(outPath, meta, tmpNames = {}) {
+  const tmp = tmpNames.nodes ?? atomicTmpName(outPath);
+  const tmpLinks = tmpNames.links ?? atomicTmpName(`${outPath}.links`);
   let fh = null;
   let lh = null;
   const abort = async () => {
     await lh?.close().catch(() => {});
     await fh?.close().catch(() => {});
-    await rm(tmpLinks, { force: true }).catch(() => {});
-    await rm(tmp, { force: true }).catch(() => {});
+    if (lh) await rm(tmpLinks, { force: true }).catch(() => {});
+    if (fh) await rm(tmp, { force: true }).catch(() => {});
   };
   try {
-    fh = await open(tmp, 'w');
-    lh = await open(tmpLinks, 'w');
+    fh = await open(tmp, 'wx');
+    lh = await open(tmpLinks, 'wx+');
     await fh.write(`{"directed":false,"multigraph":false,"graph":${JSON.stringify(meta)},"nodes":[`);
   } catch (err) {
     await abort();
@@ -328,10 +281,10 @@ async function graphWriter(outPath, meta) {
     async close() {
       await flushNodes();
       await flushLinks();
-      await lh.close();
       await fh.write('],"links":[');
-      for await (const chunk of createReadStream(tmpLinks)) await fh.write(chunk);
+      for await (const chunk of lh.createReadStream({ start: 0, autoClose: false })) await fh.write(chunk);
       await fh.write(']}\n');
+      await lh.close();
       await fh.close();
       await rm(tmpLinks, { force: true });
       await rename(tmp, outPath);
@@ -340,14 +293,7 @@ async function graphWriter(outPath, meta) {
   };
 }
 
-/** → { mode: 'full'|'neighborhood'|'none', file, nodes, bridges } and sets map.graph to it.
- *  Full merge when Σnodes ≤ GRAPH_FULL_MAX_NODES and Σbytes ≤ GRAPH_FULL_MAX_BYTES (fresh
- *  graphs only); else the GRAPH_HOOD_HOPS neighbourhood of every bridge end, ≤
- *  GRAPH_HOOD_MAX_NODES_PER_MEMBER per member; none when no member has a fresh graph, there is
- *  no edge to bridge, or the neighbourhood is empty. One bridge link per non-rejected edge,
- *  from the consumer's enclosing symbol to the provider's (`<key>::__member__` stub when a
- *  member has no fresh graph or no symbol for the cited line). Never throws (error → none). */
-export async function mergeWorkspaceGraph(map, { members, outPath, limits = LIMITS, loader = loadMemberGraph } = {}) {
+export async function mergeWorkspaceGraph(map, { members, outPath, limits = LIMITS, loader = loadMemberGraph, tmpNames } = {}) {
   const none = { mode: 'none', file: null, nodes: 0, bridges: 0 };
   const done = (g) => {
     if (map && typeof map === 'object') map.graph = { mode: g.mode, file: g.file, nodes: g.nodes, bridges: g.bridges };
@@ -358,7 +304,6 @@ export async function mergeWorkspaceGraph(map, { members, outPath, limits = LIMI
     const list = sortedMembers(members);
     const edges = (Array.isArray(map?.edges) ? map.edges : []).filter((e) => e && e.state !== 'rejected' && e.from && e.to && e.from !== e.to);
     if (!list.length || !edges.length || typeof outPath !== 'string' || !outPath) return done(none);
-    // Pass 1 — sizing: which members have a FRESH graph, and how big is the sum.
     const sizes = new Map();
     for (const m of list) {
       const g = m.workMode === 'folder' ? null : await loader(m.dir);
@@ -370,15 +315,14 @@ export async function mergeWorkspaceGraph(map, { members, outPath, limits = LIMI
     const mode = full ? 'full' : 'neighborhood';
     const names = new Map((Array.isArray(map.members) ? map.members : []).map((m) => [m.key, m.name || m.key]));
     writer = await graphWriter(outPath, { name: 'worca workspace graph', workspace: map.workspace?.name ?? '', mode,
-      members: list.map((m) => m.key), scannedAt: map.scannedAt ?? null });
-    // Pass 2 — emit: one member graph at a time; bridge ends resolved while it is loaded.
+      members: list.map((m) => m.key), scannedAt: map.scannedAt ?? null }, tmpNames);
     const ends = new Map();
     for (const m of list) {
       if (!sizes.has(m.key)) continue;
       const g = await loader(m.dir);
       if (!g) continue;
       const root = g.root || '';
-      const lids = new Map(); // graphify id → worca-made local id (hash64 of key|id), per member
+      const lids = new Map();
       const lid = (id) => {
         if (!lids.has(id)) lids.set(id, hash64(`${m.key}|${id}`).slice(0, 12));
         return lids.get(id);
@@ -445,23 +389,14 @@ export async function mergeWorkspaceGraph(map, { members, outPath, limits = LIMI
   }
 }
 
-/** Largest merged graph a member removal rewrites in memory: a full merge is bounded by
- *  GRAPH_FULL_MAX_BYTES of member graphs, plus its bridges and stubs. Larger → the removal drops it. */
 export const GRAPH_PRUNE_MAX_BYTES = 2 * LIMITS.GRAPH_FULL_MAX_BYTES;
 
 const repoOfId = (id) => String(id).split('::')[0];
 
-/** A member removal (workspaces.mjs removeWorkspaceMember): rewrite the merged workspace graph `file`
- *  without the members not in `keep` — their nodes, every link with an end in one (bridges included)
- *  — into `outPath` (atomic, the merge's own writer). → { nodes, bridges }, or null when the file is
- *  missing, larger than maxBytes, not a node-link graph, or nothing is left (outPath not written).
- *  Never throws. */
 export async function pruneWorkspaceGraph(file, { keep, outPath, maxBytes = GRAPH_PRUNE_MAX_BYTES } = {}) {
   let writer = null;
   try {
-    const st = await lstat(file);
-    if (!st.isFile() || st.size > maxBytes) return null;
-    const g = JSON.parse(await readFile(file, 'utf8'));
+    const g = JSON.parse(await readRegularText(file, { maxBytes }));
     if (!g || typeof g !== 'object' || !Array.isArray(g.nodes) || !Array.isArray(g.links)) return null;
     const kept = new Set(keep);
     const meta = g.graph && typeof g.graph === 'object' ? g.graph : {};
@@ -484,8 +419,6 @@ export async function pruneWorkspaceGraph(file, { keep, outPath, maxBytes = GRAP
   }
 }
 
-/** The `enrich` hook scripts/workspace-map-join.mjs hands to joinMap: enrichMap, then
- *  mergeWorkspaceGraph into `outPath`; a merge error lands in map.errors, never a throw. */
 export function workspaceGraphEnricher({ members, outPath, loader = loadMemberGraph, limits = LIMITS } = {}) {
   return async (map) => {
     const next = await enrichMap(map, { members, loader, limits });

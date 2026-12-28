@@ -1,6 +1,3 @@
-// test/mcp-views-skills.test.mjs — the read models of skills in sets (skills registry §6.2, §6.3, §7): skill cards on a set
-// (name agents see, catalog facts, state and problem text), the plugin name a set loads as, skill counts, the skills
-// catalog view, the Team locks on skills, and viewContext's skill catalog and host facts.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -166,7 +163,7 @@ test('Team locks on skills: update only, no add by hand, a never-consented skill
 test('viewContext over the real store: the skill catalog and this host\'s installed Claude Code plugins', async () => {
   const home = tmpDir('worca-views-skills-');
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-  process.env.HOME = home;   // os.homedir(): HOME on POSIX, USERPROFILE on Windows
+  process.env.HOME = home;
   process.env.USERPROFILE = home;
   try {
     const { id } = await createSet('Payments');

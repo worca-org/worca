@@ -1,17 +1,5 @@
-// Session expiry behind an identity proxy (docs/remote-access.md). When the
-// Cloudflare Access session runs out, every same-origin request is redirected
-// to the proxy's sign-in page on another origin: fetch() fails with a bare
-// TypeError (CORS) and the WebSocket cannot reconnect, so the UI would just look
-// broken. This module tells that case apart from "server down" and shows one
-// banner with a reload button. Locally (no proxy) it never fires: a down
-// server fails the probe too, and worca itself never redirects /api/health.
-
 const PROBE_MIN_MS = 10_000;
 
-/**
- * Wraps `win.fetch` once. Returns `{ check }`: call it when something failed in
- * a way that could be an expired session (e.g. the WebSocket closed).
- */
 export function installSessionGuard({ win = window, doc = document, reload = () => win.location.reload() } = {}) {
   if (win.__worcaSessionGuard) return win.__worcaSessionGuard;
   const origFetch = win.fetch.bind(win);
@@ -47,8 +35,6 @@ export function installSessionGuard({ win = window, doc = document, reload = () 
     doc.body.prepend(bar);
   }
 
-  // A manual-redirect probe of an unauthenticated route: an opaque redirect
-  // can only come from a proxy in front of worca asking for a new sign-in.
   function check() {
     if (shown || probing) return probing || Promise.resolve();
     const now = Date.now();
@@ -56,7 +42,7 @@ export function installSessionGuard({ win = window, doc = document, reload = () 
     lastProbe = now;
     probing = origFetch('/api/health', { redirect: 'manual', cache: 'no-store', credentials: 'same-origin' })
       .then((r) => { if (r.type === 'opaqueredirect' || r.status === 401) showBanner('expired'); })
-      .catch(() => { /* server unreachable: not a session problem */ })
+      .catch(() => {})
       .finally(() => { probing = null; });
     return probing;
   }

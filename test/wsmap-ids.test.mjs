@@ -1,4 +1,3 @@
-// test/wsmap-ids.test.mjs — workspace-map stable ids (wsmap P1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

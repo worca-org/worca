@@ -1,6 +1,3 @@
-// test/ask-api-chat-history.test.mjs — worca Chat P1: GET /api/ask/threads flags `waiting` (the History column's amber
-// dot) from the follower map: an undetached follower on a live, unsettled run with a pending question.
-// Boot = test/ask-api-threads.test.mjs (temp home BEFORE the dynamic import).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -40,7 +37,7 @@ test('the History list flags waiting: a followed live run with a pending questio
   const store = await import('../src/core/ask/store.mjs');
   const t = store.createThread();
   const entry = { id: 'uuid-WAIT', orch: new EventEmitter(), projectDir: join(homeDir, 'p'), title: 't', status: 'running', startedAt: new Date().toISOString(), events: [], pendingQuestion: { id: 'q1', kind: 'clarify' }, pipelineId: 'aaaa1111' };
-  mod.runs.set(entry.id, entry);
+  mod._testing.ctx.runs.set(entry.id, entry);
   const follower = (runId, detached = false) => ({ runId, detached, detach() {} });
   const rowFor = async () => (await (await fetch(`${base}/api/ask/threads`)).json()).threads.find((x) => x.id === t.id);
   try {
@@ -63,6 +60,6 @@ test('the History list flags waiting: a followed live run with a pending questio
     assert.equal(row.waiting, false, 'a settled run');
   } finally {
     mod._testing.askFollowers.delete(t.id);
-    mod.runs.delete(entry.id);
+    mod._testing.ctx.runs.delete(entry.id);
   }
 });

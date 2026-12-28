@@ -1,6 +1,3 @@
-// plugins/pr-review/reply/thread.mjs — reads the "## Review thread" section of a reply run's task
-// text. Only unquoted lines can be block headers: every body line is "> "-quoted, so a header
-// forged inside a body is part of that body, never a header.
 const ROOT_LABEL = 'Worca (an earlier round)';
 const MARKER = /<!-- pr-review:issue ([0-9a-f]{12}) -->/;
 

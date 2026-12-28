@@ -1,4 +1,3 @@
-// test/ui-list-dom.test.mjs — the shared roving Tab stop and selection bar paint (issue #948 slice 2, ui/public/list-dom.mjs).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -76,7 +75,7 @@ test('landOn (Add to group): the moved row takes the Tab stop, the focus and .is
   assert.equal(a.tabIndex, 0);
   assert.ok(a.classList.contains('is-landed'));
   assert.deepEqual(timers.map((t) => t[1]), [LANDED_MS]);
-  host.innerHTML = ROWS;   // a repaint rebuilds the rows
+  host.innerHTML = ROWS;
   paintLanded(host, state, 1500);
   assert.ok(host.querySelector('a.runs-row[data-row-key="a"]').classList.contains('is-landed'), 'the rebuilt row keeps the fill');
   assert.equal(host.querySelectorAll('.is-landed').length, 1);

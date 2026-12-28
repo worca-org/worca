@@ -1,6 +1,3 @@
-// test/engine-select.test.mjs
-// One engine remains, so there is nothing left to SELECT: the module's whole
-// job is refusing a resume that was frozen by the retired v1 engine.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 

@@ -1,4 +1,3 @@
-// test/forms-schema.test.mjs — the closed schema dialect and its validator (ask-forms P1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkDialect, validate, resolveAnswerSchema } from '../src/shared/forms/schema.mjs';
@@ -160,8 +159,6 @@ test('checkDialect: lists inside lists are capped too — a 5 000-deep schema is
   let m = { type: 'string' };
   for (let i = 0; i < 5000; i += 1) m = { type: 'array', items: m };
   assert.match(dialect({ type: 'object', properties: { m } }, 'data').join(), /nesting is limited/);
-  // the deepest shape the dialect means to allow: object → array → object → a list of scalars
   assert.deepEqual(dialect({ type: 'object', properties: { rows: { type: 'array', items: { type: 'object', properties: { tags: { type: 'array', items: { type: 'string' } } } } } } }, 'data'), []);
-  // and one list deeper is past it
   assert.match(dialect({ type: 'object', properties: { rows: { type: 'array', items: { type: 'object', properties: { tags: { type: 'array', items: { type: 'array', items: { type: 'string' } } } } } } } }, 'data').join(), /nesting is limited/);
 });

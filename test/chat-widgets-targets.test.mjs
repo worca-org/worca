@@ -1,5 +1,3 @@
-// test/chat-widgets-targets.test.mjs
-// The server's check of a widget's targets, with injected readers (plan 01 C3; README S5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkWidgetInput } from '../src/shared/chat-widgets/check.mjs';
@@ -7,7 +5,6 @@ import { checkWidgetTargets } from '../src/core/chat-widgets/targets.mjs';
 
 const TID = 'th_00000001';
 const art = (path) => ({ artifact: { run: '3f9a1c2e', path } });
-// "Fixture P", the page's widget (W2), as the pure checker gives it back.
 const P = () => checkWidgetInput({ widgets: [{ id: 'plans', title: 'Plans', rows: [
   { label: 'Roles and permissions', state: 'done', open: art('p1t1-plan.md') },
   { label: 'Invites', state: 'done', open: art('p2t1-plan.md') },
@@ -16,7 +13,6 @@ const P = () => checkWidgetInput({ widgets: [{ id: 'plans', title: 'Plans', rows
 ], buttons: [{ id: 'build-all', label: 'Build all in a row',
   propose: { tool: 'propose_run_sequence', input: { fromRun: '3f9a1c2e' } } }] }] }).widgets[0];
 
-/** Fake readers that record their calls; `answers` overrides what each one says (a value or a Promise). */
 function fakes(answers = {}) {
   const calls = [];
   const reader = (name, dflt) => (...args) => {

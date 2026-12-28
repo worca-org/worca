@@ -1,4 +1,3 @@
-// test/engine-switch-sessions.test.mjs — which engines can host a session, kept equal to the adapters.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ENGINES, SESSION_SUBAGENTS_VERIFIED, sessionSupport } from '../src/shared/engine-switch.mjs';

@@ -1,5 +1,3 @@
-// test/run-presets-check.test.mjs — what stops a preset from starting, named per item, and the full-picks snapshot
-// (src/core/run-presets-check.mjs). Every dependency is injected, so no server runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { presetRefusals, completeSnapshot } from '../src/core/run-presets-check.mjs';

@@ -1,7 +1,3 @@
-// test/ask-api-mcp.test.mjs — MCP registry §9 end to end over WORCA_MOCK: POST /api/ask/mcp-preview, the message
-// route (the turn carries the resolve, the prompt its section), the per-chat choices, a card-event turn.
-// Seeds the registry through the store API (src/core/mcp/store.mjs) — never by writing its files.
-// Boot idiom: test/ask-api-memory-mount.test.mjs (temp home BEFORE the dynamic import).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -36,8 +32,6 @@ before(async () => {
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
-  // General: one manual http server with no fields (every Ask turn gets it, spec D12) and one whose required
-  // token is not set (skipped `missing:token`, §5.7).
   const { addManualServer, putMember } = await import('../src/core/mcp/store.mjs');
   const def = await addManualServer('docs', { type: 'http', url: 'https://docs.example.com/mcp', fields: [], description: 'Team docs' });
   await putMember('general', 'manual:docs', { enabled: true, values: {} }, { def });
@@ -46,7 +40,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) await Promise.race([
     new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
     new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
@@ -112,7 +106,6 @@ test('mcpOff precedence: a PATCH applies from the next turn and the preview; a b
 });
 
 test('the composer model sets the §5.6 tool-name limit: a translated model skips the never-tested copy', async () => {
-  // withGw (P4): HOME sandboxed to a global model catalog holding the bridge-translated `gw-gpt` (limit 64).
   const p = await withGw(async () => (await preview({ model: 'gw-gpt' })).json());
   assert.equal(p.started, 0);
   assert.deepEqual(p.skipped.map((s) => [s.copy, s.reason]), [['docs', 'untested'], ['tickets', 'missing:token']]);
@@ -154,7 +147,6 @@ test('server wiring: a card-event turn recomputes from stored context/choices; t
       assert.equal(r.status, 202, await r.text());
       const turn = await turnOf(thread.id);
       assert.ok(!turn.mcp.copies.some((c) => c.name === 'tracker_shop'), 'precondition: shop is not in play at turn start');
-      // the model opens a worktree on shop during the turn (open_worktree → openAskWorktree)
       const { openAskWorktree } = await import('../src/core/ask/worktrees.mjs');
       await openAskWorktree({ threadId: thread.id, projectKey: shop.key, ref: 'HEAD' });
       assert.equal(await turn.deps.mcpJoinNotice(), "shop's MCP servers (tracker_shop) join from the next message");
@@ -167,7 +159,6 @@ test('server wiring: a card-event turn recomputes from stored context/choices; t
   ]);
 });
 
-// ---- the MCP server card (docs/mcp-servers.md "Chat"): the cards route over the real registry ---------------------
 const snap = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).json();
 async function waitFor(pred, ms = 10000) {
   const t0 = Date.now();
@@ -178,7 +169,6 @@ async function waitFor(pred, ms = 10000) {
     await new Promise((r) => setTimeout(r, 25));
   }
 }
-/** A proposed `mcp` card made by the real validator (the server shares WORCA_HOME), seeded as in ask-actions-card. */
 async function seedMcpCard(card) {
   await idle();
   const { appendMessage } = await import('../src/core/ask/store.mjs');
@@ -269,8 +259,6 @@ test('mcp card: a stale edit card fails with the store\'s error and the event sa
   await idle();
 });
 
-// The UI token marks a person (agentMayBeCaller is false with it), so an agent caller meets the global G1 gate first;
-// the route's own agentMayBeCaller line is the second layer behind it, as on the actions card.
 test('mcp card: an agent caller cannot apply, and with the UI token (a person) the same request applies', async () => {
   const s = await seedMcpCard(await mcpCard({ ...GH_ADD, name: 'agentx' }));
   const homeOs = tmpDir('worca-cc-askmcp-agent-');

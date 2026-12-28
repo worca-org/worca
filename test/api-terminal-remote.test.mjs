@@ -1,19 +1,18 @@
-// test/api-terminal-remote.test.mjs — the terminal's hosted gate (issue #573). A separate file because
-// REMOTE_MODE is fixed when ui/server.mjs is imported. Same remote setup as api-actions-remote.test.mjs:
-// WORCA_ALLOWED_HOSTS + Cloudflare Access with a local JWKS. fetch() drops a caller-set Host, so remote
-// requests go through http.request; an in-container request is a loopback peer with Host 127.0.0.1.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { rm, realpath } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { WebSocket } from 'ws';
 import { _resetForTests } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { TEAM, AUD, CERTS_URL, makeAccessKey, signAccessJwt, certsFetch } from './helpers/access-jwt.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const PUBLIC = 'worca-01.example.com';
+const OTHER = 'worca-02.example.com';
 const accessKey = makeAccessKey();
 const fakeCerts = certsFetch({ keys: [accessKey] });
 const realFetch = globalThis.fetch;
@@ -23,12 +22,12 @@ const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
 let homeDir, repo, wt, srv, port, key, chatId;
 
-/** A request through the public Host with a valid Access token (a signed-in person). */
-function remote(method, path, body) {
+const signedIn = (origin = `https://${PUBLIC}`) => ({ host: PUBLIC, origin, 'cf-access-jwt-assertion': signAccessJwt(accessKey) });
+function remote(method, path, body, origin) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((res, rej) => {
     const r = http.request({ host: '127.0.0.1', port, path, method, headers: {
-      host: PUBLIC, origin: `https://${PUBLIC}`, 'cf-access-jwt-assertion': signAccessJwt(accessKey),
+      ...signedIn(origin),
       ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) } }, (resp) => {
       let text = '';
       resp.setEncoding('utf8');
@@ -40,7 +39,6 @@ function remote(method, path, body) {
     r.end();
   });
 }
-/** An in-container request: loopback peer and Host 127.0.0.1 (no identity). */
 async function local(method, path, body) {
   const r = await realFetch(`http://127.0.0.1:${port}${path}`, { method,
     headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -51,7 +49,7 @@ const openPath = () => `/api/runs/run-live/terminal?projectKey=${key}`;
 
 before(async () => {
   homeDir = tmpDir('worca-cc-apiterm-remote-');
-  Object.assign(process.env, { WORCA_HOME: homeDir, HOME: homeDir, USERPROFILE: homeDir, WORCA_MOCK: '1', WORCA_ALLOWED_HOSTS: PUBLIC,
+  Object.assign(process.env, { WORCA_HOME: homeDir, HOME: homeDir, USERPROFILE: homeDir, WORCA_MOCK: '1', WORCA_ALLOWED_HOSTS: `${PUBLIC},${OTHER}`,
     WORCA_CF_ACCESS_TEAM_DOMAIN: TEAM, WORCA_CF_ACCESS_AUD: AUD, WORCA_TERMINAL_PTY: '0', SHELL: '/bin/sh' });
   delete process.env.WORCA_TERMINAL_REMOTE;
   _resetForTests();
@@ -105,12 +103,36 @@ test('hosted without WORCA_TERMINAL_REMOTE: open refused, nothing listed', async
   assert.equal(c.body.code, 'TERMINAL_DISABLED');
 });
 
+test('a page on another port of this host cannot learn which files a chat\'s folder holds', async () => {
+  const resolve = (origin) => remote('POST', '/api/ask/files/resolve', { threadId: chatId, paths: ['a.js'] }, origin);
+  assert.equal((await resolve()).status, 200);
+  const r = await resolve(`https://${PUBLIC}:8443`);
+  assert.deepEqual([r.status, r.body.code, r.body.paths], [403, 'TERMINAL_CROSS_ORIGIN', undefined]);
+});
+
 test('WORCA_TERMINAL_REMOTE=1 lets a signed-in person open one', async () => {
   process.env.WORCA_TERMINAL_REMOTE = '1';
   try {
     const r = await remote('POST', openPath(), {});
     assert.equal(r.status, 201);
     assert.equal((await remote('DELETE', `/api/terminal/sessions/${r.body.session.id}`)).status, 200);
+  } finally { delete process.env.WORCA_TERMINAL_REMOTE; }
+});
+
+test('a page of another allowed host can neither open a terminal nor use one over its socket', async () => {
+  process.env.WORCA_TERMINAL_REMOTE = '1';
+  const { _testing: { ctx: { sockets } } } = await import('../ui/server.mjs');
+  const socketMayUseOne = async (origin) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: signedIn(origin) });
+    await once(ws, 'message');
+    const { terminalAllowed } = [...sockets].at(-1);
+    ws.close();
+    return terminalAllowed;
+  };
+  try {
+    const r = await remote('POST', openPath(), {}, `https://${OTHER}`);
+    assert.deepEqual([r.status, r.body.code], [403, 'TERMINAL_CROSS_ORIGIN']);
+    assert.deepEqual([await socketMayUseOne(), await socketMayUseOne(`https://${OTHER}`)], [true, false]);
   } finally { delete process.env.WORCA_TERMINAL_REMOTE; }
 });
 

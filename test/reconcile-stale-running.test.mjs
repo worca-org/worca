@@ -1,4 +1,3 @@
-// test/reconcile-stale-running.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -7,19 +6,19 @@ import { reconcileStaleRunning, INTERRUPTED_STATUS } from '../src/core/artifacts
 import { getDb } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-useTempHome(after); // one isolated DB for the whole file; tests use distinct ids
+useTempHome(after);
 
 const NOW = Date.parse('2026-06-09T12:00:00.000Z');
 const iso = (ms) => new Date(ms).toISOString();
-const OLD = iso(NOW - 60 * 60 * 1000);   // 1h ago  -> stale (> 30 min default)
-const FRESH = iso(NOW - 10 * 1000);      // 10s ago -> live
+const OLD = iso(NOW - 60 * 60 * 1000);
+const FRESH = iso(NOW - 10 * 1000);
 const statusOf = (id) => getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id)?.status;
 
 test('flips an old running row to interrupted', () => {
   seedPipelineRow({ id: 'aaaa0001', status: 'running', startedAt: OLD, updatedAt: OLD });
   const r = reconcileStaleRunning({ now: NOW });
   assert.ok(r.ids.includes('aaaa0001'));
-  assert.equal(statusOf('aaaa0001'), INTERRUPTED_STATUS); // 'interrupted'
+  assert.equal(statusOf('aaaa0001'), INTERRUPTED_STATUS);
 });
 
 test('sweeps old created and starting rows too', () => {
@@ -52,11 +51,10 @@ test('never swept: a fresh row, a run live in this process, a terminal row, a ti
       assert.equal(statusOf('aaaa0004'), 'done');
     } },
     { name: 'skips a timestamp-less non-terminal row (NULL coalesce is never < cutoff)', run: () => {
-      // started_at omitted -> updated_at defaults to startedAt (null) -> COALESCE is NULL.
       seedPipelineRow({ id: 'aaaa0009', status: 'running' });
       const r = reconcileStaleRunning({ now: NOW });
       assert.ok(!r.ids.includes('aaaa0009'));
-      assert.equal(statusOf('aaaa0009'), 'running'); // conservative no-clobber
+      assert.equal(statusOf('aaaa0009'), 'running');
     } },
   ]);
 });
@@ -64,9 +62,9 @@ test('never swept: a fresh row, a run live in this process, a terminal row, a ti
 test('is idempotent: a second pass does not re-report an already-interrupted id', () => {
   seedPipelineRow({ id: 'aaaa0005', status: 'running', startedAt: OLD, updatedAt: OLD });
   const first = reconcileStaleRunning({ now: NOW });
-  assert.ok(first.ids.includes('aaaa0005'));            // flipped on the first pass
+  assert.ok(first.ids.includes('aaaa0005'));
   const second = reconcileStaleRunning({ now: NOW });
-  assert.ok(!second.ids.includes('aaaa0005'));          // already terminal -> not re-flipped
+  assert.ok(!second.ids.includes('aaaa0005'));
   assert.equal(statusOf('aaaa0005'), INTERRUPTED_STATUS);
 });
 

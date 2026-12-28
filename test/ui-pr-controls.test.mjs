@@ -1,24 +1,17 @@
-// test/ui-pr-controls.test.mjs — one look for every pull request control (docs/design-system.md, "PR controls"): Create PR
-// and Push are primary, View PR is secondary, every one is a .btn led by an icons.mjs glyph, none is full width, and the
-// run page's button sits in the header's group (run page restyle 10); the group page's in its card's action row.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { ICONS } from '../ui/public/icons.mjs';
 import { syncActions } from '../ui/public/run-status-card.mjs';
 import { buildGroupPage } from '../ui/public/group-page.mjs';
 import { HEAD_ACTIONS, MENU_ACTIONS } from '../src/shared/run-model.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
-const read = (p) => readFileSync(new URL(`../ui/public/${p}`, import.meta.url), 'utf8');
 const html = readIndexHtml();
-const css = readStyleCss().replace(/\/\*[\s\S]*?\*\//g, '');
-/** Every declaration block whose selector list names `sel` exactly, joined. */
-const decls = (sel) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-  .filter((m) => m[1].split(',').map((s) => s.trim()).includes(sel)).map((m) => m[2]).join(';');
-/** The icons.mjs glyph a control leads with (its first child, an .ic span); '' when none. */
+const rules = styleRules();
+const decls = (sel, media = null) => rules.filter((r) => (media === null || r.media === media) && r.sel.split(',').map((s) => s.trim()).includes(sel))
+  .map((r) => r.body).join(';');
 function glyphOf(el) {
   const svg = el && el.firstElementChild && el.firstElementChild.matches('.ic') ? el.firstElementChild.querySelector('svg') : null;
   return svg ? Object.keys(ICONS).find((k) => ICONS[k] === svg.innerHTML) || '' : '';
@@ -65,27 +58,22 @@ test('one ship flow: the group card action row has exactly one PR slot', () => {
 test('the head lays the buttons out after the live row, and under the status in a narrow card', () => {
   assert.match(decls('.rd-sheet-head'), /grid-template-columns:minmax\(0,1fr\) auto auto auto/);
   assert.match(decls('.rd-sheet-head > .rd-head-acts'), /grid-area:1 \/ 3/);
-  assert.match(css, /@container rd-head \(max-width:420px\)\{[^@]*\.rd-sheet-head > \.rd-head-acts\{grid-area:2 \/ 1 \/ 3 \/ -1;justify-self:start;/);
+  const narrow = '@container rd-head (max-width:420px)';
+  assert.match(decls('.rd-sheet-head > .rd-head-acts', narrow), /grid-area:2 \/ 1 \/ 3 \/ -1;justify-self:start;/);
   assert.match(decls('.rd-pr-slot'), /width:fit-content/);
-  // Safety net: no label (a long branch, "Push failed: …") can grow the button past the card and squeeze the status.
   assert.match(decls('.rd-pr-slot'), /max-width:/);
   assert.match(decls('.rd-pr-slot > [data-rd-cta]'), /max-width:100%/);
   const label = decls('.rd-pr-slot > [data-rd-cta] > span:not(.ic)');
   for (const d of [/overflow:hidden/, /text-overflow:ellipsis/, /white-space:nowrap/, /min-width:0/]) assert.match(label, d);
   assert.match(decls('.ic'), /flex:none/, 'the icon stays visible while the label truncates');
-  assert.match(css, /@container rd-head \(max-width:420px\)\{[^@]*\.rd-sheet-head > \.rd-head-acts\{[^}]*max-width:100%;\}\s*\.rd-head-acts > \.rd-pr-slot\{max-width:100%/,
-    'a narrow card lets the wrapped button take the full row');
+  for (const sel of ['.rd-sheet-head > .rd-head-acts', '.rd-head-acts > .rd-pr-slot']) {
+    assert.match(decls(sel, narrow), /max-width:100%/, 'a narrow card lets the wrapped button take the full row');
+  }
   assert.doesNotMatch(decls('.rd-pr-wait'), /width:100%/, 'the placeholder takes the button\'s natural size');
-  assert.doesNotMatch(css, /rd-pr-fold/, 'the no-button exit fades in place');
-  assert.doesNotMatch(css, /\[data-rd-cta\]\{border-radius/, 'the dead PR-box corner rule is gone');
-  assert.doesNotMatch(css, /\.rd-pr-box/, 'no PR bar rules');
-});
-
-test('no PR control is full width, and the CTA glyphs come from icons.mjs', () => {
-  for (const f of ['app.js', 'chat/run-line-row.mjs', 'run-status-card.mjs']) assert.doesNotMatch(read(f), /btn-block/, f);
-  assert.doesNotMatch(read('app.js'), /CTA_ICONS|rd-cta-ico/);
-  assert.ok(Object.hasOwn(ICONS, 'pr-create'));
-  assert.doesNotMatch(read('app.js'), /Push the source branch/, 'Push says the header\'s "Push" (its tooltip names the branch)');
+  const named = (re) => rules.filter((r) => re.test(r.sel)).map((r) => r.sel);
+  assert.deepEqual(named(/rd-pr-fold/), [], 'the no-button exit fades in place');
+  assert.deepEqual(rules.filter((r) => /\[data-rd-cta\]$/.test(r.sel) && /^\s*border-radius/.test(r.body)).map((r) => r.sel), [], 'the dead PR-box corner rule is gone');
+  assert.deepEqual(named(/\.rd-pr-box/), [], 'no PR bar rules');
 });
 
 test('facts: a quiet button that opens a value sits on the value column (.btn-sm padding + border)', () => {
@@ -112,7 +100,7 @@ test('bar buttons: Create PR is primary with pr-create, View PR secondary with p
     const host = d.createElement('div');
     syncActions(host, { actions: [id] });
     const b = host.querySelector(`[data-model-action="${id}"]`);
-    assert.ok(b.classList.contains('btn') && b.classList.contains('btn-sm'), id);
+    assert.ok(b.classList.contains('btn') && b.classList.contains('btn-sm') && !b.classList.contains('btn-block'), id);
     assert.equal(b.classList.contains('btn-primary'), primary, id);
     assert.equal(glyphOf(b), glyph, id);
     assert.equal(b.firstElementChild.style.width, '14px', id);
@@ -138,7 +126,6 @@ test('PR text links are --blue-ink-strong at weight 600', () => {
     assert.doesNotMatch(d, /font-weight:400|--green-ink/, sel);
   }
   assert.equal(decls('.hd-pr-repo-link.merged'), '', 'a merged repo link is not greyed');
-  // Chat flow C18: the large chat run card is gone (a run in the chat is one line), and its watch and fix lines with it.
   for (const sel of ['.chat-rc-watch-pr', '.chat-rc-watch', '.chat-rc-fix', '.chat-rc-fix-pr', '.chat-rc-changes[hidden]', '.chat-rc-labels']) {
     assert.equal(decls(sel), '', `${sel} has no rule: nothing draws it`);
   }

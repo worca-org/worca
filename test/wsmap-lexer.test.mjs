@@ -1,4 +1,3 @@
-// test/wsmap-lexer.test.mjs — the one generic literal lexer (wsmap P1, spec D13).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -46,11 +45,8 @@ test('empty and non-string input → []', () => {
 });
 
 test('extractLiterals stays linear on long pathological lines (ReDoS guard)', () => {
-  // The first five are the shapes v1 was quadratic on (each took well over 10 s); linear, every
-  // input takes milliseconds — the 3 s ceiling only absorbs a loaded machine.
   const inputs = ['\\"'.repeat(1 << 17), '`${'.repeat(87381), 'a: x' + ' '.repeat(1 << 18) + 'y', '- x' + ' '.repeat(1 << 18) + 'y',
     'a= b' + ' '.repeat(1 << 18) + 'c', '"' + 'a'.repeat(1 << 20), '0123456789abcdef'.repeat(1 << 16),
-    // a lone CR / U+2028 (classic-Mac or \r\r\n line ends) that `.` cannot cross but `\s` can: v2's `\s*(.*)$` took 79 s on the first
     'a:' + ' '.repeat(1 << 18) + 'x'.repeat(1 << 18) + '\r', '- ' + ' '.repeat(1 << 18) + 'x'.repeat(1 << 18) + String.fromCharCode(0x2028)];
   for (const s of inputs) {
     const t0 = performance.now();

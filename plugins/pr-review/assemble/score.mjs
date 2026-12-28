@@ -1,5 +1,3 @@
-// plugins/pr-review/assemble/score.mjs — the review's score (0 to 100) from the kept issues: a weight per lens,
-// a penalty per minor and major issue, a cap on a lens with a major or critical issue, and a band. Pure.
 export const SEVERITIES = ['critical', 'major', 'minor', 'suggestion'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -10,7 +8,6 @@ function keys(o, allowed, where, errors) {
   for (const k of Object.keys(o)) if (!allowed.includes(k)) errors.push(`${where}unknown key "${k}"`);
 }
 
-// `limits` maps each key of the object to its largest value.
 function numbers(o, name, limits, errors) {
   if (!isObj(o)) return errors.push(`"${name}" is required`);
   keys(o, Object.keys(limits), `${name}: `, errors);
@@ -24,7 +21,6 @@ function band(b, name, errors) {
   keys(b, name.startsWith('band ') ? ['min', 'name', 'closing'] : ['name', 'closing'], `${name}: `, errors);
 }
 
-/** score.json (version 1). Unknown keys are refused, so a typo never silently keeps a default. */
 export function validateScoreConfig(obj) {
   if (!isObj(obj)) return { ok: false, errors: ['score.json: must be a JSON object'] };
   const e = [];
@@ -48,19 +44,15 @@ export function validateScoreConfig(obj) {
   return e.length ? { ok: false, errors: e.map((m) => `score.json: ${m}`) } : { ok: true, value: structuredClone(obj) };
 }
 
-/** The lenses an issue counts under: every part of its lens before and after "+", in order; none counts as core. */
 export function lensesOf(issue) {
   const parts = String(issue?.lens ?? '').split('+').map((p) => p.trim().toLowerCase()).filter(Boolean);
   return parts.length ? [...new Set(parts)] : ['core'];
 }
 
-// The outcome of a review with no score (no lens applies, or every weight is 0): never one of the bands.
 export const NOT_REVIEWED = { name: 'Not reviewed', closing: 'No area of this change was reviewed, so there is no score.' };
 
-// The outcome of a held review (the pull request adds a link out of the checkout): no reviewer ran, so no area and no score.
 export const HELD = { name: 'Held: not reviewed', closing: 'No reviewer was started because this pull request adds a link out of the checkout, so no area was checked and there is no score.' };
 
-/** `issues` are the kept issues; `scan` is the gate's (its `reviewers[lens].needed` says whether a lens applies). */
 export function scoreReview({ issues, scan, config, held = false }) {
   const critical = issues.filter((i) => i.severity === 'critical').length;
   const major = issues.filter((i) => i.severity === 'major').length;

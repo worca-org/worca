@@ -1,5 +1,3 @@
-// test/mcp-literal-screen.test.mjs — the literal screen (MCP registry design §4.1) and the non-secret value
-// screen (§4.3): secret-looking literals in a definition, and secret-looking values typed into a set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateMcpDefinition, mcpLiteralFindings, screenNonSecretValue } from '../src/core/mcp/definitions.mjs';
@@ -9,7 +7,7 @@ import { loadBudget } from './helpers/load-budget.mjs';
 
 const GHP = 'ghp_' + 'a'.repeat(36);
 const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig';
-const OPAQUE = 'Zk3q'.repeat(12); // 48 opaque chars
+const OPAQUE = 'Zk3q'.repeat(12);
 const stdio = (extra) => ({ type: 'stdio', command: 'node', ...extra });
 const http = (extra) => ({ type: 'http', url: 'https://x.dev/mcp', ...extra });
 const findings = (raw) => validateMcpDefinition(raw, { name: 'srv', source: 'manual' }).errors.join('\n');
@@ -51,7 +49,6 @@ test('no hit on absolute and relative paths, usernames without a password, an em
     stdio({ command: 'docker', args: ['run', '-i', '--rm', `mcp/fetch@sha256:${'0a1b'.repeat(16)}`] }),
   ];
   for (const raw of clean) assert.equal(findings(raw), '', JSON.stringify(raw));
-  // env and headers: mcpSecretFindings' own places, reported once
   assert.deepEqual(mcpLiteralFindings({ type: 'stdio', command: 'node', env: { GH: `x ${GHP}` }, fields: [], description: '' }),
     ['env GH: looks like a secret; make it a secret field']);
 });
@@ -68,7 +65,7 @@ test('looksLikeSecret: a string starting with /, ./, ~/ or a drive letter is not
 test('screenNonSecretValue: text rules, $ / { edges, substring token screen', () => {
   assert.equal(screenNonSecretValue('acme-billing'), null);
   assert.equal(screenNonSecretValue('postgresql://readonly@db.internal/billing'), null);
-  assert.equal(screenNonSecretValue(OPAQUE), null); // values get the substring screen only (§4.3)
+  assert.equal(screenNonSecretValue(OPAQUE), null);
   const bad = [
     [5, /must be text/],
     ['a${X}', /may not contain \$\{/],
@@ -87,7 +84,6 @@ test('screenNonSecretValue: text rules, $ / { edges, substring token screen', ()
 });
 
 test('the screens stay linear on long text (a PUT body, a policy value, a manifest arg)', () => {
-  // 'a.': a possible URL scheme start at every letter; 'eyJ-': a JWT start after every `-` (TOKEN_SHAPE_RE rescans the run)
   for (const long of ['a.'.repeat(75000), 'eyJ-'.repeat(37500)]) {
     for (const run of [() => screenNonSecretValue(long), () => findings(stdio({ args: [long] })), () => findings(stdio({ env: { A: long } }))]) {
       const t0 = performance.now();
@@ -101,7 +97,7 @@ test('the screens stay linear on long text (a PUT body, a policy value, a manife
 test('a definition with 200k secret-looking args returns its findings, never throws', () => {
   const { def, errors } = validateMcpDefinition(stdio({ args: Array.from({ length: 200000 }, () => `sk-${'a'.repeat(20)}`) }), { name: 'srv', source: 'manual' });
   assert.equal(def, null);
-  assert.ok(errors.length > 200000, String(errors.length)); // errors.push(...list) overflows the stack at ~120k
+  assert.ok(errors.length > 200000, String(errors.length));
 });
 
 test('hasTokenShape answers exactly as TOKEN_SHAPE_RE', () => {
@@ -117,7 +113,7 @@ test('a single token near the 8 MB body limit never makes a check throw (no quan
   assert.match(findings(stdio({ env: { A: `@sha256:${long}` } })), /env A: looks like a secret/);
   assert.equal(looksLikeSecret(long), true);
   assert.equal(looksLikeSecret(`eyJ${long}.x`), true);
-  assert.deepEqual([39, 40].map((n) => looksLikeSecret('a'.repeat(n))), [false, true]); // a long opaque token: 40 or more
+  assert.deepEqual([39, 40].map((n) => looksLikeSecret('a'.repeat(n))), [false, true]);
   for (const [t, want] of [['eyJabcdefghij.x', true], ['eyJabcdefghi.x', false], ['eyJabcdefghij', false], ['eyJabc/efghijk.x', false]]) assert.equal(looksLikeSecret(t), want, t);
   assert.equal(screenNonSecretValue(`sk-${long}`), 'looks like a secret; make this field secret');
   for (const p of ['sk-', 'ghp_', 'github_pat_', 'xoxb-']) assert.equal(hasTokenShape(p + long), true, p);

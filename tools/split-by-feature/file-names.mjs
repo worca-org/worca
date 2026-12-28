@@ -1,11 +1,4 @@
-// tools/split-by-feature/file-names.mjs — #919 mechanical names for the split's files (docs/split-by-feature.md, Layout).
-// Names say what a file holds, never where it registers. Routes: the area, the path segment after the feature prefix;
-// CSS: the section heading; markup: the view or dialog id. The rules' inputs live in feature-map.json `naming`, so a
-// rerun on the same sources gives the same names. A name the rules cannot derive, or one that is generic or carries a
-// number, throws (NameError) instead of falling back. Pure functions: no fs, no git.
-
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-/** The `naming` defaults: a feature map (or a test fixture map) without the block still names its files. */
 export const NAMING_DEFAULTS = Object.freeze({ minLines: 40, areaMinLines: 150,
   stopwords: ['the', 'a', 'an', 'and', 'of', 'for', 'to', 'in', 'on', 'with', 'at', 'is', 'by', 'one'],
   generic: ['part', 'document', 'shared', 'common', 'misc', 'other', 'utils', 'two', 'this',
@@ -13,10 +6,8 @@ export const NAMING_DEFAULTS = Object.freeze({ minLines: 40, areaMinLines: 150,
   cssPrefixes: {}, cssBlocks: [], areas: {}, views: {}, rename: {} });
 const PHASE = /^(p\d+|\d+)$/;
 
-/** A name the rules cannot give. planSplit reports its message as a problem. */
 export class NameError extends Error {}
 
-/** Throws unless `name` is a valid name with no number (digits or spelled out) and no generic word. */
 export function checkName(name, generic, where) {
   if (!name || !NAME.test(name)) throw new NameError(`cannot name ${where}: "${name ?? ''}" is not a name; map it in feature-map.json naming`);
   const words = name.split('-');
@@ -28,11 +19,6 @@ export function checkName(name, generic, where) {
 }
 
 const literals = (p) => String(p).split('/').filter((s) => /^[a-z0-9][a-z0-9-]*$/.test(s));
-/**
- * A route path's literal segments after the feature prefix ('/api/runs/:id/diff' under '/api/runs' → ['diff']); a path
- * that is the prefix itself gives the prefix's own resource ('/api/run-groups' → ['run-groups']). Params, wildcards and
- * patterns are dropped; '' (a regexp or unknown path) gives [].
- */
 export function routeKeys(path, prefix = '/api') {
   const all = literals(path);
   if (!all.length) return [];
@@ -40,12 +26,10 @@ export function routeKeys(path, prefix = '/api') {
   return keys.length ? keys : all.slice(-1);
 }
 
-/** A route's path descriptor (routes.mjs pathDesc) → its first literal path string ('' for a regexp or unknown). */
 export const pathOf = (d) => (d?.kind === 'array' ? pathOf(d.value[0]) : d?.kind === 'string' ? d.value : '');
 
 const lineSum = (us) => us.reduce((n, x) => n + x.lines, 0);
 
-/** An over-cap group splits off its largest sub-resource (key at `depth`) until the rest fits; names compound with '-'. */
 function fit(name, units, depth, cap, measure) {
   if (measure(units) <= cap) return [{ name, units }];
   const by = new Map();
@@ -60,19 +44,6 @@ function fit(name, units, depth, cap, measure) {
   return [...(rest.length ? [{ name, units: rest, ...(measure(rest) > cap ? { oversize: true } : {}) }] : []), ...out];
 }
 
-/**
- * The route files of one feature. `units`: [{ segment, keys, lines, first, ... }] in source order, one per packFiles
- * statement component; `keys` are routeKeys under the feature prefix, so keys[0] is the unit's area, and `full` (optional)
- * the literals after /api/.
- * - naming.areas[feature] groups areas under one file name ({ pause: 'control', resume: 'control', stop: 'control' }).
- *   A key with slashes matches the literals after /api/ ('history/pr' is /api/history/pr, not /api/pr); the longest wins.
- * - An unmapped area under `areaMinLines` joins the dominant (largest) area of its segment while that stays within the cap.
- * - An area over the cap splits off its largest sub-resource ('threads' → 'threads-cards').
- * The segment is not part of the name (ui/routes/FEATURE/index.mjs records it): one name in two segments throws, and so
- * does a unit with no area. `measure(units)` is the emitted file's line count (packFiles passes fileLines; tests default
- * to the sum). `rename` maps 'ui/routes/FEATURE/NAME.mjs' to a name. Returns [{ segment, name, units, oversize? }]
- * sorted by segment, then first statement.
- */
 export function routeFiles(feature, units, { cap = 1000, areaMinLines = NAMING_DEFAULTS.areaMinLines, areas = {},
   generic = NAMING_DEFAULTS.generic, rename = {}, measure = lineSum } = {}) {
   const alias = areas[feature] ?? {}; const mapped = new Set(Object.values(alias));
@@ -109,20 +80,17 @@ export function routeFiles(feature, units, { cap = 1000, areaMinLines = NAMING_D
   return files.sort((a, b) => a.segment - b.segment || a.units[0].first - b.units[0].first);
 }
 
-/** Heading → words: parentheses dropped, cut at an em/en dash, middle dot or " - ", lowercased, stopwords and phase tokens removed. */
 export function slugWords(title, stopwords) {
   return title.replace(/\([^)]*\)?/g, ' ').split(/[—–·]| - /)[0].toLowerCase().split(/[^a-z0-9]+/)
     .filter((w) => w && !stopwords.includes(w) && !PHASE.test(w));
 }
 
-/** The title a CSS section is named by: its heading, or, when a phase token left it under 2 words, the first comment line under the marker. */
 export function cssTitle(heading, firstComment, stopwords) {
-  const phased = heading.toLowerCase().split(/[^a-z0-9]+/).some((w) => /^p\d+$/.test(w));   // "step 1" is no phase
+  const phased = heading.toLowerCase().split(/[^a-z0-9]+/).some((w) => /^p\d+$/.test(w));
   if (!phased || slugWords(heading, stopwords).length >= 2 || !firstComment) return heading;
   return firstComment.replace(/^\s*\/\*+\s*/, '').replace(/\s*\*+\/\s*$/, '');
 }
 
-/** Per folder: the shortest prefix of >= `min` words that no other title in the folder shares. Equal titles stay equal: nameProblems reports them. */
 export function uniqueNames(titles, stopwords, min = 2) {
   const words = titles.map((t) => slugWords(t, stopwords));
   return words.map((w, i) => {
@@ -134,7 +102,6 @@ export function uniqueNames(titles, stopwords, min = 2) {
   });
 }
 
-/** A markup part's name: its first data-view, else its first dialog/template/viewer-modal id (minus -modal), else its marker's words. */
 export function markupName(text, { stopwords }) {
   const view = /data-view="([a-z0-9-]+)"/.exec(text)?.[1];
   if (view) return view;
@@ -147,7 +114,6 @@ export function markupName(text, { stopwords }) {
   return words.join('-');
 }
 
-/** D11: every generated path has a valid, folder-unique name; no route area is called index. */
 export function nameProblems(paths) {
   const out = []; const seen = new Set();
   for (const p of paths) {

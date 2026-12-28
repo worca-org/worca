@@ -1,5 +1,3 @@
-// test/requirements-import-store.test.mjs — A6.1's storage (plans/requirements-a61-design.md §3, D7, D10–D13): a feature created
-// with criteria, the link's origin, the feature already linked to a ticket, a file row still to be downloaded.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

@@ -1,12 +1,6 @@
-// ui/public/artifacts/office-zip.mjs — capped reading of an Office package for the simplified in-browser preview. No DOM, and
-// nothing runs at import. Every cap (compressed bytes, total inflated bytes, parts) is checked from the central directory,
-// read here with unsigned DataView reads, BEFORE JSZip sees the archive; then every entry is counted again WHILE it
-// inflates, against its declared size and the one remaining budget. JSZip alone checks sizes only after a whole entry
-// is buffered, and its readInt overflows to negative values.
 import { assertNoDtd, parseXml } from './office-xml.mjs';
 
 export class OfficeLiteError extends Error {
-  /** @param {'TOO_LARGE'|'TOO_MANY'|'EXPANDS'|'UNREADABLE'|'NOT_FOUND'|'LOAD_FAILED'} code */
   constructor(code, detail) {
     super(code);
     this.name = 'OfficeLiteError';
@@ -27,8 +21,6 @@ function concat(chunks, total) {
   return out;
 }
 
-/** GET `url` into bytes, refusing past `maxBytes`: from Content-Length before reading, and again while streaming.
- *  (The caller re-checks its `live()` after the await; nothing here can be stale.) */
 export async function fetchCapped(fetchFn, url, { maxBytes } = {}) {
   let res;
   try { res = await fetchFn(url); } catch { throw fail('UNREADABLE', 0); }
@@ -47,7 +39,7 @@ export async function fetchCapped(fetchFn, url, { maxBytes } = {}) {
       if (done) break;
       n += value.length;
       if (n > maxBytes) {
-        try { await reader.cancel(); } catch { /* the refusal stands */ }
+        try { await reader.cancel(); } catch {}
         throw fail('TOO_LARGE', n);
       }
       chunks.push(value);
@@ -59,11 +51,6 @@ export async function fetchCapped(fetchFn, url, { maxBytes } = {}) {
   return buf;
 }
 
-/** Read the central directory → {entries: Map<rawName, {compressed, size, method, encrypted}>, total, count}. `count` is
- *  the number of headers walked (duplicate names included). Throws TOO_LARGE / TOO_MANY / EXPANDS past a cap, UNREADABLE
- *  for anything malformed, ZIP64, split over disks, encrypted or not stored/deflated. The directory must end exactly where
- *  the end record starts: JSZip shifts every offset by any bytes in between or in front, and would read another
- *  directory than this one. */
 export function scanZip(bytes, limits) {
   if (bytes.length > limits.maxBytes) throw fail('TOO_LARGE', bytes.length);
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -106,9 +93,6 @@ export function scanZip(bytes, limits) {
   return { entries, total, count: walked };
 }
 
-/** scanZip, then JSZip.loadAsync (nothing inflates yet) → a CappedZip whose reads all spend ONE budget. JSZip must have
- *  read the same entries scanZip counted: as many, and each file's raw name among the scanned ones (a Unicode Path extra
- *  field or two raw names JSZip resolves to one would otherwise escape the declared sizes). */
 export async function openCappedZip(JSZip, bytes, limits) {
   const scan = scanZip(bytes, limits);
   let zip;
@@ -136,7 +120,7 @@ export async function openCappedZip(JSZip, bytes, limits) {
       let stream;
       try { stream = file.internalStream('uint8array'); } catch { reject(fail('UNREADABLE', 'stream')); return; }
       stream.on('data', (chunk) => {
-        if (done) return;                        // pause() does not stop chunks already in flight
+        if (done) return;
         if (n + chunk.length > limit) {
           done = true;
           stream.pause();
@@ -170,9 +154,6 @@ export async function openCappedZip(JSZip, bytes, limits) {
     text: textOf,
     xml: async (name, DOMParserCtor) => parseXml(await textOf(name), DOMParserCtor),
     size: (name) => { const f = fileOf(name); const d = f && declared(f); return d ? d.size : 0; },
-    /** Every part through the capped reader, XML parts DTD-checked and kept as text, repacked STORED (nothing to inflate).
-     *  `prepare(parts)` (Map<name, bytes>, every part read) may return Map<name, text>: parts to replace or add before the
-     *  repack (the .docx path rewrites [Content_Types].xml). */
     async restore({ prepare } = {}) {
       const out = new JSZip();
       const xmlTexts = new Map();

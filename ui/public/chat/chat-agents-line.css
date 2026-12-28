@@ -1,11 +1,3 @@
-/* The agents line (chat/agents-line.mjs): who works now in the runs the chat follows, the last thing in the chat, on
-   top of the message box. Resting, one 28px line of small text under a hairline: a 6px amber dot that breathes, the
-   count swept by a band of light (the Ask panel's sweep: a 220%-wide gradient clipped to the glyphs, so the fill is
-   clear), the runs, a small arrow that turns when it is open. Opened, a console: mono 12/16, the tree drawn with box
-   characters in the mid grey (--group-line), a run's name a button, an agent's name bold, its task in the quiet ink,
-   what it does swept like the count; long lists scroll inside 260px. While an agent waits for the person the line
-   stands still and its words are amber, as that agent's line is. Under reduced motion nothing moves and the swept
-   words get a real colour back. */
 .chat-agents-host{width:100%;max-width:var(--ask-col-max);margin:0 auto;box-sizing:border-box;}
 .chat-agents{display:flex;flex-direction:column;margin:0 0 8px;padding-top:4px;border-top:1px solid var(--line);}
 .chat-agents[hidden],.chat-agents-console[hidden]{display:none;}

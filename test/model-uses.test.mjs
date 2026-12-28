@@ -1,39 +1,24 @@
-// test/model-uses.test.mjs — who uses a model (U2b, PAN-6) and the clear a delete runs (PAN-7): every user-level
-// job that names a model id, project picks with their project's name, and clearModelUses keeping what is not the pick.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Sandbox BEFORE src/core loads: settings.json lives under HOME, the DB under WORCA_HOME.
-const home = tmpDir('worca-cc-model-uses-home-');
-const whome = tmpDir('worca-cc-model-uses-whome-');
-const dirs = [home, whome];
-const prevEnv = {
-  HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
-  WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, WORCA_FLAGS: process.env.WORCA_FLAGS,
-};
+after(() => { delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; });
+const home = useTempHome(after, 'worca-cc-model-uses-');
 delete process.env.WORCA_FLAGS;
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = whome;
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 
-const { modelUses, clearModelUses } = await import('../src/core/model-uses.mjs');
+const { modelUses, clearModelUses, rewriteModelUses } = await import('../src/core/model-uses.mjs');
 const { projectModelPicks, setStep, setNodeModel } = await import('../src/core/config.mjs');
 const { settingsFile, addGlobalModel } = await import('../src/core/settings.mjs');
 const { addProject } = await import('../src/core/projects.mjs');
-const { getDb, _resetForTests } = await import('../src/core/db.mjs');
+const { getDb } = await import('../src/core/db.mjs');
 const { projectKey } = await import('../src/core/store.mjs');
 const { HELPER_JOBS, DESIGN_JOBS } = await import('../src/shared/model-jobs.mjs');
 const { roleOfJob } = await import('../src/shared/model-roles.mjs');
 const { JOB_LABELS, DESIGN_ROW_LABELS, utilityId } = await import('../ui/public/engine-settings-view.mjs');
-
-after(() => {
-  _resetForTests();
-  for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
-});
 
 const writeSettings = (s) => {
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
@@ -63,7 +48,6 @@ test('model-jobs: the helper and Design job tables match the Settings rows they 
   assert.deepEqual(DESIGN_JOBS.map((j) => [j.key, j.label]), Object.entries(DESIGN_ROW_LABELS));
 });
 
-// Plan 08 (08-12a): the guide job is gone, so an old saved top-level guideModel pick is no use of a model any more.
 test('modelUses: an old saved guideModel pick is no use', () => {
   writeSettings({ guideModel: { model: 'm7', effort: 'high' } });
   assert.equal(modelUses({ projects: false }).m7, undefined);
@@ -108,7 +92,6 @@ test('clearModelUses: the defrag pick goes, the defragment thresholds and other 
 });
 
 test('modelUses / clearModelUses: a key or id named after an Object.prototype member is a plain key', async () => {
-  // A hand edit (the validators refuse it), or an id the add route takes (`constructor` on Codex).
   writeSettings({
     utilityModels: { constructor: { title: { model: 'm9' } }, codex: { toString: { model: 'm9' } } },
     modelRoles: { claude: { constructor: { model: 'm9' } } },
@@ -148,7 +131,6 @@ test('projectModelPicks: step and node picks of every project, minus a project w
   await addGlobalModel({ id: 'pm-1' });
   const pA = tmpDir('worca-cc-model-uses-pa-');
   const pB = tmpDir('worca-cc-model-uses-pb-');
-  dirs.push(pA, pB);
   await addProject({ name: 'demo', path: pA });
   await setStep(pA, 'implementer', { model: 'pm-1' });
   await setNodeModel(pA, 'wf_x', 's2_0', { model: 'pm-1' });
@@ -172,7 +154,6 @@ test('projectModelPicks: step and node picks of every project, minus a project w
   ]);
   assert.deepEqual(modelUses({ projects: false })['pm-1'], undefined, 'projects:false = user level only');
 
-  // A node may name a Codex model: its use is on the model's harness.
   await setNodeModel(pA, 'wf_x', 's3_0', { model: 'gpt-6-luna' });
   assert.deepEqual(modelUses()['gpt-6-luna'].map((u) => [u.kind, u.engine, u.key]), [['project-node', 'codex', 's3_0']]);
 });
@@ -182,4 +163,28 @@ test('a cliDecides role names no model: it is never listed as a use (#1450)', ()
   const uses = modelUses({ projects: false });
   assert.doesNotMatch(JSON.stringify(uses), /cliDecides|undefined/);
   assert.ok(JSON.stringify(uses).includes('claude-haiku-5-5'));
+});
+
+test('rewriteModelUses: pairs get model and effort, bare ids the model only; other keys stay; returns the count', async () => {
+  writeSettings({
+    stepModels: { gemini: { planner: { model: 'V-Low' } } },
+    utilityModels: { gemini: { overview: { model: 'v-low', effort: 'max' }, other: { model: 'keep' } } },
+    titleModel: 'v-low',
+    askModels: { gemini: { model: 'v-low' } },
+    nightMode: { deciderModel: 'v-low', maxDecisions: 3 },
+    workspaces: { scan: { scanModel: 'v-low', scanEffort: 'medium', agentModel: null, agentEffort: null } },
+    fanOut: { x: 1 },
+  });
+  const map = new Map([['v-low', { model: 'v', effort: 'low' }]]);
+  assert.equal(await rewriteModelUses(map), 6);
+  const s = readBack();
+  assert.deepEqual(s.stepModels.gemini.planner, { model: 'v', effort: 'low' });
+  assert.deepEqual(s.utilityModels.gemini, { overview: { model: 'v', effort: 'low' }, other: { model: 'keep' } });
+  assert.equal(s.titleModel, 'v');
+  assert.deepEqual(s.askModels.gemini, { model: 'v', effort: 'low' });
+  assert.deepEqual(s.nightMode, { deciderModel: 'v', deciderEffort: 'low', maxDecisions: 3 });
+  assert.equal(s.workspaces.scan.scanModel, 'v');
+  assert.equal(s.workspaces.scan.scanEffort, 'low');
+  assert.deepEqual(s.fanOut, { x: 1 });
+  assert.equal(await rewriteModelUses(map), 0);
 });

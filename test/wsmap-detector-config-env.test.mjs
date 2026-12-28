@@ -64,7 +64,7 @@ before(async () => {
     web: {
       '.env': DOTENV.replace(/\n/g, '\r\n'), 'src/main/resources/application.properties': 'spring.application.name=web\npayments.endpoint=https://payments.acme.internal:8443/charge\n',
       'test/.env.test': 'API_URL=http://billing:8080\n',
-      'legacy.env': 'LEGACY_URL=http://legacy:9000/v1\r\r\n', // a doubled CR: every line keeps a trailing \r
+      'legacy.env': 'LEGACY_URL=http://legacy:9000/v1\r\r\n',
       'dev.env': 'BILLING_API_URL=http://localhost:8081/api\nLEDGER_API_URL=http://localhost:8082/api\nORDERS_URL=http://orders:8080/api\nORDERS_ALT_URL=http://orders:9090/api\n',
     },
     billing: { 'src/main/resources/application.yml': APP_YML, 'config/k8s.yaml': 'apiVersion: v1\nkind: ConfigMap\ndata:\n  X: http://nope:1\n', 'src/test/resources/application.yml': 'spring:\n  application:\n    name: test-app\n' },
@@ -93,7 +93,6 @@ test('config-env (member web): .env URLs/db/topics/placeholders, local-dev peers
       assert.deepEqual(env.filter((f) => f.kind === 'http').map((f) => [f.key, f.target, f.line, f.detail]), [['/api/v1', 'billing:8080', 2, 'BILLING_URL'], ['/ledger/v1', 'LEDGER_URL', 10, 'LEDGER_URL']]);
       assert.equal(env.find((f) => f.key === '/ledger/v1').confidence, 'heuristic', 'no usable host: the key names the peer (P1 envStems)');
       const db = env.find((f) => f.kind === 'db');
-      // Raw detector output: the match cites the URL as written; P1's extract redacts it centrally.
       assert.deepEqual([db.key, db.target, db.match], ['db:shop', 'db:5432', 'postgres://app:s3cret@db:5432/shop']);
       assert.ok(!db.key.includes('s3cret') && !db.target.includes('s3cret'), 'keys and targets never carry credentials');
       assertEvidence(member('web'), r);
@@ -242,9 +241,9 @@ test('config-env: a Spring Cloud Config store (application.yml beside files name
       'config/application.yml': 'eureka:\n  client:\n    serviceUrl:\n      defaultZone: http://registry:8761/eureka/\n',
       'config/billing-service.yml': 'spring:\n  datasource:\n    url: jdbc:postgresql://billing-db:5432/billing\n',
       'config/order-service.yml': 'billing:\n  url: http://billing-service:8080/invoices\n',
-      'copy/config/billing-service.yml': 'spring:\n  application:\n    name: billing-service\n', // no store (one member named): read, but no alias
-      'solo/application.yml': 'audit:\n  url: http://audit-log:9000/x\n', 'solo/billing-service.yml': 'x: 1\n', // one member named: no store
-      'shop/application.yml': 'cache:\n  url: http://redis:6379\n', 'shop/redis.yml': 'x: 1\n', 'shop/kafka.yml': 'x: 1\n', // single-word names: no store
+      'copy/config/billing-service.yml': 'spring:\n  application:\n    name: billing-service\n',
+      'solo/application.yml': 'audit:\n  url: http://audit-log:9000/x\n', 'solo/billing-service.yml': 'x: 1\n',
+      'shop/application.yml': 'cache:\n  url: http://redis:6379\n', 'shop/redis.yml': 'x: 1\n', 'shop/kafka.yml': 'x: 1\n',
     },
     'billing-service': { 'pom.xml': pom('billing-service'), 'src/main/resources/application.yml': 'spring:\n  application:\n    name: billing-service\n', 'src/main/java/B.java': 'class B {}\n' },
     'order-service': { 'pom.xml': pom('order-service'), 'src/main/resources/application.yml': 'billing:\n  url: http://billing-service:8080/invoices\n', 'src/main/java/O.java': 'class O {}\n' },
@@ -254,7 +253,7 @@ test('config-env: a Spring Cloud Config store (application.yml beside files name
     const r = await runDetector(detector, w.members.find((m) => m.key === 'config-repo'), w.members);
     assert.deepEqual(r.facts.map((f) => [f.file, f.key]), [['shop/application.yml', 'redis'], ['solo/application.yml', 'audit-log'], ['solo/application.yml', '/x']], 'the store under config/ gives nothing; shop/ and solo/ keep their calls');
     assert.deepEqual(r.aliases, [], 'copy/config/billing-service.yml names another member');
-    const extract = await extractWorkspace({ name: 'W', members: w.members, detectors: [...DETECTORS.slice(0, 2), detector] }); // P1's block + this detector
+    const extract = await extractWorkspace({ name: 'W', members: w.members, detectors: [...DETECTORS.slice(0, 2), detector] });
     const catalog = await buildCatalog({ extract, survey: null });
     const map = await joinMap({ catalog, usage: null });
     assert.deepEqual(catalog.ambiguousAliases, {});
@@ -299,7 +298,7 @@ test('config-env: a random password under …_PASSWORD_SMS never names the sms t
     assert.deepEqual(r.facts.filter((f) => f.kind === 'topic').map((f) => f.key).sort(), ['jwks.rotation', 'user.password.change']);
     for (const secret of ['x7Qk2SmZp4', 'emails2024', 'Auditsecrets']) assert.ok(!JSON.stringify(r).includes(secret), `${secret}: no credential in any key or match (a password built from the queue's name is no event word)`);
   } finally { await w.cleanup(); }
-  const key = `topic_${'pw_'.repeat(100000)}reset`; // one JSON key of 300 KB (a scan of every word's tail: ~25 s)
+  const key = `topic_${'pw_'.repeat(100000)}reset`;
   const t0 = performance.now();
   detector.detect({ rel: 'appsettings.json', text: `{"${key}": "password-reset"}` }, { member: { key: 'm', projectDir: '/m' }, members: [], files: ['appsettings.json'], state: {} });
   assert.ok(performance.now() - t0 < 2000, `took ${(performance.now() - t0).toFixed(0)} ms`);
@@ -348,10 +347,8 @@ test('config-env: a code-less deploy repo stays code-less with a root tool confi
 test('config-env: YAML aliases and a long parent key never multiply a file\'s pairs — a flattened key over 512 chars is skipped, one file yields at most 4 MiB of keys and values', () => {
   const ctx = () => ({ member: { key: 'm', projectDir: '/m' }, members: [], files: ['config/app.yml', 'app.js'], state: {} });
   const refs = (x, k) => `[${Array.from({ length: k }, () => x).join(', ')}]`;
-  // one scalar visited 150 000 times through aliases: under a key of event words (~10 s), a 10 KB URL (~3 s)
   const aliased = `a: &v "${'aB'.repeat(124)}"\nb: &l ${refs('*v', 1000)}\ntopic_${'sent_'.repeat(99)}x: ${refs('*l', 150)}\n`;
   const url = `a: &v "http://h/${'x'.repeat(10240)}"\nb: &l ${refs('*v', 1000)}\nc: ${refs('*l', 150)}\n`;
-  // two documents of 3 MB each: one budget spans the file
   const twoDocs = `a: &v "${'x'.repeat(10240)}"\nb: ${refs('*v', 300)}\n---\na: &v "${'x'.repeat(10240)}"\nb: ${refs('*v', 300)}\n`;
   for (const text of [aliased, url, twoDocs]) {
     const t0 = performance.now();
@@ -359,7 +356,6 @@ test('config-env: YAML aliases and a long parent key never multiply a file\'s pa
     assert.ok(performance.now() - t0 < 2000, `took ${(performance.now() - t0).toFixed(0)} ms`);
     assert.deepEqual(r.unresolved.map((u) => u.reason), ['parse error: config too large']);
   }
-  // a 64 KB JSON key over 2 000 leaves is 128 MB of flattened keys (a 400 KB key over 20 000 leaves ran out of memory)
   const leaves = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`q${i}`, 'v']));
   const { pairs } = configPairs('config/app.json', JSON.stringify({ ['k'.repeat(65536)]: leaves, ledger: { url: 'http://ledger:7000/api' } }));
   assert.deepEqual(pairs.map((p) => p.key), ['ledger.url']);

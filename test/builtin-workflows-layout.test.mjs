@@ -1,6 +1,3 @@
-// test/builtin-workflows-layout.test.mjs — no shipped graph draws one card over another. Walks every built-in graph
-// object, measuring each card as the canvas draws it: the label row above the box, then `nodeSize` over the real
-// sidecar ports. The old Shaper's derived graphs (its requirements variants, the Test writer) left with it (08-12a).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as builtins from '../src/core/graph/builtin-workflows.mjs';
@@ -15,7 +12,6 @@ import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { nodeSize, LABEL_H, NODE_W } from '../src/shared/graph/geometry.mjs';
 
-/** Cards side by side keep this much air; stacked cards keep the lower card's label row plus CLEAR_Y. */
 const CLEAR_X = 8;
 const CLEAR_Y = 1;
 
@@ -30,7 +26,6 @@ const SHIPPED = [
   GRAPH_SHAPER_WORKFLOW,
 ];
 
-/** Every pair of cards of `graph` that touch, as "a over b". */
 function collisions(graph) {
   const rects = graph.nodes.map((n) => {
     const p = ports(n);

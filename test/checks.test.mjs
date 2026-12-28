@@ -20,7 +20,6 @@ describe('checks catalog', () => {
       assert.ok(typeof c.title === 'string');
       assert.ok(['blocker', 'warn', 'info'].includes(c.severity));
       assert.ok(typeof c.fix === 'string');
-      // tool checks run per engine in engines.mjs
       assert.ok(c.scope === 'tool' ? c.run === null : typeof c.run === 'function', c.id);
     }
   });
@@ -109,7 +108,6 @@ describe('check results', () => {
       }).status,
       'fail',
     );
-    // text missing entirely → no reference found
     assert.strictEqual(check.run({ trackedSet: both, texts: {} }).status, 'fail');
   });
 });
@@ -196,12 +194,10 @@ describe('commands.* discovery', () => {
       }).status,
       'pass',
     );
-    // word outside a code span does not count
     assert.strictEqual(
       test.run({ ...base, texts: { 'AGENTS.md': 'please test it' } }).status,
       'fail',
     );
-    // substring of another word inside a span does not count
     assert.strictEqual(
       test.run({ ...base, texts: { 'AGENTS.md': 'use `latest`' } }).status,
       'fail',
@@ -233,7 +229,6 @@ describe('commands.* discovery', () => {
       lint.run({ manifests: { 'Cargo.toml': '' } }).status,
       'pass',
     );
-    // maven/gradle: no implicit lint pass
     assert.strictEqual(
       lint.run({ manifests: { 'pom.xml': '' }, texts: {} }).status,
       'fail',
@@ -261,7 +256,6 @@ describe('commands.* discovery', () => {
     assert.deepStrictEqual(build.run(py('[project]\nname="x"')), {
       status: 'skip',
     });
-    // an instruction mention still wins over n/a
     assert.strictEqual(
       build.run({
         ...py('[project]'),
@@ -269,7 +263,6 @@ describe('commands.* discovery', () => {
       }).status,
       'pass',
     );
-    // package.json without a build script is not excused by pyproject
     assert.strictEqual(
       build.run({
         manifests: { 'package.json': pkg({}), 'pyproject.toml': '' },
@@ -299,7 +292,6 @@ describe('deps.lockfile', () => {
       { status: 'skip' },
     );
     assert.deepStrictEqual(check.run({}), { status: 'skip' });
-    // a Makefile alone has no lockfile concept
     assert.deepStrictEqual(
       check.run({ manifests: { Makefile: '' }, trackedSet: new Set() }),
       { status: 'skip' },
@@ -453,7 +445,6 @@ describe('repo.map', () => {
       ...mono,
       texts: { 'CLAUDE.md': 'The a, b and c packages' },
     });
-    // single-letter basenames are matched as whole words
     assert.strictEqual(res.status, 'pass');
   });
 

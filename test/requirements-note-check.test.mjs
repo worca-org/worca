@@ -1,4 +1,3 @@
-// test/requirements-note-check.test.mjs — the best-effort note-vs-spec check, with a fake runner; never a real claude.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -108,12 +107,18 @@ test('an unreadable reply, a thrown call, a budget refusal and a missing feature
   assert.deepEqual(await checkNote(999999, 'a note', deps(fakeRunner([{ conflicts: [] }]))), SKIPPED);
 });
 
+test('a check whose reply cannot be read is charged: the call was paid for', async () => {
+  const f = feature();
+  assert.deepEqual(await checkNote(f.seq, 'a note', deps(fakeRunner(['not json at all'], 0.07))), SKIPPED);
+  assert.deepEqual(ledger(f.seq).map((r) => r.amount_usd), [0.07]);
+  assert.ok(Math.abs(getFeature(f.seq).costUsd - 0.07) < 1e-9);
+});
+
 test('a busy feature is skipped without a call', async () => {
   const f = feature();
   setContext('project', 'shop-1234abcd', { lookAtCode: false });
   let open;
   const gate = new Promise((r) => { open = r; });
-  // The job waits on its model list, then fails at once: it only has to be running while the check is asked.
   startOrientation(f.seq, { by: 'po' }, deps(fakeRunner([]), { listModels: async () => { await gate; throw new Error('stop'); } }));
   assert.equal(isBusy(f.seq), true);
   const r = fakeRunner([{ conflicts: [] }]);

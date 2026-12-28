@@ -1,6 +1,3 @@
-// The deck and video chrome (ui/public/design/kind-chrome.mjs) on its own, through test/helpers/design-kind-chrome.mjs:
-// while a round builds it owns only the `board` message the build doc lays its tiles out by (M9, L7.23). P4's model
-// draws the tiles; the rail and the film bar come in later tasks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -55,7 +52,6 @@ test('a change round from the run doc posts its board again', () => {
   assert.deepEqual(of('board').at(-1), of('board')[0]);
 });
 
-// Beyond the plan's list: Step 4's `lastBoard` rules.
 test('beyond the plan: a ready run doc posts nothing; a ready build doc with no board yet posts nothing', () => {
   const { chrome, of } = rig({ sections: [] });
   chrome.onFrameMessage({ t: 'ready', mode: 'build' });
@@ -93,10 +89,6 @@ test('beyond the plan: a board is recorded even when the frame was not ready to 
   chrome.destroy();
 });
 
-// A video's sound in the preview (SPEC D12, U5; Review Focus 8): the chrome owns the player. A run doc's `ready` loads
-// the tracks; play unlocks the elements inside the click; the frame's `time` drives them; leaving the run doc, picking,
-// a lost frame, a hidden tab and destroy stop them. The page has no media: each method defines an own `paused` and
-// records the call with the number of `play` posts the frame had by then.
 const TRACKS = JSON.parse(readFileSync(new URL('./fixtures/film-sound-cases.json', import.meta.url), 'utf8')).tracks;
 const DONE_SCENES = SCENES.slice(0, 3).map((s) => ({ ...s, status: 'done' }));
 const flush = () => new Promise((resolve) => setImmediate(resolve));

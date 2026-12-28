@@ -1,6 +1,3 @@
-// test/agent-icon-validate.test.mjs
-// The shared icon validators: uploaded images (PNG/SVG → data URL in `iconImage`)
-// and pasted markup (normalized into a clean 24×24 fragment). Pure, so no server.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -54,7 +51,6 @@ const refused = (r, code) => { assert.equal(r.ok, false, JSON.stringify(r)); ass
 
 test('checkIconFile: type is sniffed from content, size is on the decoded length', async () => {
   const pad = (len) => {
-    // a PNG made exactly `len` bytes by growing one tEXt chunk
     const base = png().length + 12;
     return png(chunk('tEXt', new Uint8Array(len - base)));
   };

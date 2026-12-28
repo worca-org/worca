@@ -1,5 +1,3 @@
-// test/cli-checkout-settings.test.mjs
-// `--no-checkout-settings` is Labs-gated (prReview): without the flag the CLI refuses before any run starts.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

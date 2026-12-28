@@ -1,4 +1,3 @@
-// test/pr-post.test.mjs — the verdict file, the PR address and the review host of `worca pr post`.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -6,7 +5,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { writeReview } from '../src/core/artifacts.mjs';
-import { buildReview } from '../src/core/automations.mjs';
+import { buildReview } from '../src/core/automation-reviews.mjs';
 import { MAX_VERDICT_BYTES, parseVerdictText, parsePrTarget, reviewHostFor, runVerdicts } from '../src/core/pr-post.mjs';
 
 useTempHome(after);

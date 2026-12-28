@@ -1,4 +1,3 @@
-// test/pr-template.test.mjs — the repo's PR template: lookup per forge, size cap, `Closes #` handling, fixed parts kept.
 import { test } from 'node:test';
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -15,9 +14,6 @@ import { _testing as gitSync } from '../src/core/git-sync.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// A fake git over { ref: { path: text } }: `ls-tree -z` lists one directory level with modes and ids (a `{ link }`
-// value is a symbolic link, mode 120000; a deeper path is a tree), and `readBlob` reads by id; `failRead` makes
-// every read fail. `readBlob.reads` records each read.
 function fakeGit(tree, { failRead = false } = {}) {
   const blobs = [];
   const oidOf = (text) => {
@@ -284,8 +280,6 @@ test('issue-line pattern: same lines as before, and linear on a long whitespace 
   assert.ok(performance.now() - t0 < 200, `took ${performance.now() - t0} ms`);
 });
 
-// ── Reading the template and the draft: comments and code blocks are not structure ──
-
 test('scanBlocks: each line is text, code or comment; the block that opened first wins', () => {
   assert.deepEqual(scanBlocks('a\n<!--\n```\nb\n-->\nc'), { states: ['text', 'text', 'comment', 'comment', 'comment', 'text'], open: null, fence: null });
   assert.deepEqual(scanBlocks(['```', '<!--', '```', 'x']), { states: ['code', 'code', 'code', 'text'], open: null, fence: null });
@@ -344,8 +338,6 @@ test('closeOpenBlocks: an open comment or fence is closed at the end; closed blo
 test('enforceTemplate: a `<!--` in inline code with no `-->` hides the rest of the template', () => {
   assert.equal(enforceTemplate('## A\nx', '## A\nUse `<!--` to hide\n## B\n'), '## A\nx');
 });
-
-// ── The checklist: the template's block, in its order and under its labels, with the draft's ticks ──
 
 test('enforceTemplate: a tick goes to the best match, exact first', () => {
   const tpl = '## Checklist\n- [ ] Tests pass on Linux\n- [ ] Tests pass on macOS\n';
@@ -408,8 +400,6 @@ test('enforceTemplate: an item that starts another, one text in two groups, rewo
     '## Checklist\nNothing to check.\n- [ ] A\n\n**Docs**\n- [ ] B\n\n## Next\nx');
 });
 
-// ── Fixed text: restored per paragraph, and only when the model added no word of its own ──
-
 const G = 'Please include a summary of the change and which issue is fixed. Please also include relevant motivation and context. List any dependencies that are required for this change.';
 const TERMS = 'By opening this pull request, you accept the DCO for this contribution, confirm your right to submit it under the license, and take responsibility for it.';
 const SHORT = 'By opening this PR, you accept DCO 1.1 for this contribution, confirm that you have the right to submit it under the MIT license, and take responsibility for it, including any AI-generated content.';
@@ -454,8 +444,6 @@ test('findPrTemplate: a template that is blank after the cut is not a template',
   assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], ...f }), null);
 });
 
-// Real git: a bare host whose default is `dev` (it also has `main`), a person's working copy that pushes to it,
-// and a clone with a run branch `worca/run`. The lookup runs on the default runners.
 const sh = (cwd, ...args) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
     { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull } });
@@ -484,7 +472,6 @@ function hostAndClone({ blobless = false } = {}) {
   };
   const hostAdds = (path, content) => { commit(work, path, content, `host: ${path}`); sh(work, 'push', '-q', 'origin', 'dev'); };
   const runAdds = (path, content) => commit(clone, path, content, `run: ${path}`);
-  // A clone always has origin/HEAD, and a fetch by git 2.48+ creates it again: remove it after the last fetch.
   const dropOriginHead = () => {
     sh(clone, 'remote', 'set-head', 'origin', '-d');
     assert.notEqual(spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/remotes/origin/HEAD'], { cwd: clone }).status, 0, 'origin/HEAD is missing');

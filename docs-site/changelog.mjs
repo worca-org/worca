@@ -1,21 +1,3 @@
-// The changelog part of the docs.worca.dev build.
-//
-// Source of truth, all under docs/changelog/:
-//   entries.json                   one record per release: version, since, date, artifact
-//   worca-app-v<version>.src.html  the page /worca-changelog wrote (a fragment: the
-//                                  Artifact host adds the document shell)
-//   shots/<version>/*              the screenshots the page references
-//
-// For each entry this writes dist/changelog/<version>/index.html — the page with a
-// real document shell (doctype, charset, viewport: served as-is it rendered in quirks
-// mode with no charset), a thin "all releases · previous · next" bar, and its images
-// copied next to it as files — plus dist/changelog/index.html, the list of releases
-// read from the pages themselves (hero sub + section headlines), so the list never
-// drifts from what the pages say.
-//
-// The self-contained, data-URI build of a page (inline-assets.mjs) is only for the
-// Artifact preview; it is not an input here and is not committed.
-
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -24,12 +6,6 @@ const SITE = 'https://docs.worca.dev';
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/**
- * Read and validate docs/changelog/entries.json against the pages on disk.
- * Every entry needs its .src.html, and every .src.html needs an entry — a page
- * without a record (or the reverse) fails the build instead of going missing.
- * @returns {Promise<{version:string, since:string, date:string, artifact?:string, src:string}[]>} newest first
- */
 export async function readEntries(changelogDir, srcNames) {
   const file = path.join(changelogDir, 'entries.json');
   let list;
@@ -60,10 +36,6 @@ export async function readEntries(changelogDir, srcNames) {
   return entries.sort((a, b) => compareVersions(b.version, a.version));
 }
 
-/**
- * What the release list shows for a page: its title, the hero's sub line, and one
- * headline per feature section (the hero and the receipts are left out).
- */
 export function pageSummary(html) {
   const title = /<title>([\s\S]*?)<\/title>/i.exec(html)?.[1].trim() ?? '';
   const sub = /<p class="sub">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '';
@@ -76,14 +48,8 @@ export function pageSummary(html) {
   return { title: inlineText(title), sub: inlineText(sub), sections };
 }
 
-/**
- * Point every local <img src> at a file next to the page and report which files to
- * copy. Paths resolve like inline-assets.mjs: relative to the page, then to the repo
- * root. Remote and data: sources are left alone.
- * @returns {{ html: string, assets: {from: string, name: string}[] }}
- */
 export function localizeImages(html, { pageDir, repoRoot }) {
-  const assets = new Map();   // name -> from
+  const assets = new Map();
   const missing = [];
   const out = html.replace(/(<img\b[^>]*?\bsrc=")([^"]+)(")/g, (m, pre, src, post) => {
     if (/^(data:|https?:|\/\/|\/)/i.test(src)) return m;
@@ -99,7 +65,6 @@ export function localizeImages(html, { pageDir, repoRoot }) {
   return { html: out, assets: [...assets].map(([name, from]) => ({ from, name })) };
 }
 
-/** Wrap a changelog fragment in a document shell and add the release bar. */
 export function docShell(fragment, { entry, summary, prev, next }) {
   const body = fragment.replace(/<title>[\s\S]*?<\/title>\s*/i, '');
   const url = `${SITE}/changelog/${entry.version}/`;
@@ -116,7 +81,6 @@ export function docShell(fragment, { entry, summary, prev, next }) {
     `<b>${esc(entry.version)}</b>` +
     link(next, 'next', next ? `${esc(next.version)} &rarr;` : '&rarr;') +
     `</span></nav>`;
-  // Tokens are the page's own (--card, --line, --ink-2, --mono); nothing on the page is restyled.
   const barCss =
     `.docs-bar{max-width:1280px;margin:0 auto;padding:12px 22px 0;display:flex;flex-wrap:wrap;gap:8px;` +
     `align-items:center;font:600 12px/1 var(--mono,ui-monospace,monospace);letter-spacing:.04em}` +
@@ -148,7 +112,6 @@ ${body}
 `;
 }
 
-/** The /changelog/ list page, from docs-site/src/changelog.html. */
 export function renderIndex(template, entries, vars) {
   const items = entries.map(({ entry, summary }, i) => {
     const href = `/changelog/${attr(entry.version)}/`;
@@ -172,10 +135,6 @@ export function renderIndex(template, entries, vars) {
   return fill(template, { ...vars, RELEASES: items }, new Set(['RELEASES']));
 }
 
-/**
- * Build every changelog page and the list into dist/changelog/.
- * @returns {Promise<{version:string}[]>} the entries, newest first
- */
 export async function buildChangelog({ repoRoot, dist, template, vars = {} }) {
   const changelogDir = path.join(repoRoot, 'docs', 'changelog');
   if (!existsSync(path.join(changelogDir, 'entries.json'))) return [];
@@ -194,8 +153,8 @@ export async function buildChangelog({ repoRoot, dist, template, vars = {} }) {
     const page = docShell(local.html, {
       entry,
       summary,
-      next: pages[i - 1]?.entry ?? null,   // newer
-      prev: pages[i + 1]?.entry ?? null,   // older
+      next: pages[i - 1]?.entry ?? null,
+      prev: pages[i + 1]?.entry ?? null,
     });
     await writeFile(path.join(out, 'index.html'), page);
   }
@@ -203,9 +162,6 @@ export async function buildChangelog({ repoRoot, dist, template, vars = {} }) {
   return entries;
 }
 
-// --- helpers ----------------------------------------------------------------
-
-/** Replace {{KEY}} slots; values are HTML-escaped unless the key is in `raw`. */
 export function fill(template, vars, raw = new Set()) {
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
     if (!(key in vars)) throw new Error(`Unknown template variable {{${key}}}`);
@@ -213,7 +169,6 @@ export function fill(template, vars, raw = new Set()) {
   });
 }
 
-/** Older pages open their sub with "Since 1.3.0: …" (or an em dash); the list shows the since beside it. */
 function listSub(sub) {
   const rest = sub.replace(/^Since \S+(?: —|:) /, '');
   return rest === sub ? sub : rest.charAt(0).toUpperCase() + rest.slice(1);
@@ -239,7 +194,6 @@ function formatDate(iso) {
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
-// semver-ish ordering: 1.2.0 > 1.2.0-rc.3 > 1.2.0-rc.2 > 1.1.1
 export function compareVersions(a, b) {
   const pa = parseVersion(a);
   const pb = parseVersion(b);

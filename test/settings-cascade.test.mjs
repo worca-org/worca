@@ -1,6 +1,3 @@
-// test/settings-cascade.test.mjs — the cascade resolver (plans/cascading-settings-design.md §4.1, §8 test 1):
-// project > user > team default > built-in per key, sparse inherit, an invalid layer skipped with one
-// warning, and no project (or a workspace run) skipping the project layer.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -27,12 +24,10 @@ after(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** settings.json as the user (or an older worca) left it — no validation on the way in. */
 const writeUser = (obj) => {
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify(obj));
 };
-/** The project row as a hand edit left it: raw JSON in project_config (replaces extra wholesale). */
 const writeProjectRow = ({ steps = {}, extra = {} } = {}) => {
   getDb();
   prepare(`INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES (?, ?, '[]', NULL, ?)
@@ -146,7 +141,6 @@ test('the registry: curated keys only, user-only keys refused, unknown ids throw
     assert.ok(!ids.includes(id), id);
     assert.equal(settingEntry(id), null, id);
   }
-  // Plan 2b (D17): Ask Worca's engine and model slots resolve by id, user-only, and are never listed.
   for (const id of ['askEngine', 'models.claude.ask', 'models.codex.ask']) {
     assert.ok(!ids.includes(id), id);
     assert.equal(settingEntry(id).userOnly, true, id);
@@ -190,7 +184,6 @@ test('Gemini CLI and Qwen Code: step slots only, like Cursor', () => {
 test('pr.open: project > team default > none; no user layer (settings.json is ignored)', () => {
   const doc = (fields) => writeTeamPolicyPrefs(projectKey(dir), { present: true, docKnown: true, slug: 'acme/cascade', headSha: 'abc1234', delegateTo: null, doc: { ...TEAM_DOC, fields }});
   assert.deepEqual(pick(resolveSetting('pr.open', { projectDir: dir })), { value: 'none', source: 'default' });
-  // Plan 08: pr.slices left the registry; a resolve of it is an unknown setting.
   assert.throws(() => resolveSetting('pr.slices', { projectDir: dir }), /unknown setting "pr\.slices"/);
   doc({ 'pr.open': { kind: 'default', value: 'ready' } });
   assert.deepEqual(pick(resolveSetting('pr.open', { projectDir: dir })), { value: 'ready', source: 'team' });
@@ -207,7 +200,6 @@ test('chat.sourceBranch: project only', async () => {
   const { chatSourceBranchMode } = await import('../src/core/settings-cascade.mjs');
   assert.deepEqual(pick(resolveSetting('chat.sourceBranch', { projectDir: dir })), { value: 'current', source: 'default' });
   assert.deepEqual(pick(resolveSetting('chat.sourceBranch')), { value: 'current', source: 'default' });
-  // A value left in settings.json by an older Worca is never read, and never an error.
   for (const stale of ['require', 'bogus']) {
     writeUser({ chat: { sourceBranch: stale } });
     for (const scope of [{ projectDir: dir }, null]) {
@@ -240,7 +232,6 @@ test('run.execEnv: user default, project override, the run wins, an invalid stor
   assert.deepEqual(resolveRunExecEnv({ explicit: ' e2b ', projectDir: dir }), { execEnv: 'e2b', source: 'run' });
   writeProjectRow({ extra: { settings: { execEnv: 'podman' } } });
   assert.deepEqual(resolveRunExecEnv({ projectDir: dir }), { execEnv: 'e2b', source: 'user' });
-  // A saved e2b default does not reach a run e2b cannot take: it stays local and says why.
   assert.deepEqual(resolveRunExecEnv({ workspace: true }),
     { execEnv: 'local', source: 'user', fallback: 'the saved E2B default does not apply to a workspace run; it runs locally' });
   assert.deepEqual(resolveRunExecEnv({ projectDir: dir, engine: 'codex' }), { execEnv: 'e2b', source: 'user' });
@@ -251,7 +242,6 @@ test('run.execEnv: user default, project override, the run wins, an invalid stor
     { execEnv: 'local', source: 'user', fallback: 'the saved E2B default does not apply to a Folder project; it runs locally' });
   assert.deepEqual(resolveRunExecEnv({ workMode: 'none' }),
     { execEnv: 'local', source: 'user', fallback: 'the saved E2B default does not apply to a run without a project; it runs locally' });
-  // An explicit per-run e2b is never rewritten: the start's preflight refuses it with a reason.
   assert.deepEqual(resolveRunExecEnv({ explicit: 'e2b', workspace: true }), { execEnv: 'e2b', source: 'run' });
 });
 

@@ -1,4 +1,3 @@
-// The helper call's cost chain and per-model step estimates (plans/requirements-9c-design.md D9, D14).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { costOfResult, addCost, stepEstimate, ratesFor } from '../src/core/helper-call/cost.mjs';

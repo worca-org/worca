@@ -1,7 +1,3 @@
-// test/ask-panel-skills.test.mjs — skills registry §6.8 (mockup board 8): the composer pill `Sets · N` (N = servers +
-// skills that start next turn), level 1 rows "3 servers · 1 skill · pinned", level 2 servers then skills with switches
-// (skipped rows disabled with their reason), a skill switch saved per chat as `<setId>|<skillId>` in mcpOff, the blocked
-// layer's muted line, the join notice's "Sets" link, and a Skill tool call in the transcript.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -146,10 +142,10 @@ test('level 2: Servers then Skills captions, skill switches by qualified name, s
     { name: 'a set without skills keeps today\'s rows (no caption); a skills-only set shows only the Skills caption', run: async () => {
       const { ctx } = setup();
       await openPicker(ctx);
-      drill(ctx, 3);                                                            // Shop: one server, no skill
+      drill(ctx, 3);
       assert.equal(pop(ctx).querySelector('.ask-pop-caption'), null);
       pop(ctx).querySelector('[data-ask-pane-back]').click();
-      drill(ctx, 2);                                                            // Docs: one skipped skill, no server
+      drill(ctx, 2);
       assert.deepEqual([...pop(ctx).querySelectorAll('.ask-pop-caption')].map((c) => c.textContent), ['Skills']);
       ctx.panel.destroy();
     } },
@@ -201,7 +197,7 @@ test('a skill switch: saved per chat as <setId>|<skillId> in mcpOff (preview + P
   await settle(ctx);
   assert.deepEqual(state.patches.at(-1), { mcpOff: { sets: [], members: [] } });
   pop(ctx).querySelector('[data-ask-pane-back]').click();
-  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();              // Billing off
+  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();
   await settle(ctx);
   drill(ctx, 1);
   assert.equal(sw().disabled, true);

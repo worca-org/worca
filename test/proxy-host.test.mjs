@@ -1,5 +1,3 @@
-// test/proxy-host.test.mjs — src/core/proxy-host.mjs, the corporate proxy's shared server logic (the /api/proxy
-// routes, the chat's proxy bridge and the proxy card). In-process: fakes for every io, the real proxyState.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProxyHost, TESTED_TTL_MS } from '../src/core/proxy-host.mjs';
@@ -8,20 +6,18 @@ import { assertNetworkProxyInput, mergeNetworkProxy } from '../src/core/settings
 const HASH = Buffer.from('8846f7eaee8fb117ad06bdd830b7586c', 'hex');
 const LOGIN = { id: 'lg1', domain: 'ACME', user: 'jdoe', ntHash: HASH, savedAt: '2026-10-20T08:00:00.000Z', rejected: null };
 
-function host({ settings = { upstream: 'http://proxy.acme.test:8080', auth: 'ntlm' }, login = LOGIN, egress = null, check, now } = {}) {
+function host({ settings = { upstream: 'http://proxy.acme.test:8080', auth: 'ntlm' }, login = LOGIN, egress = null, env = {}, check, now } = {}) {
   const calls = { rejected: [], reload: 0, saved: [] };
   let stored = { ...settings };
   const E = egress && { ...egress, reloadLogin: () => { calls.reload += 1; } };
   const h = createProxyHost({
     egress: () => E,
     io: {
-      env: () => ({}),
+      env: () => env,
       settings: () => ({ ...stored }),
       preview: (p) => { assertNetworkProxyInput(p); return mergeNetworkProxy(stored, p); },
       enabled: () => stored.enabled === true,
       ...(now ? { now } : {}),
-      // The REAL validation + merge, so a saved upstream is normalised to http://host:port exactly as
-      // setNetworkProxy stores it.
       saveNetworkProxy: async (p) => { calls.saved.push(p); assertNetworkProxyInput(p); stored = mergeNetworkProxy(stored, p); return { ...stored }; },
       readLogin: () => login,
       markLoginRejected: (id, o) => { calls.rejected.push([id, o]); return true; },
@@ -49,7 +45,6 @@ test('chatStatus never carries the NT hash, in any encoding', () => {
 
 test('status: a proxy started for the login in HTTPS_PROXY reports its state, not off', () => {
   const auto = { ...running('proxy.acme.test:8080'), autoStarted: true };
-  // The status names the HTTPS_PROXY upstream the auto-started proxy uses, never one left in settings.json.
   const st = createProxyHost({ egress: () => ({ ...running('proxy.env.test:8080'), autoStarted: true }),
     io: { env: () => ({ HTTPS_PROXY: 'http://jdoe:pw@proxy.env.test:8080' }), settings: () => ({ upstream: 'http://stale.acme.test:3128' }),
       enabled: () => false, readLogin: () => null } }).status();
@@ -59,6 +54,13 @@ test('status: a proxy started for the login in HTTPS_PROXY reports its state, no
   assert.equal(host({ egress: running('proxy.acme.test:8080') }).h.status().state, 'off', 'enabled unset and not auto-started: off');
 });
 
+test('while the local proxy stands in HTTPS_PROXY, the corporate proxy is still the one named there before', async () => {
+  const { h } = host({ settings: { enabled: true }, env: { HTTPS_PROXY: 'http://127.0.0.1:41000', WORCA_EGRESS_PROXY_URL: 'http://127.0.0.1:41000' },
+    egress: { ...running('proxy.env.test:8080'), sourceEnv: { HTTPS_PROXY: 'http://proxy.env.test:8080' } } });
+  assert.equal(h.status().upstream, 'proxy.env.test:8080');
+  assert.equal((await h.test()).body.upstream, 'proxy.env.test:8080');
+});
+
 test('chatStatus: enabled follows networkProxy.enabled', async () => {
   const { h } = host();
   assert.equal(h.chatStatus().enabled, false);
@@ -66,9 +68,14 @@ test('chatStatus: enabled follows networkProxy.enabled', async () => {
   assert.equal(h.chatStatus().enabled, false);
 });
 
+function onlyTheFirstBlocks(answer) {
+  const first = Promise.withResolvers();
+  let calls = 0;
+  return { check: async () => (calls++ ? answer : first.promise), release: () => first.resolve(answer) };
+}
+
 test('test(): NOT_CONFIGURED, UPSTREAM_INVALID, a candidate host, TEST_RUNNING', async () => {
   assert.equal((await host({ settings: {} }).h.test()).body.code, 'NOT_CONFIGURED');
-  // resolveUpstream answers {source, error} only when parseUpstreamUrl fails; https:// is the documented case.
   assert.equal((await host({ settings: { upstream: 'https://proxy.acme.test:8080' } }).h.test()).body.code, 'UPSTREAM_INVALID');
   assert.equal((await host({ settings: { upstream: 'http://proxy.acme.test:8080', auth: 'basic' }, login: null, egress: running('proxy.acme.test:8080') }).h.test()).status, 200);
   const other = host({ egress: running('old.acme.test:8080') });
@@ -76,10 +83,8 @@ test('test(): NOT_CONFIGURED, UPSTREAM_INVALID, a candidate host, TEST_RUNNING',
   assert.deepEqual([r.status, r.body.upstream], [200, 'proxy2.acme.test:3128'], 'the candidate is tested, not the running host');
   assert.equal(other.calls.saved.length, 0, 'a test writes nothing');
   assert.equal((await other.h.test({ auth: 'kerberos' })).status, 400);
-  let release; let checks = 0;
-  const done = { ok: true, upstream: { upstream: 'proxy.acme.test:8080' }, results: [] };
-  // Only the first check blocks: the one after the release must answer, or the test never ends.
-  const slow = host({ egress: running('proxy.acme.test:8080'), check: () => (checks++ ? Promise.resolve(done) : new Promise((r2) => { release = () => r2(done); })) });
+  const { check, release } = onlyTheFirstBlocks({ ok: true, upstream: { upstream: 'proxy.acme.test:8080' }, results: [] });
+  const slow = host({ egress: running('proxy.acme.test:8080'), check });
   const first = slow.h.test();
   assert.equal((await slow.h.test()).body.code, 'TEST_RUNNING');
   release(); await first;
@@ -101,10 +106,10 @@ test('R-sec-2: a pass older than TESTED_TTL_MS no longer satisfies the gate; an 
   let t = 1_000_000;
   const { h, calls } = host({ settings: { enabled: true, upstream: 'http://proxy.acme.test:8080', auth: 'none' }, login: null, now: () => t });
   const patch = { enabled: true, upstream: 'http://other.acme.test:3128', auth: 'none' };
-  await h.test(patch);                                                  // the chat tool's way: record false
+  await h.test(patch);
   assert.equal((await h.saveSettings(patch)).refused.body.code, 'UNTESTED');
   await h.test(patch, { record: true });
-  t += TESTED_TTL_MS + 60_000;                                          // 11 minutes later
+  t += TESTED_TTL_MS + 60_000;
   assert.equal((await h.saveSettings(patch)).refused.body.code, 'UNTESTED');
   assert.equal(calls.saved.length, 0, 'a refused save writes nothing');
   await h.test(patch, { record: true });
@@ -113,7 +118,7 @@ test('R-sec-2: a pass older than TESTED_TTL_MS no longer satisfies the gate; an 
 });
 
 test('architect-2-1: saving the running upstream again is never refused, also after a login change moved status().auth', async () => {
-  const running = { upstream: 'proxy.acme.test:8080', auth: 'auto' };   // status() after useLogin: auth 'auto', not the resolved mode
+  const running = { upstream: 'proxy.acme.test:8080', auth: 'auto' };
   const { h, calls } = host({ settings: { enabled: true, upstream: 'http://proxy.acme.test:8080' }, login: null,
     egress: { connector: { status: () => running } } });
   const r = await h.saveSettings({ enabled: true, upstream: 'http://proxy.acme.test:8080', noProxy: 'intranet.acme.test' });

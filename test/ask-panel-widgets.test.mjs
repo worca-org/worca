@@ -1,7 +1,3 @@
-// test/ask-panel-widgets.test.mjs — the panel's seam for a chat's widgets (plan 02 C7, 02-2a2): the aside beside the
-// conversation, the mount and its ctx, the `ask-widgets` signal for the chat on screen, relayout on every change of
-// the page's width, a reload after a reconnect, destroy. `makePanel` with a stub `chatWidgets`; the column module
-// itself is test/ui-chat-widgets-column.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';
@@ -15,7 +11,6 @@ const chatRow = (id) => ({ id, title: id, createdAt: 't', updatedAt: 't', model:
 const said = (id) => ({ id: `askm_u${id.slice(-7)}0`, threadId: id, seq: 1, role: 'user', text: 'hello', blocks: [], status: null, createdAt: 't' });
 const ATT = { id: 'att_00000001', name: 'brief.md', bytes: 12, kind: 'text', mime: 'text/markdown' };
 
-/** A stub `chatWidgets` host that records its mount and every call on the handle; `sheet.open` is what `sheetOpen()` answers. */
 function stubWidgets() {
   const log = { mounts: [], calls: [] };
   const sheet = { open: false };
@@ -36,7 +31,6 @@ function stubWidgets() {
   return { host, log, count, sheet };
 }
 
-/** `more[threadId]`: rows the chat's GET answers after its first message (a card a press posted, 02-4). */
 function rig({ widgets = stubWidgets(), innerWidth = 1440, resizeObserver = false, now = undefined, more = {} } = {}) {
   const ctx = makePanel({
     innerWidth,
@@ -72,8 +66,6 @@ test('panel: the aside sits after the conversation, last on the page (no run pan
   const { slots, ctx: wctx } = ctx.widgets.log.mounts[0];
   assert.equal(slots.page, page);
   assert.equal(slots.column, aside);
-  // 02-3: the sheet's scrim right after the aside, hidden; the chip in the dock before the queue; the head's slot after
-  // the head's meter, before the tool icons.
   assert.equal(slots.scrim, page.querySelector(':scope > div.chat-widgets-scrim'));
   assert.equal(slots.scrim.hidden, true);
   const chip = slots.chip;
@@ -114,7 +106,6 @@ test('panel: the ctx reads the open chat, its attachments, and the widths', asyn
   assert.equal(wctx.view(), 'thread');
   assert.deepEqual(wctx.attachment(ATT.id), ATT);
   assert.equal(wctx.attachment('att_99999999'), null);
-  // jsdom lays nothing out: the widths read 0 until a box is faked.
   const page = pageOf(ctx);
   const hist = page.querySelector(':scope > [data-chat-history]');
   hist.getBoundingClientRect = () => ({ width: 340, height: 0, top: 0, left: 0, right: 340, bottom: 0 });
@@ -138,7 +129,7 @@ test('panel: ask-widgets reaches the widgets only for the chat on screen', async
 
 test('panel: a resize, the Chats list and a host change call relayout', async () => {
   const ctx = rig({ resizeObserver: true });
-  await openChat(ctx, CHAT_A);   // onWinResize returns while the panel is closed
+  await openChat(ctx, CHAT_A);
   const n = () => ctx.widgets.count('relayout');
   let before = n();
   ctx.window.dispatchEvent(new ctx.window.Event('resize'));
@@ -199,7 +190,6 @@ test('panel: opening the Chats overlay closes the sheet; closeChats closes only 
   wctx.closeChats();
   assert.equal(page.dataset.history, 'closed', 'the sheet\'s open closes the Chats overlay');
   ctx.panel.destroy();
-  // At 1440 the Chats list pushes the page: opening it never closes the sheet, and closeChats leaves it open.
   const wide = rig({ innerWidth: 1440 });
   await openChat(wide, CHAT_A);
   wide.widgets.sheet.open = true;
@@ -216,7 +206,7 @@ test('panel: Escape closes the sheet first, before the Chats overlay', async () 
   ctx.panel.open();
   const page = pageOf(ctx);
   ctx.panel.setHistoryOpen(true, { persist: false });
-  ctx.widgets.sheet.open = true;   // (in the app the sheet's open closed the overlay; both open here to prove the order)
+  ctx.widgets.sheet.open = true;
   const before = ctx.widgets.count('closeSheet');
   const esc = () => {
     const e = new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -232,8 +222,6 @@ test('panel: Escape closes the sheet first, before the Chats overlay', async () 
   ctx.panel.destroy();
 });
 
-// ---- 02-4: the wait inside revealCard (C7, README S10; Δ1) ----
-
 const PROPOSAL = {
   target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj',
   workspaceId: null, workspaceName: null, members: null,
@@ -241,12 +229,10 @@ const PROPOSAL = {
   brief: 'Build the plans', title: 'Build all', sourceBranch: 'dev', featureBranch: 'worca/build-all', sourceBranchByKey: null,
   note: '', attachments: [],
 };
-/** The assistant row a press posts (S11 step 5): one proposed card, marked with its button. */
 const pressed = (threadId, cardId, n) => ({
   id: `askm_a${String(n).padStart(7, '0')}`, threadId, seq: 1 + n, role: 'assistant', text: '', status: 'done', createdAt: 't',
   blocks: [{ kind: 'card', id: cardId, state: 'proposed', card: PROPOSAL, from: { widget: 'plans', button: 'build-all' } }],
 });
-/** Records every scrollIntoView by the card id it was called on (jsdom draws nothing). */
 function scrolls(ctx) {
   const seen = [];
   ctx.window.HTMLElement.prototype.scrollIntoView = function scrollIntoView() { seen.push(this.dataset.cardId || this.className); };
@@ -279,26 +265,22 @@ test('panel: revealCard waits for the card\'s first paint', async () => {
   await post(ctx, { ...said(CHAT_A), id: 'askm_u0000009', seq: 9, text: 'later' });
   assert.deepEqual(seen, ['card_1a2b3c4d'], 'once: a later flush does not scroll to it again');
 
-  // A card built after 5,000ms is not revealed.
   assert.equal(reveal('card_2b3c4d5e'), false);
   clock.t += 5001;
   await post(ctx, pressed(CHAT_A, 'card_2b3c4d5e', 2));
   assert.ok(cardEl(ctx, 'card_2b3c4d5e'), 'built');
   assert.deepEqual(seen, ['card_1a2b3c4d'], 'too late: not scrolled to');
 
-  // Within the window still: 4,999ms later it is.
   assert.equal(reveal('card_3c4d5e6f'), false);
   clock.t += 4999;
   await post(ctx, pressed(CHAT_A, 'card_3c4d5e6f', 3));
   assert.deepEqual(seen, ['card_1a2b3c4d', 'card_3c4d5e6f']);
 
-  // A second call replaces the first.
   reveal('card_4d5e6f70');
   reveal('card_5e6f7081');
   await post(ctx, pressed(CHAT_A, 'card_4d5e6f70', 4));
   await post(ctx, pressed(CHAT_A, 'card_5e6f7081', 5));
   assert.deepEqual(seen, ['card_1a2b3c4d', 'card_3c4d5e6f', 'card_5e6f7081'], 'only the newer call is kept');
-  // A card already painted is revealed at once and ends any wait.
   reveal('card_6f708192');
   assert.equal(reveal('card_1a2b3c4d'), true);
   await post(ctx, pressed(CHAT_A, 'card_6f708192', 6));
@@ -312,14 +294,12 @@ test('panel: a waiting reveal ends on a switch to another chat and survives a re
   await openChat(ctx, CHAT_A);
   const seen = scrolls(ctx);
   const reveal = ctx.widgets.log.mounts[0].ctx.revealCard;
-  // Press, switch, release: chat A's card is in its snapshot when A opens again, and is not scrolled to.
   reveal('card_1a2b3c4d');
   await openChat(ctx, CHAT_B);
   more[CHAT_A] = [pressed(CHAT_A, 'card_1a2b3c4d', 1)];
   await openChat(ctx, CHAT_A);
   assert.ok(cardEl(ctx, 'card_1a2b3c4d'), 'the card is painted');
   assert.deepEqual(seen, [], 'the switch ended the wait');
-  // Press, reload, release: the same chat read again (a reconnect) keeps the wait.
   reveal('card_2b3c4d5e');
   more[CHAT_A].push(pressed(CHAT_A, 'card_2b3c4d5e', 2));
   ctx.panel.onHello([]);
@@ -329,9 +309,6 @@ test('panel: a waiting reveal ends on a switch to another chat and survives a re
   ctx.panel.destroy();
 });
 
-// ---- chat flow C12: a run card's Answer reveals that run's open question ----
-
-/** An assistant row holding one run question card. */
 const asks = (threadId, cardId, n, { run = '3f9a1c2e', runId = 'r7', state = 'proposed' } = {}) => ({
   id: `askm_a${String(n).padStart(7, '0')}`, threadId, seq: 1 + n, role: 'assistant', text: '', status: 'done', createdAt: 't',
   blocks: [{ kind: 'card', id: cardId, state, card: { type: 'run-question', run, runId, questionId: `q${n}`, summary: `Question ${n}` } }],

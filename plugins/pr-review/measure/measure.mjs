@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// plugins/pr-review/measure/measure.mjs — measure the review on a set of planted defects and real pull requests,
-// in silent mode, and write a report. Usage:
-//   node plugins/pr-review/measure/measure.mjs --set <file> [--set <file> …] --out <dir> [--worca <bin>]
-//     [--workflow <id>] [--bar <file>] [--judgements <file>] [--only <caseId>] [--tolerance <n>] [--keep]
-//     [--from <report.json>]
-// Exit: 0 the report is written, 1 it is written and a limit of the bar failed, 2 usage or an invalid file (nothing runs).
 import { spawn as nodeSpawn } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -30,7 +24,6 @@ const OPTIONS = {
 const USAGE = 'usage: measure.mjs --set <file> [--set <file> …] --out <dir> [--worca <bin>] [--workflow <id>] [--bar <file>] [--judgements <file>] [--only <caseId>] [--tolerance <n>] [--keep] [--from <report.json>]';
 const DEFAULT_WORKFLOW = 'wfp_pr-review_default';
 
-/** The review a dry run rendered, as the file a person reads: the body, then each inline comment. */
 function reviewMd(review) {
   const comments = (review.comments ?? []).flatMap((c) => ['', `#### ${c.path}${c.line ? `:${c.line}` : ''}`, '', c.body]);
   return [`Event: ${review.event}`, '', review.body, ...(comments.length ? ['', '---', '', '### Inline comments', ...comments] : []), ''].join('\n');
@@ -87,7 +80,6 @@ export async function main(argv, { spawn = nodeSpawn, env = process.env, log = (
 
   let report;
   if (prior) {
-    // Score a finished measurement again (new judgements, bar or tolerance): no review runs.
     const rows = cases.flatMap((c) => prior.rows.filter((r) => r.id === c.id).map((r) => scoreRow({ ...r }, c, { tolerance, judgements: marks(c) })));
     if (!rows.length) return fail(`${values.from} has no row for these cases`);
     report = { version: 1, workflow: prior.workflow, startedAt: prior.startedAt, cli: prior.cli, tolerance, bar, rows };
@@ -104,7 +96,7 @@ export async function main(argv, { spawn = nodeSpawn, env = process.env, log = (
       } catch { done(null); }
     });
     const rows = [];
-    for (const c of cases) {   // one at a time: parallel runs would distort the cost and time figures
+    for (const c of cases) {
       log(`${c.id}: running`);
       const row = await runCase(c, { worcaBin, workflow, scratch, env, spawn, tolerance, judgements: marks(c) });
       log(`${c.id}: ${row.error ? `error: ${row.error}` : row.outcome}`);

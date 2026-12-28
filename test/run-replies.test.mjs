@@ -1,4 +1,3 @@
-// test/run-replies.test.mjs — isSilentRunReply (plan 06 C14, D17): a woken reply with no text and no card is not drawn.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isSilentRunReply } from '../src/shared/run-replies.mjs';

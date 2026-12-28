@@ -1,5 +1,3 @@
-// Plan 08, C7 (08-5, S28): every unknown id answers one sentence, the seven old Shaper ids too. Their constants left in
-// 08-12a (D11), so the general text answers them and `readWorkflow` reads none of them.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';

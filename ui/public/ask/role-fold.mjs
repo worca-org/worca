@@ -1,11 +1,6 @@
-// ui/public/ask/role-fold.mjs — the per-role fold of a role review (#990 slice 3): one check row per role with its
-// fixed / disputed / open counts, and a Show over its findings. The plan card and the gate card of a role-review loop
-// draw it. Moved out of ui/public/shape/role-rows.mjs (plan 08, slice 08-2); the old file re-exports both functions.
 import { roleSummaries, reviewedLine } from '../../../src/shared/review/role-review.mjs';
 import { fold, buildCheckFold } from './check-row.mjs';
-
-const el = (doc, tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const button = (doc, cls, text) => { const b = el(doc, 'button', cls, text); b.type = 'button'; return b; };
+import { button, h as el } from '../dom.mjs';
 
 function statusOf(f) {
   if (f.status === 'fixed') return { cls: ' fixed', text: Number.isFinite(f.fixedIn) ? `fixed in v${f.fixedIn}` : 'fixed' };
@@ -13,7 +8,6 @@ function statusOf(f) {
   return { cls: '', text: 'open' };
 }
 
-/** A role's findings: a 2px severity chip, the plan section, the one-line fix, its status, and a disputed one's reason. */
 export function findingList(doc, findings, sectionFallback) {
   const list = el(doc, 'ul', 'plan-findings'); list.hidden = true;
   for (const f of findings) {
@@ -29,9 +23,6 @@ export function findingList(doc, findings, sectionFallback) {
   return list;
 }
 
-/** The folded role line (`Reviewed by N roles · K open`) and its rows; null without a review. A row gets `!` when a
- *  critical or major finding is open, and a Show folded over its findings. `node` reads that node's rounds (a code
- *  review's), else the plan's. */
 export function buildRoleFold(doc, roleReviews, { sectionFallback = 'Plan', node } = {}) {
   const scope = node === undefined ? {} : { node };
   const roles = roleSummaries(roleReviews, scope);
@@ -48,7 +39,7 @@ export function buildRoleFold(doc, roleReviews, { sectionFallback = 'Plan', node
     }
     if (!r.findings.length) return;
     const list = findingList(doc, r.findings, sectionFallback);
-    const show = fold(button(doc, 'btn btn-sm plan-check-show', 'Show'), list);
+    const show = fold(button(doc, 'Show', { size: 'sm', cls: 'plan-check-show' }), list);
     show.addEventListener('click', (e) => { e.stopPropagation(); show.textContent = list.hidden ? 'Show' : 'Hide'; });
     row.appendChild(show);
     row.after(list);

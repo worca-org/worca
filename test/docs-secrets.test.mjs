@@ -1,5 +1,3 @@
-// test/docs-secrets.test.mjs — docs/secrets.md covers the vault's 11 topics, the three statements the owner asked for,
-// the four commands, and the pages that point to it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

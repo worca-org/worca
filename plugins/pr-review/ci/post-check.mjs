@@ -1,6 +1,3 @@
-// plugins/pr-review/ci/post-check.mjs — the Post job: post the review the Review job left (through
-// `worca pr post`, which validates it) and publish the "PR review" check from the outcome. Nothing here
-// reads the verdict's text. Runs with a write token and no model key; every call is an argv array, no shell.
 // Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false>.
 // Exit: 0 once the check is published, 1 when the check-run call fails, 2 on a bad argument.
 import { readFileSync, statSync } from 'node:fs';
@@ -28,7 +25,6 @@ function readOutcome(dir) {
   return parsed.ok ? parsed.outcome : { invalid: parsed.error };
 }
 
-// Only the enum `verdict` field of the file `worca pr post` has already accepted; never its text.
 function readVerdictField(dir) {
   const file = join(dir, 'verdict.json');
   try {

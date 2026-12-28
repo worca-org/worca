@@ -1,6 +1,3 @@
-// test/ask-chat-context.test.mjs — worca Chat R4 on the server: the Chat page's context ({view:'chat'} plus the run its
-// panel shows) passes validateClientContext as it is, earns no page chip, and names its view in the [worca context]
-// block. It pins acceptance that already holds at c45cc012 (VIEW_RE is a slug), so no server change is needed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateClientContext, buildContextHeader } from '../src/core/ask/prompt.mjs';

@@ -1,6 +1,3 @@
-// Plan 08, 08-12a (C14, S2, D12): the old Shaper's tables and columns leave the schema lists. A new database gets none
-// of them; a database that has them keeps them and their rows (no table and no column is dropped). The round index
-// stays: plain runs' rounds use it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -18,7 +15,6 @@ after(() => {
   for (const h of homes) rmSync(h, { recursive: true, force: true });
 });
 
-/** A fresh home and its database, migrated to the current schema. */
 function freshDb() {
   const home = mkdtempSync(join(tmpdir(), 'worca-cc-schema-lists-'));
   homes.push(home);

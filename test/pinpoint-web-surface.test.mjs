@@ -1,4 +1,3 @@
-// Pinpoint's `web` surface: the browser extension's selection on a web page.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validatePinpointInput, buildExplainPrompt } from '../src/core/pinpoint.mjs';

@@ -1,10 +1,6 @@
-// test/live/scenarios/85-connections.mjs — harness ⟂ provider ⟂ model (src/shared/connections.mjs), on the real CLI.
-// A model's harnesses follow from its connection; a usage limit is whoever's allowance ran out (the harness's own
-// sign-in, or a provider's); a resume can pick another model, and every remaining step runs on it.
 import { SUBTRACT_TASK, checkRunDone, checkRunBookkeeping, checkCalcRun } from '../lib/checks.mjs';
 import { implementOnly, nodeTaps, flagOf, fakeGateway } from '../lib/scenario-kit.mjs';
 
-/** A provider model on a local OpenAI-compatible endpoint (keyless: a local base URL), added through the API. */
 async function addEndpointModel(t, entry) {
   const srv = await t.sb.server();
   try {
@@ -35,7 +31,6 @@ export default [
         t.check('the ChatGPT built-in stays Codex\'s', JSON.stringify(row('gpt-5.5').harnesses) === '["codex"]', JSON.stringify(row('gpt-5.5').harnesses));
         t.check('a Claude built-in stays Claude Code\'s', JSON.stringify(row('claude-haiku-4-5').harnesses) === '["claude"]', JSON.stringify(row('claude-haiku-4-5').harnesses));
 
-        // R6: the Codex built-in's id is its sign-in's; a gateway serving the same model takes an id of its own.
         const env = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 'live-dummy' };
         const twin = await srv.api('POST', '/api/models', { id: 'gpt-5.5', label: 'GPT via my gateway', env });
         t.note(`POST gpt-5.5 via env → ${twin.status} ${twin.text.slice(0, 220)}`);
@@ -43,7 +38,6 @@ export default [
         const named = await srv.api('POST', '/api/models', { id: 'gw-gpt-5.5', label: 'GPT via my gateway', env: { ...env, ANTHROPIC_MODEL: 'gpt-5.5' } });
         t.check('R6: the suggested id is accepted, sending gpt-5.5 on the wire', named.status === 200, named.text.slice(0, 300));
 
-        // A resume's model must be one the run's harness can run.
         const bad = await srv.api('POST', '/api/resume', { pipelineId: 'nope0000', model: 'gpt-5.6-sol' });
         t.note(`POST /api/resume unknown run + model → ${bad.status} ${bad.text.slice(0, 160)}`);
         t.check('resume API: a bad model or run is a 4xx, never a 500', bad.status >= 400 && bad.status < 500, bad.text.slice(0, 200));
@@ -56,7 +50,6 @@ export default [
     title: 'a provider\'s usage limit pauses naming the provider, offers no harness switch; resume --model finishes on another model',
     tier: 'core', models: 'cheap',
     async run(t) {
-      // An OpenAI-compatible endpoint whose allowance is spent: every request is a 429 that says so.
       const gw = await fakeGateway({ status: 429, body: { error: { type: 'rate_limit_exceeded', code: 'rate_limit_exceeded', message: "You've hit your usage limit for this period, it resets 6pm" } } });
       try {
         await addEndpointModel(t, { id: 'live-gw', label: 'Live gateway', upstream: { provider: 'openai', api: 'openai-chat', model: 'gw-model', baseUrl: `${gw.url}/v1` } });

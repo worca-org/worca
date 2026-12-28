@@ -1,12 +1,10 @@
-// test/channel-protocol.test.mjs — frame vocabulary + message contracts
-// (chat-connectivity-design.md §4.4) and the redaction layer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isValidSegment, isValidMessage, isValidIncoming, isValidFrame,
   encodeFrame, decodeFrame, MAX_FRAME_BYTES, HOST_FRAMES,
 } from '../src/core/chat/channel-protocol.mjs';
-import { redactSecrets } from '../src/core/chat/redact.mjs';
+import { redactMessengerTokens } from '../src/core/chat/redact.mjs';
 
 const MSG = { title: 'Run done', body: [{ kind: 'text', value: 'ok' }], severity: 'success' };
 const HELLO = {
@@ -26,8 +24,8 @@ test('segment/message/incoming validators (ported adapter.js contract)', () => {
   assert.equal(isValidMessage({ ...MSG, body: [{ kind: 'nope', value: '' }] }), false);
 
   assert.equal(isValidIncoming({ chatId: '42', userId: 'u1', text: '/status', meta: {} }), true);
-  assert.equal(isValidIncoming({ chatId: '42', userId: 'u1', text: '/status' }), true); // meta optional
-  assert.equal(isValidIncoming({ chatId: '', userId: 'u1', text: 'x' }), false);       // empty chatId
+  assert.equal(isValidIncoming({ chatId: '42', userId: 'u1', text: '/status' }), true);
+  assert.equal(isValidIncoming({ chatId: '', userId: 'u1', text: 'x' }), false);
   assert.equal(isValidIncoming({ chatId: '42', text: 'x' }), false);
 });
 
@@ -64,8 +62,8 @@ test('encode/decode round-trip; oversize refused both ways', () => {
   assert.equal(decodeFrame(JSON.stringify(big)), null);
 });
 
-test('redactSecrets scrubs every platform credential shape', () => {
-  const red = redactSecrets([
+test('redactMessengerTokens scrubs every platform credential shape', () => {
+  const red = redactMessengerTokens([
     'https://api.telegram.org/bot123456789:AAHnbEXAMPLEsecretEXAMPLEsecretEXAMPLE/getMe',
     'https://hooks.slack.com/services/T0ABC123/B0DEF456/XyZ123abc456',
     'xoxb-1234567890-abcdefghij', 'xapp-1-A123-xyz',
@@ -82,10 +80,9 @@ test('redactSecrets scrubs every platform credential shape', () => {
   assert.match(red, /bot<redacted>/);
   assert.match(red, /Bearer <redacted>/);
   assert.match(red, /client_secret=<redacted>/);
-  assert.equal(redactSecrets('plain message, no secrets'), 'plain message, no secrets');
+  assert.equal(redactMessengerTokens('plain message, no secrets'), 'plain message, no secrets');
 });
 import { isValidControls, isValidInteraction, isValidSendOptions, CONTROL_LIMITS, MAX_CHAT_ID } from '../src/core/chat/channel-protocol.mjs';
-import * as vendored from '../plugins/discord-chat/lib/message.mjs';
 
 const REF = 'AbCdEfGhIjKlMnOpQrStUvWx';
 const CMSG = (controls) => ({ title: null, body: [{ kind: 'markdown', value: 'x' }], severity: 'info', controls });
@@ -99,17 +96,15 @@ test('controls: buttons, link, select, modal spec; limits refuse', () => {
     { kind: 'select', ref: REF.replace('A', 'C'), placeholder: 'Pick one', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B', description: 'second' }] },
   ];
   assert.equal(isValidControls(ok), true);
-  for (const impl of [isValidMessage, vendored.isValidMessage]) {
-    assert.equal(impl(CMSG(ok)), true);
-    assert.equal(impl(CMSG(undefined)), true, 'controls are optional');
-    assert.equal(impl(CMSG([{ kind: 'button', ref: 'short', label: 'x', style: 'primary' }])), false, 'ref shape');
-    assert.equal(impl(CMSG([{ kind: 'link', label: 'x', url: 'javascript:alert(1)' }])), false, 'link scheme');
-    assert.equal(impl(CMSG([{ kind: 'select', ref: REF, options: [] }])), false, 'empty select');
-    assert.equal(impl(CMSG([{ kind: 'select', ref: REF, options: Array.from({ length: 26 }, (_, i) => ({ value: `v${i}`, label: `L${i}` })) }])), false, '26 options');
-    assert.equal(impl(CMSG(Array.from({ length: CONTROL_LIMITS.controls + 1 }, (_, i) => ({ kind: 'link', label: `l${i}`, url: 'https://x.example' })))), false, 'too many');
-    assert.equal(impl(CMSG([{ kind: 'button', ref: REF, label: 'x', style: 'blurple' }])), false, 'style');
-    assert.equal(impl(CMSG([{ kind: 'button', ref: REF, label: 'x', style: 'primary', modal: { title: 'x'.repeat(46), fields: [] } }])), false, 'modal title');
-  }
+  assert.equal(isValidMessage(CMSG(ok)), true);
+  assert.equal(isValidMessage(CMSG(undefined)), true, 'controls are optional');
+  assert.equal(isValidMessage(CMSG([{ kind: 'button', ref: 'short', label: 'x', style: 'primary' }])), false, 'ref shape');
+  assert.equal(isValidMessage(CMSG([{ kind: 'link', label: 'x', url: 'javascript:alert(1)' }])), false, 'link scheme');
+  assert.equal(isValidMessage(CMSG([{ kind: 'select', ref: REF, options: [] }])), false, 'empty select');
+  assert.equal(isValidMessage(CMSG([{ kind: 'select', ref: REF, options: Array.from({ length: 26 }, (_, i) => ({ value: `v${i}`, label: `L${i}` })) }])), false, '26 options');
+  assert.equal(isValidMessage(CMSG(Array.from({ length: CONTROL_LIMITS.controls + 1 }, (_, i) => ({ kind: 'link', label: `l${i}`, url: 'https://x.example' })))), false, 'too many');
+  assert.equal(isValidMessage(CMSG([{ kind: 'button', ref: REF, label: 'x', style: 'blurple' }])), false, 'style');
+  assert.equal(isValidMessage(CMSG([{ kind: 'button', ref: REF, label: 'x', style: 'primary', modal: { title: 'x'.repeat(46), fields: [] } }])), false, 'modal title');
 });
 
 test('send options and interaction frames', () => {
@@ -122,7 +117,6 @@ test('send options and interaction frames', () => {
   assert.equal(isValidInteraction({ ...evt, kind: 'modal', values: undefined, fields: { text: 'hi' } }), true);
   assert.equal(isValidInteraction({ ...evt, ref: 'bad ref' }), false);
   assert.equal(isValidInteraction({ ...evt, values: [7] }), false);
-  // A Teams reply chain: `<channel>;messageid=<root>` is 72 chars, past the old 64-char cap.
   const teamsThread = '19:0a1b2c3d4e5f60718293a4b5c6d7e8f9@thread.tacv2;messageid=1700000000001';
   assert.equal(MAX_CHAT_ID, 256);
   assert.equal(isValidInteraction({ ...evt, chatId: teamsThread }), true);
@@ -213,15 +207,15 @@ test('history frame: a chat, the message to read before, and a 1..50 limit', () 
 
 test('worker file fetch: an attachment has exactly one of url | ref | unavailable; file and file-chunk frames are bounded', async () => {
   const { isValidAttachmentRef, isValidIncoming, FILE_REF_RE, FILE_LIMITS, INBOUND_LIMITS, WORKER_FRAMES } = await import('../src/core/chat/channel-protocol.mjs');
-  const REF = 'Ab3_-'.repeat(5);   // 25 chars
+  const REF = 'Ab3_-'.repeat(5);
   const base = { name: 'plan.md', contentType: 'text/markdown', size: 12 };
   assert.ok(FILE_REF_RE.test(REF));
   assert.equal(isValidAttachmentRef({ ...base, ref: REF }), true);
   assert.equal(isValidAttachmentRef({ ...base, size: 0, unavailable: 'a SharePoint file link' }), true);
   assert.equal(isValidAttachmentRef({ ...base, url: 'https://cdn.discordapp.com/a/b/plan.md' }), true, 'the Discord path is unchanged');
   for (const bad of [
-    { ...base },                                                         // no source
-    { ...base, ref: REF, url: 'https://cdn.discordapp.com/x' },          // two sources
+    { ...base },
+    { ...base, ref: REF, url: 'https://cdn.discordapp.com/x' },
     { ...base, ref: REF, unavailable: 'x' },
     { ...base, ref: 'short' }, { ...base, ref: 'a'.repeat(129) }, { ...base, ref: `${REF}/../x` }, { ...base, ref: 7 },
     { ...base, unavailable: '' }, { ...base, unavailable: 'x'.repeat(INBOUND_LIMITS.unavailable + 1) }, { ...base, unavailable: 3 },

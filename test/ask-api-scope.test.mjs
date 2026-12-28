@@ -1,8 +1,6 @@
-// test/ask-api-scope.test.mjs — P4 chat scope on the server (CONTRACT §4). Harness = ask-api-threads.test.mjs's.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 
@@ -11,6 +9,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { scopeRefusalText, noProjectRunText, scopeEventPrompt } from '../src/core/ask/scope.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
+after(endTurnsAndServer);
 useTempHome(after);
 
 let homeDir, srv, base, wsBase, mod, prevHome;
@@ -35,12 +34,11 @@ before(async () => {
   wsBase = `ws://127.0.0.1:${port}/ws`;
 });
 
-after(async () => {
+const waitForEveryTurnWhileTheMockIsOn = () => waitFor(() => [...mod._testing.askJobs.values()].every((j) => j.status !== 'running'));
+
+async function endTurnsAndServer() {
+  await waitForEveryTurnWhileTheMockIsOn();
   if (srv) {
-    // A RED WS test never reaches ws.close(), and an upgraded socket is NOT
-    // destroyed by closeAllConnections() — server.close()'s callback then never
-    // fires and the file hangs in teardown. Bound the wait so the failures
-    // actually print (pair the red run with --test-force-exit).
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
       new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
@@ -50,23 +48,22 @@ after(async () => {
   delete process.env.WORCA_MOCK;
   await rm(homeDir, { recursive: true, force: true });
   for (const d of [androidDir, iosDir]) if (d) await rm(d, { recursive: true, force: true });
-});
+}
 
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const patch = (p, body) => fetch(`${base}${p}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify(body) });
 const del = (p) => fetch(`${base}${p}`, { method: 'DELETE' });
-// Mock turns started by earlier tests may still be running; the global cap (3) answers 429 until they end.
 const idle = async () => {
   for (let i = 0; i < 500 && [...mod._testing.askJobs.values()].some((j) => j.status === 'running'); i++) await new Promise((r) => setTimeout(r, 10));
 };
 
-let store, android, ios, androidDir, iosDir;   // set in before(), after the dynamic server import (same module instances); after() removes the two dirs
+let store, android, ios, androidDir, iosDir;
 const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
 const ROOM = 'The room photo on the booking screen is tiny on tablets. Make it bigger.';
 function openWs() {
   const frames = [];
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* binary */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   return { ws, frames, opened: new Promise((r) => ws.once('open', r)) };
 }
 const waitFor = async (fn, ms = 5000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 10)); } };
@@ -90,6 +87,20 @@ test('P4 the cards: line names a scope-switch card by its summary', async () => 
   const t = cardThread();
   const { cards } = await mod._testing.resolveAskContext(t.id, {}, []);
   assert.deepEqual((cards || []).filter((c) => c.id === CARD), [{ id: 'card_0000ab01', type: 'scope-switch', state: 'proposed', summary: 'Shop Android / Shop IOS' }]);
+});
+
+test('a lookup that throws takes only its own line from what a chat turn is told: the turn goes on', async (t) => {
+  await idle();
+  const { _resetForTests } = await import('../src/core/db.mjs');
+  t.after(() => { _resetForTests(); process.env.WORCA_HOME = homeDir; });
+  _resetForTests();
+  process.env.WORCA_HOME = join(homeDir, 'a-file');
+  await writeFile(process.env.WORCA_HOME, '');
+  const page = { view: 'runs', pageProjectKey: ios.key, pageWorkspaceId: 'wks-shop-0000abcd', tmScope: `project:${ios.key}`, tpScope: `project:${ios.key}`, pipelineId: '5e6f7099' };
+  for (const scope of [{ projectKey: android.key }, { workspaceId: 'wks-shop-0000abcd' }]) {
+    const { now, security, ...told } = await mod._testing.resolveAskContext('ask_00000000', { ...page, ...scope });
+    assert.deepEqual(told, { pinned: true, view: 'runs' });
+  }
 });
 
 test('P4 No project: a new chat starts in it; pinned:false strips every page target (the run context still rides); a context without `pinned` names its scope by key, never by projectDir', async () => {
@@ -161,7 +172,7 @@ test('P4 switchThreadScope: the stored scope, a "Switched to <name>" divider row
         const n = store.listMessages(t.id).length;
         await mod._testing.switchThreadScope(t.id, { pinned: true, projectKey: ios.key }, { divider: false });
         assert.equal(store.listMessages(t.id).length, n, 'divider:false adds no row');
-        await waitFor(() => w.frames.some((f) => f.type === 'ask-scope' && f.threadId === t.id && f.label === 'Shop IOS'));   // the frame goes out without a divider too
+        await waitFor(() => w.frames.some((f) => f.type === 'ask-scope' && f.threadId === t.id && f.label === 'Shop IOS'));
         assert.deepEqual(store.getThread(t.id).context, { view: 'chat', pipelineId: '4e1f2a9b', pinned: true, projectKey: ios.key });
         await assert.rejects(mod._testing.switchThreadScope(t.id, { pinned: true }), { code: 'BAD_SCOPE' });
       } finally { w.ws.close(); }
@@ -212,7 +223,7 @@ test('P4 switchThreadScope: the stored scope, a "Switched to <name>" divider row
       assert.equal((await post(`/api/ask/threads/${t.id}/messages`, { text: 'again', ...MODEL, context: { view: 'chat', pinned: true, projectKey: android.key } })).status, 202);
       await idle();
       assert.deepEqual(store.listMessages(t.id).slice(4).map((m) => m.role), ['user', 'assistant'], 'the same scope adds no divider');
-      const bad = await post(`/api/ask/threads/${t.id}/messages`, { text: 'x', ...MODEL, context: { view: 'chat', pinned: true, projectKey: ios.key }, attachments: [{ name: 'a.txt', dataBase64: '' }] });
+      const bad = await post(`/api/ask/threads/${t.id}/messages`, { text: 'x', ...MODEL, context: { view: 'chat', pinned: true, projectKey: ios.key }, attachments: [{ name: 'a.txt', dataBase64: '!!!' }] });
       assert.equal(bad.status, 400);
       assert.deepEqual([store.getThread(t.id).context.projectKey, store.listMessages(t.id).length], [android.key, 6], 'a refused send switches nothing and leaves no row');
       const { thread: fresh } = await (await post('/api/ask/threads', {})).json();
@@ -222,7 +233,7 @@ test('P4 switchThreadScope: the stored scope, a "Switched to <name>" divider row
         await idle();
         assert.deepEqual(store.listMessages(fresh.id).map((m) => m.role), ['user', 'assistant'], 'an empty chat gets no divider');
         assert.equal(store.getThread(fresh.id).context.projectKey, android.key);
-        await waitFor(() => w.frames.some((f) => f.type === 'ask-scope' && f.threadId === fresh.id && f.label === 'Shop Android'));   // every tab's pill follows
+        await waitFor(() => w.frames.some((f) => f.type === 'ask-scope' && f.threadId === fresh.id && f.label === 'Shop Android'));
       } finally { w.ws.close(); }
     } },
   ]);
@@ -288,6 +299,22 @@ test('P4 the scope card: a pick switches the chat and continues the same message
         assert.equal((await answer(t, { choice: ios.key })).status, 409, 'a card answers once');
       } finally { w.ws.close(); }
     } },
+    { name: 'a picked project whose name holds a token: the event row the model reads masks it', run: async () => {
+      await idle();
+      const { addProject } = await import('../src/core/projects.mjs');
+      const dir = tmpDir('worca-cc-askscope-token-');
+      const name = `Shop ghp_${'aB3'.repeat(12)}`;
+      try {
+        const { key } = (await addProject({ name, path: dir })).find((p) => p.name === name);
+        const t = threadWithHistory({ pinned: false });
+        const block = CARD_BLOCK();
+        block.card.candidates = [{ projectKey: key, name, path: dir, vcs: 'none' }];
+        store.appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [block] });
+        assert.equal((await answer(t, { choice: key })).status, 200);
+        await idle();
+        assert.equal(store.listMessages(t.id)[3].text, scopeEventPrompt({ cardId: CARD, state: 'switched', projectKey: key, name: 'Shop ghp_<redacted>', userText: ROOM }));
+      } finally { await rm(dir, { recursive: true, force: true }); }
+    } },
     { name: 'Continue without project: the card is answered with choice none, no divider, the message continues in No project and the decline is on record', run: async () => {
       await idle();
       const t = cardThread();
@@ -347,11 +374,12 @@ test('P4 the scope card: a pick switches the chat and continues the same message
         try {
           assert.deepEqual((await (await answer(t, { choice: android.key })).json()).turn, { deferred: true });
           if (kind === 'workflow') assert.equal((await answer(t, { state: 'declined' }, 'card_0000ab05')).status, 200);
-          else assert.deepEqual(await mod._testing.startTerminalEventTurn(t.id, { sessionId: 'ts_0000ab06', seq: 1, exitCode: 0, status: 'exited', command: 'echo hi' }), { deferred: true });
+          else assert.deepEqual(await mod._testing.startTerminalEventTurn(t.id, { sessionId: 'ts_0000ab06', seq: 1, exitCode: 0, status: 'exited', command: 'git push https://svc:q0pw@git.example.test/o/r' }), { deferred: true });
         } finally { mod._testing.askJobs.delete(t.id); }
         await mod._testing.drainAskDeferred(t.id);
         await waitFor(() => store.listMessages(t.id).filter((m) => m.role === 'assistant').length === 3 && ![...mod._testing.askJobs.values()].some((j) => j.status === 'running'));
         assert.deepEqual(store.getThread(t.id).context, { pinned: true, projectKey: android.key }, `the queued ${kind} event read the scope when it started`);
+        if (kind === 'terminal') assert.ok(store.listMessages(t.id).some((m) => m.role === 'user' && m.text.endsWith('exited 0; "git push https://***@git.example.test/o/r"')), 'the model reads the command redacted');
       }
     } },
     { name: 'the event quotes the newest TYPED message before the card: an event row between them, or a message typed after the card, never counts', run: async () => {
@@ -376,8 +404,6 @@ test('P4 the scope card: a pick switches the chat and continues the same message
       assert.deepEqual(store.listMessages(t.id).map((m) => m.role), ['user', 'user', 'assistant'], 'no divider row for the same scope');
     } },
     { name: 'no model can continue the message: the pick still switches the chat (CONTRACT §4) — at once, or after the running reply — and the chat says the reply failed', run: async () => {
-      // A chat locked to Codex whose model left the catalog, with the credential broker on (it refuses Codex): askEventPick
-      // finds no model. The env is set only around the answer: the model is picked when the card is answered.
       const noModel = async (t, body) => {
         store.updateThread(t.id, { engine: 'codex', model: 'gpt-retired-9', effort: 'low' });
         const prev = process.env.WORCA_BROKER_URL;
@@ -405,8 +431,6 @@ test('P4 the scope card: a pick switches the chat and continues the same message
   ]);
 });
 
-// Ask worca beside the page (Task 2): the project / workspace PAGE on screen reaches the header and the topics unless
-// it is the chat's scope; it is stored with the chat (not a target key) and never becomes the scope.
 test('the project or workspace page on screen: named apart from the scope, a topic chip, never the scope', async () => {
   await idle();
   const { createWorkspace } = await import('../src/core/workspaces.mjs');
@@ -429,10 +453,9 @@ test('the project or workspace page on screen: named apart from the scope, a top
   assert.deepEqual([gone.pageProject, gone.pageWorkspace], [undefined, undefined], 'a vanished row is an absent line');
   const none = await mod._testing.resolveAskContext(t.id, { view: 'project-detail', pinned: false, pageProjectKey: 'no-project-00000000' }, []);
   assert.equal(none.pageProject, undefined, 'No project is never a page on screen');
-  await idle();   // the mock turn (and its title job) ends before after() drops WORCA_MOCK: a later title spawn would be the real CLI
 });
 
-test('scope from a pasted link: a No-project send switches to the one project the link matches; a pinned scope, a declined card, a switch-back and a composer chat never do; two matches give a hint; a remote login never leaves the server', async () => {
+test('scope from a pasted link: a No-project send switches to the one project the link matches; a pinned scope, a declined card, a switch-back and a composer chat never do; two matches give a hint; a remote login never leaves the server', async (tc) => {
   const { mkdir, writeFile } = await import('node:fs/promises');
   const { addProject } = await import('../src/core/projects.mjs');
   const dirs = [];
@@ -487,7 +510,6 @@ test('scope from a pasted link: a No-project send switches to the one project th
         await idle();
         assert.deepEqual(store.listMessages(thread.id).map((m) => [m.role, m.text]).slice(0, 2), [['system', 'Switched to Shop'], ['user', ISSUE]]);
       } },
-      // The switch notice is written before the person's message, so that message is seq 2: the chat is titled anyway.
       { name: 'R1c a new chat whose FIRST message links a project is titled from that message: the generated title is stored and announced (ask-title)', run: async () => {
         await idle();
         const asked = [];
@@ -586,6 +608,17 @@ test('scope from a pasted link: a No-project send switches to the one project th
         assert.equal(autoNotices(t.id).length, 1, 'only the first switch');
         await idle();
       } },
+      { name: 'R4b another tab picks a project while the message is being checked: the link does not switch the chat away from it', run: async () => {
+        await idle();
+        const t = threadWithHistory({ pinned: false });
+        const picked = tc.mock.method(mod._testing.ctx, 'askCredentialGate', async () => { store.updateThread(t.id, { context: { pinned: true, projectKey: ios.key } }); return null; });
+        const r = await post(`/api/ask/threads/${t.id}/messages`, { text: ISSUE, ...MODEL, context: NOPROJ });
+        picked.mock.restore();
+        assert.equal(r.status, 202, await r.clone().text());
+        assert.equal((await r.json()).scope, undefined);
+        assert.deepEqual(autoNotices(t.id), []);
+        await idle();
+      } },
       { name: 'R5 two projects on one origin: no switch, the prompt has a scope hint: line with both keys', run: async () => {
         await idle();
         const t = threadWithHistory({ pinned: false });
@@ -644,7 +677,7 @@ test('scope from a pasted link: a No-project send switches to the one project th
   } finally {
     const { removeProject } = await import('../src/core/projects.mjs');
     for (const name of ['Shop', 'Twin A', 'Twin B', 'Vault', 'Odd']) {
-      try { await removeProject(name, { pruneWaitMs: 0 }); } catch { /* not added */ }
+      try { await removeProject(name, { pruneWaitMs: 0 }); } catch {}
     }
     for (const d of dirs) await rm(d, { recursive: true, force: true });
   }

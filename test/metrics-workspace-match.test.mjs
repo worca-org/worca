@@ -1,6 +1,3 @@
-// test/metrics-workspace-match.test.mjs
-// matchesWorkspace: id first (a rename must not orphan history; two same-named workspaces of
-// different teammates must not pool), name fallback for records written before workspaceId.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';

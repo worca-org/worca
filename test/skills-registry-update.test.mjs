@@ -1,5 +1,3 @@
-// test/skills-registry-update.test.mjs — library updates are never automatic (skills registry design §5): Check
-// for updates re-stages from the origin (folder, ~/.claude/skills, git) and diffs; Update applies that stage.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync, chmodSync, readFileSync } from 'node:fs';
@@ -60,7 +58,6 @@ test('a ~/.claude/skills origin follows that folder', async () => {
   assert.deepEqual((await updatePreview(name)).added, ['extra.md']);
 });
 
-/** A work repo published to a bare repo over file:// → { url, commit(files, msg) → sha }; `null` deletes a file. */
 function gitRepo() {
   const work = mkdtempSync(join(root, 'repo-'));
   const bare = `${work}.git`;

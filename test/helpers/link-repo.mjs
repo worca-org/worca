@@ -1,5 +1,3 @@
-// test/helpers/link-repo.mjs — the chat-links fixture repo (issue 1064): a git repo on `dev` with a `feat` branch that
-// adds src/only-on-branch.js, plus credential files, worca's own files, links in and out, and a binary file.
 import { mkdirSync, writeFileSync, symlinkSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';

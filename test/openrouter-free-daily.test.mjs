@@ -1,10 +1,3 @@
-// test/openrouter-free-daily.test.mjs
-// OpenRouter's daily allowance of `:free` requests:
-//  A. the daily-limit 429 is a usage limit — the run pauses at once, naming the reset,
-//     instead of retrying as a rate limit (recoverable-error.mjs, failure-policy.mjs, the
-//     bridge's error mapping);
-//  B. the counter (openrouter-free.mjs): OpenRouter's /key reading, lowered per `:free`
-//     call the bridge forwards, emptied by a daily-limit refusal; and its UI helpers.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
@@ -17,13 +10,10 @@ import { isOpenRouterFree, keyAccount, nextUtcMidnight, freeDailyStatus, freeMod
 import { freeLevel, runFreeRequests, freeRequestsSuffix, typicalFreeRun, FREE_RUN_DEFAULT } from '../ui/public/openrouter-free-view.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// The exact line worca-01's run log showed on 2026-09-26 when the allowance ran out.
 const WORCA01 = 'claude exited with code 1: API Error: Request rejected (429) · openai: rate limited (429) — Rate limit exceeded: free-models-per-day-high-balance.  [openrouter_free_tier_daily]';
 const SHARED_POOL = 'API Error: 429 · openai: rate limited (429) via Chutes — temporarily rate-limited upstream [upstream_provider_shared_pool]';
 
 afterEach(() => { _resetFreeDaily(); _resetBridgeTelemetry(); });
-
-// ── A: the daily limit is a usage limit ─────────────────────────────────────
 
 test('A: the daily-limit 429 classifies as usage_limit; the shared-pool 429 stays rate_limit', () => {
   assert.equal(classifyError(new Error(WORCA01)), 'usage_limit');
@@ -40,7 +30,6 @@ test('A: usage_limit pauses at once in every mode and site — no retries, no re
       assert.deepEqual({ ...resolveFailure({ site, cls: 'usage_limit', auto }) }, { outcome: 'pause', reason: REASON.USAGE_LIMIT }, `${site} auto=${auto}`);
     }
   }
-  // Other setup failures keep pausing as errors.
   assert.equal(resolveFailure({ site: 'setup', cls: 'network', auto: true }).reason, REASON.ERROR);
 });
 
@@ -65,12 +54,9 @@ test('A: the bridge keeps the limit source and OpenRouter\'s reset time in the 4
   assert.match(msg, /\[openrouter_free_tier_daily\] resets 2026-09-27T00:00:00\.000Z$/);
   assert.equal(classifyError(msg), 'usage_limit');
   assert.equal(freeDailyResetAt(msg, Date.parse('2026-09-26T21:00:00Z')), Date.parse('2026-09-27T00:00:00Z'));
-  // Without headers: as before.
   const plain = mapUpstreamError(429, JSON.stringify({ error: { message: 'x', metadata: { limit_source: 'upstream_provider_shared_pool' } } }), { provider: 'openai' });
   assert.match(plain.body.error.message, /\[upstream_provider_shared_pool\]$/);
 });
-
-// ── B: the counter ──────────────────────────────────────────────────────────
 
 test('B: which calls are free, whose key, and the reset clock', () => {
   assert.equal(isOpenRouterFree({ model: 'nvidia/nemotron-3-super:free', baseUrl: 'https://openrouter.ai/api/v1' }), true);
@@ -132,9 +118,6 @@ test('B: a reading, lowered per forwarded :free call, emptied by a daily-limit r
   await withSettings(OR_SETTINGS, async () => {
     assert.deepEqual(freeModelIds(), ['nemo-free']);
     const reads = [];
-    // The fake clock sits on the REAL UTC day: the bridge's call listener lowers the
-    // count with the real clock, and a fixed date turned every later day into "a new
-    // day, drop the reading" (this test started failing the day after it was written).
     const today = nextUtcMidnight(Date.now()) - 86_400_000;
     let t = today + (4 * 60 + 39) * 60_000;
     const now = () => t;
@@ -144,7 +127,6 @@ test('B: a reading, lowered per forwarded :free call, emptied by a daily-limit r
     assert.equal(reads[0].auth, 'Bearer sk-or-v1-testkey0000000000000001');
     assert.deepEqual({ ...s1, readAt: undefined }, { enabled: true, known: true, models: ['nemo-free'], used: 59, limit: 1000, remaining: 941, resetAt: new Date(today + 86_400_000).toISOString(), readAt: undefined });
 
-    // Two :free calls through the bridge with this key, one with another key, one not free.
     const account = keyAccount('sk-or-v1-testkey0000000000000001');
     recordBridgeCall({ tag: 't', catalogId: 'nemo-free', provider: 'openai', api: 'openai-chat', initiator: 'user', free: true, account });
     recordBridgeCall({ tag: 't', catalogId: 'nemo-free', provider: 'openai', api: 'openai-chat', initiator: 'agent', free: true, account });
@@ -181,9 +163,6 @@ test('B: a key OpenRouter answers without an allowance, and no key at all', asyn
   });
 });
 
-// ── B: whose key — the OpenRouter row (providers.openrouter), else the OpenAI-compatible row as before ──
-
-/** Runs `fn` with OPENROUTER_KEY set to `v` (undefined = unset); withSettings does not save it. */
 async function withOpenRouterKey(v, fn) {
   const prev = process.env.OPENROUTER_KEY;
   if (v === undefined) delete process.env.OPENROUTER_KEY; else process.env.OPENROUTER_KEY = v;
@@ -195,7 +174,6 @@ const freeCall = (account) => recordBridgeCall({ tag: 't', catalogId: 'nemo-free
 test('B: the OpenRouter row\'s key is the one read, and the cache answers for the account the bridge lowers', async () => {
   const settings = {
     providers: { openai: { baseUrl: 'http://127.0.0.1:8080/v1', apiKey: 'sk-local' }, openrouter: { apiKey: 'sk-or' } },
-    // Its own base: the OpenAI-compatible row points at a local server, so freeModelIds counts it only this way.
     models: [{ ...OR_FREE, upstream: { ...OR_FREE.upstream, baseUrl: 'https://openrouter.ai/api/v1' } }],
   };
   await withOpenRouterKey(undefined, () => withSettings(settings, async () => {
@@ -234,8 +212,6 @@ test('B: the row\'s key kept in ${OPENROUTER_KEY}: unset, nothing is read (never
     assert.deepEqual(cachedFreeDailyCounts(), { used: 60, limit: 1000 }, 'counted under the key the bridge sends');
   }));
 });
-
-// ── B: the UI helpers ───────────────────────────────────────────────────────
 
 const KNOWN = (remaining, limit = 1000) => ({ enabled: true, known: true, used: limit - remaining, limit, remaining, resetAt: '2026-09-28T00:00:00.000Z' });
 

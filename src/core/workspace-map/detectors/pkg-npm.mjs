@@ -1,12 +1,7 @@
-// src/core/workspace-map/detectors/pkg-npm.mjs
-// npm packages: every package.json provides its `name` and consumes its dependencies.
-// A `file:` / `link:` / `portal:` / `workspace:<relative path>` dependency that resolves into
-// another member's project dir names that member as the target (one inside this member names no
-// member); `npm:` aliases consume the real package.
-
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 
 import { LIMITS } from '../../../shared/workspace-map/limits.mjs';
+import { pathInside } from '../../fs-scope.mjs';
 import { isSampleManifest } from './lib/text.mjs';
 
 const SECTIONS = Object.freeze(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']);
@@ -19,8 +14,6 @@ function lineOf(lines, re, from = 0) {
   return -1;
 }
 
-/** The 1-based line and literal evidence of the first line matching `re` at or after `from`
- *  (falling back to the whole file). */
 function locate(lines, re, from) {
   let i = lineOf(lines, re, from);
   if (i < 0) i = lineOf(lines, re, 0);
@@ -28,12 +21,7 @@ function locate(lines, re, from) {
   return { line: i + 1, match: lines[i].trim().slice(0, LIMITS.MATCH_MAX) };
 }
 
-/** Every `"key":` of every line, indexed ONCE: key text → its 0-based line numbers, ascending. A
- *  manifest is never rescanned per dependency (the index's scan hygiene), so thousands of dependencies
- *  — or a minified 1 MiB package.json with all of them on line 1 — stay linear. */
 const KEY_RE = /"((?:[^"\\]|\\.){1,256})"[ \t]{0,64}:/g;
-/** A key as JSON.parse reads it, so an escaped dependency name (`"@acme\/x"`, a `\u`-escaped `@`)
- *  still finds its line. */
 const keyText = (raw) => {
   if (!raw.includes('\\')) return raw;
   try { return JSON.parse(`"${raw}"`); } catch { return raw; }
@@ -51,8 +39,6 @@ function keyLines(lines) {
   return out;
 }
 
-/** The first line of `list` at or after `from` (else its first) → { line, match } | null. `trimmed`
- *  caches each line's evidence text: a minified manifest cites line 1 for every dependency. */
 function lookup(lines, list, from, trimmed) {
   if (!list) return null;
   const i = list.find((n) => n >= from) ?? list[0];
@@ -60,8 +46,6 @@ function lookup(lines, list, from, trimmed) {
   return { line: i + 1, match: trimmed.get(i) };
 }
 
-/** The line of a `"name":` key whose (JSON-decoded, trimmed) value IS `name`: an `author` / `contributors` /
- *  dependency `name` key earlier in the file is never cited for the package. */
 const NAME_VALUE = /"name"[ \t]{0,64}:[ \t]{0,64}("(?:[^"\\]|\\.){0,4096}")/g;
 function nameLine(lines, list, name, trimmed) {
   for (const i of list || []) {
@@ -81,19 +65,12 @@ function localTarget(spec, rel, ctx) {
   const abs = resolve(base, dirname(rel), m[2]);
   const hit = ctx.members.find((o) => o.key !== ctx.member.key && [o.projectDir, o.dir].some((d) => d && same(resolve(d), abs)));
   if (hit) return hit.key;
-  // A path inside this member (`file:./vendor/x`, `workspace:./packages/ui`) is an intra-member
-  // dependency: it names no other member, so it carries no target.
-  const f = (p) => (FOLD ? p.toLowerCase() : p);
-  const inOwn = [ctx.member.projectDir, ctx.member.dir].filter(Boolean).some((d) => {
-    const r = relative(f(resolve(d)), f(abs));
-    return !r || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r));
-  });
+  const inOwn = [ctx.member.projectDir, ctx.member.dir].some((d) => pathInside(d, abs, { fold: FOLD }));
   return inOwn ? null : basename(abs).toLowerCase();
 }
 
 export default {
   id: 'pkg-npm',
-  // A sample app's manifest (docs/, examples/) is no package of this member.
   claims: (rel) => (rel === 'package.json' || rel.endsWith('/package.json')) && !isSampleManifest(rel),
   detect(file, ctx) {
     let pkg;
@@ -110,17 +87,12 @@ export default {
     const out = { stack: ['node'], facts: [], aliases: [] };
     const name = typeof pkg.name === 'string' ? pkg.name.trim() : '';
     if (name) {
-      // An escaped value (`"@acme\/x"` — the serializer that escapes its dependency keys escapes this
-      // too), a padded one, or a name too long for a RegExp (npm caps names at 214) still cites the
-      // `"name":` key's line.
       const at = (name.length <= 214 ? locate(lines, new RegExp(`"name"\\s*:\\s*${esc(JSON.stringify(name))}`), 0) : null)
         ?? nameLine(lines, keys.get('name'), name, trimmed) ?? lookup(lines, keys.get('name'), 0, trimmed);
       if (at) out.facts.push({ kind: 'pkg', dir: 'provides', key: `npm:${name}`, file: file.rel, ...at, detail: 'package.json name' });
       if (root) {
         out.aliases.push({ value: name.toLowerCase(), source: 'package.json' });
         const tail = /^@[^/]+\/(.+)$/.exec(name);
-        // M7: a scope tail is derived from the name, and an SDK (`@acme/billing`) carries it as often as the service it
-        // calls: tier 3 (alias-tiers.mjs), never above a survey alias of a member no code maps.
         if (tail) out.aliases.push({ value: tail[1].toLowerCase(), source: 'npm-scope-tail' });
       }
     }

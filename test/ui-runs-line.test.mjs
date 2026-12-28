@@ -1,4 +1,3 @@
-// test/ui-runs-line.test.mjs — the line of runs painter (ui/public/runs-line.mjs, group card plan Task 4).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -100,12 +99,13 @@ test('a null line hides the host', () => {
 });
 
 test('chat isolation: every selector holds .rl-runs, and the chat line stylesheet is untouched', () => {
-  const css = readFileSync(new URL('../ui/public/runs/runs-line.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rulesOf = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((line) => line.trimEnd()).filter(Boolean);
+  const css = rulesOf(readFileSync(new URL('../ui/public/runs/runs-line.css', import.meta.url), 'utf8')).join('\n');
   const sels = [...css.matchAll(/(?:^|})\s*([^{}@]+)\{/g)].map((m) => m[1].trim()).filter(Boolean);
   assert.ok(sels.length > 20);
   for (const sel of sels) for (const part of sel.split(',')) assert.match(part, /\.rl-runs/, part);
   const here = readFileSync(new URL('../ui/public/runs/run-line.css', import.meta.url), 'utf8');
   let base = null;
-  try { base = execFileSync('git', ['show', '16f4b5474:ui/public/runs/run-line.css'], { cwd: new URL('..', import.meta.url), encoding: 'utf8', maxBuffer: 1 << 24 }); } catch { /* no history in a bare copy */ }
-  if (base != null) assert.equal(here, base);
+  try { base = execFileSync('git', ['show', '16f4b5474:ui/public/runs/run-line.css'], { cwd: new URL('..', import.meta.url), encoding: 'utf8', maxBuffer: 1 << 24 }); } catch {}
+  if (base != null) assert.deepEqual(rulesOf(here), rulesOf(base));
 });

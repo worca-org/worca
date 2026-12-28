@@ -1,5 +1,3 @@
-// test/policy-mcp-local.test.mjs — mcpRequirements (MCP registry spec §11.3) and the effective table's
-// "Yours" for mcp.required, computed from r.home in policyPayload.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -20,7 +18,6 @@ const dir = tmpDir('platform-');
 after(() => rmSync(dir, { recursive: true, force: true }));
 const HOME = 'acme/platform';
 const GH = `policy:${HOME}/github`;
-// `node --version`: the background Test after Install runs it and records a failure — no network, no npx.
 const GITHUB = { name: 'github', type: 'stdio', command: 'node', args: ['--version'],
   env: { GITHUB_PERSONAL_ACCESS_TOKEN: { field: 'token' } }, fields: [{ key: 'token', label: 'Token', secret: true, required: true }] };
 const DOC = { schema: 1, fields: {
@@ -43,7 +40,6 @@ test('mcpRequirements: one row per entry of every home, with its state here; non
   assert.equal(rows[0].sha, '8c1d2e0');
   assert.deepEqual(await mcpRequirements([{ slug: 'x/y', doc: { fields: {} } }]), []);
   assert.deepEqual(await withMcpLocal({}, { slug: 'x/y', sha: null, doc: { fields: {} } }), {}, 'a home without entries adds no "Yours"');
-  // A fault inside the registry pipeline (here: an entry no normalizer produced) is logged and yields no rows, never an error.
   assert.deepEqual(await mcpRequirements([{ slug: 'x/y', sha: null, doc: { fields: { 'mcp.required': { kind: 'soft', value: [null] } } } }]), []);
 });
 

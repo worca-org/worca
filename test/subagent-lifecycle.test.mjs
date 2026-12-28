@@ -1,4 +1,3 @@
-// test/subagent-lifecycle.test.mjs — spawn/finish reducer over _onAgentEvent
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -87,7 +86,7 @@ test('ignored frames: a spawn with no attr, a tool_result for an unknown id and 
   await checkRows([
     { name: 'a spawn with no attr in scope (clarify pre-step) is ignored, not crashed', run: () => {
       const orch = fresh();
-      orch._onAgentEvent('planner', spawnEvt('toolu_A')); // attr === null
+      orch._onAgentEvent('planner', spawnEvt('toolu_A'));
       assert.equal(orch.state.subAgents.length, 0, 'no attr → no record (cannot attribute to a step)');
     } },
     { name: 'a tool_result for an UNKNOWN id is ignored (no record, no throw)', run: () => {
@@ -119,7 +118,7 @@ test('idempotency: a repeated spawn id records once; a late finish never flips a
       orch.on('subagent', (m) => evts.push(m));
       orch._onAgentEvent('planner', spawnEvt('toolu_A'), ATTR2);
       orch._onAgentEvent('planner', finishEvt('toolu_A'));
-      orch._onAgentEvent('planner', finishEvt('toolu_A', true)); // late duplicate
+      orch._onAgentEvent('planner', finishEvt('toolu_A', true));
       assert.equal(orch.state.subAgents.find((s) => s.id === 'toolu_A').status, 'finished', 'stays finished');
       assert.equal(evts.filter((m) => m.transition === 'finish').length, 1, 'finish emitted once');
     } },
@@ -145,8 +144,6 @@ test('a subagent delta does NOT carry its own runId (the server stamps the run U
   assert.ok(!('runId' in evts[0]),
     'subagent payloads must not self-tag runId; wireRun owns the authoritative tag');
 });
-
-// ── the model each child ran on (sub_agents.run_model) ──────────────────────
 
 const spawnWithModel = (id, model) => ({
   type: 'assistant',
@@ -184,8 +181,6 @@ test('runModel: the Task-call alias wins, else the parent model, else null — a
     } },
   ]);
 });
-
-// ── moved from subagent-state / subagent-uiphase-stamp / subagent-type-capture ──
 
 test('getState() deep-clones subAgents (mutating the clone never touches live state)', () => {
   const orch = createOrchestrator({ projectDir: '/tmp/proj' });

@@ -1,11 +1,10 @@
-// test/automations-reply.test.mjs — the pure parts of a PR review thread reply round: the verdict a reply is read from,
-// the thread as a task section, and the stored verdict reader.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { writeReview, readReviewVerdict } from '../src/core/artifacts.mjs';
-import { replyFromVerdict, threadText, AUTOMATION_MARKER } from '../src/core/automations.mjs';
+import { AUTOMATION_MARKER } from '../src/core/automations.mjs';
+import { replyFromVerdict, threadText } from '../src/core/automation-reviews.mjs';
 import { normalizeReview } from '../src/core/protocol.mjs';
 
 useTempHome(after, 'automations-reply-');
@@ -20,11 +19,9 @@ test('replyFromVerdict: fixed, closed/resolved/wontfix as withdrawn, no status a
   for (const s of ['resolved', 'wontfix', "won't fix", 'closed']) assert.equal(replyFromVerdict({ summary: 's', closed: [issue(s)] }).disposition, 'withdrawn', s);
   assert.equal(replyFromVerdict({ summary: 's', issues: [issue()] }).disposition, 'kept');
   assert.equal(replyFromVerdict({ summary: 's', issues: [issue('fixed')] }).disposition, 'fixed');
-  // `closed` wins over `issues`; only the first issue of the list counts.
   assert.equal(replyFromVerdict({ summary: 's', closed: [issue('resolved')], issues: [issue()] }).disposition, 'withdrawn');
   assert.equal(replyFromVerdict({ summary: 's', closed: [issue('fixed'), issue('wontfix')] }).disposition, 'fixed');
   assert.equal(replyFromVerdict({ summary: 'x'.repeat(30_000) }).body.length, 20_000);
-  // The shape the reviewer's verdict has after normalizeReview: a closed issue leaves `issues`.
   const v = normalizeReview({ summary: 'Done', issues: [{ severity: 'minor', title: 'a', status: 'Fixed' }] });
   assert.equal(v.issues.length, 0);
   assert.equal(replyFromVerdict(v).disposition, 'fixed');

@@ -1,8 +1,3 @@
-// test/ui-ask-form-panel.test.mjs — a kind:'form' ask end to end on the run page
-// (ask-forms design §6): the panel head, the mounted form, the submit payload, the
-// 422 arm, the busy sweep, and the rebuild key that must include `form` + `version`.
-// The panel mounts only on the run page (test/helpers/run-page-boot.mjs); the Runs
-// list row is just a link to it.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn, runPanel, openRunPanel } from './helpers/run-page-boot.mjs';
@@ -13,8 +8,6 @@ const app = useSharedApp({ before, beforeEach, after });
 const boot = runPageOn(app);
 
 const RUN_ID = 'run-form-1';
-// X1: `id` is the question id (POST /api/answer, the rebuild key); `askId` is the
-// sanitized route token and is ONLY used to build /ask-files/<askId>/<index>.
 const ASK = {
   type: 'question', runId: RUN_ID, id: 'questions-x:n_impl:1-r1', askId: 'questions-x_n_impl_1-r1',
   kind: 'form', agent: 'designer', surface: 'any',
@@ -32,7 +25,6 @@ const ASK = {
   files: [],
 };
 
-// Open the run page for a run parked on `ask`; resolves to its .qpanel.
 const seed = (ctx, ask = ASK) => openRunPanel(ctx, { runId: RUN_ID, question: ask });
 const cardPanel = (w) => w.document.querySelector('#runs-list .qpanel');
 const click = (w, n) => n.dispatchEvent(new w.Event('click', { bubbles: true }));
@@ -54,7 +46,7 @@ test('a form ask mounts on the run page (title, field count) and a valid answer 
       assert.equal(cardPanel(ctx.window), null, 'and the list mounts no panel');
     } },
     { name: 'a valid answer posts { values } and leaves the question open until resume', run: async () => {
-      click(ctx.window, panel.querySelectorAll('.af-choice')[1]);   // "changes"
+      click(ctx.window, panel.querySelectorAll('.af-choice')[1]);
       const ta = panel.querySelector('textarea');
       assert.equal(ta.closest('.af-fld').hidden, false, '`when` revealed the notes field');
       ta.value = 'tighten the spacing';
@@ -64,7 +56,7 @@ test('a form ask mounts on the run page (title, field count) and a valid answer 
       await new Promise((r) => setTimeout(r, 0));
       const post = ctx.calls.find((c) => c.url === '/api/answer');
       assert.deepEqual(JSON.parse(post.opts.body), {
-        runId: RUN_ID, id: 'questions-x:n_impl:1-r1',      // the QUESTION id, never askId
+        runId: RUN_ID, id: 'questions-x:n_impl:1-r1',
         payload: { values: { verdict: 'changes', notes: 'tighten the spacing' } },
       });
     } },
@@ -120,7 +112,7 @@ test('a 422 un-busies, marks the field and keeps the typed value; a resubmit cle
     { name: 'a resubmit that passes locally clears the previous 422 marks before it posts', run: async () => {
       const shown = () => [...panel.querySelectorAll('.af-err')].filter((s) => !s.hidden).length;
       assert.equal(shown(), 1, 'the 422 marked notes');
-      click(ctx.window, panel.querySelector('.btn-primary'));            // unchanged, resubmitted as is
+      click(ctx.window, panel.querySelector('.btn-primary'));
       assert.equal(shown(), 0, 'the stale mark went with the resubmit, not only with the next edit');
       assert.equal(n, 2, 'and the answer was posted again');
       await new Promise((r) => setTimeout(r, 0));
@@ -149,7 +141,7 @@ test('form panel lifecycle: rebuild keyed on question id + form + version (unrel
         'a changed version forces a rebuild');
     } },
     { name: 'resolving the question disposes the form handle', run: async () => {
-      const panel = runPanel(ctx);   // the version-2 rebuild from the previous row
+      const panel = runPanel(ctx);
       assert.ok(panel.__askForm);
       ctx.dispatch({ type: 'question-resolved', runId: RUN_ID, id: 'questions-x:n_impl:1-r1' });
       assert.equal(panel.__askForm, null);

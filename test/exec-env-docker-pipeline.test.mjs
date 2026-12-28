@@ -1,7 +1,3 @@
-// test/exec-env-docker-pipeline.test.mjs — the Local sandbox (Docker) backend through the generic pipeline, the way
-// test/exec-env-backend-plugin.test.mjs runs the loopback backend: an in-process mock run on the docker client over the
-// fake docker (backends/docker-fake.mjs). Every `docker run` the run made is checked for the hardening, and a container
-// removed mid-run fails the run cleanly through classifyError.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -63,7 +59,6 @@ async function runOn(repo, extra = {}) {
   const r = await orch.run();
   return { r, orch, logs, row: rowOf(orch.state.id) };
 }
-/** The flags of a recorded `docker run`, labels left out (their values are free text). */
 const flagsOf = (args) => {
   const at = args.findIndex((a, i) => i > 0 && !a.startsWith('-') && !['run'].includes(a) && !args[i - 1]?.startsWith('-'));
   return args.slice(1, at).filter((a, i, all) => !(a === '--label' || all[i - 1] === '--label'));
@@ -79,14 +74,12 @@ test('a Local sandbox (Docker) run: one hardened container, code home, the run l
   const args = runs[0];
   assert.ok(args.includes(defaultImageName()));
   assert.doesNotThrow(() => assertHardened(flagsOf(args)));
-  // Never anything that reaches into the host, whatever the run did.
   for (const call of fake.calls) {
     assert.ok(!call.some((a) => /docker\.sock/.test(a)), call.join(' '));
     assert.ok(!call.some((a) => /^(-v|--volume|--mount|--privileged|--device)$/.test(a)), call.join(' '));
     const caps = call.flatMap((a, i) => (call[i - 1] === '--cap-add' ? [a] : []));
     assert.ok(caps.every((c) => KEPT_CAPS.includes(c)), caps.join(','));
   }
-  // Every agent and script command ran as the sandbox user; root only for the mirrored dirs.
   const execs = fake.calls.filter((c) => c[0] === 'exec');
   const users = new Set(execs.map((c) => c[c.indexOf('-u') + 1]));
   assert.deepEqual([...users].sort(), ['0:0', '1000:1000', '990:990']);
@@ -125,7 +118,6 @@ test('a container removed mid-run fails the run cleanly (gone), and the sweep re
   assert.equal(r.status, 'error');
   assert.match(r.error, /Local sandbox \(Docker\) worca-[\w-]+ is gone/);
 
-  // A leftover of an ended run and one of a live run: the sweep removes only the first.
   const client = await dockerBackend.open({});
   const instance = instanceTag(worcaHome());
   const dead = await client.create({ environment: 'acme/tools:1', tags: { worca: '1', worcaInstance: instance, worcaRunId: 'ended' }, timeoutMs: 60_000 });

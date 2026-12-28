@@ -1,4 +1,3 @@
-// Acme Pulse dev server: static files from this folder on $PORT (default 5173). No dependencies, no CSP.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';

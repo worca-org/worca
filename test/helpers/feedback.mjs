@@ -1,4 +1,3 @@
-// Read feedback.mjs output from a booted app DOM (#555).
 export const toastTitles = (doc) => [...doc.querySelectorAll('#toasts > .toast .tt')].map((n) => n.textContent);
 export const lastToast = (doc) => {
   const all = doc.querySelectorAll('#toasts > .toast');
@@ -14,8 +13,6 @@ export const cardAlertOf = (card) => {
   const a = card?.querySelector('.card-alert');
   return a ? { title: a.querySelector('.ca-title')?.textContent || '', detail: a.querySelector('.ca-detail')?.textContent || '' } : null;
 };
-// (v2) Make a control dirty the way a user does: set the value, then fire a BUBBLING input
-// and change event. A non-bubbling `new Event('change')` never reaches the card's tracker.
 export const edit = (window, node, value) => {
   if (node.type === 'checkbox' || node.type === 'radio') node.checked = value; else node.value = value;
   node.dispatchEvent(new window.Event('input', { bubbles: true }));

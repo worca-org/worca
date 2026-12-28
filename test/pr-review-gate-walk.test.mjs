@@ -1,8 +1,3 @@
-// test/pr-review-gate-walk.test.mjs
-// The pr-review plugin's default workflow walked through the real orchestrator in mock mode on a
-// two-commit repo: task -> gate -> four reviewers -> challenge -> assemble -> or -> End. A code change
-// reaches End with the assembled review, and its one impl review row is what the automation posts; a
-// docs-only change reaches End with the skip note, and nothing else runs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from 'node:fs';
@@ -18,7 +13,7 @@ import { runAgentExecution, toolsForMeta } from '../src/core/graph/executor.mjs'
 import { runOpts } from '../src/core/phases.mjs';
 import { buildClaudeArgs } from '../src/core/engines/claude.mjs';
 import { runScriptExecution } from '../src/core/graph/script-runner.mjs';
-import { buildReview } from '../src/core/automations.mjs';
+import { buildReview } from '../src/core/automation-reviews.mjs';
 
 useTempHome(after);
 
@@ -38,7 +33,6 @@ function repoWith(rel, text) {
   return dir;
 }
 
-// The challenge verdict a real run would write: one kept major with a consequence. The mock's own verdict has none.
 const KEPT_MAJOR = {
   summary: 'One issue survived the challenge.',
   issues: [{ severity: 'major', title: 'Value exported without a check', detail: 'The value is used as it comes.\n\nConsequence: a caller gets a wrong result.',
@@ -100,7 +94,6 @@ test('walk: a code change runs task, gate, four reviewers, challenge, assemble, 
   const rows = posted(code);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].kind, 'impl');
-  // The mock's canned issue names no consequence, so the code rule drops it: nothing is posted, and the score is 100.
   const issues = JSON.parse(readFileSync(join(dirname(code.state.result.path), 'pr-issues-cycle1.json'), 'utf8'));
   assert.deepEqual(issues.issues, []);
   assert.ok(issues.dropped.length > 0 && issues.dropped.every((d) => d.reason === 'no consequence'), JSON.stringify(issues.dropped));
@@ -114,7 +107,7 @@ test('walk: a kept major reaches the review as request_changes', { timeout: 1200
   assert.equal(rows.length, 1);
   const scan = JSON.parse(readFileSync(r.bindings.n_asm.scan.path, 'utf8'));
   assert.deepEqual(Object.values(scan.reviewers).map((x) => x.needed), [true, true, true, false], 'design is not needed for this change');
-  assert.deepEqual([rows[0].verdict, rows[0].score], ['request_changes', 76]);   // (30·0.35 + 20 + 30) / 80 = 75.6
+  assert.deepEqual([rows[0].verdict, rows[0].score], ['request_changes', 76]);
   assert.match(rows[0].summary, /\[fix\] Security/);
   const review = buildReview([rows[0]], { files: ['src/feature.mjs'], verdictFields: true });
   assert.equal(review.event, 'REQUEST_CHANGES');
@@ -122,7 +115,6 @@ test('walk: a kept major reaches the review as request_changes', { timeout: 1200
   assert.equal(review.comments.length, 1);
   assert.deepEqual([review.comments[0].path, review.comments[0].line], ['src/feature.mjs', 2]);
   assert.match(review.comments[0].body, /<!-- pr-review:issue [0-9a-f]{12} -->$/);
-  // Without the flag the same row posts as a comment, as today.
   assert.equal(buildReview([rows[0]], { files: ['src/feature.mjs'] }).event, 'COMMENT');
 });
 
@@ -164,7 +156,6 @@ test('walk: only the assemble verdict is a review the automation would post', ()
   }
 });
 
-// ── only a confined run is reviewed; a link out of the checkout ────────────────────────────
 const POSIX = { timeout: 120000, skip: process.platform === 'win32' ? 'symlinks are POSIX here' : false };
 const git = (dir, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir });
 const AGENTS = [...REVIEWERS, 'n_chal'];
@@ -181,7 +172,7 @@ test('walk: a run with another guardrail set stops at the gate: no reviewer star
 test('walk: a link out of the checkout that the pull request adds starts no reviewer and is posted as one blocking issue', POSIX, async () => {
   const dir = repoWith('README.md', '# hi\n');
   symlinkSync('/etc', join(dir, 'vendor-out'));
-  writeFileSync(join(dir, 'notes.md'), '# Notes\n');   // a docs-only change otherwise: the link must not ride a skip
+  writeFileSync(join(dir, 'notes.md'), '# Notes\n');
   git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'link');
   const r = await walk('wf_pr_review_walk_link', dir);
   assert.equal(r.res.status, 'done', String(r.res.detail));
@@ -221,8 +212,6 @@ test('walk: the tools a review agent is spawned with: no Bash, Skill, WebFetch, 
     assert.equal(args[args.indexOf('--allowedTools') + 1], 'Read,Write,Edit,Grep,Glob', id);
     assert.match(args[args.indexOf('--settings') + 1], /--within/, id);
     assert.deepEqual(o.mcpServerGrants, [], id);
-    // What the same agent would get on a run that is not confined (the gate refuses such a run): the role's own list
-    // joins the agent's `Read, Grep, Glob, Write`.
     const open = buildClaudeArgs(runOpts({ ...o.__ctx, claudeOpts: { ...o.__ctx.claudeOpts, confineReads: undefined } }, { role: 'reviewer', prompt: 'p', allowedTools: toolsForMeta(o.__ctx.meta) }));
     assert.equal(open[open.indexOf('--tools') + 1], 'Read,Write,Edit,Bash,Grep,Glob,Skill,WebFetch,ToolSearch', id);
   }

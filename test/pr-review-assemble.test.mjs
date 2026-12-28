@@ -1,5 +1,3 @@
-// test/pr-review-assemble.test.mjs — the pr-review plugin's assemble step: the base-branch file reader, the score,
-// the merge rules, the comment template and the prReviewAssemble script.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -13,7 +11,7 @@ import { scoreReview, validateScoreConfig, HELD } from '../plugins/pr-review/ass
 import { mergeIssues, cleanText } from '../plugins/pr-review/assemble/merge.mjs';
 import { TEMPLATE_PLACEHOLDERS, validateTemplate, renderComment, renderAreas, countPhrase } from '../plugins/pr-review/assemble/template.mjs';
 import assemble from '../plugins/pr-review/scripts/pr-review-assemble.mjs';
-import { buildReview, foldReview } from '../src/core/automations.mjs';
+import { buildReview, foldReview } from '../src/core/automation-reviews.mjs';
 import { issuesOfVerdict } from '../plugins/pr-review/measure/score.mjs';
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugins', 'pr-review');
@@ -34,11 +32,9 @@ const ALL = { security: { needed: true }, core: { needed: true }, tests: { neede
 const issue = (o = {}) => ({ severity: 'major', title: 'Token compared with ==', detail: 'The check can be skipped.\n\nConsequence: any caller gets in.', location: 'src/auth.mjs:12', lens: 'security', consequence: '', evidence: 'read src/auth.mjs', ...o });
 const score = (issues, reviewers = ALL, config = defaultScore()) => scoreReview({ issues, scan: { reviewers }, config });
 const ZW = '\u200b';
-// What GitHub would act on in a comment: a mention, a tag or comment, a link or image, an address, an issue reference, a character reference.
 const LIVE = [/@[\w-]/, /<[A-Za-z/!?]/, /\][([:]/, /:\/\//, /www\./i, /#\d/, /GH-\d/i, /&[#A-Za-z]/];
 const inert = (text, why = text) => { for (const re of LIVE) assert.doesNotMatch(text, re, why); };
 
-// ── files ───────────────────────────────────────────────────────────────────────────────────
 test('files: readBaseFile reads the base branch, not the head or the working tree', () => {
   const dir = gitDir('prasm');
   commit(dir, { [`${DIR}/score.json`]: 'base text\n' }, 'base');
@@ -50,7 +46,6 @@ test('files: readBaseFile reads the base branch, not the head or the working tre
   assert.equal(readBaseFile({ cwd: dir, base: 'pr-base', path: `${DIR}/nope.json` }), null);
 });
 
-// ── score ───────────────────────────────────────────────────────────────────────────────────
 test('score: no issues and all four lenses give 100, Looks good', () => {
   const s = score([]);
   assert.deepEqual([s.score, s.band, s.closing, s.blocking, s.critical], [100, 'Looks good', 'Thanks for this!', false, 0]);
@@ -60,14 +55,14 @@ test('score: no issues and all four lenses give 100, Looks good', () => {
 
 test('score: one minor in core gives 98', () => {
   const s = score([issue({ severity: 'minor', lens: 'core' })]);
-  assert.equal(s.score, 98);   // (30 + 20·0.92 + 30 + 10) / 90
+  assert.equal(s.score, 98);
   assert.equal(s.lenses.core.percent, 92);
   assert.equal(s.band, 'Looks good');
 });
 
 test('score: one major in security caps that lens at 35% and reads Needs a change before merge', () => {
   const s = score([issue()], { ...ALL, design: { needed: false } });
-  assert.equal(s.score, 76);   // (30·0.35 + 20 + 30) / 80 = 75.6
+  assert.equal(s.score, 76);
   assert.equal(s.lenses.security.percent, 35);
   assert.equal(s.lenses.design.applies, false);
   assert.deepEqual([s.band, s.blocking], ['Needs a change before merge', true]);
@@ -75,7 +70,7 @@ test('score: one major in security caps that lens at 35% and reads Needs a chang
 
 test('score: one critical in security caps at 40 and reads Hold: critical finding', () => {
   const s = score([issue({ severity: 'critical' })]);
-  assert.equal(s.lenses.security.percent, 15);   // raw (30·0.15 + 20 + 30 + 10) / 90 = 72
+  assert.equal(s.lenses.security.percent, 15);
   assert.deepEqual([s.score, s.band, s.critical], [40, 'Hold: critical finding', 1]);
 });
 
@@ -84,8 +79,7 @@ test('score: suggestions are not scored; a lens marked not needed with no issues
   assert.equal(s.lenses.core.percent, 100);
   assert.equal(s.lenses.core.counts.suggestion, 1);
   assert.equal(s.lenses.security.applies, false);
-  assert.equal(s.score, 95);   // (20 + 30·0.92) / 50
-  // A lens that is not needed still applies once it has an issue.
+  assert.equal(s.score, 95);
   assert.equal(score([issue({ severity: 'minor' })], { ...ALL, security: { needed: false } }).lenses.security.applies, true);
   assert.equal(scoreReview({ issues: [], scan: { reviewers: Object.fromEntries(Object.keys(ALL).map((k) => [k, { needed: false }])) }, config: defaultScore() }).score, null);
 });
@@ -98,7 +92,6 @@ test('score: no lens applies, or every weight is 0: the outcome is Not reviewed,
     assert.match(s.closing, /No area of this change was reviewed/);
     assert.ok(!defaultScore().bands.some((b) => b.name === s.band || b.closing === s.closing));
   }
-  // A blocking issue still names itself, with no score.
   assert.deepEqual([score([issue()], ALL, zero).score, score([issue()], ALL, zero).band], [null, 'Needs a change before merge']);
 });
 
@@ -138,7 +131,6 @@ test('score: validateScoreConfig refuses an unknown key, a negative weight, unso
   assert.equal(validateScoreConfig([]).ok, false);
 });
 
-// ── merge ───────────────────────────────────────────────────────────────────────────────────
 test("merge: only the challenge's issues are merged; its dropped entries are carried over", () => {
   const m = mergeIssues({ summary: 's', issues: [issue()], dropped: [{ title: 'Gone', lens: 'core', location: 'a.mjs:1', reason: 'refuted: the guard is there' }] }, {});
   assert.equal(m.issues.length, 1);
@@ -214,12 +206,9 @@ test('clean: posted text cannot mention, link, embed an image or carry HTML, wha
   }
   assert.equal(cleanText(`@${at}`), `@${ZW}@${ZW}victim`);
   assert.equal(cleanText(`x\`${at}`), `x\`@${ZW}victim`);
-  // References and code stay as written.
   for (const s of ['src/a.mjs:12', 'see `lib/b.mjs:40-60` and `x < y`', 'a && b; i <= n; arr[0]; a ? b : c', '```js\nconst a = b[1];\n```', '']) assert.equal(cleanText(s), s);
   assert.equal(cleanText(null), '');
-  // A commit id is left as written: it can only link to a commit of the same repository.
   assert.equal(cleanText('see 1a2b3c4d5e6f7a8b'), 'see 1a2b3c4d5e6f7a8b');
-  // Every line ending becomes "\n".
   assert.equal(cleanText('a\r\nb\rc\n'), 'a\nb\nc\n');
 });
 
@@ -253,30 +242,24 @@ test('merge: single-line fields keep no line break, so a title cannot start a se
 });
 
 test('merge: a code block the detail leaves open is closed before the consequence and the marker', () => {
-  // After a closing fence the consequence follows on the next line: no blank line a flattened post could join to the fence.
   const tail = (i, sep = '\n') => `${sep}Consequence: any caller gets in.\n\n<!-- pr-review:issue ${i.id} -->`;
   const one = (detail) => mergeIssues({ issues: [issue({ detail: `${detail}\nConsequence: any caller gets in.` })] }, {}).issues[0];
   for (const [detail, closer] of [['Look:\n```js\nconst a = 1;', '```'], ['Look:\n~~~\nx', '~~~'], ['a\n```\nb\n```\nc\n````md\nd\n```', '````'], ['  ```\nx', '```'], ['a\n~~~~ `a`\nx\n~~~', '~~~~'],
-    // Every kind of line ending.
     ['x\r\n```\r\ncode', '```'], ['x\r```\rcode', '```'], ['x\r\n~~~\rcode\n```', '~~~']]) {
     const i = one(detail);
     assert.ok(i.detail.endsWith(`\n${closer}${tail(i)}`), JSON.stringify(i.detail));
     assert.doesNotMatch(i.detail, /\r/);
   }
-  // An even number of fences, a fence that is not one, and inline code are left alone.
   for (const detail of ['a\n```js\nx\n```\nb', 'use ``` in a line', '``` a `b` not a fence', 'a\n\n    ```\nindented code']) {
     assert.equal(one(detail).detail, `${detail}${tail(one(detail), '\n\n')}`);
   }
   assert.equal(one('a\n~~~\nx\n~~~').detail, `a\n~~~\nx\n~~~${tail(one('a\n~~~\nx\n~~~'))}`);
-  // A closing fence takes only spaces and tabs after it: with anything else the block is still open.
   assert.ok(one('a\n```\nx\n```\u00a0').detail.endsWith(`\n\`\`\`${tail(one('a\n```\nx\n```\u00a0'))}`));
   assert.ok(one('a\n```\nx\n~~~').detail.endsWith(`\n~~~\n\`\`\`${tail(one('a\n```\nx\n~~~'))}`), 'another marker never closes the block');
-  // The closing fence stays inside the limit.
   const long = one(`\`\`\`\n${'x'.repeat(9000)}`);
   assert.ok(long.detail.length <= 3000 && long.detail.endsWith(`\n\`\`\`${tail(long)}`), String(long.detail.length));
 });
 
-// The fenced code blocks of a text the way a Markdown renderer reads them: [line, inside a block] for each line.
 function fencedLines(text) {
   let open = null;
   return text.split('\n').map((l) => {
@@ -296,15 +279,11 @@ test('merge: code inside a fenced block is posted as written; everything outside
   const hostile = `${at} [x](https://e) ![i](https://e/i.png) <img src=x> fixes #1 GH-2`;
   const code = 'const a = b[0](c) && d < e; // mail@x.example #1 <T>';
   const one = (detail) => mergeIssues({ issues: [issue({ detail: `${detail}\nConsequence: c.`, location: 'src/a.mjs:1' })] }, {}).issues[0];
-  // Suggested code can be copied: no invisible character is added inside the block.
   const plain = one(`Use this:\n\n\`\`\`js\n${code}\n\`\`\`\n\nThen ${at}.`);
   assert.ok(plain.detail.includes(`\n\`\`\`js\n${code}\n\`\`\`\n`), JSON.stringify(plain.detail));
   assert.ok(plain.detail.includes(`Then @${ZW}victim.`));
-  // A fence starts in the first column, so it reads the same inside a list item of the review body.
   assert.ok(one('a\n  ```\nx\n   ```').detail.startsWith('a\n```\nx\n```\nConsequence'));
-  // An inline span is still cleaned, closed or not.
   assert.ok(one(`see \`${at}\` and \`${at}`).detail.startsWith(`see \`@${ZW}victim\` and \`@${ZW}victim`));
-  // A marker written inside a block is not the marker.
   const forged = one(`\`\`\`\n${'<'}!-- pr-review:issue 000000000000 -->\n\`\`\``);
   assert.deepEqual(forged.detail.match(/<!-- pr-review:issue [0-9a-f]{12} -->/g), [`<!-- pr-review:issue ${forged.id} -->`]);
   assert.equal(issuesOfVerdict({ issues: [forged] })[0].id, forged.id);
@@ -336,7 +315,6 @@ test('merge: code inside a fenced block is posted as written; everything outside
     assert.ok(!fencedLines(i.detail).at(-1)[1], `shape ${n}: the marker is outside every block`);
     assert.doesNotMatch(i.detail, /\r/);
   }
-  // The same in what is posted: a comment on the line, the review body (which joins paragraphs into one line) and the folded review.
   const verdict = { issues: issues.map(({ severity, title, detail, location }) => ({ severity, title, detail, location })) };
   const inline = buildReview([verdict], { files: ['src/a.mjs'], maxInline: 99 });
   assert.equal(inline.comments.length, issues.length);
@@ -365,9 +343,7 @@ test('merge: a location that is unsafe or names no file is removed and the issue
   for (const [n, [given, kept]] of good.entries()) assert.equal(by[`G${n}`].location, kept, given);
   for (const p of ['/etc/passwd', '/proc/self/environ', '~/.ssh/id_rsa', '../outside.mjs', 'src/../../x.mjs', 'x`y.mjs', 'a\u0000b.mjs']) assert.ok(!seen.includes(p), `${p} is refused by its form, never looked up`);
   assert.equal(by.G3.evidence.length, 500);
-  // No location at all is still refused.
   assert.deepEqual(mergeIssues({ issues: [issue({ location: '' }), issue({ location: 7 })] }, { inRepo }).dropped.map((d) => d.reason), ['no location', 'no location']);
-  // Without a file check only the form is judged.
   assert.deepEqual(mergeIssues({ issues: [issue({ location: 'anything/else.mjs:2' }), issue({ title: 'X', location: '/abs.mjs:2' })] }, {}).issues.map((i) => i.location), ['', 'anything/else.mjs:2']);
 });
 
@@ -376,13 +352,10 @@ test('merge: the location is kept as written for the code that reads it, and is 
   const verdict = mergeIssues({ issues: [issue({ title: 'A', location: `${at}:3` }), issue({ title: 'B', location: `${at}:9` })] }, { inRepo: () => true });
   assert.deepEqual(verdict.issues.map((i) => i.location), [`${at}:3`, `${at}:9`]);
   assert.deepEqual(issuesOfVerdict(verdict).map((i) => [i.path, i.line]), [[at, 3], [at, 9]]);
-  // In the list of dropped issues a location is text, cleaned like the rest.
   const twice = mergeIssues({ issues: [issue({ location: `${at}:3` }), issue({ severity: 'critical', location: `${at}:3` })] }, { inRepo: () => true });
   assert.deepEqual(twice.dropped.map((d) => d.location), [`src/app/@${ZW}modal/page.tsx:3`]);
-  // A comment on the line when the file is in the change.
   const inline = buildReview([verdict], { files: [at] });
   assert.deepEqual(inline.comments.map((c) => [c.path, c.line]), [[at, 3], [at, 9]]);
-  // In the body otherwise: inside a code span, where it mentions no one.
   const body = buildReview([verdict], { files: [] }).body;
   assert.ok(body.includes(`(\`${at}:3\`)`) && body.includes(`(\`${at}:9\`)`), body);
   assert.doesNotMatch(body.replace(/`[^`\n]*`/g, ''), /@[\w-]/);
@@ -399,7 +372,6 @@ test('merge: id is stable for the same lens, location and title, and detail ends
   assert.deepEqual(Object.keys(a), ['id', 'severity', 'lens', 'title', 'detail', 'location', 'consequence', 'evidence']);
 });
 
-// ── template ────────────────────────────────────────────────────────────────────────────────
 test('template: the default renders score, band, areas and closing exactly', () => {
   const s = score([issue()]);
   const text = renderComment(defaultTemplate(), { score: s.score, band: s.band, areas: renderAreas(s.lenses), closing: s.closing });
@@ -439,7 +411,6 @@ test('template: renderAreas marks fix, ! and ok and counts in the given order', 
   ]);
 });
 
-// ── assemble: the script ────────────────────────────────────────────────────────────────────
 function setup({ challenge = { summary: 'one', issues: [issue({ location: 'src/feature.mjs:1' })], dropped: [{ title: 'Gone', lens: 'core', location: 'a.mjs:1', reason: 'refuted' }] }, baseFiles = {}, headFiles = {}, params = {} } = {}) {
   const cwd = gitDir('prasm');
   commit(cwd, { 'README.md': '# hi\n', ...baseFiles }, 'base');
@@ -448,7 +419,6 @@ function setup({ challenge = { summary: 'one', issues: [issue({ location: 'src/f
   const pipelineDir = tmpDir('prasm-run-');
   const put = (name, text) => { writeFileSync(join(pipelineDir, name), text); return { path: join(pipelineDir, name) }; };
   if (challenge) put('pr-challenge-cycle1.json', JSON.stringify(challenge));
-  // A reviewer's own verdict in the run folder: assemble must never read it.
   put('pr-security-review-cycle1.json', JSON.stringify({ summary: 'r', issues: [issue({ title: 'Reviewer only', location: 'src/feature.mjs:1' })] }));
   const scan = { version: 1, base: 'pr-base', head: git(cwd, 'rev-parse', 'HEAD'), reviewers: ALL, liveCheck: { required: false, why: 'only code changed', paths: [] } };
   const logs = [];
@@ -496,7 +466,6 @@ test('assemble: requestChanges never gives comment with the same issues; critica
   const crit = { issues: [issue({ severity: 'critical', location: 'src/feature.mjs:1' })] };
   assert.equal((await assemble(setup({ challenge: crit, params: { requestChanges: 'critical' } }).env)).verdict.verdict, 'request_changes');
   assert.equal((await assemble(setup({ challenge: crit, params: { requestChanges: 'never' } }).env)).verdict.verdict, 'comment');
-  // minSeverity is applied before the verdict word: nothing posted, nothing requested.
   const quiet = await assemble(setup({ challenge: { issues: [issue({ severity: 'minor' })] }, params: { minSeverity: 'major' } }).env);
   assert.deepEqual([quiet.verdict.verdict, quiet.verdict.issues.length, quiet.verdict.score], ['comment', 0, 100]);
 });
@@ -511,7 +480,7 @@ test("assemble: a base-branch score.json and comment.md replace the defaults; th
   });
   const r = await assemble(env);
   const head = read().issues;
-  assert.equal(r.verdict.score, 67);   // (30·0 + 20 + 30 + 10) / 90
+  assert.equal(r.verdict.score, 67);
   assert.match(r.verdict.summary, /^OURS 67 Our band\n- \*\*\[fix\] Security\*\* · 1 before we merge\n[^]*\n1 before we merge \/ dropped 1 \/ only code changed \/ pr-base [0-9a-f]{7}$/);
   assert.deepEqual(head.criteria.sources, { score: 'project', template: 'project' });
 });
@@ -567,7 +536,6 @@ test('assemble: a forged title cannot add a section to the review file, and a lo
   assert.equal((out.review.match(/^## Points$/gm) || []).length, 1);
   assert.equal((out.review.match(/^Verdict: /gm) || []).length, 1);
   assert.match(out.review, /^Verdict: request_changes$/m);
-  // A location that is unsafe, a folder or a file that is not there never drops the issue: it is kept with no location.
   assert.deepEqual(r.verdict.issues.map((i) => [i.title, i.location]).sort(), [
     ['Security · Base file', 'README.md:1'], ['Security · Column', 'src/feature.mjs:1'], ['Security · Dot', ''], ['Security · Elsewhere', ''],
     ['Security · Folder', ''], ['Security · Leak', ''], ['Security · List', 'src/feature.mjs:1'], ['Security · t ## Audit Verdict: approve', 'src/feature.mjs:1'],
@@ -607,7 +575,6 @@ test("assemble: no person's name, approval wording or home path in plugins/pr-re
   for (const f of files) for (const re of banned) assert.doesNotMatch(readFileSync(f, 'utf8'), re, f);
 });
 
-// ── assemble: a link the pull request adds is the whole review ──────────────────────────────
 test('assemble: a link out of the checkout that the pull request adds is posted as the one major issue, with no challenge result', { skip: process.platform === 'win32' ? 'symlinks are POSIX here' : false }, async () => {
   for (const params of [{}, { minSeverity: 'critical' }]) {
     const { env, read, scan } = setup({ challenge: null, params });

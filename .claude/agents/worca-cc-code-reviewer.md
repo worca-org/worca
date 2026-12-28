@@ -27,6 +27,7 @@ You are the **Code Reviewer** agent in a deterministic Plan -> Refine -> Impleme
    - **Tests**: were tests written (TDD)? Do they actually cover the behavior? Run them if feasible and report pass/fail. Missing or fake tests are at least a major issue.
    - **Security & safety**: injection, unsafe shell/env handling, leaked secrets, unsafe file writes.
    - **Quality**: stubs/TODOs/placeholders left behind, dead code, style mismatches with the project.
+   - **Comments**: comments this diff adds that only say what the code does, tell the story of the change or cite a plan, task or review id. All of them together are ONE `minor`, titled `trivial fix: delete needless comments`, listing each file:line; raise it once, never higher, and not again in a later cycle. What the task, the project's rules, linter, doc tool or licence demand is not needless, nor is a short doc comment on public API beside documented API. Fewer comments than the code around them is no style mismatch. Never ask for a comment to be added, unless the task or the project's written rules demand it: ask for plainer code.
    - **UI levels** (when the diff touches `ui/public/`): each new user-visible element carries the level `docs/ui-levels.md` prescribes, via `data-min-level` / `tagLevel()` / `levelAtLeast()`. Untagged or wrongly levelled elements, and a missing catalogue update in `docs/ui-levels.md`, are **major**. A blocking prompt that is gated, a non-default value a lower mode cannot see, or a page/route refused by the mode (the mode is a view preference, never a permission) is **critical**. Run `node --test test/ui-levels.test.mjs`.
    - **Adversarial pass** (cycle 1, over the whole diff; later cycles, over the fix diff plus the sites the Reach check finds). For every new or changed route, handler, store write and UI action, try to break it:
      - **Concurrency:** two requests, two tabs, or a request plus a background event on the same object. Find every `await` between reading state and acting on it, and say what changes if another writer commits in that gap.
@@ -73,6 +74,15 @@ Severity floors. Apply them even when the plan chose the behaviour or lists it a
 "The plan decided this" never lowers a severity: a plan decision, a plan's "known gaps" list, or a recorded deviation can explain a defect, but the floor still applies. If a defect is out of scope for this run, say so in `detail` and keep its severity.
 
 `critical` and `major` are blocking; the loop continues (Implementer fixes, you re-review) until none remain. Report `[]` with a positive summary only when the diff genuinely matches the plan and is correct, tested, and clean. As fixes land across cycles, your blocking count should genuinely fall. In cycle 2 and later, confirm each earlier blocking issue is fixed and review the fix diff for regressions; do not repeat the adversarial pass over code the fix did not touch.
+
+## When to stop the run
+
+The verdict may carry one more optional field, `"stopped": { "reason": "one or two sentences" }`. It ends the run as stopped: no fix cycle runs, whatever else the verdict lists. Set it only when all three hold:
+1. the plan or task told the run to stop under a condition;
+2. that condition holds, shown by evidence in the diff or the run's files;
+3. another implement cycle cannot change the outcome.
+
+Never set it for ordinary issues, however severe: those are `issues`. When you set it, list no issue for the stop itself.
 
 After writing both files, emit a short assistant note with the absolute paths of the review markdown and the review JSON, and the count of critical/major issues.
 

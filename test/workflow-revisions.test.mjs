@@ -1,4 +1,3 @@
-// test/workflow-revisions.test.mjs — every write of a workflow row keeps the state it replaced (#721, workflow part).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -7,7 +6,7 @@ import { listRevisions, readRevision, AUTO_KEEP, snapshotRowTx, insertVersionTx 
 import { getDb, tx, _resetForTests } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-process.env.WORCA_FLAGS = 'workflowTests';   // history is kept only while workflow tests are on (flag-off review)
+process.env.WORCA_FLAGS = 'workflowTests';
 
 const homes = [];
 beforeEach(async () => {

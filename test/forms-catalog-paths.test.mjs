@@ -1,4 +1,3 @@
-// test/forms-catalog-paths.test.mjs — the widget catalog and the path language (ask-forms P1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

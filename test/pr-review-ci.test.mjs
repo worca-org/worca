@@ -188,7 +188,6 @@ test('export-verdict: a run with no directory line writes only a failed outcome'
   assert.deepEqual([o.outcome, o.reason], ['stopped', 'failed']);
 });
 
-// ---- post-check ----
 const POST_SCRIPT = pathToFileURL(join(ROOT, 'plugins/pr-review/ci/post-check.mjs')).href;
 
 function postFixture({ outcome, verdict = true } = {}) {

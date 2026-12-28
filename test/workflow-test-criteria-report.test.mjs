@@ -1,4 +1,3 @@
-// test/workflow-test-criteria-report.test.mjs — board 12 (D99), boards 1 and 5's sentences, and board 4's estimate row.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { byCriterionModel, checkingCounts, trustReportModel } from '../src/shared/workflow-tests/criteria-report.mjs';
@@ -28,7 +27,6 @@ test('byCriterionModel: changed rows first and coloured only when they decide; a
     ['Proposes a test within 4 weeks', null, true, '1/1', '0/1'],
   ]);
   assert.equal(m.more, 1, "the exact check met everywhere collapses into the 'more' line");
-  // N8: Compare's even checking (I6) holds here too: an uneven criterion is not coloured worse, and is marked.
   const u = byCriterionModel({ examples: [examples[0]], hasA: true, tries: [
     t(1, 'a', 1, [{ id: 'k_1', met: true, uneven: true }]), t(2, 'a', 1, [{ id: 'k_1', met: null }]),
     t(3, 'b', 1, [{ id: 'k_1', met: false, uneven: true }]), t(4, 'b', 1, [{ id: 'k_1', met: false, uneven: true }])] });
@@ -94,7 +92,6 @@ test("trustReportModel: board 13's tiles, the six tests and what to do", () => {
   assert.deepEqual(m.tiles.agree, { n: 30, agree: 25 });
   assert.deepEqual(m.tiles.planted, { caught: 4, of: 6, missedOn: ['Proposes a test within 4 weeks'] });
   assert.deepEqual(m.tiles.trusted, { n: 1, of: 3, unreliable: 1, waiting: 1 });
-  // fix round 1: order and proof are good from AGREE_MIN (80%), as board 13 draws 214 of 216 proofs; 1 of 2 pairs (50%) is below it
   assert.deepEqual(m.tests.map((t) => [t.key, t.state]), [['planted', 'bad'], ['again', 'bad'], ['order', 'bad'], ['longer', 'good'], ['proof', 'good'], ['people', 'good']]);
   assert.deepEqual(m.todo.map((x) => [x.kind, x.text]), [['fix', 'Proposes a test within 4 weeks'], ['confirm', 'Explains the legal reason']]);
   assert.equal(m.state, 'ready');
@@ -110,8 +107,8 @@ test('trustReportModel: the early states (P4-M4) and the words of each test', ()
   assert.equal(waiting.tiles.trusted.waiting, 1);
   const some = trustReportModel({ criteria: [{ exampleId: 1, exampleName: 'A', criterionId: 'k_1', text: 'T', trust: { state: 'collecting', n: 3, agree: 3, decides: true } }] });
   assert.equal(some.state, 'ready');
-  assert.equal(some.colleagues, false);   // Part 5 brings colleagues' data; the tile's sub-line is "of N answers"
-  assert.equal(trustTestLine({ key: 'people', state: 'waiting', n: 3, agree: 3, pct: 100 }), '100% · of 3 answers (Worca needs 10)');   // user decision 5
+  assert.equal(some.colleagues, false);
+  assert.equal(trustTestLine({ key: 'people', state: 'waiting', n: 3, agree: 3, pct: 100 }), '100% · of 3 answers (Worca needs 10)');
   assert.equal(trustTestLine({ key: 'planted', state: 'none' }), 'Not run yet');
   assert.equal(trustTestLine({ key: 'planted', state: 'bad', caught: 4, of: 6, missedOn: ['A', 'B'] }), '4 of 6 caught. Missed on "A", "B".');
   assert.equal(TRUST_TESTS.order[0], 'Order swapped');
@@ -121,8 +118,8 @@ test('trustReportModel fix round 1: a shared criterion counts once; below 10 ans
   const shared = { state: 'collecting', n: 6, agree: 6, decides: true };
   const row = (id) => ({ exampleId: id, exampleName: `E${id}`, criterionId: `k_${id}`, text: 'Same words', trust: shared, trustKey: 'fp|model' });
   const m = trustReportModel({ criteria: [row(1), row(2)] });
-  assert.deepEqual(m.tiles.agree, { n: 6, agree: 6 });   // not 12
-  assert.equal(m.tests.find((t) => t.key === 'people').state, 'waiting');   // 100% of 6 is waiting, never bad (user decision 5: its line says so)
+  assert.deepEqual(m.tiles.agree, { n: 6, agree: 6 });
+  assert.equal(m.tests.find((t) => t.key === 'people').state, 'waiting');
   const ten = trustReportModel({ criteria: [{ ...row(1), trust: { state: 'unreliable', n: 10, agree: 7, decides: false } }] });
   assert.equal(ten.tests.find((t) => t.key === 'people').state, 'bad');
   const rounds = [{ criterionText: 'A', cards: [], same: { n: 0, of: 0 }, padding: { n: 0, of: 0 } }];
@@ -137,7 +134,6 @@ test("trustReportModel: the people test compares the true share, so 79.6% is not
   assert.equal(people(250, 200).state, 'good', '200 of 250 is 80%');
 });
 
-// ---- Task 23 (boards 13, 1; P4-M4; user decisions 4 and 5) ----
 test('user decision 5: the people test with 1 to 9 answers shows the real numbers and what Worca needs; none reads Not run yet', () => {
   const people = (n, agree) => trustReportModel({ criteria: [{ trustKey: 'k', trust: { state: 'collecting', n, agree } }] }).tests.find((t) => t.key === 'people');
   assert.equal(people(0, 0).state, 'none');
@@ -184,7 +180,6 @@ test("the trusted tile counts as board 1's card does: an exact check made from a
     { total: 5, reliable: 3, unreliable: 1, waiting: 1 }, 'the same numbers as the card');
 });
 
-// ---- Task 23 fix round 1 ----
 test('fix round 1: order and proof are good from AGREE_MIN (board 13: 17 of 18 pairs, 214 of 216 proofs) and bad below it; the others stay strict', () => {
   const pairs = (same, of) => Array.from({ length: of }, (_, i) => ({ winner: i < same ? 'a' : 'unsure' }));
   const st = (input, key) => trustReportModel(input).tests.find((t) => t.key === key).state;

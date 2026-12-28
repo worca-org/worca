@@ -1,4 +1,3 @@
-// test/ui-group-picker.test.mjs — Add to group… (shared picker): order, keyboard, Create row, Recent, focus back
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

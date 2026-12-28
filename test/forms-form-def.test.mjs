@@ -1,4 +1,3 @@
-// test/forms-form-def.test.mjs — gate 1: is a declared form well-formed? (ask-forms P1)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateFormDef, normalizeAskBlock, FORM_ID_RE } from '../src/shared/forms/form-def.mjs';
@@ -46,7 +45,6 @@ test('layout errors: widget, field, pairing, bind, when, reachability', () => {
 test('a form proves itself: bad example, and an auto answer that cannot pass gate 3', () => {
   assert.deepEqual(codes(edit(reviewForm, (f) => { delete f.example; })), ['bad-example']);
   assert.deepEqual(codes(edit(reviewForm, (f) => { f.example.images[0].file = 7; })), ['bad-example']);
-  // a required free-text field, always visible, with no default: `--yes` could never answer it
   const stuck = edit(reviewForm, (f) => { delete f.layout[3].when; });
   const r = validateFormDef(stuck, { id: 'f' });
   assert.deepEqual(r.errors.map((e) => `${e.path}:${e.code}`), ['answer.notes:bad-auto']);
@@ -113,7 +111,6 @@ test('a row widget binds ROWS: a list of objects, with a text id where the answe
   assert.deepEqual(codes(edit(reviewForm, (f) => { f.layout[1].bind = 'data.images[].id'; })), ['bad-bind'], 'a column of ids is not rows');
   const numeric = validateFormDef(edit(planForm, (f) => { f.data.properties.steps.items.properties.id = { type: 'integer' }; f.example.steps = [{ id: 1, title: 'a' }]; }), { id: 'f' });
   assert.deepEqual(numeric.errors.map((e) => `${e.path}|${e.code}|${e.message}`), [
-    // the answer's ids are text and the rows' are numbers: no pick could ever match (the kind of `enumFrom`)
     'answer.steps[].id|bad-bind|"enumFrom": data.steps[].id is a number, and this field is text',
     'answer.order[]|bad-bind|"enumFrom": data.steps[].id is a number, and this field is text',
     'layout#2|bad-bind|"bind": rows of "review-list" need a required text "id"',
@@ -128,12 +125,15 @@ test('a row widget binds ROWS: a list of objects, with a text id where the answe
   assert.deepEqual(codes(below), [], 'and so is a bind below an opaque object (C3)');
 });
 
+test('a table may show a file: it does not have to bind rows', () => {
+  assert.deepEqual(codes(edit(releaseForm, (f) => { f.layout.push({ widget: 'table', bind: 'data.report' }); })), []);
+});
+
 test('`options.from` binds rows too; a file widget binds a FILE', () => {
   const at = (f) => validateFormDef(f, { id: 'f' }).errors.map((e) => `${e.path}|${e.code}|${e.message}`);
   assert.deepEqual(at(edit(planForm, (f) => { f.layout[2].columns[1][0].options = { from: 'data.goal' }; })), ['layout#5|bad-bind|"options.from": "select" needs a list of objects']);
   assert.deepEqual(codes(edit(planForm, (f) => { f.layout[2].columns[1][0].options = { from: 'data.steps[].id' }; })), ['bad-bind'], 'a column is not rows');
   assert.deepEqual(codes(edit(planForm, (f) => { f.layout[2].columns[1][0].options = { from: 'data.steps', label: 'title' }; })), []);
-  // only `file` values are snapshotted (spec §7), so a file widget bound to anything else can show nothing
   assert.deepEqual(at(edit(reviewForm, (f) => { f.layout.unshift({ widget: 'image', bind: 'data.summary' }); })), ['layout#1|bad-bind|"bind": "image" shows a file, and data.summary is a string']);
   assert.deepEqual(codes(edit(releaseForm, (f) => { f.layout[0].bind = 'data.suggested_version'; })), ['bad-bind'], 'pdf on a string');
   assert.deepEqual(codes(edit(releaseForm, (f) => { f.layout.push({ widget: 'compare', before: 'data.report', after: 'data.suggested_version' }); })), ['bad-bind'], 'one side of a compare');
@@ -146,7 +146,6 @@ test('`when` must be answerable: an input collects its field, and no field waits
   const at = (f) => validateFormDef(f, { id: 'f' }).errors.map((e) => `${e.path}|${e.code}|${e.message}`);
   const ghost = edit(reviewForm, (f) => { f.answer.properties.ghost = { type: 'string' }; f.layout[3].when = { ghost: 'x' }; });
   assert.deepEqual(at(ghost), ['layout#4|unknown-field|"when" names "ghost", which no item collects'], 'the item could never be shown');
-  // verdict waits on notes and notes waits on verdict: a human sees neither, and an EMPTY answer would pass gate 3
   const cycle = edit(reviewForm, (f) => { f.layout[2].when = { notes: 'x' }; });
   assert.deepEqual(at(cycle), ['layout#3|dialect|"when" is circular: verdict → notes → verdict']);
   const viaGroup = edit(reviewForm, (f) => { f.layout[3] = { widget: 'group', when: { notes: 'x' }, children: [f.layout[3]] }; });
@@ -162,14 +161,12 @@ test('an input with no `field` is reported once, not also as "the same field twi
 
 test('`enumFrom` / `defaultFrom` land on the right KIND of data, not merely on something in it', () => {
   const at = (f) => validateFormDef(f, { id: 'f' }).errors.map((e) => `${e.path}|${e.code}|${e.message}`);
-  // rows are not values: the enum would be empty for ever, and on an OPTIONAL field nothing else notices
   const rows = edit(reviewForm, (f) => { f.answer.required = ['verdict', 'notes']; f.answer.properties.picked.enumFrom = 'data.images'; });
   assert.deepEqual(at(rows), ['answer.picked|bad-bind|"enumFrom": data.images holds objects, not values']);
   const kind = edit(planForm, (f) => { f.data.properties.budget = { type: 'integer' }; f.answer.properties.scope = { type: 'string', enumFrom: 'data.budget' }; });
   assert.deepEqual(at(kind), ['answer.scope|bad-bind|"enumFrom": data.budget is a number, and this field is text']);
   const tags = edit(planForm, (f) => { f.data.properties.scopes = { type: 'array', items: { type: 'string' } }; f.answer.properties.scope = { type: 'string', enumFrom: 'data.scopes' }; f.example.scopes = ['minimal']; });
   assert.deepEqual(at(tags), [], 'a plain list of values is as good as a column');
-  // a text field takes ONE value, a list field takes a list
   const many = edit(releaseForm, (f) => { f.data.properties.tags = { type: 'array', items: { type: 'string' } }; f.answer.properties.version.defaultFrom = 'data.tags'; });
   assert.deepEqual(at(many), ['answer.version|bad-bind|"defaultFrom": data.tags is a list, and this field takes one value']);
   const single = edit(releaseForm, (f) => { delete f.answer.properties.platforms.default; f.answer.properties.platforms.defaultFrom = 'data.suggested_version'; });
@@ -187,7 +184,6 @@ test('`enumFrom` / `defaultFrom` land on the right KIND of data, not merely on s
 
 test('`when` compares what its field can BE: a scalar field, a value of its type, inside its `enum`', () => {
   const at = (f) => validateFormDef(f, { id: 'f' }).errors.map((e) => `${e.path}|${e.code}|${e.message}`);
-  // equality is all `when` has, and a list never equals anything: the item would be hidden for good
   assert.deepEqual(at(edit(releaseForm, (f) => { f.layout[4].when = { platforms: 'macos' }; })), ['layout#5|dialect|"when" cannot compare "platforms": it is a list']);
   assert.deepEqual(at(edit(reviewForm, (f) => { f.layout[3].when = { verdict: 'itrate' }; })), ['layout#4|dialect|"when" waits for verdict = "itrate", which "verdict" can never be'], 'a typo outside the enum');
   assert.deepEqual(at(edit(reviewForm, (f) => { f.layout[3].when = { verdict: ['iterate', 'nope'] }; })), ['layout#4|dialect|"when" waits for verdict = "nope", which "verdict" can never be'], 'every listed value must be possible');
@@ -218,18 +214,15 @@ test('normalizeAskBlock never throws on deep nesting: schema list nesting droppe
       assert.match(out.dropped[0].reason, /nesting is limited/);
     } },
     { name: 'normalizeAskBlock never throws: JSON nested past the depth cap is refused before anything walks it', run: async () => {
-      // 20 000 levels are 40 KB: inside the size limit, and past what JSON.stringify survives on Node 22
       let deep = 1;
       for (let i = 0; i < 20000; i += 1) deep = [deep];
       const f = edit(reviewForm, (g) => { g.data.properties.blob = { type: 'object' }; g.example.blob = { x: deep }; });
       const out = normalizeAskBlock({ forms: { deep: f } });
       assert.deepEqual(Object.keys(out.forms), []);
       assert.deepEqual(out.dropped, [{ id: '*', reason: '"ask" is nested deeper than 256 levels' }]);
-      // the boundary, exactly: the block is level 1, so 255 lists inside it reach 256 and 256 reach 257
       const lists = (n) => { let v = 1; for (let i = 0; i < n; i += 1) v = [v]; return v; };
       assert.deepEqual(normalizeAskBlock({ forms: {}, junk: lists(255) }), { forms: {}, dropped: [] });
       assert.deepEqual(normalizeAskBlock({ forms: {}, junk: lists(256) }).dropped.map((d) => d.id), ['*']);
-      // far above anything written by hand: 80 nested groups still pass gate 1
       let item = { widget: 'markdown', bind: 'data.summary' };
       for (let i = 0; i < 80; i += 1) item = { widget: 'group', children: [item] };
       assert.deepEqual(Object.keys(normalizeAskBlock({ forms: { ok: edit(reviewForm, (g) => { g.layout.push(item); }) } }).forms), ['ok']);

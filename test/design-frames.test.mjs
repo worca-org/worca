@@ -1,4 +1,3 @@
-// test/design-frames.test.mjs — the stamped, throttled frame emitter (P2 Task 8).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

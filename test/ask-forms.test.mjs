@@ -1,9 +1,3 @@
-// test/ask-forms.test.mjs
-// Gates 2 and 3 (spec §5). Gate 2 turns an agent's {form,data} into the RESOLVED
-// ask the host gates on — or into the exact error list the agent is resumed with.
-// Gate 3 turns the human's {values} into the {form,version,values} the agent
-// receives, or into the 422 body. Neither may ever throw: "No gate may crash a
-// run" (D5). Pure module + a temp dir — no WORCA_HOME, no DB.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir } from 'node:fs/promises';
@@ -40,7 +34,6 @@ const FORM = {
 };
 const META = { key: 'mockReviewer', ask: { forms: { 'review-mockups': FORM } } };
 
-/** A working tree with the two mockups the data below references. */
 async function worktree() {
   const dir = await tmp();
   await mkdir(join(dir, 'mockups'), { recursive: true });
@@ -87,7 +80,6 @@ test('gate 2 happy path: enumFrom resolved, files snapshotted under <pipelineDir
         [1, 'mockups/b.png', 'image/png', '1.png'],
       ]);
       assert.equal(out.ask.files[0].name, 'a.png');
-      // X16: the renderer's file lookup table, index-for-index with `files`.
       assert.deepEqual(out.ask.fileRefs, [
         { path: 'data.images[0].file', rel: 'mockups/a.png' },
         { path: 'data.images[1].file', rel: 'mockups/b.png' },
@@ -126,8 +118,6 @@ test('gate 2 happy path: enumFrom resolved, files snapshotted under <pipelineDir
 
 test('gate 2 refuses: data whose AUTO ANSWER could not pass gate 3 (checkAskData, ruling X4)', async () => {
   const cwd = await worktree();
-  // `picked` is required and its enum comes from data.images[].id — with NO
-  // images the resolved enum is closed and empty, so no auto answer exists.
   const strict = { ...FORM, answer: { type: 'object', required: ['picked'],
     properties: { picked: { type: 'string', enumFrom: 'data.images[].id' } } },
   layout: [{ widget: 'gallery', bind: 'data.images', field: 'picked' }] };
@@ -174,7 +164,7 @@ test('gate 2 refuses an unknown form id and an undeclared data key, naming what 
 test('gate 2 refuses: data that fails the data schema — and never touches the filesystem after that', async () => {
   const pipelineDir = await tmp();
   const out = await prepareFormAsk({
-    agentMeta: META, payload: { form: 'review-mockups', data: { summary: 'x' } },   // `images` is required
+    agentMeta: META, payload: { form: 'review-mockups', data: { summary: 'x' } },
     cwd: await tmp(), pipelineDir, askId: 'a',
   });
   assert.equal(out.ok, false);
@@ -218,7 +208,7 @@ test('gate 3 works from a PERSISTED ask alone — no sidecar, no def (R1, spec �
     agentMeta: META, payload: { form: 'review-mockups', data: DATA },
     cwd, pipelineDir: await tmp(), askId: 'a',
   });
-  const revived = JSON.parse(JSON.stringify(ask));   // exactly what the DB gives back
+  const revived = JSON.parse(JSON.stringify(ask));
   assert.equal(formAnswerValidator(revived)({ values: { verdict: 'approve', picked: 'a' } }).ok, true);
 });
 
@@ -228,12 +218,8 @@ test('downgradeQuestion: the form TITLE verbatim, free text, no options (E12)', 
   assert.equal(downgradeQuestion({ form: 'review-mockups', title: '' }).question, 'review-mockups');
 });
 
-/** A value nested `n` levels, built as TEXT: JSON.parse is iterative, so the fixture itself
- *  can never overflow — only a recursive consumer can. */
 const deep = (n) => JSON.parse('['.repeat(n) + ']'.repeat(n));
 
-/** Opaque rows (`items: { type: 'object' }` with no properties) are the one data shape the
- *  data schema admits WITHOUT walking — so a deep value rides inside a row unchecked. */
 const OPAQUE = {
   version: 1, title: 'Opaque rows',
   data: { type: 'object', required: ['rows'], properties: { rows: { type: 'array', items: { type: 'object' } } } },
@@ -274,6 +260,13 @@ test('gate 2 refuses oversize data and data nested deeper than 256 levels, by na
         cwd: await tmp(), pipelineDir, askId: 'shallow',
       });
       assert.equal(fine.ok, true, JSON.stringify(fine.errors));
+      const at = async (levels, askId) => prepareFormAsk({
+        agentMeta: OPAQUE_META, payload: { form: 'rows', data: { rows: [{ x: deep(levels - 3) }] } },
+        cwd: await tmp(), pipelineDir, askId,
+      });
+      const full = await at(256, 'full');
+      assert.equal(full.ok, true, JSON.stringify(full.errors));
+      assert.equal((await at(257, 'over')).ok, false, '257 levels are refused');
     } },
   ]);
 });
@@ -308,6 +301,9 @@ test('gate 3 refuses a missing required field, an out-of-enum value, a malformed
           'collectAnswer clones a posted value with a JSON round trip, which Node 22 overflows at this depth');
       }
       assert.equal(check({ values: { verdict: 'approve', notes: 'fine' } }).ok, true);
+      const at = (levels) => check({ values: { verdict: 'approve', bogus: deep(levels - 1) } });
+      assert.equal(at(256).ok, true, JSON.stringify(at(256).errors));
+      assert.equal(at(257).ok, false, '257 levels are refused');
     } },
   ]);
 });

@@ -1,8 +1,3 @@
-// test/preflight-missing-agent.test.mjs
-// Spec §9.4: every workflow node key must resolve in the MERGED registry before
-// any node executes; a missing key hard-fails the run with an actionable message
-// (naming the disabled plugin when one ships the key). Supersedes the silent
-// empty-prompt degradation. Mock mode, per-test temp home + throwaway git repo.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -50,12 +45,9 @@ test('an unknown agent key errors the run BEFORE any pipeline/node work (was: em
   const execs = [];
   const orch = createOrchestrator({ projectDir: proj, prompt: 'demo', workflowId: wf.id, auto: true, claude: { mock: true } });
   orch.on('exec', (p) => execs.push(p));
-  orch.on('error', () => {}); // consume the mirrored error event
+  orch.on('error', () => {});
   const res = await orch.run();
   assert.equal(res.status, 'error');
-  // On the graph engine resolveGraph (workflows.mjs:547) rejects the unknown key
-  // BEFORE the harness's _preflightAgentKeys gate can run, so the message is the
-  // resolver's. The gate's own two messages are pinned directly below.
   assert.match(res.error, /unknown agent "ghostAgent"; no such key in the registry/);
   assert.equal(res.pipelineDir, null, 'failed BEFORE createPipeline — no pipeline dir, no node ran');
   assert.equal(execs.length, 0, 'not one execution — not even the preflight bookend');
@@ -69,18 +61,12 @@ test('_preflightAgentKeys: a disabled plugin\'s key says "enable it"; an unknown
       writeFileSync(join(versionDir, 'agents', 'ghostAgent.md'), '# ghost\n');
       writeFileSync(join(versionDir, 'agents', 'ghostAgent.meta.json'),
         JSON.stringify({ key: 'ghostAgent', agentFile: 'ghostAgent.md', order: 50 }));
-      // 'junction' on Windows (a plain/dir symlink needs elevated privileges there);
-      // versionDir is absolute, as junctions require. Mirrors plugin-store's swap.
       symlinkSync(versionDir, join(pluginDir('sleepy-source'), 'current'), process.platform === 'win32' ? 'junction' : 'dir');
       writePluginsLock({ ...readPluginsLock(), 'sleepy-source': {
         repo: 'r', subdir: 'sleepy-source', pinnedSha: 'a'.repeat(40),
         version: '0.1.0', enabled: false, installedAt: '2026-07-12T00:00:00.000Z',
       } });
 
-      // The gate's actionable hint still exists and still names the disabled plugin.
-      // FINDING (P8): a saved graph can no longer REACH it — resolveGraph throws
-      // first (the unknown-key test above pins that message) — so the hint now only
-      // fires for keys a resolver cannot see.
       const gate = createOrchestrator({ projectDir: proj, prompt: 'demo', claude: { mock: true } });
       gate.registry = {};
       assert.throws(() => gate._preflightAgentKeys(['ghostAgent']),

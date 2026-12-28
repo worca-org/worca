@@ -1,4 +1,3 @@
-// test/cli-sessions.test.mjs — the terminal view of a run's sessions.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -33,8 +32,6 @@ test('the report table', () => {
   assert.match(lines[1], /host mock-host-1 \(epoch 1\) · 1 turn · 1 dispatch · 0 rotations · 0 restarts · \$0\.00 \(steps \$0\.00, hand-offs \$0\.00\) · reconciled/);
   assert.match(lines[3], /^ {2}1 {5}Implementation {10}1 {8}0s {8}5\.0k\/700\/0 {11}\$0\.00 {3}harness {2}none$/);
 });
-
-// ── v2: the lines the master leaves open, the unknown-cost rule, the wiring ──
 
 test('v2 — live lines: a watchdog warning, close, resume, restart, rotate, a reasonless degrade, a separate open', async () => {
   await checkRows([
@@ -85,14 +82,11 @@ test('v2 — the report: unknown cost, a failed check, skipped trace lines, hist
   const lines = formatSessionsReport({ sessions: [s] }, { labelOf: (id) => ({ n_review: 'Review' })[id] }).split('\n');
   assert.equal(lines[0], `Session ${SID} · Build · sub-agents · Claude Code · main agent claude-haiku-4-5`);
   assert.equal(lines[1], '  host H (epoch 2) · 2 turns · 3 dispatches · 1 rotation · 1 restart · $0.68 (steps $0.65, hand-offs $0.03) · not reconciled');
-  // Task 66: one conversation has no main agent: neither its model nor a hand-off split is printed; it names its
-  // conversation, and it has no dispatch or rotation to count (v4).
   const shared = formatSessionsReport({ sessions: [{ ...s, mode: 'shared', hostOverheadUsd: 0 }] }, { labelOf: (id) => ({ n_review: 'Review' })[id] }).split('\n');
   assert.equal(shared[0], `Session ${SID} · Build · one conversation · Claude Code`);
   assert.equal(shared[1], '  conversation H (epoch 2) · 2 turns · 1 restart · $0.68 · not reconciled');
   const none = formatSessionsReport({ sessions: [{ ...s, mode: 'shared', hostSessionId: null, turns: 0, restarts: 0, costUsd: null, reconcile: null, reconciled: null }] }).split('\n');
   assert.equal(none[1], '  no conversation · 0 turns · 0 restarts · no turn · not checked');
-  // v5: on an engine without cost its turns list no tokens either, so it is not checked, never "tokens only".
   const sharedCopilot = formatSessionsReport({ sessions: [{ ...s, mode: 'shared', engine: 'copilot', turnRows: [], reconcile: { ok: true, mismatches: [] }, history: [], integrity: {} }] }).split('\n');
   assert.match(sharedCopilot[1], / · cost unknown · not checked$/);
   assert.match(lines[3], /^ {2}2 {5}Review {18}1 {8}2m11s {5}3\.0k\/400\/120 {9}\$0\.68 {3}harness {2}blocking · 2 issues$/);
@@ -120,7 +114,7 @@ test('v2 — the report: unknown cost, a failed check, skipped trace lines, hist
   assert.equal(formatSessionsReport({ sessions: [] }), '');
   const cut = formatSessionsReport({ sessions: [{ ...s, turnRows: [], hostOverheadUsd: null, costUsd: 0.12, reconcile: { ok: true, mismatches: [] }, history: [], integrity: { torn: 0, invalid: 0, seqGaps: 0 } }] }).split('\n');
   const unread = formatSessionsReport({ sessions: [{ ...s, turns: 0, dispatches: 0, rotations: 0, restarts: 0, hostSessionId: null, turnRows: [], costUsd: null, hostOverheadUsd: null, reconciled: null,
-    reconcile: { ok: null, mismatches: [] }, history: [], integrity: { torn: 0, invalid: 0, seqGaps: 0, unreadable: true } }] }).split('\n');   // as Task 54 lists it
+    reconcile: { ok: null, mismatches: [] }, history: [], integrity: { torn: 0, invalid: 0, seqGaps: 0, unreadable: true } }] }).split('\n');
   assert.match(cut[1], /\$0\.12 \(steps \$0\.12, hand-offs unknown\)/, 'an unknown hand-off share is not $0.00 (a cut booked as an estimate)');
   assert.match(unread[1], / · not checked$/);
   assert.equal(unread[2], '  ⚠ trace: the file could not be read');
@@ -132,7 +126,6 @@ test('v2 — the report: unknown cost, a failed check, skipped trace lines, hist
   assert.match(big[3], / 1\.0M\/1\/0 /, 'never 1000.0k');
 });
 
-// ── cmdSessions in-process (`fail` throws here; the real one exits 2), and one spawn for the main() wiring ──
 const home = useTempHome(after);
 const c = (_k, x) => x;
 const fail = (m) => { throw Object.assign(new Error(m), { code: 'CLI_FAIL' }); };
@@ -173,7 +166,7 @@ test('v2 — worca sessions: an unknown run, a bad option, no sessions, the tabl
   assert.deepEqual(JSON.parse(lines.splice(0).join('\n')), await sessionsReport(dir), 'the API report, verbatim');
   await assert.rejects(cmdSessions(['5e55000'], io), failedWith(/^"5e55000" matches 2 runs/), 'v5: an id prefix goes through resolveRunRef');
   const locked = await seedRun('5e660001');
-  if (process.getuid?.() !== 0) {                              // root reads a 000 folder
+  if (process.getuid?.() !== 0) {
     await chmod(join(locked, 'sessions'), 0o000);
     try {
       await assert.rejects(cmdSessions(['5e660001'], io), failedWith(/^the run's sessions could not be read \(EACCES\)$/), 'v5: one line, not a stack trace');
@@ -189,7 +182,7 @@ test('v2 — a foreground run prints its session\'s lines (the orch.on(\'session
   for (const id of ['n_impl', 'n_review']) t.nodes.find((n) => n.id === id).config.session = SID;
   await writeGraphWorkflow({ ...t, id: 'wf_cli_sess', name: 'CLI sessions' });
   const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, WORCA_FLAGS: 'sessionGroups' };
-  delete env.WORCA_SESSIONS_DISABLE;                         // a developer's kill switch must not reach the child
+  delete env.WORCA_SESSIONS_DISABLE;
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '..', 'src', 'cli', 'worca-cc.mjs'),
     '--project', gitDir('cli-sess'), '--prompt', 'demo', '--workflow', 'wf_cli_sess', '--mock', '--yes'], { env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 110000 });
   let stdout = ''; let stderr = '';
@@ -211,7 +204,7 @@ test('v2 — `worca sessions` is a subcommand (main() routes it, not a prompt)',
     child.stderr.on('data', (b) => { stderr += b; });
     child.on('exit', (code) => resolve({ code, stdout, stderr }));
   });
-  await seedRun('5e550003', { turns: 400 });                  // v5: a report past the 64 KiB pipe buffer
+  await seedRun('5e550003', { turns: 400 });
   const r = await cli('sessions', '5e550003', '--json');
   assert.equal(r.code, 0, r.stderr);
   assert.ok(r.stdout.length > 65536, `the report is past 64 KiB (${r.stdout.length})`);

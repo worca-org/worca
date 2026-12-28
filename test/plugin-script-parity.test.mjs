@@ -1,8 +1,3 @@
-// test/plugin-script-parity.test.mjs
-// Plugin parity for scripts (scripts-workbench §8.1), the four facts P1c's own
-// suites do not reach: a PLUGIN script's detail page (P1c pins a built-in), the
-// bench running a plugin-layer script, Duplicate carrying the SHIPPED cases, and
-// a user's own cases for a plugin key living in the W18 overlay.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
@@ -20,8 +15,6 @@ import { join } from 'node:path';
 useTempHome(after);
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 
-/** An installed plugin shipping ONE script with two scratch cases, laid out the
- *  way plugin-store does it: versions/<sha7> + a real current link + a lock row. */
 function installScriptPlugin(name, key) {
   const versionDir = join(pluginDir(name), 'versions', 'abc1234');
   const scripts = join(versionDir, 'scripts');
@@ -42,7 +35,6 @@ function installScriptPlugin(name, key) {
     { id: 'shipped_a', name: 'shipped a', cwd: { kind: 'scratch' }, inputs: {}, expect: { verdict: 'clean', fired: ['out'] } },
     { id: 'shipped_b', name: 'shipped b', cwd: { kind: 'scratch' }, inputs: {} },
   ] }, null, 2) + '\n');
-  // 'junction' on Windows (a plain/dir symlink needs elevated privileges there).
   symlinkSync(versionDir, join(pluginDir(name), 'current'), process.platform === 'win32' ? 'junction' : 'dir');
   writePluginsLock({
     ...readPluginsLock(),
@@ -53,8 +45,6 @@ function installScriptPlugin(name, key) {
   });
 }
 
-// ONCE for the file: every test shares one WORCA_HOME, and a second symlinkSync of
-// the same `current` link is EEXIST.
 before(() => installScriptPlugin('tools', 'pluginProbe'));
 
 test('a plugin script reads with the plugin origin and its SHIPPED cases', async () => {
@@ -76,10 +66,8 @@ test('the detail page of a plugin script is read-only, badged with the PLUGIN na
   assert.equal(root.querySelector('.script-delete'), null, 'and never deleted from here');
   assert.ok(root.querySelector('.script-duplicate'), 'Duplicate is the way out (spec §13)');
   assert.ok(root.querySelector('.script-path'), 'the resolved path is shown in mono with Copy');
-  // Form controls are `disabled`; the code editor's <textarea> is `readOnly` instead
-  // (code-editor.mjs — a disabled textarea cannot be selected or copied from).
   for (const el of root.querySelectorAll('[data-field]')) {
-    if (el.type === 'hidden') continue;       // the off-screen half's mirror: no user can type in it
+    if (el.type === 'hidden') continue;
     assert.equal(el.disabled || el.readOnly, true, `${el.dataset.field} must not be editable on a plugin script`);
   }
   assert.equal(root.querySelector('.code-editor').classList.contains('ro'), true);

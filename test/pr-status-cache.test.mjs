@@ -1,6 +1,3 @@
-// test/pr-status-cache.test.mjs
-// The PR-status store every Worca process on the machine shares (src/core/pr-status-cache.mjs). The store lives in a
-// temp dir (useDir) and the clock is faked (setNow); nothing here talks to a host.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -22,7 +19,6 @@ afterEach(() => {
   store.reset();
   while (dirs.length) rmSync(dirs.pop(), { recursive: true, force: true });
 });
-/** A store in a fresh dir with the clock at NOW. */
 const use = () => { const d = tmp(); store.useDir(d); store.setNow(() => NOW); return d; };
 
 const OPEN = { state: 'OPEN', url: 'https://github.com/o/r/pull/3', number: 3, isDraft: false, mergeable: 'MERGEABLE' };
@@ -234,6 +230,17 @@ test('forgetPrStatus drops by URL or by project and head', async () => {
       await forgetPrStatus({ projectDir: '/r', head: 'feat/a' });
       assert.deepEqual(keys(), [other, byUrl, elsewhere].sort());
     } },
+    { name: 'a # in the folder or branch name is part of the name', run: async () => {
+      use();
+      const hashed = { projectDir: '/r#1', head: 'feat/#12' };
+      const recorded = prStatusKey({ ...hashed, prUrl: OPEN.url });
+      await writePrStatus(prStatusKey(hashed), entry());
+      await writePrStatus(recorded, entry());
+      await forgetPrStatus({ url: OPEN.url });
+      assert.deepEqual(keys(), [prStatusKey(hashed)], 'by URL');
+      await forgetPrStatus(hashed);
+      assert.deepEqual(keys(), [], 'by project and head');
+    } },
     { name: 'C1: a lookup that started before the forget does not store its answer', run: async () => {
       await seed();
       const startedAt = stamp();
@@ -253,6 +260,24 @@ test('forgetPrStatus drops by URL or by project and head', async () => {
       assert.equal(readPrStatus(other), null);
     } },
   ]);
+});
+
+test('right after a lock timeout, when other writes are skipped, a forget still drops the old PR state', async (t) => {
+  use();
+  const other = prStatusKey({ projectDir: '/r', head: 'feat/b' });
+  await writePrStatus(KEY, entry({ live: OPEN }));
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const lock = `${prStatusPath()}.lock`;
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, token: 'x', at: new Date(NOW + DAY).toISOString() }));
+  const clock = setInterval(() => t.mock.timers.tick(1_000), 5);
+  t.after(() => clearInterval(clock));
+  await writePrStatus(other, entry());
+  clearInterval(clock);
+  rmSync(lock);
+  await writePrStatus(other, entry());
+  assert.equal(readPrStatus(other), null, 'precondition: a write is skipped');
+  await forgetPrStatus({ projectDir: '/r', head: 'feat/a' });
+  assert.equal(readPrStatus(KEY), null);
 });
 
 test('two processes share answers', async () => {

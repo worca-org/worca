@@ -1,6 +1,3 @@
-// test/deck-preview.test.mjs — the visual-system preview renderer (assets/deck-preview/).
-// The HTML builder is pure; the Chrome wrapper is exercised with a stubbed spawn and a fake
-// Chrome script, so no test here needs a real browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -54,10 +51,6 @@ test('the pages are self-contained: no network URL, no script, a CSP that forbid
   assert.deepEqual(previewPages(SPEC).map((p) => p.name), ['system-sheet', 'compositions', 'samples']);
 });
 
-// Chrome screenshots exactly `height` and the pages are overflow:hidden, so an under-estimate cuts
-// the bottom of the PNG without an error (review cycle 1: a 7-step scale with a long family
-// lost the accent card). Each text block therefore has a bounded height, and the estimate
-// budgets that bound.
 const steps = (n, family) => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, name: `Step ${i}`, px: 30 - i * 2, weight: 400, family }));
 const comps = (n, job) => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, name: `Comp ${i}`, kind: 'list', job, ground: 'paper', titles: ['A title'], slides: 2 }));
 
@@ -66,16 +59,13 @@ test('page heights are budgeted and bounded: string lengths never change a PNG c
     { name: 'page heights budget two-line type-ladder labels and composition jobs', run: async () => {
       await checkRows([
         { name: 'each type-ladder row is budgeted for its two-line label, not only for the sample text', run: () => {
-          const family = 'IBM Plex Sans Condensed SemiBold Italic';   // 40 characters
+          const family = 'IBM Plex Sans Condensed SemiBold Italic';
           const sheet = (n) => previewPages(spec((s) => { s.typeSteps = steps(n, family); }))[0];
-          // a label is the step name over the `px · family weight` line: 44px, plus 21px of padding and rule
           assert.ok(sheet(12).height - sheet(2).height >= 10 * 65, `${sheet(12).height} - ${sheet(2).height}`);
           assert.equal((sheet(12).html.match(/class="step" style="height:65px"/g) || []).length, 12);
         } },
         { name: 'each composition card is budgeted for a two-line job, its name and its count line', run: () => {
           const page = (n) => previewPages(spec((s) => { s.compositions = comps(n, 'x '.repeat(100).trim()); }))[1];
-          // 3 columns either way: one more row is a card and a gap. The card is its border and padding
-          // (36), the 16:9 frame of a (1472 - 2 × 28) / 3 - 34 wide column, a 14px gap and a 96px caption.
           const frame = ((1472 - 56) / 3 - 34) * 9 / 16;
           assert.ok(page(9).height - page(6).height >= 36 + frame + 14 + 96 + 28, `${page(9).height} - ${page(6).height}`);
         } },
@@ -197,7 +187,7 @@ test('formData feeds approve-system at every limit and says why an image is miss
       assert.deepEqual(checkAskData(FORM, without), { ok: true, errors: [] });
       assert.equal('sheet' in without, false);
       assert.match(without.headline, /no Chrome found/);
-      assert.deepEqual(without.typeSteps.map((s) => s.px), [220, 64, 36]);   // largest first
+      assert.deepEqual(without.typeSteps.map((s) => s.px), [220, 64, 36]);
       const long = (n) => 'x'.repeat(n);
       const big = spec((s) => {
         s.deckTitle = long(LIMITS.title); s.coverTitle = long(LIMITS.title);
@@ -252,9 +242,7 @@ test('screenshot judges success by the fresh PNG, not by the exit', async () => 
     const opts = { htmlPath: join(dir, 'a.html'), pngPath, width: 10, height: 10 };
     const writes = (extra = {}) => (cmd, args) => { writeFileSync(args.find((x) => x.startsWith('--screenshot=')).slice(13), 'PNG'); return { status: 0, ...extra }; };
     assert.deepEqual(screenshot('chrome', opts, { run: writes() }), { ok: true });
-    // the macOS case: the PNG is written, then the process has to be killed at the timeout
     assert.deepEqual(screenshot('chrome', opts, { run: writes({ status: null, error: new Error('spawnSync chrome ETIMEDOUT') }) }), { ok: true });
-    // a stale PNG from an earlier run never counts
     await writeFile(pngPath, 'OLD');
     const r = screenshot('chrome', opts, { run: () => ({ status: 1 }) });
     assert.equal(r.ok, false);
@@ -319,7 +307,6 @@ test('CLI with a failing and a working (fake) Chrome: tables-only fallback, then
       const cwd = tmpDir('deck-preview-cwd-');
       try {
         const fake = join(pdir, 'fake-chrome.sh');
-        // writes a PNG signature to the --screenshot= target, like Chrome would
         await writeFile(fake, '#!/bin/sh\nfor a in "$@"; do case "$a" in --screenshot=*) printf \'\\211PNG\\r\\n\\032\\n\' > "${a#--screenshot=}";; esac; done\n');
         await chmod(fake, 0o755);
         const ask = join(pdir, 'questions.json');

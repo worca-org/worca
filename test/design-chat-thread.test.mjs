@@ -1,17 +1,14 @@
-// test/design-chat-thread.test.mjs
-// Design P5 Task 2: a design points at one chat (designs.thread_id), a plain thread with no mode. POST /api/design
-// makes it untitled (its first message titles it as any chat's; the design keeps its brief's name), POST /api/ask/threads
-// {mode:'design', designId} recreates it (a plain thread titled from the design) once Settings › Delete all chat history
-// removed it, DELETE /api/design/:id keeps it, and a design's total is its builds plus its chat. One in-process server on the mock engine (test/helpers/design-chat-boot.mjs).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
 
 const { call, mod, openWs, waitFrame } = await bootDesignChat(after);
-// After the boot, so these open the boot's WORCA_HOME.
-const { designIdForThread } = await import('../src/core/design/chat-thread.mjs');
-const { getDesign } = await import('../src/core/design/store.mjs');
+const cht = await import('../src/core/design/chat-thread.mjs');
+const dstore = await import('../src/core/design/store.mjs');
+const askStore = await import('../src/core/ask/store.mjs');
 const { getDb } = await import('../src/core/db.mjs');
+const { createDesignThread, designIdForThread } = cht;
+const { getDesign } = dstore;
 test('POST /api/design makes an untitled plain chat its design points at: its first message titles it', async () => {
   const r = await call('POST', '/api/design', { kind: 'web', title: 'ShipRadar' });
   assert.equal(r.status, 201);
@@ -24,7 +21,7 @@ test('POST /api/ask/threads mode design: only for a design whose chat is gone', 
   const d = (await call('POST', '/api/design', { kind: 'web', title: 'A' })).body;
   const again = await call('POST', '/api/ask/threads', { mode: 'design', designId: d.design.id });
   assert.deepEqual([again.status, again.body.threadId], [409, d.threadId]);
-  await call('DELETE', '/api/ask/threads');                         // Settings › Delete all chat history
+  await call('DELETE', '/api/ask/threads');
   assert.equal((await call('GET', `/api/design/${d.design.id}`)).status, 200, 'the design survives');
   const made = await call('POST', '/api/ask/threads', { mode: 'design', designId: d.design.id });
   assert.equal(made.status, 201);
@@ -47,9 +44,6 @@ test('a design total is builds plus chat', async () => {
   assert.equal(row.costUsd, 4.7);
   assert.equal((await call('GET', `/api/design/${d.design.id}`)).body.design.costUsd, 4.7);
 });
-
-// Guards the rows above leave open (mutation check).
-const { createDesignThread } = await import('../src/core/design/chat-thread.mjs');
 
 test('a Design-button design renamed before its chat has a title names the chat too, so the title call changes nothing', async () => {
   const d = (await call('POST', '/api/design', { kind: 'web', title: 'First' })).body;
@@ -101,10 +95,6 @@ test('POST /api/ask/threads mode design: another person\'s design reads 404', as
   }
 });
 
-// Several designs per chat (v110): the active design, the chat's list, a tool's target, the per-chat open build.
-const cht = await import('../src/core/design/chat-thread.mjs');
-const dstore = await import('../src/core/design/store.mjs');
-const askStore = await import('../src/core/ask/store.mjs');
 const seedChat = () => askStore.createThread({ title: 'several' });
 const seedDesign = (threadId, title, createdAt, kind = 'web') => {
   const d = dstore.createDesign({ kind, title, threadId });

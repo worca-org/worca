@@ -1,4 +1,3 @@
-// test/readiness-e2e.test.mjs — tools/readiness/e2e.mjs: Playwright JSON → statuses, and the before/after judgement.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -39,7 +38,6 @@ test('ciOnly: e2e:firefox-smoke is not run locally, never counts as a pass, and 
   assert.deepEqual(r.list.find((x) => x.name === 'e2e:firefox-smoke'), { name: 'e2e:firefox-smoke', mode: 'ci', ok: null, ci: FIREFOX_CI_JOB, logs: [] });
   assert.match(r.text, /e2e:firefox-smoke: CI job firefox-e2e, not run locally/);
   assert.doesNotMatch(r.text, /e2e:firefox-smoke (green|same)/);
-  // without ciOnly the suite runs (and a local hang still fails the row)
   calls.length = 0; e2eRow(d, '/b', '/a', 't', (f) => f, new Map());
   assert.deepEqual(calls, ['e2e:firefox-smoke', 'e2e:other']);
 });

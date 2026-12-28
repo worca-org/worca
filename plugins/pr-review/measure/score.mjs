@@ -1,11 +1,7 @@
-// plugins/pr-review/measure/score.mjs — a case's posted issues turned into match results, and the totals of a
-// measurement with the bar applied. Pure; no I/O.
-
 const SEVERITY_ORDER = ['suggestion', 'minor', 'major', 'critical'];
 const MARKER = /<!-- pr-review:issue ([0-9a-f]{12}) -->\s*$/;
 const LOCATION = /^(.*?):(\d+)(?:-\d+)?$/;
 
-/** The issues of a verdict as { id|null, severity, title, path|null, line|null }; a range gives its first line. */
 export function issuesOfVerdict(verdict) {
   const list = Array.isArray(verdict?.issues) ? verdict.issues : [];
   return list.map((i) => {
@@ -21,7 +17,6 @@ export function issuesOfVerdict(verdict) {
   });
 }
 
-/** How far an issue's line is from a defect's lines: 0 inside, and for an issue with no line. */
 function distance(e, issue) {
   if (issue.line === null || issue.line === undefined) return 0;
   const [from, to] = e.lines;
@@ -34,10 +29,6 @@ function matches(e, issue, tolerance) {
   return !e.lens || !issue.lens || String(issue.lens).split('+').includes(e.lens);
 }
 
-/**
- * Planted defects against the posted issues. Each issue catches at most one defect: the defects are taken in
- * their order, and each takes the free issue closest to its lines. What catches nothing is unexpected.
- */
 export function matchPlanted(expect, issues, { tolerance = 3 } = {}) {
   const free = [...issues];
   const caught = [];
@@ -51,7 +42,6 @@ export function matchPlanted(expect, issues, { tolerance = 3 } = {}) {
   return { caught, missed, unexpected: free };
 }
 
-/** The issues of a real PR counted by the owner's marks (issue id → 'valid' | 'invalid'). */
 export function judgeReal(issues, judgements) {
   const marks = judgements ?? {};
   const count = (mark) => issues.filter((i) => i.id && marks[i.id] === mark).length;
@@ -60,7 +50,6 @@ export function judgeReal(issues, judgements) {
   return { valid, invalid, unjudged: issues.length - valid - invalid };
 }
 
-/** Add `match` (planted) or `judge` (real, when marks are given) to a row that has a verdict. Returns the row. */
 export function scoreRow(row, c, { tolerance = 3, judgements } = {}) {
   delete row.match;
   delete row.judge;
@@ -81,10 +70,6 @@ const CHECKS = [
   ['maxOutages', (t) => t.outages, (v, l) => v <= l],
 ];
 
-/**
- * The totals of the rows. With a bar, `checks` has one line per limit: `pass` is true or false, or null with the
- * note "not decided" for a limit the bar leaves out. A value that could not be measured fails its line.
- */
 export function summarize(rows, bar) {
   const planted = rows.filter((r) => r.match);
   const judged = rows.filter((r) => r.judge);

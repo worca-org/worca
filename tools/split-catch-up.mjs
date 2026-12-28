@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// tools/split-catch-up.mjs — #919: the runbook's PR catch-up recipe (docs/split-by-feature.md) as one command. Never pushes and
-// never touches a branch: every step runs in marked scratch clones under OUT, and the caught-up commit stays there.
-//   npm run split:catch-up -- BRANCH [--out DIR] [--m SHA] [--tests related|none] [--parity quick|none]
-//     without --m, M is the tag feature-split/after and M^ the tag feature-split/before (docs/split-by-feature.md, D1 and D7)
-//   npm run split:catch-up -- --all [--out DIR] [--m SHA]     every open PR and dependabot branch: split, 3-way apply, related tests
-//   npm run split:catch-up -- --fixture [--out DIR]           the fixture "old" PR (a route, a CSS rule, a markup line), quick parity
-// Exit 0 works (every target; a single BRANCH also when quick parity only warns), 1 needs a hand fix, 2 bad arguments, 3 could not start.
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -23,15 +16,14 @@ import { express4SyntaxProblems } from './split-by-feature/after-split.mjs';
 const TOOL_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const NODE = [process.execPath, '--disable-warning=ExperimentalWarning'];
 export const M_SUBJECT = /^Split large files by feature \(#919\)/;
-export const TAG_BEFORE = 'feature-split/before';   // dev before the migration commit: M^
-export const TAG_AFTER = 'feature-split/after';     // dev after it: M
+export const TAG_BEFORE = 'feature-split/before';
+export const TAG_AFTER = 'feature-split/after';
 const IDENT = ['-c', 'user.name=worca catch-up', '-c', 'user.email=catch-up@worca.invalid'];
 const USAGE = 'usage: npm run split:catch-up -- BRANCH | --all | --fixture [--out DIR] [--m SHA] [--tests related|none] [--parity quick|none]'
   + ` (without --m: M = tag ${TAG_AFTER}, M^ = tag ${TAG_BEFORE})`;
 const fatal = (msg) => Object.assign(new Error(msg), { fatal: true });
 const slug = (s) => String(s).replace(/[^\w.-]+/g, '-').slice(0, 60);
 const must = (r, what) => { if (r.code !== 0) throw new Error(`${what}: exit ${r.code}: ${r.stderr.trim().split('\n')[0]}`); return r.stdout; };
-// The monoliths and where the split puts their pieces (tools/readiness/trees.mjs MOVED).
 const SPLIT_HOME = { 'ui/server.mjs': /^ui\/routes\/[a-z0-9-]+\/(?!index\.mjs$)[a-z0-9-]+\.mjs$/, 'ui/public/style.css': /^ui\/public\/[a-z0-9-]+\/[a-z0-9-]+\.css$/,
   'ui/public/index.html': /^ui\/public\/[a-z0-9-]+\/[a-z0-9-]+\.html$/ };
 
@@ -42,7 +34,7 @@ export const defaultDeps = {
     const f = join(o, 'report.json');
     return { code: r.code, rep: existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null };
   },
-  register: (dir) => JSON.parse(readFileSync(join(dir, 'test/flaky-register.json'), 'utf8')),   // no exported loader; as split-verify.mjs
+  register: (dir) => JSON.parse(readFileSync(join(dir, 'test/flaky-register.json'), 'utf8')),
 };
 
 export function parseArgs(argv) {
@@ -87,12 +79,6 @@ export function ownRoutes(patch) {
   return out;
 }
 
-/**
- * M, M^ and "latest dev". Without --m, M is the tag feature-split/after (else the newest freeze-day subject on origin/dev)
- * and M^ the tag feature-split/before (else M's parent). A given or found M is real (dev = origin/dev). With none, this is a rehearsal: M^ = HEAD (it must
- * carry the splitter), M = HEAD's split under OUT/m, and that tree is also the splitter, latest dev and the parity A side.
- * Callers that already hold a split (split:verify, readiness) pass `ctx` instead.
- */
 export async function resolveContext({ root, out, m, d }) {
   const sha = (x) => { const r = d.run('git', ['-C', root, 'rev-parse', '--verify', '--quiet', '--end-of-options', `${x}^{commit}`]); if (r.code) throw fatal(`unknown revision ${x}`); return r.stdout.trim(); };
   const tag = (t) => { const r = d.run('git', ['-C', root, 'rev-parse', '--verify', '--quiet', '--end-of-options', `refs/tags/${t}^{commit}`]); return r.code ? null : r.stdout.trim(); };
@@ -104,47 +90,38 @@ export async function resolveContext({ root, out, m, d }) {
   d.npmCi(d.runLogged, mDir, join(out, 'npm-ci-m.log'));
   await d.applySplit(d.run, mDir);
   const mSha = d.commitMigration(d.run, mDir);
-  // splitter: null → catchUpOne clones M^ (= HEAD) once and splits with it. mDir is already split, and the recipe always
-  // splits with M^'s own splitter.
   return { rehearsal: true, m: mSha, mParent: head, mRepo: mDir, devRepo: mDir, devRef: mSha, splitter: null, devTree: mDir };
 }
 
-/** A clone at `sha` with node_modules, made once per run (the splitter at M^ for a real M, the dev tree for parity). */
 function lazyTree(ctx, key, d, repo, sha, dir) {
   if (!ctx[key]) { ctx[key] = d.cloneAt(d.run, repo, sha, dir); d.npmCi(d.runLogged, ctx[key], `${dir}.npm-ci.log`); }
   return ctx[key];
 }
 
-/** A single BRANCH whose quick parity differs from dev: the result is still handed over, with warnings to review. */
 export const WORKS_WITH_WARNING = 'works (review parity warning)';
 const works = (v) => v === 'works' || v === WORKS_WITH_WARNING;
 
-/** The recipe for one target t = { key, branch, title, head, repo, fork }. Returns its row (verdict, reasons, moved, …). */
 export async function catchUpOne({ root, t, ctx, out, tests = 'related', parity = 'none', parityWarns = false, d, log = () => {} }) {
   const W = join(out, slug(t.key)); mkdirSync(W, { recursive: true });
   const row = { key: t.key, branch: t.branch, head: t.head, verdict: 'works', reasons: [], moved: [], tests: null, parity: null };
   const hand = (why) => { row.verdict = 'needs hand fix'; row.reasons.push(why); return row; };
   const step = (s) => log(`${t.key}: ${s}`);
   if (EXPRESS5.test(t.title ?? '')) return hand('express 5 bump: rebase after the migration (runbook)');
-  // 1. bring P to M^
   step(`1. merge M^ ${ctx.mParent.slice(0, 9)} into ${t.head?.slice(0, 9)}`);
   const tree = d.cloneAt(d.run, t.repo ?? root, t.head, join(W, 'tree'));
   const mg = d.run('git', ['-C', tree, ...IDENT, 'merge', '--no-edit', '--no-ff', ctx.mParent]);
   if (mg.code !== 0) return hand(`merge with M^ conflicts in: ${d.run('git', ['-C', tree, 'diff', '--name-only', '--diff-filter=U']).stdout.trim().split('\n').join(', ')}`);
   const original = must(d.run('git', ['-C', tree, 'diff', '--name-only', ctx.mParent, 'HEAD']), 'git diff').trim().split('\n').filter(Boolean);
-  // 2. split with M^'s splitter (never P's own copy)
   step("2. split with M^'s splitter");
   d.npmCi(d.runLogged, tree, join(W, 'npm-ci-tree.log'));
   const splitter = ctx.splitter ?? lazyTree(ctx, 'splitter', d, root, ctx.mParent, join(out, 'splitter'));
   try { await d.applySplit(d.run, tree, { splitter }); } catch (e) { return hand(`split: ${String(e.message).split('\n').slice(0, 3).join(' · ')}`); }
   const split = d.commitMigration(d.run, tree);
-  // 3. P's change in the split layout: M is the split of M^, so diff M..split(P+M^)
   step('3. diff M..split');
   must(d.run('git', ['-C', tree, 'fetch', '--quiet', '--no-tags', ctx.mRepo, ctx.m]), 'git fetch M');
   const patchText = must(d.run('git', ['-C', tree, 'diff', '--binary', ctx.m, split]), 'git diff M');
   const patch = join(W, 'P.patch'); writeFileSync(patch, patchText);
   if (!patchText.trim()) { row.reasons.push('nothing to carry: P has no change beyond M^'); return row; }
-  // 4. onto the latest dev, 3-way
   step(`4. apply -3 onto the latest dev ${ctx.devRef.slice(0, 9)}`);
   const applied = d.cloneAt(d.run, ctx.devRepo, ctx.devRef, join(W, 'applied'));
   if (d.run('git', ['-C', applied, 'apply', '-3', '--index', patch]).code !== 0) {
@@ -155,12 +132,10 @@ export async function catchUpOne({ root, t, ctx, out, tests = 'related', parity 
   row.caughtUp = must(d.run('git', ['-C', applied, 'rev-parse', 'HEAD']), 'rev-parse').trim(); row.appliedDir = applied;
   const carried = must(d.run('git', ['-C', applied, 'diff', '--name-only', ctx.devRef, 'HEAD']), 'git diff').trim().split('\n').filter(Boolean);
   row.moved = movedOf(original, carried);
-  // An Express 4 branch on Express 5 dev: its route paths in Express 4 syntax would throw when the server starts.
   const pkg = join(applied, 'package.json');
   if (existsSync(pkg) && /^\D*5\./.test(JSON.parse(readFileSync(pkg, 'utf8')).dependencies?.express ?? '')) {
     for (const p of express4SyntaxProblems(applied)) hand(p);
   }
-  // 5. related tests (a fork's code is never run here)
   if (tests === 'related' && t.fork) row.tests = { ran: false, why: 'fork PR: its code is not run here' };
   else if (tests === 'related') {
     step('5. related tests');
@@ -172,7 +147,6 @@ export async function catchUpOne({ root, t, ctx, out, tests = 'related', parity 
     row.tests = { ran: true, full: rel.full, files: rel.tests.length, fail: parseFailures(r.text).length, unlisted: unlisted.length, log: 'tests.log' };
     if (unlisted.length) hand(`tests: ${unlisted.length} failures outside the flaky register (first: ${unlisted[0].file})`);
   }
-  // 6. quick parity (fixture, or a single branch run): only P's own routes may differ
   if (parity === 'quick') {
     step('6. quick parity: latest dev vs the caught-up tree');
     const devTree = ctx.devTree ?? lazyTree(ctx, 'devTree', d, ctx.devRepo, ctx.devRef, join(out, 'dev'));
@@ -199,7 +173,6 @@ export async function catchUpOne({ root, t, ctx, out, tests = 'related', parity 
 const mTreeOf = (d, ctx) => d.run('git', ['-C', ctx.mRepo, 'rev-parse', `${ctx.m}^{tree}`]).stdout.trim();
 const movedText = (moved) => moved.map((m) => `${m.from} → ${m.to.join(', ') || '(nothing)'}`).join('; ');
 
-/** Every open PR and dependabot branch: split, 3-way apply, related tests. Writes OUT/all.json and OUT/report.md. */
 export async function catchUpAll({ root, out, ctx, d, log = () => {}, targets = null, headsRepo = null }) {
   mkdirSync(out, { recursive: true });
   let list = targets; let gone = [];
@@ -225,7 +198,6 @@ export async function catchUpAll({ root, out, ctx, d, log = () => {}, targets = 
   return rows;
 }
 
-/** The fixture "old" PR on pre-split dev, caught up with quick parity, then checked for where its three edits landed. */
 export async function runFixture({ root, out, ctx, d, log = () => {} }) {
   mkdirSync(out, { recursive: true });
   const base = must(d.run('git', ['-C', root, 'merge-base', 'HEAD', 'origin/dev']), 'git merge-base').trim();

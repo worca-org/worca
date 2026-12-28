@@ -1,7 +1,3 @@
-// test/run-elapsed.test.mjs
-// The run's headline time: the engine's elapsed clock when the run carries one, the summed
-// step time (totalActiveMs) for runs saved before the clock existed. "No figure" must read
-// as null, never 0, so the fallback can tell an absent figure from a value.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runElapsedMs, runHeadlineMs } from '../src/shared/run-elapsed.mjs';
@@ -12,11 +8,9 @@ test('runElapsedMs: null without a figure; folded value when parked; adds the ta
   assert.equal(runElapsedMs({ elapsedMs: null, totalActiveMs: 9000 }), null);
   assert.equal(runElapsedMs({ elapsedMs: 0, elapsedSince: null }), null);
   assert.equal(runElapsedMs({ elapsedMs: 5000, elapsedSince: null }, { now: 99_000, live: true }), 5000);
-  // A fresh run: 0 folded but the clock runs, so it HAS a figure.
   assert.equal(runElapsedMs({ elapsedMs: 0, elapsedSince: 1000 }), 0);
   assert.equal(runElapsedMs({ elapsedMs: 5000, elapsedSince: 1000 }, { now: 4000, live: true }), 8000);
   assert.equal(runElapsedMs({ elapsedMs: 5000, elapsedSince: 1000 }, { now: 4000 }), 5000);
-  // A browser clock behind the server's never subtracts.
   assert.equal(runElapsedMs({ elapsedMs: 5000, elapsedSince: 9000 }, { now: 4000, live: true }), 5000);
 });
 

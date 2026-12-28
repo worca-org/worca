@@ -1,18 +1,18 @@
-// test/ui-mcp-view.test.mjs — Settings › MCP servers (spec §7): hashes, set list order and warning
-// dot, Used by × semantics, Team locks, Delete confirm, the read-only Servers view, Add server →
-// Save and test; plus the booted app's deep links.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import {
-  parseMcpParam, mcpRoute, createMcpView, collectFieldInputs,
+  parseMcpParam, mcpRoute, createMcpView,
 } from '../ui/public/mcp-view.mjs';
+import { fieldInputs, collectFieldInputs } from '../ui/public/mcp-servers/member-fields.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { held } from './helpers/fake-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { openTypedForm } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
@@ -92,7 +92,6 @@ function mount({ assignments = {}, over = {}, answer = async () => true, notify 
 const click = (el) => el.dispatchEvent(new doc.defaultView.Event('click', { bubbles: true }));
 const change = (el) => el.dispatchEvent(new doc.defaultView.Event('change', { bubbles: true }));
 const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
-/** A row's ⋯ (Remove and Delete live there): open it, then pick the item by its label. */
 const pickMore = (scope, label) => {
   click(scope.querySelector('.cx-more'));
   const item = [...doc.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === label);
@@ -307,12 +306,16 @@ test('switching sets: the cards on screen write to their own set until the next 
   await settle();
   assert.equal(m.host.querySelector('.cx-set-head h2').textContent, 'Shop');
   let late;
-  const n = mount({ over: { 'GET /api/mcp/sets/billing': new Promise((r) => { late = r; }) } });
+  const n = mount({ over: { 'GET /api/mcp/sets/billing': new Promise((r) => { late = r; }),
+    'GET /api/mcp/sets/general': { ok: true, status: 200, data: { ...SET_VIEWS.general, members: [member({})] } } } });
   const first = n.ctl.show('sets/billing');
   await n.ctl.show('');
   late({ ok: true, status: 200, data: SET_VIEWS.billing });
   await first;
   assert.equal(n.host.querySelector('.cx-set-head h2').textContent, 'General');
+  change(n.host.querySelector('[data-toggle="plugin:acme-tools/sentry"]'));
+  await settle();
+  assert.deepEqual(n.writes().map(([, path]) => path), ['/api/mcp/sets/general/members/plugin%3Aacme-tools%2Fsentry'], 'the late answer changes no card on screen');
 });
 
 test('a prompt or confirm answered after Back/Forward moved the page to another set still acts on the set it was opened on', async () => {
@@ -323,7 +326,7 @@ test('a prompt or confirm answered after Back/Forward moved the page to another 
   await m.ctl.show('sets/billing');
   pickMore(m.host.querySelector('.cx-row[data-server="plugin:acme-tools/sentry"]'), 'Remove from set');
   await settle();
-  await m.ctl.show('');                                  // General paints while the confirm is up
+  await m.ctl.show('');
   answer(true);
   await settle();
   await m.ctl.show('sets/billing');
@@ -346,15 +349,44 @@ test('a prompt or confirm answered after Back/Forward moved the page to another 
   ]);
 });
 
+test('a skill removed, a set copied or forgotten, a project added: each acts on the set it was asked for, also when the page shows another one by then', async () => {
+  const notes = { skillId: 'skill:library:notes', name: 'notes', qualifiedName: 'billing:notes', source: 'library', sourceLabel: 'Imported', enabled: true, valid: true };
+  const save = (m, label) => m.modal.opened.actions.find(([l]) => l === label)[2]();
+  await checkRows([
+    { name: 'Remove a skill', from: 'sets/billing', press: (m) => pickMore(m.host.querySelector('.cx-row[data-skill]'), 'Remove from set'),
+      write: ['DELETE', '/api/sets/billing/skills/skill%3Alibrary%3Anotes', undefined] },
+    { name: 'Duplicate', from: 'sets/billing', press: (m) => click(m.host.querySelector('[data-act="duplicate"]')),
+      then: (m) => { m.modal.opened.body.querySelector('input').value = 'Copy'; save(m, 'Save'); }, write: ['POST', '/api/mcp/sets/billing/duplicate', { name: 'Copy' }] },
+    { name: 'Forget', from: 'sets/team-old-home-1234', press: (m) => click(m.host.querySelector('[data-act="forget"]')), write: ['POST', '/api/mcp/teams/old%2Fhome/forget', {}] },
+    { name: 'Use in a project', from: 'sets/billing', press: (m) => click(m.host.querySelector('[data-act="add-project"]')),
+      then: (m) => { assert.equal(m.modal.opened.title, 'Use Billing in a project'); save(m, 'Add'); }, write: ['PUT', '/api/mcp/projects/shop-2b3c4d5e', { sets: ['shop', 'billing'], includeGeneral: false }] },
+  ].map(({ name, from, press, then = () => {}, write }) => ({ name, run: async () => {
+    const [yes, answer] = held(true);
+    const [projects, listed] = held({ ok: true, status: 200, data: { projects: [{ key: 'shop-2b3c4d5e', name: 'shop' }] } });
+    const m = mount({ answer: yes, assignments: { 'shop-2b3c4d5e': { sets: [{ id: 'shop', name: 'Shop' }], includeGeneral: false, team: null } },
+      over: { 'GET /api/projects': projects, 'GET /api/mcp/sets/billing': { ok: true, status: 200, data: { ...SET_VIEWS.billing, skills: [notes] } } } });
+    await m.ctl.show(from);
+    press(m);
+    await settle();
+    await m.ctl.show('');
+    answer();
+    listed();
+    await settle();
+    then(m);
+    await settle();
+    assert.deepEqual(m.writes(), [write]);
+  } })));
+});
+
 test('a save repaints under the user: the input being typed in keeps its text, caret and focus', async () => {
   const { host, ctl } = mount();
   await ctl.show('sets/billing');
-  click(host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));   // a user types only in a fold they opened
+  click(host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));
   const org = host.querySelector('[data-field="org"]');
   org.focus();
   org.value = 'acme-eu';
-  change(org);                                  // Enter: saved, and the focus stays in the field
-  org.value = 'acme-eu-2';                      // the user types on while the save lands
+  change(org);
+  org.value = 'acme-eu-2';
   await settle();
   const now = host.querySelector('[data-field="org"]');
   assert.notEqual(now, org, 'the pane was repainted');
@@ -416,6 +448,12 @@ test('secret inputs: an empty value keeps the stored secret; an MCP_ variable wi
     + '<input data-input="b" data-secret="1" value="typed"><input data-env="b" value="MCP_B">'
     + '<input data-input="c" data-secret="" value=" v ">';
   assert.deepEqual(collectFieldInputs(root), { values: { c: 'v' }, secrets: { b: { $env: 'MCP_B' } } });
+});
+
+test('the default of a field is only its placeholder: a set that leaves it empty saves no value, so a later default counts', () => {
+  const root = fieldInputs(doc, [field('org', 'Organization', { required: false, default: 'acme' })]);
+  const input = root.querySelector('[data-input="org"]');
+  assert.deepEqual([input.value, input.placeholder, collectFieldInputs(root).values], ['', 'acme', { org: '' }]);
 });
 
 test('Servers view is read-only with badges/In sets/Add to set; Remove on a manual server names the sets it leaves', async () => {
@@ -486,6 +524,448 @@ test('Replace and Add project write from their modal: a refusal shows there; Add
   assert.deepEqual(m.writes().at(-1), ['PUT', '/api/mcp/projects/shop-2b3c4d5e', { sets: ['shop', 'billing'], includeGeneral: true }]);
 });
 
+test('a dialog closed while its action is out does no more: no write after the read, no page change, no test', async () => {
+  const gates = [];
+  const held = (data) => () => new Promise((r) => { gates.push(() => r({ ok: true, status: 200, data })); });
+  const closable = (m) => { m.modal.shows = (node) => !!m.modal.opened && m.modal.opened.body.contains(node); return m; };
+  const act = (m, label) => m.modal.opened.actions.find(([l]) => l === label)[2]();
+  const leave = async (m, going) => { await settle(); m.modal.close(); gates.shift()(); await going; await settle(); };
+
+  const add = closable(mount({ over: { 'GET /api/mcp/projects/shop-2b3c4d5e': held({ sets: [], includeGeneral: false, team: null }),
+    'GET /api/projects': { ok: true, status: 200, data: { projects: [{ key: 'shop-2b3c4d5e', name: 'shop' }] } } } }));
+  await add.ctl.show('sets/billing');
+  click(add.host.querySelector('[data-act="add-project"]'));
+  await settle();
+  await leave(add, act(add, 'Add'));
+  assert.deepEqual(add.writes(), [], 'Add project: closed before the write, so nothing is written');
+
+  const def = closable(mount({ over: { 'POST /api/mcp/servers/validate?edit=1': held({ ok: true, errors: [] }) } }));
+  await def.ctl.show('servers');
+  click(def.host.querySelector('[data-edit="manual:postgres-ro"]'));
+  while (gates.length) gates.shift()();
+  await leave(def, act(def, 'Save'));
+  assert.deepEqual(def.writes().filter(([, p]) => !p.startsWith('/api/mcp/servers/validate')), [], 'Edit definition: closed while it is checked, so nothing is saved');
+
+  const srv = closable(mount({ over: { 'PUT /api/mcp/sets/shop/members/plugin%3Aacme-tools%2Fsentry': held({ ok: true }) } }));
+  await srv.ctl.show('servers');
+  click(srv.host.querySelector('[data-add-to="plugin:acme-tools/sentry"]'));
+  await settle();
+  srv.modal.opened.body.querySelector('select').value = 'shop';
+  const before = srv.nav.length;
+  await leave(srv, act(srv, 'Save and test'));
+  assert.equal(srv.nav.length, before, 'Add server: the person stays on the page they are on');
+  assert.deepEqual(srv.writes().map(([method, p]) => [method, p]), [['PUT', '/api/mcp/sets/shop/members/plugin%3Aacme-tools%2Fsentry']], 'and no test starts');
+});
+
+test('a dialog closed while its write is out: the answer closes no other dialog and opens none; a refusal shows on the page', async () => {
+  const entry = { id: 'skill:library:notes', name: 'notes', valid: true, source: 'library', sourceLabel: 'Imported', origin: { kind: 'git', url: 'https://x.test/r' }, inSets: [], files: 1, bytes: 10 };
+  const catalog = { 'GET /api/skills': { ok: true, status: 200, data: { skills: [entry] } } };
+  const billing = { assignments: { 'mobile-3c4d5e6f': { sets: [], includeGeneral: false, team: null } },
+    over: { 'GET /api/projects': { ok: true, status: 200, data: { projects: [{ key: 'mobile-3c4d5e6f', name: 'mobile' }, { key: 'shop-2b3c4d5e', name: 'shop' }] } } } };
+  await checkRows([
+    { name: 'Replace a secret', param: 'sets/billing', write: 'PUT /api/mcp/sets/billing/members/plugin%3Aacme-tools%2Fsentry', label: 'Save', open: (m) => {
+      click(m.host.querySelector('.cx-row [data-secret="token"][data-server="plugin:acme-tools/sentry"]'));
+      m.modal.opened.body.querySelector('[data-input="token"]').value = 'tok-12345678';
+    } },
+    { name: 'Add project', param: 'sets/billing', write: 'PUT /api/mcp/projects/shop-2b3c4d5e', label: 'Add',
+      ...billing, assignments: { 'shop-2b3c4d5e': { sets: [], includeGeneral: false, team: null } }, open: (m) => click(m.host.querySelector('[data-act="add-project"]')) },
+    { name: 'Edit definition', param: 'servers', then: 'sets/general', write: 'PUT /api/mcp/servers/manual%3Apostgres-ro', label: 'Save', open: (m) => click(m.host.querySelector('[data-edit="manual:postgres-ro"]')) },
+    { name: 'Add MCP server, Save to set', param: 'servers', then: 'sets/general', write: 'POST /api/mcp/servers', label: 'Save to set', open: (m) => {
+      click(m.host.querySelector('[data-act="add-server"]'));
+      for (const [k, v] of [['name', 'pg'], ['command', 'npx']]) {
+        const i = m.modal.opened.body.querySelector(`[data-def="${k}"]`);
+        i.value = v;
+        i.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
+      }
+    } },
+    { name: 'Add a skill to a set', param: 'skills', over: catalog, write: 'PUT /api/sets/general/skills/skill%3Alibrary%3Anotes', label: 'Add',
+      open: (m) => click(m.host.querySelector('[data-skill-add-to]')) },
+    { name: 'Add skill', param: 'sets/billing', over: { ...catalog, 'GET /api/mcp/sets/billing': { ok: true, status: 200, data: { ...SET_VIEWS.billing, skills: [] } } }, write: 'PUT /api/sets/billing/skills/skill%3Alibrary%3Anotes', label: 'Add', open: (m) => click(m.host.querySelector('[data-act="add-skill"]')) },
+  ].flatMap(({ name, param, then = null, write, label, open, over = {}, assignments = {} }) => [true, false].map((ok) => ({ name: `${name}: ${ok ? 'saved' : 'refused'}`, run: async () => {
+    let answer;
+    const m = mount({ assignments, over: { ...over, [write]: () => new Promise((r) => { answer = () => r(ok ? { ok: true, status: 200, data: { ok: true } } : { ok: false, status: 500, data: { error: 'disk full' } }); }) } });
+    m.modal.shows = (node) => !!m.modal.opened && m.modal.opened.body.contains(node);
+    await m.ctl.show(param);
+    open(m);
+    await settle();
+    const going = m.modal.opened.actions.find(([l]) => l === label)[2]();
+    await settle();
+    assert.equal(typeof answer, 'function', 'the write is out');
+    const next = { title: 'the next dialog', body: doc.createElement('div'), actions: [] };
+    m.modal.opened = next;
+    if (then) await m.ctl.show(then);
+    const before = m.nav.length;
+    answer();
+    await going;
+    await settle();
+    assert.equal(m.modal.opened, next);
+    assert.equal(m.nav.length, before, 'the person stays on the page they are on');
+    assert.equal(/disk full/.test(m.host.querySelector('.form-msg').textContent), !ok);
+  } }))));
+});
+
+const slowly = (data) => held({ ok: true, status: 200, data });
+
+test('a dialog that waits for a read stays away once the person typed in another one; with nothing typed it opens', async () => {
+  const library = { id: 'skill:library:notes', name: 'notes', valid: true, source: 'library', sourceLabel: 'Imported', updateAvailable: true,
+    origin: { kind: 'git', url: 'https://x.test/r' }, inSets: [], files: 1, bytes: 10 };
+  const preview = { stage: 's1', changes: [], inspection: { files: [], findings: [] } };
+  await checkRows([
+    { name: 'Add project', param: 'sets/billing', key: 'GET /api/projects', data: { projects: [] }, press: '[data-act="add-project"]' },
+    { name: 'Add server', param: 'sets/billing', key: 'GET /api/mcp/servers', data: { servers: SERVERS }, press: '[data-act="add-member"]' },
+    { name: 'Add skill', param: 'sets/billing', key: 'GET /api/skills', data: { skills: [library] }, press: '[data-act="add-skill"]' },
+    { name: 'Delete set', param: 'sets/billing', key: 'GET /api/mcp/projects/billing-1a2b3c4d', data: { sets: [], includeGeneral: true, team: null }, press: null, asks: true },
+    { name: 'Check for updates', param: 'skills', key: 'POST /api/skills/skill%3Alibrary%3Anotes/update/preview', data: preview, press: '[data-skill-update]', drops: '/api/skills/import/s1' },
+  ].flatMap((row) => [true, false].map((typing) => ({ name: `${row.name}, ${typing ? 'typing' : 'nothing typed'}`, run: async () => {
+    const [late, release] = slowly(row.data);
+    const over = { 'GET /api/skills': { ok: true, status: 200, data: { skills: [library] } },
+      'GET /api/mcp/sets/billing': { ok: true, status: 200, data: { ...SET_VIEWS.billing, skills: [] } } };
+    const m = mount({ over, answer: async () => false, assignments: { 'mobile-3c4d5e6f': { sets: [], includeGeneral: true, team: null } } });
+    await m.ctl.show(row.param);
+    over[row.key] = late;
+    if (row.press) click(m.host.querySelector(row.press)); else pickMore(m.host.querySelector('.cx-set-head'), row.name);
+    await settle();
+    const form = typing ? openTypedForm(doc) : null;
+    release();
+    await settle();
+    assert.equal(!!(row.asks ? m.confirms.length : m.modal.opened), !typing);
+    if (typing && row.drops) {
+      assert.ok(m.writes().some(([w, p]) => w === 'DELETE' && p === row.drops), 'the staged copy is dropped');
+      assert.equal(m.calls.at(-1)[1], '/api/skills', 'and the row says what the check found');
+    }
+    form?.close();
+  } }))));
+});
+
+test('a write whose answer opens a set leaves the person on the page they went to meanwhile', async () => {
+  const at = doc.defaultView.location;
+  await checkRows([
+    { name: 'New set', key: 'POST /api/mcp/sets', to: 'connectors/sets/new-set', press: (m) => click(m.host.querySelector('[data-act="new-set"]')), text: 'Mine' },
+    { name: 'Duplicate', key: 'POST /api/mcp/sets/billing/duplicate', to: 'connectors/sets/new-set', press: (m) => click(m.host.querySelector('[data-act="duplicate"]')), text: 'Copy' },
+    { name: 'Delete set', key: 'DELETE /api/mcp/sets/billing', to: 'connectors', press: (m) => pickMore(m.host.querySelector('.cx-set-head'), 'Delete set') },
+    { name: 'Forget', from: 'sets/team-old-home-1234', key: 'POST /api/mcp/teams/old%2Fhome/forget', to: 'connectors', press: (m) => click(m.host.querySelector('[data-act="forget"]')) },
+  ].flatMap((row) => [true, false].map((moves) => ({ name: `${row.name}, ${moves ? 'moved on' : 'still there'}`, run: async () => {
+    at.hash = '#connectors/sets/billing';
+    const [late, release] = slowly({ ok: true, id: 'new-set' });
+    let sets = SETS;
+    const m = mount({ over: { [row.key]: late, 'GET /api/mcp/sets': () => ({ ok: true, status: 200, data: { sets } }) }, assignments: { 'billing-1a2b3c4d': { sets: [], includeGeneral: true, team: null }, 'mobile-3c4d5e6f': { sets: [], includeGeneral: true, team: null } } });
+    await m.ctl.show(row.from || 'sets/billing');
+    row.press(m);
+    await settle();
+    if (row.text) {
+      m.modal.opened.body.querySelector('input').value = row.text;
+      m.modal.opened.actions.find(([l]) => l === 'Save')[2]();
+      await settle();
+    }
+    if (moves) { at.hash = '#connectors/servers'; await m.ctl.show('servers'); }
+    sets = SETS.slice(1);
+    release();
+    await settle();
+    assert.deepEqual(m.nav, moves ? [] : [row.to]);
+    if (moves) assert.match(m.host.querySelector('.mk-tabs').textContent, new RegExp(`Sets ?${sets.length}`), 'the list of sets is read anew');
+    at.hash = '';
+  } }))));
+});
+
+test('a value typed or refused in a set stays when another row\'s save repaints the set', async () => {
+  const put = 'PUT /api/mcp/sets/billing/members/plugin%3Aacme-tools%2Fsentry';
+  let refuse;
+  const m = mount({ over: { [put]: (body) => (body.values ? new Promise((r) => { refuse = () => r({ ok: false, status: 400, data: { error: 'no such organization' } }); }) : { ok: true, status: 200, data: { ok: true } }) } });
+  await m.ctl.show('sets/billing');
+  click(m.host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));
+  const org = () => m.host.querySelector('[data-field="org"]');
+  const toggle = async () => { const t = m.host.querySelector('[data-toggle="plugin:acme-tools/jira"]'); t.checked = !t.checked; change(t); await settle(); };
+  org().value = 'acme-typo';
+  await toggle();
+  assert.equal(org().value, 'acme-typo', 'typed, not sent yet');
+  const sent = org();
+  change(sent);
+  await toggle();
+  assert.notEqual(org(), sent, 'the set was painted anew');
+  refuse();
+  await settle();
+  assert.equal(org().value, 'acme-typo', 'refused: the text is there to be corrected');
+  await toggle();
+  assert.equal(org().value, 'acme-typo', 'and stays through the next save');
+
+  org().value = 'acme-other-typo';
+  change(org());
+  await m.ctl.show('sets/team-acme-platform-9333');
+  const there = m.host.querySelector('input[data-field]');
+  const value = there.value;
+  refuse();
+  await settle();
+  assert.equal(there.value, value, 'a refusal for one set puts nothing into another');
+});
+
+test('a connector field, name or definition and its own save: what shows next is what was saved, and only typed text stays', async () => {
+  const reply = (status, data) => ({ ok: status < 400, status, data });
+  const TEAM = 'team-acme-platform-9333';
+  const put = `PUT /api/mcp/sets/${TEAM}/members/policy%3Aacme%2Fplatform%2Fgithub`;
+  const teamPage = async ({ typed = 'bad$', more = [] } = {}) => {
+    const view = structuredClone(SET_VIEWS[TEAM]);
+    const gh = view.members[0];
+    gh.fields.push(...more);
+    const over = { [`GET /api/mcp/sets/${TEAM}`]: () => reply(200, structuredClone(view)), [put]: () => reply(400, { error: 'not a host' }) };
+    const m = mount({ over });
+    await m.ctl.show(`sets/${TEAM}`);
+    const host = () => m.host.querySelector('[data-field="host"]');
+    click(m.host.querySelector(`[data-fold="${TEAM}|policy:acme/platform/github"]`));
+    if (typed) {
+      host().value = typed;
+      change(host());
+      await settle();
+      assert.equal(host().value, typed, 'refused, and there to be corrected');
+    }
+    return { m, over, host, take: (body) => { gh.fields[0].value = body.values.host; return reply(200, { ok: true }); }, press: () => click(m.host.querySelector('[data-use-team="host"]')) };
+  };
+  const billing = async () => {
+    const view = structuredClone(SET_VIEWS.billing);
+    const org = view.members[0].fields.find((f) => f.key === 'org');
+    const [puts, reads] = [[], {}];
+    const m = mount({ over: { 'GET /api/mcp/sets/billing': () => (reads.fail ? reply(reads.fail, { error: 'disk trouble' }) : reply(200, structuredClone(view))),
+      'GET /api/mcp/sets/shop': () => (reads.fail ? reply(reads.fail, { error: 'disk trouble' }) : reply(200, { ...structuredClone(view), set: { ...view.set, id: 'shop', name: 'Shop' } })),
+      'PUT /api/mcp/sets/billing': (body) => { view.set.name = body.name; return reply(200, { ok: true }); },
+      'PUT /api/mcp/sets/billing/members/plugin%3Aacme-tools%2Fsentry': (body) => {
+        let answer;
+        puts.push({ sent: body.values.org, save: () => { org.value = body.values.org; answer(reply(200, { ok: true })); }, refuse: () => answer(reply(400, { error: 'no such org' })) });
+        return new Promise((r) => { answer = r; });
+      } } });
+    await m.ctl.show('sets/billing');
+    const fold = () => click(m.host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));
+    fold();
+    const box = () => m.host.querySelector('[data-field="org"]');
+    const enter = async (value) => { box().value = value; change(box()); await settle(); };
+    return { m, org, box, enter, fold, puts, reads };
+  };
+  await checkRows([
+    { name: 'a field sent twice, painted anew between, and the first save is refused', run: async () => {
+      const { box, enter, fold, puts } = await billing();
+      await enter('first');
+      fold(); fold();
+      await enter('second');
+      puts[0].refuse();
+      await settle();
+      assert.deepEqual([box().value, box().dataset.saved], ['second', 'second']);
+    } },
+    { name: 'a field sent twice, the first save is refused, and the text from before both is typed again: it is sent', run: async () => {
+      const { box, enter, puts } = await billing();
+      const before = box().value;
+      await enter('first');
+      await enter('second');
+      puts[0].refuse();
+      await settle();
+      await enter(before);
+      assert.deepEqual(puts.map((p) => p.sent), ['first', 'second', before]);
+    } },
+    { name: 'the set cannot be read anew: a text typed stays, one saved stays as saved, a new name is known', run: async () => {
+      const { m, box, enter, fold, puts, reads } = await billing();
+      reads.fail = 500;
+      await enter('saved');
+      puts[0].save();
+      await settle();
+      assert.match(m.host.querySelector('.form-msg').textContent, /disk trouble/);
+      fold(); fold();
+      assert.deepEqual([box().value, box().dataset.saved], ['saved', 'saved']);
+      box().value = 'typed';
+      const rename = async () => { click(m.host.querySelector('[data-act="rename"]')); await settle(); return m.modal.opened.body.querySelector('input'); };
+      (await rename()).value = 'Invoices';
+      m.modal.opened.actions.find(([l]) => l === 'Save')[2]();
+      await settle();
+      assert.equal(box().value, 'typed');
+      assert.equal((await rename()).value, 'Invoices');
+    } },
+    ...[['another set cannot be read', 500, 'shop'], ['the set was deleted meanwhile', 404, 'billing']].map(([name, status, id]) => ({ name: `${name}: no set is shown`, run: async () => {
+      const { m, box, reads } = await billing();
+      reads.fail = status;
+      await m.ctl.show(`sets/${id}`);
+      assert.equal(box(), null);
+    } })),
+    { name: 'a save refused once another set with the same server is open: its field is not sent', run: async () => {
+      const { m, org, box, enter, puts } = await billing();
+      await enter('first');
+      org.value = 'first';
+      await m.ctl.show('sets/shop');
+      puts[0].refuse();
+      await settle();
+      const before = m.writes().length;
+      box().dispatchEvent(new doc.defaultView.FocusEvent('focusout', { bubbles: true }));
+      await settle();
+      assert.equal(m.writes().length, before);
+    } },
+    { name: 'Use team value while another field of that server is on its way, which is refused', run: async () => {
+      const { m, over, host, take, press } = await teamPage({ more: [field('region', 'Region', { value: 'eu' })] });
+      const [late, release] = held(reply(400, { error: 'no such region' }));
+      over[put] = (body) => ('region' in body.values ? late() : take(body));
+      const region = m.host.querySelector('[data-field="region"]');
+      region.value = 'mars';
+      change(region);
+      await settle();
+      press();
+      await settle();
+      release();
+      await settle();
+      assert.deepEqual([host().value, host().dataset.saved], ['github.acme.io', 'github.acme.io']);
+    } },
+    { name: 'Use team value over a refused text', run: async () => {
+      const { over, host, take, press } = await teamPage();
+      over[put] = take;
+      press();
+      await settle();
+      assert.deepEqual([host().value, host().dataset.saved], ['github.acme.io', 'github.acme.io']);
+    } },
+    { name: 'Use team value refused', run: async () => {
+      const { host, press } = await teamPage();
+      press();
+      await settle();
+      assert.equal(host().value, 'bad$');
+    } },
+    { name: 'Use team value, typed since', run: async () => {
+      const { over, host, take, press } = await teamPage();
+      const [late, release] = held(take);
+      over[put] = late;
+      press();
+      await settle();
+      host().value = 'mine.example';
+      release();
+      await settle();
+      assert.equal(host().value, 'mine.example');
+    } },
+    { name: 'Use team value, another text sent before its answer: that one is not sent twice', run: async () => {
+      const { m, over, host, take, press } = await teamPage({ typed: null });
+      const [late, release] = held(take);
+      const [mine] = held(take);
+      over[put] = (body) => (body.values.host === 'mine.example' ? mine(body) : late(body));
+      press();
+      await settle();
+      host().value = 'mine.example';
+      change(host());
+      await settle();
+      release();
+      await settle();
+      const before = m.writes().length;
+      host().dispatchEvent(new doc.defaultView.FocusEvent('focusout', { bubbles: true }));
+      await settle();
+      assert.deepEqual([host().value, m.writes().length], ['mine.example', before]);
+    } },
+    ...[['saved', 'two.new', 'two.new'], ['refused', 'two.new', 'two.old']].map(([how, shown, stored]) => ({ name: `two fields of one server, the first one answered while the second is out: ${how}`, run: async () => {
+      const view = structuredClone(SET_VIEWS.billing);
+      const row = view.members[0];
+      row.fields.push(field('region', 'Region', { value: 'two.old' }));
+      const [first, endFirst] = held((body) => { row.fields[0].value = body.values.org; return reply(200, { ok: true }); });
+      const [second, endSecond] = held((body) => {
+        if (how === 'refused') return reply(400, { error: 'no such region' });
+        row.fields.at(-1).value = body.values.region;
+        return reply(200, { ok: true });
+      });
+      const m = mount({ over: { 'GET /api/mcp/sets/billing': () => reply(200, structuredClone(view)),
+        'PUT /api/mcp/sets/billing/members/plugin%3Aacme-tools%2Fsentry': (body) => ('org' in body.values ? first : second)(body) } });
+      await m.ctl.show('sets/billing');
+      click(m.host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));
+      const at = (key) => m.host.querySelector(`[data-field="${key}"]`);
+      const enter = async (key, value) => { at(key).focus(); at(key).value = value; change(at(key)); await settle(); };
+      await enter('org', 'one.new');
+      await enter('region', 'two.new');
+      endFirst();
+      await settle();
+      assert.deepEqual([at('region').value, doc.activeElement === at('region')], ['two.new', true], 'the text stays under the cursor');
+      at('region').dispatchEvent(new doc.defaultView.FocusEvent('focusout', { bubbles: true }));
+      await settle();
+      assert.equal(m.writes().length, 2, 'and is not sent twice');
+      endSecond();
+      await settle();
+      assert.deepEqual([at('region').value, at('region').dataset.saved, at('org').value], [shown, stored, 'one.new']);
+    } })),
+    ...[false, true].map((focused) => ({ name: `text typed in one set, then another set is opened${focused ? ' with the focus still in the field' : ''}`, run: async () => {
+      const other = structuredClone(SET_VIEWS.billing);
+      other.set = { ...other.set, id: 'shop', name: 'Shop' };
+      const m = mount({ over: { 'GET /api/mcp/sets/shop': reply(200, other) } });
+      await m.ctl.show('sets/billing');
+      click(m.host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));
+      const org = m.host.querySelector('[data-field="org"]');
+      if (focused) org.focus();
+      assert.equal(doc.activeElement === org, focused);
+      org.value = 'typed for billing';
+      await m.ctl.show('sets/shop');
+      assert.equal(m.host.querySelector('[data-field="org"]').value, 'acme-billing', 'the text belongs to the set it was typed in');
+    } })),
+    { name: 'Use team value, the focus put into the field since', run: async () => {
+      const { over, host, take, press } = await teamPage({ typed: null });
+      const before = host().value;
+      const [late, release] = held(take);
+      over[put] = late;
+      press();
+      await settle();
+      host().focus();
+      release();
+      await settle();
+      assert.notEqual(before, 'github.acme.io');
+      assert.deepEqual([host().value, doc.activeElement === host()], ['github.acme.io', true]);
+    } },
+    ...[false, true].map((typing) => ({ name: `Rename set, pressed again before the answer${typing ? ', then something typed in another dialog' : ''}`, run: async () => {
+      let name = 'Billing';
+      const [late, release] = held((body) => { name = body.name; return reply(200, { ok: true }); });
+      const m = mount({ over: { 'PUT /api/mcp/sets/billing': late, 'GET /api/mcp/sets/billing': () => reply(200, { ...SET_VIEWS.billing, set: { ...SET_VIEWS.billing.set, name } }) } });
+      await m.ctl.show('sets/billing');
+      const press = async () => { click(m.host.querySelector('[data-act="rename"]')); await settle(); };
+      await press();
+      m.modal.opened.body.querySelector('input').value = 'Invoices';
+      m.modal.opened.actions.find(([l]) => l === 'Save')[2]();
+      await settle();
+      m.modal.opened = null;
+      await press();
+      const form = typing ? openTypedForm(doc) : null;
+      release();
+      await settle();
+      if (typing) assert.equal(m.modal.opened, null, 'the late dialog stays away');
+      else assert.equal(m.modal.opened.body.querySelector('input').value, 'Invoices');
+      form?.close();
+    } })),
+    { name: 'Edit definition: no text until the answer; opened again meanwhile', run: async () => {
+      let def = SERVERS[0].def;
+      const [late, release] = held((body) => { def = { ...def, ...body }; return reply(200, { ok: true }); });
+      const m = mount({ over: { 'POST /api/mcp/servers/validate?edit=1': reply(200, { ok: true, errors: [] }), 'PUT /api/mcp/servers/manual%3Apostgres-ro': late,
+        'GET /api/mcp/servers': () => reply(200, { servers: [{ ...SERVERS[0], def }, ...SERVERS.slice(1)] }) } });
+      await m.ctl.show('servers');
+      const open = async () => { click(m.host.querySelector('[data-edit="manual:postgres-ro"]')); await settle(); };
+      const command = () => [...m.modal.opened.body.querySelectorAll('input')].find((i) => ['npx', 'node'].includes(i.value));
+      await open();
+      const { body, actions } = m.modal.opened;
+      command().value = 'node';
+      command().dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
+      actions.find(([l]) => l === 'Save')[2]();
+      await settle();
+      assert.equal(body.inert, true);
+      m.modal.opened = null;
+      await open();
+      assert.equal(m.modal.opened, null, 'the list still holds the definition before that save');
+      release();
+      await settle();
+      assert.equal(command().value, 'node');
+      assert.equal(body.inert, false);
+    } },
+  ]);
+});
+
+test('a check for updates that finds git missing while the person types: said in a toast, no dialog over the form', async () => {
+  const notes = { id: 'skill:library:notes', name: 'notes', valid: true, source: 'library', sourceLabel: 'Imported', updateAvailable: true,
+    origin: { kind: 'git', url: 'https://x.test/r' }, inSets: [], files: 1, bytes: 10 };
+  for (const typing of [true, false]) {
+    const [late, release] = held({ ok: false, status: 409, data: { error: 'git is not installed on this machine', code: 'GIT_MISSING' } });
+    const toasts = [];
+    const m = mount({ notify: (o) => toasts.push(`${o.title} ${o.detail || ''}`), over: { 'GET /api/skills': { ok: true, status: 200, data: { skills: [notes] } }, 'POST /api/skills/skill%3Alibrary%3Anotes/update/preview': late } });
+    await m.ctl.show('skills');
+    click(m.host.querySelector('[data-skill-update]'));
+    await settle();
+    const form = typing ? openTypedForm(doc) : null;
+    release();
+    await settle();
+    assert.equal(!!m.modal.opened, !typing);
+    assert.equal(toasts.some((t) => /git is not installed/.test(t)), typing);
+    form?.close();
+  }
+});
+
 test('a malformed %-escape in the set hash never throws out of show(): it reads as typed and the set GET refuses it', async () => {
   assert.deepEqual(parseMcpParam('sets/%E0%A4%A'), { view: 'sets', setId: '%E0%A4%A' });
   const { host, ctl, calls } = mount();
@@ -504,14 +984,14 @@ test('parseMcpParam: servers/<id> is the Servers view naming one server (a top b
 test('a value a repaint restored still saves when the user leaves the field; a change and its focusout save once', async () => {
   const { host, ctl, writes } = mount();
   await ctl.show('sets/billing');
-  click(host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));   // a user types only in a fold they opened
+  click(host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));
   const org = host.querySelector('[data-field="org"]');
   org.dispatchEvent(new doc.defaultView.FocusEvent('focusout', { bubbles: true }));
   await settle();
   assert.deepEqual(writes(), [], 'leaving a field that holds what the set holds saves nothing');
   org.focus();
-  org.value = 'acme-eu';                        // typed while another save's repaint was on its way
-  await ctl.show('sets/billing');               // that repaint keeps the text: to the browser it is no change any more
+  org.value = 'acme-eu';
+  await ctl.show('sets/billing');
   const again = host.querySelector('[data-field="org"]');
   assert.notEqual(again, org, 'the pane was repainted');
   assert.deepEqual([again.value, doc.activeElement === again], ['acme-eu', true]);
@@ -536,7 +1016,6 @@ test('a value a repaint restored still saves when the user leaves the field; a c
   assert.equal(bad.writes().length, 2, 'a refused save is tried again when the user leaves the field');
 });
 
-// ── the booted app ───────────────────────────────────────────────────────────
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const html = readIndexHtml();
 class WSStub { constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; } send() {} close() {}
@@ -617,7 +1096,6 @@ test('the Connectors page: its hashes (#connectors General, /sets/<id>, /servers
   ]);
 });
 
-// Import from other tools (ui/public/mcp-server-import.mjs, the real module): the Servers view's button and its wiring.
 const IMPORT_ROW = { id: 'cursor:user:files', tool: 'Cursor', scope: 'user', source: '~/.cursor/mcp.json', name: 'files', suggestedName: 'files',
   transport: 'stdio', command: 'npx', args: ['-y', 'files-mcp'], hasSecrets: false, inWorca: false, importable: true };
 const IMPORT_OVER = {
@@ -663,9 +1141,12 @@ test('Import from other tools opens the modal after GET /api/mcp/discover; a fin
   assert.equal(m.calls.filter(([meth, p]) => meth === 'GET' && p === '/api/mcp/servers').length, reads + 1, 'the Servers list is read again');
 });
 
-test('An Into-set refusal after a good import is an error toast naming what was not added', async () => {
+for (const [name, answer, why] of [
+  ['An Into-set refusal', { ok: false, status: 404, data: { error: 'no such set' } }, /could not add files to General.*no such set/],
+  ['A connection lost', { ok: false, status: 0, data: { error: UNREACHABLE_DETAIL } }, /files may not be in General.*Worca's server could not be reached\. Check the set\./],
+]) test(`${name} after a good import is an error toast naming what was not added`, async () => {
   const toasts = [];
-  const m = mount({ over: { ...IMPORT_OVER, 'PUT /api/mcp/sets/general/members/manual%3Afiles': { ok: false, status: 404, data: { error: 'no such set' } } }, notify: (t) => toasts.push(t) });
+  const m = mount({ over: { ...IMPORT_OVER, 'PUT /api/mcp/sets/general/members/manual%3Afiles': answer }, notify: (t) => toasts.push(t) });
   await m.ctl.show('servers');
   click(m.host.querySelector('[data-act="import-servers"]'));
   await settle();
@@ -677,7 +1158,9 @@ test('An Into-set refusal after a good import is an error toast naming what was 
   await settle();
   assert.equal(toasts.length, 1);
   assert.equal(toasts[0].tone, 'err');
-  assert.match(`${toasts[0].title} ${toasts[0].detail || ''}`, /could not add files to General.*no such set/);
+  const said = `${toasts[0].title} ${toasts[0].detail || ''}`;
+  assert.match(said, why);
+  assert.doesNotMatch(said, /check what was changed/, 'the import itself is saved');
 });
 
 test('An Import that fails after it may have written (a 500) keeps the dialog open and reads the servers again', async () => {

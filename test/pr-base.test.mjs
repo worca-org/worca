@@ -1,5 +1,3 @@
-// test/pr-base.test.mjs — the base branch of a stack's last merged PR (src/core/pr-base.mjs, pipelines.pr_base):
-// which runs are asked, one host read per PR, what a failed read does, and the stored base on every PR reader.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

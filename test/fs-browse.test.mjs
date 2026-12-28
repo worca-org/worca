@@ -1,4 +1,3 @@
-// test/fs-browse.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm, symlink, realpath } from 'node:fs/promises';
@@ -15,7 +14,7 @@ before(async () => {
   await mkdir(join(root, 'Alpha'));
   await mkdir(join(root, '.hidden'));
   await writeFile(join(root, 'file.txt'), 'x');
-  try { await symlink(join(root, 'beta'), join(root, 'link-to-beta'), 'dir'); hasLink = true; } catch { /* fs without symlink perms */ }
+  try { await symlink(join(root, 'beta'), join(root, 'link-to-beta'), 'dir'); hasLink = true; } catch {}
 });
 after(async () => { await rm(root, { recursive: true, force: true }); });
 
@@ -44,7 +43,6 @@ test('lists visible directories (symlinked ones included), case-insensitively so
       for (const d of out.dirs) assert.equal(d.path, join(root, d.name));
     } },
     { name: 'symlinked directories are listed', run: async () => {
-      // A fs without symlink permission has no link to list; everywhere else it must be there.
       if (!hasLink) return;
       const out = await listFolders(root);
       assert.ok(out.dirs.map((d) => d.name).includes('link-to-beta'), 'a symlinked directory is listed');
@@ -105,8 +103,6 @@ test('nonexistent and non-directory paths throw BAD_REQUEST', async () => {
   await assert.rejects(() => listFolders(join(root, 'file.txt')), (e) => e.code === 'BAD_REQUEST');
 });
 
-// Limited listing (a hosted Worca with the terminal and actions off; src/core/fs-scope.mjs):
-// roots are real paths, and every path is checked after symlinks and `..` are resolved.
 test('limited listing stays inside the allowed roots', async () => {
   const { realRoots } = await import('../src/core/fs-scope.mjs');
   const base = await realpath(tmpDir('worca-cc-fsscope-'));
@@ -118,7 +114,7 @@ test('limited listing stays inside the allowed roots', async () => {
     await mkdir(join(data, 'worca'), { recursive: true });
     await mkdir(join(outside, 'secret'), { recursive: true });
     let linked = false;
-    try { await symlink(outside, join(projects, 'escape'), 'dir'); linked = true; } catch { /* no symlink perms */ }
+    try { await symlink(outside, join(projects, 'escape'), 'dir'); linked = true; } catch {}
     const roots = await realRoots([projects, data, join(projects, 'app'), join(base, 'missing')]);
     const outsideErr = (e) => e.code === 'FS_OUTSIDE_ALLOWED' && /WORCA_TERMINAL_REMOTE=1/.test(e.message);
     await withProjectsRoot(projects, () => checkRows([

@@ -1,18 +1,14 @@
-// test/api-onboarding.test.mjs
-// GET/POST /api/onboarding — the derived checklist plus the two stored flags.
-// Server-test shape (api-run-report.test.mjs): useTempHome at module top level,
-// the app imported INSIDE before(), an ephemeral http server and real fetch.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdirSync } from 'node:fs';
+import fs, { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const home = useTempHome(after);
 const REAL_HOME = process.env.HOME;
-process.env.HOME = home;                     // settings.json lives under HOME, not WORCA_HOME
+process.env.HOME = home;
 
 let srv, base;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -99,13 +95,13 @@ test('POST setupFinished:true stores it and emits onboarding-changed; setupCheck
   const { onboardingPrefs } = await import('../src/core/settings.mjs');
   const { WebSocket } = await import('ws');
   const { server: wsServer } = await import('../ui/server.mjs');
-  await new Promise((r) => wsServer.listen(0, '127.0.0.1', r));   // the ws endpoint rides the exported server
+  await new Promise((r) => wsServer.listen(0, '127.0.0.1', r));
   const wsPort = wsServer.address().port;
   await checkRows([
     { name: 'POST setupFinished:true stores it and emits onboarding-changed', run: async () => {
       const events = [];
       const ws = new WebSocket(`ws://127.0.0.1:${wsPort}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-      ws.on('message', (m) => { try { events.push(JSON.parse(String(m))); } catch { /* not json */ } });
+      ws.on('message', (m) => { try { events.push(JSON.parse(String(m))); } catch {} });
       await new Promise((res, rej) => { ws.once('open', res); ws.once('error', rej); });
       const r = await post({ setupFinished: true });
       assert.equal(r.status, 200);
@@ -151,6 +147,28 @@ test('DELETE of the LAST workspace clears workspaceGuideSeen; deleting one of tw
       await post({ guidesReset: true });
     } },
   ]);
+});
+
+test('the last workspace is deleted with a 200 although the settings file cannot be written', async (t) => {
+  const { getDb } = await import('../src/core/db.mjs');
+  const { settingsFile } = await import('../src/core/settings.mjs');
+  const id = 'wks-guide-0000000c';
+  const now = new Date().toISOString();
+  getDb().prepare("INSERT INTO workspaces (id, name, description, created_at, updated_at) VALUES (?, ?, '', ?, ?)").run(id, id, now, now);
+  await post({ workspaceGuideSeen: true });
+  const { openSync } = fs;
+  let refused = 0;
+  t.mock.method(fs, 'openSync', (path, ...rest) => {
+    if (!String(path).startsWith(`${settingsFile()}.`)) return openSync(path, ...rest);
+    refused += 1;
+    throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+  });
+  const r = await fetch(`${base}/api/workspaces/${id}`, { method: 'DELETE' });
+  t.mock.restoreAll();
+  assert.equal(refused, 1, 'the settings write was tried');
+  assert.deepEqual([r.status, await r.json()], [200, { ok: true, warnings: [] }]);
+  assert.equal((await fetch(`${base}/api/workspaces/${id}`)).status, 404);
+  await post({ guidesReset: true });
 });
 
 test('guidesSeen: POST persists, refusals are 400 and byte-identical, guidesReset clears; a seen-only write never pins uiLevel', async () => {

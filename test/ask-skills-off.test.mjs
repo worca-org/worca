@@ -1,5 +1,3 @@
-// test/ask-skills-off.test.mjs — skills registry §4.4/§7: the per-chat choices (`mcpOff`) carry skill memberships
-// too — `<setId>|skill:plugin:<plugin>/<name>` and `<setId>|skill:library:<name>` (the widened MEMBERSHIP_KEY_RE).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateMcpOff } from '../src/core/ask/mcp.mjs';

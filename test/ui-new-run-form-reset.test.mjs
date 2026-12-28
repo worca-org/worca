@@ -1,7 +1,3 @@
-// test/ui-new-run-form-reset.test.mjs
-// #687: once a run starts (or is scheduled), New pipeline clears the TASK (title, prompt, markdown,
-// the loaded .md name, extra files) and keeps the CHOICES (project, task source). "Reuse last task"
-// puts the task back. A failed start keeps everything; typing during the start is never wiped.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,7 +11,6 @@ const trackDom = useDomRelease(afterEach);
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECTS = [{ name: 'svc-iam', path: '/a/svc-iam', exists: true }];
 
-// `runReply()` answers POST /api/run; a test may hand back a promise it resolves later.
 async function boot(runReply) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/#new' }));
   const { window } = dom;
@@ -24,7 +19,7 @@ async function boot(runReply) {
   window.fetch = (url, opts) => {
     const u = String(url);
     if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: PROJECTS }) });
-    if (u.endsWith('/api/workflows')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ workflows: [] }) });   // the picker: Auto and Default
+    if (u.endsWith('/api/workflows')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ workflows: [] }) });
     if (u.endsWith('/api/run') && opts && opts.method === 'POST') return runReply();
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
@@ -99,7 +94,7 @@ test('a markdown task: the text and the .md name clear; Reuse restores them on t
   await settle();
   assert.equal(doc.querySelector('#promptMarkdown').value, '');
   assert.equal(doc.querySelector('#mdFileName').textContent, '');
-  doc.querySelector('#source-seg button[data-src="prompt"]').click();   // the user moved on
+  doc.querySelector('#source-seg button[data-src="prompt"]').click();
   doc.querySelector('#reuse-task-btn').click();
   assert.equal(doc.querySelector('#promptMarkdown').value, '# Dark mode\n- a toggle');
   assert.equal(doc.querySelector('#mdFileName').textContent, 'dark-mode.md');
@@ -156,7 +151,6 @@ test('typing a new task hides Reuse last task, so it can never overwrite it', as
   assert.equal(reuse(doc).hidden, true);
 });
 
-// Plan 03 C11: the Plan source is part of the task like the prompt; Auto takes a plan, so Start stays on.
 async function fillPlan(window) {
   const doc = window.document;
   const psel = doc.querySelector('#projectSelect');
@@ -184,7 +178,7 @@ test('a plan task: the plan and its request clear; Reuse restores them on the Pl
   assert.equal(doc.querySelector('#plan-pane [data-plan-text]').value, '', 'the plan is cleared');
   assert.equal(doc.querySelector('#plan-pane [data-plan-request]').value, '', 'and its request');
   assert.equal(reuse(doc).hidden, false);
-  doc.querySelector('#source-seg button[data-src="prompt"]').click();   // the user moved on
+  doc.querySelector('#source-seg button[data-src="prompt"]').click();
   doc.querySelector('#reuse-task-btn').click();
   assert.equal(doc.querySelector('input[name="source"][value="plan"]').checked, true, 'back on Plan');
   assert.equal(doc.querySelector('#plan-pane').classList.contains('hidden'), false);

@@ -6,7 +6,6 @@ import { NODE_W, LABEL_H, ROW_H, SEP_H, PAD_T, PAD_B, CAP_H, DESC_H, BAND_H, FOO
   nodeSize, portAnchor, graphBounds, geometryCssVars } from '../src/shared/graph/geometry.mjs';
 import { portsFnFor } from '../src/shared/graph/ports.mjs';
 
-// The reference prototype's 3-card scene (the 2026-08-26 CDP measurement).
 const REG = { planner: { key: 'planner',
   inputs: [{ id: 'task', type: 'md' }, { id: 'fix', type: 'md' }],
   outputs: [{ id: 'plan', type: 'md' }, { id: 'review', type: 'json', when: 'blocking' }] } };
@@ -23,7 +22,6 @@ test('hit tests', () => {
   assert.equal(hitNode(N_AGENT, size, { x: 410, y: 400 }), false);
   assert.equal(hitPort({ x: 400, y: 136 }, { x: 410, y: 141 }), true);
   assert.equal(hitPort({ x: 400, y: 136 }, { x: 420, y: 136 }), false);
-  // wire hit testing lives in route.mjs now (hitRoute) — see test/graph-route.test.mjs
 });
 
 test('snap rounds to the 11px half-grid', () => {
@@ -48,7 +46,7 @@ test('mockup numbers: 232 wide, 22px rows, 6px pads, 9px zone gap, label row 26 
 });
 
 test('nodeSize: inputs (await last) · gap · outputs; caption on flow cards; description only when describe', () => {
-  assert.deepEqual(nodeSize(AGENT, AGENT_PORTS), { w: 232, h: 6 + 3 * 22 + 9 + 22 + 6 });            // 109
+  assert.deepEqual(nodeSize(AGENT, AGENT_PORTS), { w: 232, h: 6 + 3 * 22 + 9 + 22 + 6 });
   assert.equal(nodeSize(AGENT, AGENT_PORTS, { describe: true }).h, 109 + 46);
   assert.equal(nodeSize(TASK, TASK_PORTS).h, 6 + 22 + 6 + 27, 'Task = 61 (mockup)');
   assert.equal(nodeSize(TASK, TASK_PORTS, { describe: true }).h, 61, 'describe never touches a flow card');
@@ -93,7 +91,6 @@ test('graphBounds + fitBounds: the union of the boxes AND their label rows; fit 
   assert.equal(fitBounds(padded, { width: 200, height: 100 }).z, ZOOM_MIN, 'fit clamps at the floor');
   assert.equal(fitBounds(padded, { width: 200, height: 100 }, { zoomMin: 0 }).z < 0.4, true);
   assert.deepEqual(graphBounds({ nodes: [] }, portsFn), null);
-  // A truthy non-object entry must never size as a card at the origin.
   const junk = { nodes: [null, 7, 'x', N_TASK, N_AGENT, N_END] };
   assert.deepEqual(graphBounds(junk, portsFn), graphBounds(tpl, portsFn));
 });

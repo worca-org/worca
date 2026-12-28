@@ -1,5 +1,3 @@
-// test/mcp-deviations.test.mjs — MCP registry §11.4: one off-policy finding per `mcp.required`
-// entry that does not start in this run, read off the resolver result (policy/effective.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mcpDeviations } from '../src/core/policy/effective.mjs';

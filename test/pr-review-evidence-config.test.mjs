@@ -22,12 +22,10 @@ test('config: reads evidence.json from the base branch, not the head', () => {
   git(cwd, 'commit -qam head');
   const r = loadEvidenceConfig({ cwd, base, criteriaDir: '.pr-review', exec: readBaseFile });
   assert.equal(r.config.start, 'npm start');
-  // a base without the file is "missing" even though the head has one
   const empty = gitDir('evidence-config-empty');
   mkdirSync(join(empty, '.pr-review'));
   writeFileSync(join(empty, '.pr-review/evidence.json'), JSON.stringify({ version: 1, start: 'x', routes: [{ path: '/' }] }));
   assert.deepEqual(loadEvidenceConfig({ cwd: empty, base: 'HEAD', criteriaDir: '.pr-review', exec: readBaseFile }), { missing: true });
-  // bad JSON / invalid config are reported, not thrown
   const bad = loadEvidenceConfig({ cwd, base: 'HEAD', criteriaDir: '.pr-review', exec: () => '{nope' });
   assert.match(bad.invalid, /JSON/);
   const inv = loadEvidenceConfig({ cwd, base: 'HEAD', criteriaDir: '.pr-review', exec: () => '{"version":1}' });

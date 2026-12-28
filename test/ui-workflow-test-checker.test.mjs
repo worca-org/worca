@@ -1,5 +1,3 @@
-// test/ui-workflow-test-checker.test.mjs — board 11's ready state and its answers; P4-M3's states (approved 2026-11-20) are pinned here,
-// with board 58's words, the address, the links that open the page (the editor, By criterion) and the controller.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -183,12 +181,10 @@ test('P4-M3: after a "Wrong", Worca\'s clearer words replace the panel: use them
   btnByText(sugg, 'Use these words and check again').click();
   btnByText(sugg, 'Keep my words').click();
   assert.deepEqual(asked, [['use', 'Names a success metric with a target number, and says where that number is counted.'], ['keep']]);
-  // Fix round 5: the estimate is the round's own calls (its three copy calls and its checks), not the clearer words' call.
   const again = dom();
   renderChecker(again.root, { ...v, costUsd: 0.14, againUsd: 0.12 }, NOOP, { doc: again.doc, exampleName: 'E', reworded: { text: 'x' } });
   assert.equal(again.root.querySelector('.wft-sugg .hint').textContent, 'Checking again makes 4 new results to confirm, about $0.12.');
   assert.ok(root.querySelector('.wft-cc-auto'), 'the self-tests and the cost stay');
-  // The reword route's refusals are shown in the server's words, with Try again (reword) and Keep my words.
   renderChecker(root, v, { ...NOOP, reword: () => asked.push(['reword']) },
     { doc, exampleName: 'E', reworded: { error: 'Worca could not suggest clearer words this time. Try again.' } });
   const err = root.querySelector('.wft-cc-state .wft-cc-stop');
@@ -232,7 +228,6 @@ test('board 12: By criterion\'s "Confirm 4 results" and "Fix it" open Check the 
   assert.equal(root.querySelector('.wft-bc-row:not(.is-head) .badge').textContent, 'Confirm 4 results');
 });
 
-// ---- The controller (tests-app.mjs), driven with a fake server ----
 const LEAVE = /You can leave this page/;
 function harness(routes) {
   const w = new JSDOM('<!doctype html><html data-flags="workflowTests"><body><div id="wfv-tests"></div></body></html>', { url: 'http://localhost/#workflows' }).window;
@@ -312,14 +307,13 @@ test('tests-app.mjs: a refused start shows P4-M3\'s states (no good result, the 
     hdMarkdown: {}, mock: () => false, runPageShows: () => false });
   ctl.route('wf_a', 'tests/4/checker/7', true);
   await settle();
-  btnByText(h.root, 'Try again').click();   // the failed round: a new round of the same criterion
+  btnByText(h.root, 'Try again').click();
   await settle();
   assert.deepEqual(h.calls.at(-1).slice(0, 3), ['POST', `${B}/examples/4/checker`, { criterionId: 'k_1' }]);
   assert.equal(h.root.querySelector('.wft-cc-state h2').textContent, 'Worca needs a good result first');
   assert.equal(h.root.querySelector('.wft-cc-crit').textContent, view().criterion, 'the criterion stays');
   assert.equal(h.win.location.hash, '#workflows/wf_a/tests/4', 'no round: the address names the example');
   refusal = { status: 422, body: { error: LIMIT_TEXT } };
-  // A press on Try your draft once now starts a try of the example and shows its progress.
   btnByText(h.root, 'Try your draft once now').click();
   await settle();
   assert.ok(h.calls.some(([m, p]) => m === 'POST' && p === `${B}/examples/4/try-once`));
@@ -370,7 +364,6 @@ test('tests-app.mjs wires the example editor\'s Confirm 4 results and Fix it, an
   assert.match(cmp, /onConfirm: actions\.confirmCriterion \? \(exampleId, c\) => actions\.confirmCriterion\(exampleId, c\) : null/);
 });
 
-// ---- Fix round 1 ----
 const deferred = () => { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
 const flush = () => new Promise((r) => setImmediate(r));
 
@@ -422,7 +415,6 @@ test('fix 1: Try again (failed, limit), Confirm 4 results and Fix it wait while 
   assert.equal(lim.disabled, true);
   d.resolve(); await d.p; await flush();
   assert.equal(lim.disabled, false);
-  // By criterion
   d = deferred();
   const data = { rows: [{ key: '4|k:k_1', label: 'Names a metric', exampleName: 'Bulk', exact: false, trust: { state: 'confirm', n: 0, agree: 0, decides: true }, a: { met: 1, of: 1 }, b: { met: 1, of: 1 } }], more: 0 };
   renderByCriterion(root, data, { doc, labels: { a: 'v3', b: 'v4' }, onConfirm: () => d.p });
@@ -431,7 +423,6 @@ test('fix 1: Try again (failed, limit), Confirm 4 results and Fix it wait while 
   assert.equal(link.disabled, true);
   d.resolve(); await d.p; await flush();
   assert.equal(link.disabled, false);
-  // The editor's criteria rows
   d = deferred();
   const s = renderCriteriaSection(doc, { criteria: [{ id: 'k_1', text: 'A' }, { id: 'k_2', text: 'B' }], judge: null },
     { trust: { k_1: { state: 'confirm', n: 0, agree: 0, decides: true }, k_2: { state: 'unreliable', n: 10, agree: 6, decides: false } }, onConfirm: () => d.p });
@@ -461,10 +452,10 @@ test('fix 1 (b): tests-app.mjs sends one answer at a time and one request for cl
   ctl.route('wf_a', 'tests/4/checker/7', true);
   await settle();
   const rw = () => [...h.root.querySelectorAll('button.wft-cc-right, button.wft-cc-wrong')];
-  rw()[1].click();   // Wrong on card 2 (cards 0 and 1 are answered)
+  rw()[1].click();
   await settle();
   assert.ok(rw().every((b) => b.disabled), 'every Right / Wrong waits for the answer');
-  rw()[3].click();   // a press on a disabled button sends nothing
+  rw()[3].click();
   ans.resolve({ status: 200, body: view([true, true, false, null]) });
   await settle();
   assert.equal(h.root.querySelector('.wft-cc-state .wft-cc-wait').textContent, 'Worca is writing clearer words…');
@@ -478,7 +469,6 @@ test('fix 1 (b): tests-app.mjs sends one answer at a time and one request for cl
   assert.ok(rw().length === 2 && rw().every((b) => !b.disabled), 'the last card can be answered again');
 });
 
-// Fix round 6: user decision 2026-11-22 (review I4) and review M1.
 const TOO_LONG = 'This result is too long for Worca to break on purpose. Check the checker works on results up to about 40,000 characters.';
 
 test('user decision 2026-11-22: a result too long to break: "Check the checker did not start", its words, and only Back', () => {

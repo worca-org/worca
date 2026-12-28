@@ -1,5 +1,3 @@
-// test/workflow-test-pair-resume.test.mjs — fix round 3, item D (final review M8): a pair question the spending limit stops between its
-// two asks keeps its first answer (on the row, with its cost row), so the next pass asks only the missing second order. Fakes only.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -21,7 +19,6 @@ const holders = new Set();
 after(() => { for (const h of holders) clearInterval(h); });
 after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }))); });
 
-/** A counting fake helperCall: each ask answers `winners[i]` ("1" | "2" | "same") and costs $0.02. `open()` = how many asks the budget allows. */
 function counting(winners) {
   const out = { calls: 0, allowed: Infinity };
   out.d = { scratch: () => home, userSignIn: () => false, mock: () => false, budget: () => ({ blocked: out.calls >= out.allowed }),
@@ -115,7 +112,6 @@ test('a test whose pair the limit stopped half way keeps the first answer and it
   assert.equal(helper.calls, 2, 'a finished pair is never asked again');
 });
 
-/** A compare test of one example whose pair the helper's budget stops after `allowed` asks; returns its tries and judge. */
 async function pairTest(helper, { capUsd = null } = {}) {
   const { deps, judge } = harness(helper);
   const ex = store.createExample(WF, { name: 'Bulk invoice export', request: 'Write the brief.', tries: 1, basics: { noError: true, noHelp: false },
@@ -129,7 +125,6 @@ async function pairTest(helper, { capUsd = null } = {}) {
 
 test("fix round 4 (leftover 3): a pair the test's own cost cap stops half way is stored as 'cap', not 'limit', and keeps its first answer", async () => {
   const helper = counting(['2', '1']);
-  // The two tries cost $0.50 each; the first ask ($0.02) reaches the cap of $1.01, so the second ask is refused by the cap.
   const { A, B } = await pairTest(helper, { capUsd: 1.01 });
   assert.equal(helper.calls, 1, 'the second order was not asked');
   const row = cs.pairJudgement(A.id, B.id);

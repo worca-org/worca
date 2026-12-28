@@ -1,8 +1,3 @@
-// test/skill-mock.test.mjs — the fan-out mock emits a MAIN-stream Skill + mcp__*
-// block and a child (parent_tool_use_id) envelope carrying a Skill + two mcp__*
-// blocks on ONE server, so smoke / UI runs surface every pill KIND offline:
-// skill:<slug>, mcp:<server>:<tool>, and two tools of one server as two pills
-// (§7.6). Mirrors test/subagent-mock.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -14,8 +9,6 @@ const dirs = [];
 after(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))); });
 async function tmp() { const d = tmpDir('worca-cc-skill-mock-'); dirs.push(d); return d; }
 
-// §7.6: run the mock's events through the REAL capture so the labels a mock run
-// produces are pinned end to end (this is what `npm run smoke` surfaces offline).
 test('§7.6 the mock produces the three-part MCP labels the pills render', async () => {
   const dir = await tmp();
   const attr = { nodeId: 'n1', stepIndex: 0, cycle: 1, stepKey: '0:n1' };
@@ -24,10 +17,8 @@ test('§7.6 the mock produces the three-part MCP labels the pills render', async
   await runClaude({ cwd: dir, mock: true, prompt: 'MOCK_ROLE: implementer',
     onEvent: (e) => orch._onAgentEvent('implementer', e, attr) });
 
-  // MAIN agent: a named skill AND an MCP tool (so the group-header row exercises both).
   assert.deepEqual(orch.state.steps[0].skills, ['skill:graphify', 'mcp:playwright:browser_snapshot']);
 
-  // Sub-agent: a named skill + TWO tools of the SAME server -> two distinct pills.
   const rec = orch.state.subAgents.find((s) => Array.isArray(s.skills) && s.skills.length);
   assert.deepEqual(rec.skills,
     ['skill:brainstorming', 'mcp:playwright:browser_navigate', 'mcp:playwright:browser_click'],

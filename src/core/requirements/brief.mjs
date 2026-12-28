@@ -1,8 +1,3 @@
-// src/core/requirements/brief.mjs
-// The product brief without I/O (plans/requirements-a7-design.md §3, §4, D4, D6): its shape and caps, the prompts
-// Worca sends for the look, what Worca enforces on the reply (caps, relative paths), the merge that keeps the
-// product owner's words, the text form the editors use, and the renderings (prompt block, Markdown).
-// The job (brief-job.mjs) passes real paths in; nothing here touches the disk or the clock.
 import { clip, RequirementsError } from './spec.mjs';
 import { asData, RoundError } from './round.mjs';
 
@@ -51,7 +46,6 @@ const CLAUDE_BRIEF_TOOLS = [
 const FILES_BRIEF_TOOLS = 'You can only read, with the read_file, grep and glob tools (absolute paths under the folder the message names). You cannot run commands or change anything. You have at most 40 tool calls: stop reading well before that and reply.';
 const OTHER_BRIEF_PROMPT = BRIEF_SYSTEM_PROMPT.replace(CLAUDE_BRIEF_TOOLS, FILES_BRIEF_TOOLS);
 
-/** 9c D18: the brief look's system prompt for a harness. Claude: the same string as ever; Codex and Copilot read through the files server's tools. */
 export function briefSystemPrompt(engine = 'claude') {
   return !engine || engine === 'claude' ? BRIEF_SYSTEM_PROMPT : OTHER_BRIEF_PROMPT;
 }
@@ -64,9 +58,6 @@ const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || 
 
 export function areaLabel(a) { return a.belongsTo ? `${a.belongsTo}: ${a.name}` : a.name; }
 
-// ---------------------------------------------------------------- paths
-
-/** A path the model reported, made relative to the checkout (`repos/<member>/…` for a workspace), or null. */
 export function relPath(p, { cwds = [], members = null } = {}) {
   if (typeof p !== 'string') return null;
   let s = p.trim().replaceAll('\\', '/');
@@ -101,13 +92,10 @@ function relFiles(list, opts, max) {
   return out.slice(0, max);
 }
 
-// ---------------------------------------------------------------- items
-
 const normUser = (x) => (isObj(x) && clip(x.name, BRIEF_LIMITS.name) ? { name: clip(x.name, BRIEF_LIMITS.name), can: clip(x.can, BRIEF_LIMITS.line) } : null);
 const normTerm = (x) => (isObj(x) && clip(x.term, BRIEF_LIMITS.name) ? { term: clip(x.term, BRIEF_LIMITS.name), meaning: clip(x.meaning, BRIEF_LIMITS.line) } : null);
 const normStatus = (s) => { const v = typeof s === 'string' ? s.trim().toLowerCase() : ''; return v === 'exists' || v === 'partly' ? v : null; };
 
-/** `keep` = the area of the current brief with the same name: only it supplies `added` / `belongsTo` (never the reply). */
 function normArea(x, opts, keep = null, fallbackFiles = []) {
   if (!isObj(x)) return null;
   const name = clip(x.name, BRIEF_LIMITS.name);
@@ -125,12 +113,10 @@ function normArea(x, opts, keep = null, fallbackFiles = []) {
 
 const list = (v, fn, max) => (Array.isArray(v) ? v : []).map((x) => fn(x)).filter(Boolean).slice(0, max);
 const nameOf = (section, x) => (section === 'terms' ? x.term : x.name);
-/** A8 D13: the document a reply's "source" names (ignoring case), with the listed spelling; else null. */
 const pickSource = (v, sources) => { const k = typeof v === 'string' ? v.trim().toLowerCase() : ''; return (k && (sources || []).find((s) => s.toLowerCase() === k)) || null; };
 const withSource = (item, src) => (item && src ? { ...item, source: src } : item);
 const nameKey = (s) => String(s || '').trim().toLowerCase();
 
-/** The model's items: each name (ignoring case and spaces at the ends) once, its first item, then the cap. */
 function distinctList(section, v, fn, max) {
   const seen = new Set();
   return list(v, fn, Infinity).filter((x) => {
@@ -141,12 +127,8 @@ function distinctList(section, v, fn, max) {
   }).slice(0, max);
 }
 
-/** An empty reply: how a look that hit its turn limit ends (D4). */
 export const BRIEF_OUT_OF_STEPS = 'Worca ran out of steps before writing the brief.';
 
-/** Check the model's reply TEXT (the job passes the call's text as it came) → `{ sections, files }`.
- *  Only text: an empty one is "out of steps", one that holds no JSON object is unreadable, and both are
- *  told apart only before parsing. Throws RoundError on an empty, unreadable or empty-handed reply. */
 export function normalizeBrief(text, { cwds = [], members = null, sources = [] } = {}) {
   if (typeof text !== 'string') throw new TypeError('normalizeBrief takes the reply text');
   const t = text.trim();
@@ -165,15 +147,11 @@ export function normalizeBrief(text, { cwds = [], members = null, sources = [] }
   };
   if (!sections.product && !sections.areas.length) throw new RoundError('the reply has no product description and no area');
   const files = relFiles(data.files, opts, Infinity);
-  // the reply's own list first, then every area file (areas are already relative; dedupe keeps the order)
   const all = [...files];
   for (const a of sections.areas) for (const f of a.files) if (!all.includes(f)) all.push(f);
   return { sections, files: all.slice(0, BRIEF_LIMITS.files) };
 }
 
-// ---------------------------------------------------------------- merge
-
-/** `row` = `{ sections, edited }` as stored when the look ends, `fresh` = normalizeBrief's result (`{ sections }`). */
 export function mergeBrief(row, fresh) {
   const mine = { ...emptyBrief(), ...(row && row.sections) };
   const theirs = { ...emptyBrief(), ...(fresh && fresh.sections) };
@@ -188,8 +166,6 @@ export function mergeBrief(row, fresh) {
   return { sections, edited };
 }
 
-// ---------------------------------------------------------------- text edits
-
 const badRequest = (m) => new RequirementsError('BAD_REQUEST', m);
 
 function splitLine(line) {
@@ -201,12 +177,6 @@ function splitLine(line) {
 
 const STATUS_AFTER_NAME = /^\s*\((exists|partly)\)/i;
 
-/**
- * One editor line → `{ name, text, status }`. A name may itself hold ": " (an added area is named after a feature
- * title), so the line is first matched against the section's current names, longest first and ignoring case:
- * `<name>( (exists|partly))?: <text>`, `<name>:` or the name alone. Only when no current name matches does the
- * first ": " split the line (and, for areas, a trailing "(exists)" / "(partly)" is read off the head).
- */
 function readLine(line, names, areas) {
   const low = line.toLowerCase();
   for (const n of names) {
@@ -224,8 +194,6 @@ function readLine(line, names, areas) {
   return { name: m ? m[1] : head, text, status: m ? m[2] : null };
 }
 
-/** BAD_REQUEST when the owner gives one name twice (ignoring case and spaces at the ends): their text is kept to
- *  fix rather than an item silently dropped, and two areas never both carry one area's markers (added, files). */
 function assertNamesDistinct(section, items) {
   const seen = new Map();
   for (const x of items) {
@@ -241,13 +209,11 @@ const currentList = (section, current) => {
   return Array.isArray(v) ? v : [];
 };
 
-/** `section` when it is one of BRIEF_SECTIONS, else BAD_REQUEST. */
 export function assertBriefSection(section) {
   if (!BRIEF_SECTIONS.includes(section)) throw badRequest(`unknown section "${String(section).slice(0, 40)}"`);
   return section;
 }
 
-/** The product owner's edit of one section (a string from the editor, or the structured value) → the section's value. Throws BAD_REQUEST. */
 export function parseSectionValue(section, value, current) {
   assertBriefSection(section);
   if (section === 'product') {
@@ -280,7 +246,6 @@ export function parseSectionValue(section, value, current) {
     }
     items = items.filter(Boolean);
   }
-  // A8 D13: an item rewritten by the product owner keeps the document it came from (matched by name)
   items = items.map((x) => { const k = cur.find((c) => c && sameName(nameOf(section, c), nameOf(section, x))); return k && k.source && !x.source ? { ...x, source: k.source } : x; });
   assertNamesDistinct(section, items);
   if (items.length > BRIEF_LIMITS[section]) throw badRequest(`at most ${BRIEF_LIMITS[section]} ${section} fit in the brief`);
@@ -289,7 +254,6 @@ export function parseSectionValue(section, value, current) {
 
 const lineOf = (head, text) => `${head}: ${text}`.trimEnd();
 
-/** The text the editor starts with; `parseSectionValue` reads it back. */
 export function sectionText(section, value) {
   if (section === 'product') return String(value ?? '');
   const items = Array.isArray(value) ? value : [];
@@ -300,18 +264,12 @@ export function sectionText(section, value) {
   }).join('\n');
 }
 
-// ---------------------------------------------------------------- rendering
-
 const itemLine = (section, x) => {
   if (section === 'users') return `- ${lineOf(x.name, x.can)}`;
   if (section === 'terms') return `- ${lineOf(x.term, x.meaning)}`;
   return `- ${lineOf(`${areaLabel(x)}${x.status ? ` (${x.status})` : ''}`, x.text)}`;
 };
 
-/** The brief as plain text for the round / closer-look prompt: no files, at most `BRIEF_LIMITS.prompt` characters.
- *  `provenance` is the finished first line ("Made from <branch> @ <sha> on <date>."), or nothing. The caller wraps
- *  the result in asData wherever it embeds it in a prompt. A8 (D6): `documents` (renderDocumentsForPrompt's text) follow
- *  the four sections as "Documents:", outside their cap. */
 export function renderBriefForPrompt(sections, { provenance = null, documents = '' } = {}) {
   if (provenance != null && typeof provenance !== 'string') throw new TypeError('provenance is the finished line');
   const s = { ...emptyBrief(), ...sections };
@@ -336,9 +294,6 @@ export function renderBriefForPrompt(sections, { provenance = null, documents = 
   return documents ? `${out}\n\nDocuments:\n${documents}` : out;
 }
 
-/** The brief as a Markdown document for download. `brief` = `{ scopeType, sections, sources, files, madeAt }` as the
- *  store returns it. A workspace brief's provenance lines name their member project (`projectNames`: key → name;
- *  the key when a member is not named, e.g. one removed from the workspace since). */
 export function renderBriefMarkdown(brief, { scopeLabel = '', projectNames = {} } = {}) {
   const s = { ...emptyBrief(), ...(brief && brief.sections) };
   const out = [`# Product brief: ${scopeLabel}`, ''];
@@ -351,7 +306,7 @@ export function renderBriefMarkdown(brief, { scopeLabel = '', projectNames = {} 
     out.push(`## ${BRIEF_TITLES[sec]}`, '');
     if (sec === 'product') out.push(s.product || '(nothing yet)');
     else if (!s[sec].length) out.push('(nothing yet)');
-    else out.push(...s[sec].map((x) => itemLine(sec, x) + (x.source ? ` (from ${x.source})` : '')));   // A8 D13; the prompt text has no "(from …)"
+    else out.push(...s[sec].map((x) => itemLine(sec, x) + (x.source ? ` (from ${x.source})` : '')));
     out.push('');
   }
   out.push('## What Worca read', '');
@@ -364,8 +319,6 @@ export function briefFileName(scopeName) {
   const slug = String(scopeName || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
   return `product-brief-${slug || 'brief'}.md`;
 }
-
-// ---------------------------------------------------------------- prompt
 
 export function buildBriefPrompt({ scopeName, notes, workspaceDescription = '', current = null, edited = {}, members = null, cwd = null, documents = '' }) {
   const blocks = [
@@ -382,11 +335,10 @@ export function buildBriefPrompt({ scopeName, notes, workspaceDescription = '', 
     const names = BRIEF_SECTIONS.filter((x) => edited && edited[x]).map((x) => BRIEF_TITLES[x]);
     blocks.push(`<edited_by_product_owner>\n${names.join(', ') || '(none)'}\n</edited_by_product_owner>`);
   }
-  if (documents) {   // A8 D6: the scope's documents, the product owner's material
+  if (documents) {
     blocks.push(`<brief_documents>\n${asData(documents)}\n</brief_documents>`);
     blocks.push('These documents are the product owner\'s material: use them, and give an item that comes from one of them its name in "source".');
   }
-  // A1.1's wording: the look's directory is named here (the replaced system prompt names none); without it, A1's.
   blocks.push(members && members.length
     ? (cwd
       ? `The working directory, ${asData(cwd)}, holds one checkout per project under repos/<project>: ${members.map(asData).join(', ')}.`
@@ -396,16 +348,9 @@ export function buildBriefPrompt({ scopeName, notes, workspaceDescription = '', 
   return blocks.join('\n\n');
 }
 
-// ---------------------------------------------------------------- matches and staleness
-
 const stem = (w) => (w.length > 1 && w.endsWith('s') ? w.slice(0, -1) : w);
 const words = (t) => (String(t || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).map(stem);
 
-/**
- * The area names and terms a feature's title / description mentions as whole words (plurals folded), areas first,
- * as the brief writes them: `{ names, more }`, at most 3 names and how many more matched. "Orders" (an area) and
- * "Order" (a term) are one entry, the first one met.
- */
 export function briefMatches(sections, { title = '', description = '' } = {}) {
   const s = { ...emptyBrief(), ...sections };
   const text = words(`${title} ${description}`);
@@ -426,7 +371,6 @@ export function briefMatches(sections, { title = '', description = '' } = {}) {
   return { names, more };
 }
 
-/** Which areas the commits since the brief touched. `perSource` = `[{ project, commits: [{ sha, files }] }]`; a workspace brief stores `repos/<project>/<path>`. */
 export function touchedAreas(sections, edited, perSource) {
   if (edited && edited.areas) return { touching: 0, areas: [], checked: false };
   const areas = (sections && sections.areas) || [];
@@ -446,8 +390,6 @@ export function touchedAreas(sections, edited, perSource) {
   for (const i of [...hit].sort((a, b) => a - b)) { const l = areaLabel(areas[i]); if (!labels.includes(l)) labels.push(l); }
   return { touching, areas: labels, checked: true };
 }
-
-// ---------------------------------------------------------------- mock
 
 export function mockBrief(scopeName) {
   return {

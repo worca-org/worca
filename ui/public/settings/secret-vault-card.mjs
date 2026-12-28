@@ -1,9 +1,3 @@
-// ui/public/settings/secret-vault-card.mjs — Settings › General › Secret vault (#secret-vault-card;
-// docs/secrets.md). It replaces the About card's one Secrets row. Divided rows (docs/design-system.md): State
-// (one `.badge`, the tone from src/shared/secret-vault-view.mjs), Key store, In the vault and Still in files (counts by
-// kind, never a value or a name), Last check; then the pending message about moved keys (Got it); then one action
-// row with at most one primary. Turn on, Check now and Reset call /api/secrets/*; Export is CLI only (it refuses while
-// the app runs), so its confirm hands over the command. Errors go to the card's alert (cardAlert).
 import { notify as realNotify, cardAlert } from '../feedback.mjs';
 import { docsLink } from '../docs-links.mjs';
 import { copyButton, copyFromButton } from '../copy-button.mjs';
@@ -11,12 +5,14 @@ import { ago } from '../branch-sync.mjs';
 import { vaultModel, kindsLine, totalOf, KEPT_IN_FILES_TEXT, SETTINGS_KEYS_IN_FILE_TEXT } from '../../../src/shared/secret-vault-view.mjs';
 import { keyName, noticeLines } from '../../../src/shared/secrets-notice.mjs';
 import { forgetVaultNoteStatus } from './secret-vault-note.mjs';
+import { button, h as el } from '../dom.mjs';
+import { jsonFetch } from '../http.mjs';
+import { failedTitle, lostAnswer, UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../action-errors.mjs';
 
 const TONE_BADGE = Object.freeze({ ok: 'green', neutral: 'grey', attention: 'amber' });
 export const EXPORT_COMMAND = 'worca secrets export';
 const PRIMARY_LABEL = Object.freeze({ 'turn-on': 'Turn on', finish: 'Finish moving', reset: 'Reset', check: 'Check again' });
 
-const el = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const badge = (doc, value, tone) => { const b = el(doc, 'span', `badge ${TONE_BADGE[tone] || 'grey'} sv-badge`, value); b.dataset.tone = tone; return b; };
 
 function drow(doc, { id, label, help, control, title }) {
@@ -29,11 +25,8 @@ function drow(doc, { id, label, help, control, title }) {
   return row;
 }
 
-const defaultJson = (url, body) => fetch(url, body === undefined ? undefined : {
-  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-}).then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { body: j }); return j; });
+const defaultJson = (url, body) => jsonFetch(body === undefined ? 'GET' : 'POST', url, body);
 
-/** The confirm text for Turn on and Finish moving: what moves, by kind. */
 export function moveMessage(status) {
   const text = moveText(status);
   return status?.settingsKeys === false ? `${text} ${SETTINGS_KEYS_IN_FILE_TEXT}` : text;
@@ -48,10 +41,6 @@ function moveText(status) {
   return `These move into the vault: ${what}. ${check} Their files then keep a reference instead of the value. ${back}`;
 }
 
-/**
- * Paint `status` (GET /api/secrets/status, with `counts`) and `notice` into the card body. `act(name)` runs an action;
- * `now` is for the Last check words. Returns the model painted.
- */
 export function paintSecretVault(card, status, { notice = null, act = () => {}, now = Date.now(), busy = null } = {}) {
   const body = card?.querySelector('#secretVaultBody');
   if (!body) return null;
@@ -65,7 +54,6 @@ export function paintSecretVault(card, status, { notice = null, act = () => {}, 
   card.dataset.state = m.state;
   const list = el(doc, 'div', 'drows sv-rows');
   list.append(drow(doc, { id: 'state', label: 'State', help: m.detail, control: badge(doc, m.value, m.tone) }));
-  // Off with nothing vaulted: no key store was asked, so only the state and what is still in files.
   const unused = status.state === 'off';
   if (unused) {
     const inFiles = totalOf(status.counts?.files);
@@ -82,16 +70,15 @@ export function paintSecretVault(card, status, { notice = null, act = () => {}, 
   if (m.state !== 'container') {
     const row = el(doc, 'div', 'sv-actions');
     row.dataset.cardActions = '';
-    const button = (name, label, cls) => {
-      const b = el(doc, 'button', cls, label); b.type = 'button'; b.dataset.act = name;
+    const actBtn = (name, label, cls) => {
+      const b = button(doc, label, { cls, data: { act: name }, onClick: () => act(name) });
       b.disabled = !!busy; if (busy === name) b.setAttribute('aria-busy', 'true');
-      b.addEventListener('click', () => act(name));
       return b;
     };
-    if (m.primary) row.append(button(m.primary === 'check' ? 'check' : m.primary, PRIMARY_LABEL[m.primary], 'btn btn-primary'));
-    if (m.primary !== 'check' && !unused) row.append(button('check', 'Check now', 'btn'));
-    if (totalOf(status.counts?.vault) > 0 || status.vault === 'readable') row.append(button('export', 'Export to files', 'btn'));
-    if (m.primary !== 'reset' && status.vault === 'unreadable') row.append(button('reset', 'Reset', 'btn'));
+    if (m.primary) row.append(actBtn(m.primary === 'check' ? 'check' : m.primary, PRIMARY_LABEL[m.primary], 'btn btn-primary'));
+    if (m.primary !== 'check' && !unused) row.append(actBtn('check', 'Check now', 'btn'));
+    if (totalOf(status.counts?.vault) > 0 || status.vault === 'readable') row.append(actBtn('export', 'Export to files', 'btn'));
+    if (m.primary !== 'reset' && status.vault === 'unreadable') row.append(actBtn('reset', 'Reset', 'btn'));
     body.append(row);
   }
   const links = el(doc, 'p', 'hint sv-links');
@@ -111,26 +98,19 @@ function paintNotice(doc, body, notice, act) {
   const ul = el(doc, 'ul'); ul.append(...keys.map((k) => el(doc, 'li', null, k))); box.append(ul);
   const left = lines.length > 2 + keys.length ? lines[2 + keys.length] : '';
   if (left) box.append(el(doc, 'p', null, left));
-  const got = el(doc, 'button', 'btn btn-sm btn-quiet sv-ack', 'Got it'); got.type = 'button';
-  got.addEventListener('click', () => act('ack', notice.id));
-  box.append(got);
+  box.append(button(doc, 'Got it', { size: 'sm', variant: 'quiet', cls: 'sv-ack', onClick: () => act('ack', notice.id) }));
   body.append(box);
 }
 
-/**
- * Load and paint the card each time Settings opens; wire its actions. `confirm(opts)` is the app's confirmModal.
- * `json(url, body?)` GETs (no body) or POSTs; `notify` is injectable for tests.
- */
 export async function loadSecretVaultCard(doc, { confirm = async () => false, json = defaultJson, notify = realNotify, now = () => Date.now() } = {}) {
   const card = doc.getElementById('secret-vault-card');
   if (!card) return null;
   let status = null; let notice = null; let busy = null; let alert = null;
-  // The alert is state: a repaint rebuilds the body and puts it back above the action row.
   const paint = () => { const m = paintSecretVault(card, status, { notice, act, now: now(), busy }); cardAlert(card, alert); return m; };
-  // A MOVE_… refusal comes after the vault was turned on, so its own text stands alone.
-  const fail = (title, err) => {
-    const kept = String(err?.body?.code || '').startsWith('MOVE_') ? '' : ' Nothing changed.';
-    alert = { tone: 'err', title, detail: `${err?.body?.error || 'Worca could not reach the server.'}${kept}` };
+  const fail = (title, err, { lost = title, detail = UNREACHABLE_DETAIL } = {}) => {
+    if (!err?.status) { alert = { tone: 'err', title: lost, detail }; return; }
+    const kept = String(err.data?.code || '').startsWith('MOVE_') ? '' : ' Nothing changed.';
+    alert = { tone: 'err', title, detail: `${err.data?.error || err.message}${kept}` };
   };
   async function run(name, fn) {
     busy = name; paint();
@@ -139,7 +119,10 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
   async function act(name, arg) {
     if (name === 'ack') {
       try { await json('/api/secrets/notice/ack', { id: arg }); notice = null; paint(); }
-      catch { notify({ tone: 'warn', title: 'Not saved', detail: 'The message stays until Got it is saved. Try again, or run worca secrets ack.' }, { doc }); }
+      catch (err) {
+        notify({ tone: 'warn', title: failedTitle(err), detail: `The message stays until Got it is saved. ${lostAnswer(err)
+          ? 'Once the connection is back, open Settings again to see if it is gone.' : 'Try again, or run worca secrets ack.'}` }, { doc });
+      }
       return;
     }
     if (name === 'check') {
@@ -149,7 +132,7 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
           status = r.status || status;
           if (!r.ok) alert = ({ tone: 'warn', title: 'The check did not pass', detail: `${r.label}: ${r.message}. Nothing changed.` });
           else notify({ tone: 'ok', title: 'Key store checked', detail: `${r.label} wrote and read a test item.` }, { doc });
-        } catch (err) { fail('Could not check the key store', err); }
+        } catch (err) { fail('Could not check the key store', err, { detail: UNREACHABLE_READ }); }
       });
       return;
     }
@@ -163,8 +146,8 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
           status = r.status || status;
           const title = !r.moved && name === 'turn-on' ? 'Secret vault on' : 'Keys moved into the vault';
           notify({ tone: 'ok', title, detail: r.note || (r.moved ? `${r.moved} saved ${r.moved === 1 ? 'secret' : 'secrets'} moved.` : 'Nothing was left to move.') }, { doc });
-          try { notice = (await json('/api/secrets/notice'))?.notice ?? null; } catch { /* keep */ }
-        } catch (err) { if (err?.body?.status) status = err.body.status; fail('Keys not moved', err); }
+          try { notice = (await json('/api/secrets/notice'))?.notice ?? null; } catch {}
+        } catch (err) { if (err?.data?.status) status = err.data.status; fail('Keys not moved', err, { lost: 'The keys may not have been moved' }); }
       });
       return;
     }
@@ -174,7 +157,7 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
       if (!ok) return;
       await run(name, async () => {
         try { const r = await json('/api/secrets/reset', { confirm: true }); status = r.status || status; notify({ tone: 'ok', title: 'Vault reset', detail: 'Enter the keys it held again.' }, { doc }); }
-        catch (err) { if (err?.body?.status) status = err.body.status; fail('Vault not reset', err); }
+        catch (err) { if (err?.data?.status) status = err.data.status; fail('Vault not reset', err, { lost: 'The vault may not have been reset' }); }
       });
       return;
     }

@@ -1,7 +1,3 @@
-// test/stats-design-figures.test.mjs — report.design's own figures (Spent, its previous period, the series), the
-// design window bounds [start, end), and a filtered All time. Design amounts differ from Requirements' here, so a
-// figure read from the wrong ledger shows. Its own file: test/stats-groups-design.test.mjs pins all-time totals of
-// its own fixture, which any extra Design row would change.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -24,7 +20,7 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-const NOW = new Date(2026, 8, 10, 12);                   // Thu 2026-09-10 local → lastMonth = August
+const NOW = new Date(2026, 8, 10, 12);
 const at = (m, d, hh = 12, mi = 0) => +new Date(2026, m - 1, d, hh, mi);
 const iso = (m, d, hh = 12) => new Date(2026, m - 1, d, hh).toISOString();
 
@@ -35,12 +31,12 @@ before(async () => {
   recordCostDelta({ pipelineId: id, amountUsd: 2, tsMs: at(8, 3) });
   recordRequirementsCostDelta({ featureSeq: 1, turnId: 1, amountUsd: 0.5, tsMs: at(8, 10) });
   recordRequirementsCostDelta({ featureSeq: 2, turnId: 2, amountUsd: 0.25, tsMs: at(8, 11) });
-  recordDesignCostDelta({ designId: 'd_e', amountUsd: 0.05, tsMs: +new Date(2026, 7, 1) });   // exactly Aug 1 00:00
+  recordDesignCostDelta({ designId: 'd_e', amountUsd: 0.05, tsMs: +new Date(2026, 7, 1) });
   recordDesignCostDelta({ designId: 'd_a', amountUsd: 0.3, tsMs: at(8, 12) });
   recordDesignCostDelta({ designId: 'd_a', amountUsd: 0.2, tsMs: at(8, 12, 13) });
   recordDesignCostDelta({ designId: 'd_b', amountUsd: 0.1, tsMs: at(8, 13) });
   recordDesignCostDelta({ designId: 'd_c', amountUsd: 0.4, tsMs: at(7, 20) });
-  recordDesignCostDelta({ designId: 'd_f', amountUsd: 0.07, tsMs: +new Date(2026, 8, 1) });   // exactly Sep 1 00:00
+  recordDesignCostDelta({ designId: 'd_f', amountUsd: 0.07, tsMs: +new Date(2026, 8, 1) });
 });
 
 const ON = { designEnabled: true, requirementsEnabled: true };

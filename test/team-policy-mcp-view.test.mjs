@@ -1,5 +1,3 @@
-// test/team-policy-mcp-view.test.mjs — the MCP parts of ui/public/team-policy-view.mjs (MCP registry
-// spec §11.1 editor, §11.3 checklist rows, strip and consent modal), pure renderers in jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -79,7 +77,6 @@ test('editor: an entry left in the JSON box with an error holds Publish back; cl
   root.remove();
 });
 
-// ---- checklist rows, the MCP strip, the consent dialog (Task 8) ------------------------------
 import { renderSetupChecklist, renderMcpConsent } from '../ui/public/team-policy-view.mjs';
 
 const T = { home: 'acme/platform', sha: '8c1d2e0', setId: 'team-acme-platform-9333', setName: 'Team · acme/platform', values: {}, before: null, field: null, working: false };
@@ -87,7 +84,6 @@ const GH_DEF = { type: 'stdio', command: 'npx', args: ['-y', '@modelcontextproto
   env: { GITHUB_HOST: { field: 'host' }, GITHUB_PERSONAL_ACCESS_TOKEN: { field: 'token' } },
   fields: [{ key: 'host', label: 'Host', secret: false, oauth: false, required: true }, { key: 'token', label: 'Token', secret: true, oauth: false, required: true }], description: '' };
 const DD = (url) => ({ type: 'http', url, headers: { 'DD-SITE': 'eu' }, fields: [], description: '' });
-// Appendix B's Team set, plus a plugin whose plugin is missing and a consented member switched off.
 const ROWS = [
   { ...T, serverId: 'policy:acme/platform/github', name: 'github', plugin: null, type: 'stdio', state: 'skipped', field: 'Token', problem: 'Token not set', hash: 'a'.repeat(64), base: 'github', def: GH_DEF, values: { host: 'github.acme.io' } },
   { ...T, serverId: 'plugin:acme-tools/sentry', name: 'sentry', plugin: 'acme-tools', type: 'http', state: 'never-consented', hash: 'b'.repeat(64), base: 'sentry', def: DD('https://mcp.sentry.dev/mcp') },
@@ -145,12 +141,10 @@ test('consent facts: "Runs as" only when the name is taken; field defaults; a pl
   const facts = factsOf(renderMcpConsent(withDefault, 'turn-on', { doc }));
   assert.equal(facts.Environment, 'PG_HOST db.local');
   assert.equal(facts['Each teammate fills'], 'Host (default db.local)');
-  // MCP registry spec §4.1: consent screens show a plugin server's ./ paths as <plugin-dir>/….
   const plugin = { ...ROWS[1], def: { type: 'stdio', command: './bin/sentry-mcp', args: ['./mcp/sentry.mjs', '--stdio'], fields: [], description: '' } };
   assert.equal(factsOf(renderMcpConsent(plugin, 'turn-on', { doc })).Runs, '<plugin-dir>/bin/sentry-mcp <plugin-dir>/mcp/sentry.mjs --stdio');
   const list = renderSetupChecklist({ home: 'acme/platform', mcp: [{ ...ROWS[0], field: null, problem: 'url is not https' }] }, { doc });
   assert.equal(list.querySelector('.tp-mcp-act').textContent, 'Open card');
-  // The URL and the command line read the values the team seeds, as ENVIRONMENT does; no value: the field's placeholder.
   const site = { ...ROWS[3], values: { site: 'datadoghq.eu' }, def: { type: 'http', url: ['https://mcp.', { field: 'site' }, '/mcp'], fields: [{ key: 'site', label: 'Site', secret: false, oauth: false, required: true }], description: '' } };
   assert.equal(factsOf(renderMcpConsent(site, 'install', { doc })).URL, 'https://mcp.datadoghq.eu/mcp');
   assert.equal(factsOf(renderMcpConsent({ ...site, values: {} }, 'install', { doc })).URL, 'https://mcp.{site}/mcp');

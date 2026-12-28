@@ -59,7 +59,6 @@ spec:
             pathType: Prefix
             backend: { service: { name: billing-svc, port: { number: 80 } } }
 `;
-// A GitOps repo: manifests for OTHER members (images name them) and one foreign image.
 const GITOPS = `apiVersion: v1
 kind: List
 items:
@@ -87,8 +86,6 @@ items:
                   env:
                     - { name: REPORT_URL, value: "http://reports:8080/run" }
 `;
-// Infrastructure next to an own service: an official image (redis:7) and a selector-less
-// ExternalName Service name no member; a namespaced Deployment / Service also alias `<name>.<ns>`.
 const OPS_K8S = `apiVersion: apps/v1
 kind: StatefulSet
 metadata: { name: redis }
@@ -141,14 +138,11 @@ before(async () => {
     web: { 'README.md': '# web\n' },
     ledger: { 'README.md': '# ledger\n' },
     gitops: { 'apps/list.yaml': GITOPS, 'broken.yaml': 'apiVersion: v1\nkind: Service\nmetadata: { name: [oops\n' },
-    // Kustomize-style overlays: patch documents carry no image; one patches a workload of another member (and sorts before
-    // its base), one deletes `web`.
     kust: {
       'k8s/base/app.yaml': 'apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: kust-app }\nspec:\n  template:\n    spec:\n      containers:\n        - image: ghcr.io/acme/kust-app:1\n',
       'k8s/base/ledger.yaml': 'apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: ledger-api }\nspec:\n  template:\n    spec:\n      containers:\n        - image: ghcr.io/acme/ledger:1\n',
       'k8s/overlays/prod/app-patch.yaml': 'apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: kust-app }\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          env:\n            - { name: REPORT_URL, value: "http://reports:8080/run" }\n',
       'deploy/overlays/prod/ledger-patch.yaml': 'apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: ledger-api }\nspec:\n  template:\n    spec:\n      containers:\n        - name: api\n          env:\n            - { name: BILLING_URL, value: "http://billing:8080/x" }\n',
-      // a patch of a workload no document of this member defines (its base lives elsewhere): nobody's, even named like no member
       'k8s/overlays/prod/worker-patch.yaml': 'apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: batch-worker }\nspec:\n  template:\n    spec:\n      containers:\n        - name: w\n          env:\n            - { name: QUEUE_URL, value: "http://rabbit:15672/api" }\n',
       'k8s/overlays/prod/delete-web.yaml': 'apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: web }\n$patch: delete\n',
       'docs/samples/demo.yaml': 'apiVersion: v1\nkind: Service\nmetadata: { name: api-service }\nspec: { selector: { app: demo } }\n',
@@ -268,16 +262,13 @@ test('deploy-k8s: a member\'s own workload named like another member stays its o
     web: { 'README.md': '# web\n' },
     billing: { 'README.md': '# billing\n' },
     frontend: { 'README.md': '# frontend\n' },
-    // a Django repo: its `web` Deployment runs its own image; its host also routes /docs to an ExternalName; its chart is `orders-chart`
     orders: {
       'manage.py': 'x\n',
       'k8s/web.yaml': `${dep('web', 'registry.acme.io/acme/orders-django:1', env('PAYMENTS_URL', 'http://payments:8080/api/charge'))}---\n${svc('orders-web', 'web')}---\n${ext('docs-site')}---\n${ing('shop.acme.com', [['/', 'orders-web'], ['/docs', 'docs-site']])}---\n${ing('ext.acme.com', [['/', 'docs-site']])}`,
       'helm/Chart.yaml': 'apiVersion: v2\nname: orders-chart\nversion: 0.1.0\n',
       'helm/values-web.yaml': 'cacheUrl: http://cache:6379\n',
     },
-    // a platform monorepo with code deploying billing (its image names it)
     platform: { 'main.go': 'package main\n', 'k8s/billing.yaml': dep('billing', 'acme/billing-service:1.2', env('LEDGER_URL', 'http://ledger:7000/x')) },
-    // a GitOps repo whose only code is tooling: frontend runs an image named otherwise; two hosts reach no workload of its own
     gitops: {
       'internal/tools/tools.go': 'package tools\n',
       'apps/frontend.yaml': dep('frontend', 'acme/storefront:2', env('LEDGER_URL', 'http://ledger:7000/y')),
@@ -305,11 +296,8 @@ test('deploy-k8s: an image whose repository names THIS member keeps its workload
     web: { 'src/index.js': 'x\n' },
     billing: { 'main.go': 'package main\n' },
     frontend: { 'src/index.js': 'x\n' },
-    // a Django repo: its `web` Deployment runs `orders-web` — an image named after this member AND the workload
     orders: { 'manage.py': 'x\n', 'k8s/web.yaml': `${dep('web', 'ghcr.io/acme/orders-web:1.4', env('PAYMENTS_URL', 'http://payments:8080/api/charge'))}---\n${svc('web', 'web')}---\n${ing('orders.acme.com', [['/', 'web']])}---\n${ing('api.acme.com', [['/orders', 'web'], ['/v1', 'billing']])}` },
-    // a GitOps repo holding a Service (and its host) whose Deployment lives elsewhere
     gitops: { 'apps/billing.yaml': `${svc('billing-svc', 'billing')}---\n${ing('pay.acme.com', [['/', 'billing-svc']])}` },
-    // a GitOps repo whose only JS files configure the repository
     gitops2: { 'commitlint.config.js': 'module.exports = {};\n', '.eslintrc.js': 'module.exports = {};\n', 'apps/fe.yaml': `${dep('frontend', 'acme/storefront:2', env('LEDGER_URL', 'http://ledger:7000/y'))}---\n${ing('shop.acme.com', [['/', 'payments-svc']])}` },
   });
   try {
@@ -349,7 +337,6 @@ test('deploy-k8s: a product prefix several services\' images share (`yas-media`,
     media: { 'main.go': 'package main\n' },
     product: { 'main.go': 'package main\n' },
     web: { 'src/index.js': 'x\n' },
-    // nashtech-garage/yas: the product repo (a shared library — code) deploys every service as ghcr.io/…/yas-<service>
     yas: {
       'common-library/src/main/java/com/yas/Util.java': 'class Util {}\n',
       'yaslocal.yaml': `${dep('media', 'ghcr.io/acme/yas-media:latest', env('SPRING_DATASOURCE_URL', 'jdbc:postgresql://postgres:5432/media'))}---\n${svc('media', 'media')}---\n${dep('product', 'ghcr.io/acme/yas-product:latest')}---\n${svc('product', 'product')}---\n${ing('api.yas.local', [['/media', 'media'], ['/product', 'product']])}`,

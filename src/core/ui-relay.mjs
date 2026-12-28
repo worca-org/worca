@@ -1,23 +1,4 @@
 #!/usr/bin/env node
-// src/core/ui-relay.mjs — the hardened box's UI relay (docker/compose.hardened.yml, docs/hardened-box.md).
-//
-// Why it exists: in the hardened box Worca sits on an internal network with no route out (compose.egress.yml).
-// Docker publishes no port for a container that is only on an internal network, so the UI port is published by
-// this relay instead. It runs on the default network and the internal one, takes the published port and relays each
-// TCP connection to worca:4317. Worca trusts the relay's address as a local caller (WORCA_UI_RELAY on the worca
-// service; src/core/remote-access.mjs watchRelayPeers), the way it trusts Docker's gateway in the plain container.
-//
-// Who gets through: an allow-list, fail closed. A connection is relayed only when its socket peer is one Worca's own
-// single-user rule admits (createPeerGuard in local mode, docs/docker.md "Network"): a loopback peer inside this
-// container (the image's healthcheck), or the gateway of this container's default route, which is where Docker's
-// published port arrives from. Every other peer is closed before a byte is relayed: an agent in Worca's container,
-// the egress sidecar, any other container. No header and no name lookup decides it. When this container has no
-// default-route gateway, the relay does not start (exit 78) rather than guess.
-//
-//   WORCA_UI_RELAY_PORT     listen port (default 4317)
-//   WORCA_UI_RELAY_TARGET   host:port to relay to (default worca:4317)
-//
-// The image runs this file from the installed package (it imports remote-access.mjs for the peer rule).
 
 import net from 'node:net';
 import process from 'node:process';
@@ -25,7 +6,6 @@ import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createPeerGuard, readRemoteAccessConfig, readRouteGateways } from './remote-access.mjs';
 
-/** `host:port` (or `[v6]:port`) into { host, port }; null when it is not one. */
 export function parseTarget(s) {
   const m = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(String(s || '').trim());
   if (!m) return null;
@@ -33,11 +13,6 @@ export function parseTarget(s) {
   return port > 0 && port < 65536 ? { host: m[1], port } : null;
 }
 
-/**
- * The admission rule: Worca's own local-mode peer guard over this container's default-route gateways.
- * @param {() => string[]} gateways  readRouteGateways by default; an empty list or a throw is an error, never "admit all"
- * @returns {{allow: (addr: string) => boolean, gateways: string[]} | {error: string}}
- */
 export function relayPeerRule(gateways = () => readRouteGateways()) {
   let list;
   try { list = gateways(); } catch (e) { return { error: `cannot read this container's routes (${e && e.message ? e.message : e})` }; }
@@ -46,10 +21,6 @@ export function relayPeerRule(gateways = () => readRouteGateways()) {
   return { allow: (addr) => !!addr && guard({ socket: { remoteAddress: addr } }), gateways: list };
 }
 
-/**
- * The relay server: a peer `allow` admits is piped to `target`; every other connection is closed at once.
- * @param {{target: {host: string, port: number}, allow: (addr: string) => boolean, log?: (l: string) => void}} o
- */
 export function createUiRelay({ target, allow, log = () => {} }) {
   if (typeof allow !== 'function') throw new TypeError('createUiRelay needs an allow rule');
   return net.createServer({ pauseOnConnect: true }, (client) => {

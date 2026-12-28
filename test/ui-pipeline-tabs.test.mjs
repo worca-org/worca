@@ -1,5 +1,3 @@
-// test/ui-pipeline-tabs.test.mjs — live runs in the Runs list and the sidebar badges. The
-// sidebar no longer lists runs under Runs; a live run's state shows as its Runs-list row icon.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,7 +7,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -39,9 +36,7 @@ async function boot() {
   open();
   return { window, recv };
 }
-// Rows repaint on a microtask and a changed row is REPLACED: settle, then re-query.
 const settle = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
-// A run's row: each run is listed once (runs redesign §3.1).
 const groupRow = (doc, runId) => doc.querySelector(`#runs-list a.runs-row[data-run-id="${runId}"]`);
 const showRuns = async (window) => {
   window.location.hash = 'runs';
@@ -76,18 +71,13 @@ test('#running/<id> opens the run in the pane beside the intact list, and finish
   await settle();
   await checkRows([
     { name: '#running/<id> opens the run in the pane and leaves the list intact', run: async () => {
-      // The single-card focus view is gone (spec §7): #running/<id> opens the run in
-      // the pane BESIDE the list, so the list still holds every run.
       const rows = window.document.querySelectorAll('#runs-list a.runs-row[data-run-id]');
       assert.deepEqual([...rows].map((a) => a.dataset.runId).sort(), ['auth-fix', 'seo-pSEO']);
       assert.ok(window.document.querySelector('#run-shell').classList.contains('detail-open'));
       assert.equal(window.document.querySelector('#run-detail .rd-title').textContent, 'auth-fix');
     } },
     { name: 'finishing the open run keeps its detail page', run: async () => {
-      // D8 (was Q&A #5): finishing the run whose DETAIL page is open no longer bounces
-      // to the list — the page stays and goes terminal. The old single-card focus view
-      // had to bounce because it rendered nothing once the run finished.
-      recv({ type: 'done', runId: 'auth-fix', status: 'done' });        // open run finishes
+      recv({ type: 'done', runId: 'auth-fix', status: 'done' });
       assert.equal(window.location.hash.replace(/^#/, ''), 'running/auth-fix', 'no redirect');
       assert.ok(window.document.querySelector('#run-shell').classList.contains('detail-open'));
     } },
@@ -97,45 +87,38 @@ test('#running/<id> opens the run in the pane beside the intact list, and finish
 test('a run finishing live lingers in the Runs list, then drops once opened', async () => {
   const { window, recv } = await boot();
   recv({ type: 'hello', runs: [live('auth-fix')] });
-  recv({ type: 'done', runId: 'auth-fix', status: 'done' });        // finishes LIVE
+  recv({ type: 'done', runId: 'auth-fix', status: 'done' });
   await showRuns(window);
   const row = groupRow(window.document, 'auth-fix');
   assert.ok(row, 'lingerer still present');
   assert.equal(row.dataset.state, 'ready', 'a finished run with no PR reads Ready');
-  await openRun(window, 'auth-fix');                                // open → acknowledge
+  await openRun(window, 'auth-fix');
   await showRuns(window);
   assert.equal(groupRow(window.document, 'auth-fix'), null, 'acknowledged run drops from the live rows');
 });
 
-// Regression: watching a run LIVE (focus view open) must not pre-acknowledge it.
-// Opening a still-running run used to call acknowledgeRun, which made the later
-// markLingering a no-op so the finished run skipped Running straight into History.
 test('opening a run while LIVE does not suppress its later linger', async () => {
   const { window, recv } = await boot();
   recv({ type: 'hello', runs: [live('auth-fix')] });
-  await openRun(window, 'auth-fix');                                // open while still running
-  await showRuns(window);                                           // leave before it finishes
-  recv({ type: 'done', runId: 'auth-fix', status: 'done' });        // finishes LIVE
+  await openRun(window, 'auth-fix');
+  await showRuns(window);
+  recv({ type: 'done', runId: 'auth-fix', status: 'done' });
   await settle();
   const row = groupRow(window.document, 'auth-fix');
   assert.ok(row, 'finished run still lingers (not acknowledged by live-open)');
   assert.equal(row.dataset.state, 'ready', 'a finished run with no PR reads Ready');
 });
 
-// A PAUSED run is parked in Running (resumable), not a finished result: it stays
-// in the list with a static amber dot + no green/red end marker, and opening it
-// (to Resume) must NOT drop it into History.
 test('a run ending live shows its state: failed reads failed; paused reads paused and stays a live row even once opened', async () => {
-  // Two runs in one hello: auth-fix pauses, seo-pSEO fails.
   const { window, recv } = await boot();
   recv({ type: 'hello', runs: [live('auth-fix'), live('seo-pSEO')] });
-  recv({ type: 'done', runId: 'auth-fix', status: 'paused' });      // pause routes through finishRun
+  recv({ type: 'done', runId: 'auth-fix', status: 'paused' });
   recv({ type: 'done', runId: 'seo-pSEO', status: 'error' });
   await checkRows([
     { name: 'a paused run stays a live row with the paused state, even once opened', run: async () => {
       await showRuns(window);
       assert.equal(groupRow(window.document, 'auth-fix').dataset.state, 'paused');
-      await openRun(window, 'auth-fix');                                // open to Resume
+      await openRun(window, 'auth-fix');
       await showRuns(window);
       assert.ok(groupRow(window.document, 'auth-fix'), 'opening a paused run does NOT drop it');
     } },
@@ -146,9 +129,6 @@ test('a run ending live shows its state: failed reads failed; paused reads pause
   ]);
 });
 
-// Resuming a paused run mints a NEW runId; the pre-pause log must be carried into
-// the resumed run so its page shows ALL logs, not just the ones before pause.
-// Nothing on the list resumes any more (D14): Resume is the run page's .rd-pause.
 test('resuming a paused run carries the pre-pause log into the resumed run', async () => {
   const { window, recv } = await boot();
   const origFetch = window.fetch;
@@ -166,7 +146,7 @@ test('resuming a paused run carries the pre-pause log into the resumed run', asy
   recv({ type: 'log', runId: 'auth-fix', text: 'PRE_PAUSE_LINE', ts: 1 });
   recv({ type: 'done', runId: 'auth-fix', status: 'paused' });
 
-  window.location.hash = 'running/auth-fix';                         // the paused run's page
+  window.location.hash = 'running/auth-fix';
   window.dispatchEvent(new window.Event('hashchange'));
   await settle();
   const btn = window.document.querySelector('#run-detail .rd-pause');
@@ -177,7 +157,7 @@ test('resuming a paused run carries the pre-pause log into the resumed run', asy
 
   assert.equal(window.location.hash, '#running/auth-fix-2', 'resume lands on the resumed run');
   assert.ok(groupRow(window.document, 'auth-fix-2'), 'resumed run (new runId) row present');
-  window.location.hash = 'running/auth-fix-2/details/logs';          // the run page's Live log tab
+  window.location.hash = 'running/auth-fix-2/details/logs';
   window.dispatchEvent(new window.Event('hashchange'));
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
   const box = window.document.querySelector('#run-detail .rd-sec[data-sec="logs"] .log');
@@ -189,16 +169,12 @@ test('resuming a paused run carries the pre-pause log into the resumed run', asy
   );
 });
 
-// v2 + D7: a live NON-pipeline run (e.g. a scan) gets no child tab AND no
-// Runs row — the live rows are pipelines only, and a scan's progress belongs to its
-// wizard. This deliberately reverses the Q&A #3 carve-out the original of this
-// test locked in.
 test('a live non-pipeline run renders nowhere in Runs', async () => {
   const { window, recv } = await boot();
   recv({ type: 'hello', runs: [live('scan-1', { kind: 'scan' })] });
   const tabs = window.document.querySelectorAll('#nav-running-children .nav-child');
   assert.equal(tabs.length, 0, 'scan gets no pipeline tab');
-  window.location.hash = 'runs';   // the list paints #runs-list only while on the Runs view
+  window.location.hash = 'runs';
   window.dispatchEvent(new window.Event('hashchange'));
   await settle();
   const rows = window.document.querySelectorAll('#runs-list .runs-row');
@@ -206,13 +182,7 @@ test('a live non-pipeline run renders nowhere in Runs', async () => {
   assert.ok(window.document.querySelector('#runs-list .runs-note'), 'the list shows its empty note');
 });
 
-// One badge on Runs (D11): the live count is a plain grey number, hidden at zero and while
-// the amber Needs-you pill shows; a paused run needs you, so it lands in the Needs-you count
-// (hidden at zero). liveRuns() excludes 'paused', so the two counts are disjoint. Never green:
-// the sidebar's one coloured count is the Needs-you pill.
 test('Runs badges: the live count is a grey number hidden at zero and behind the Needs-you pill; a paused run counts in the amber Needs-you pill', async () => {
-  // One boot walks the scenario (zero state, hello two runs, pause one, finish the other)
-  // and snapshots both badges at each step; the rows read the snapshots.
   const { window, recv } = await boot();
   const snap = () => {
     const badge = window.document.querySelector('#nav-running-count');
@@ -225,7 +195,7 @@ test('Runs badges: the live count is a grey number hidden at zero and behind the
   const both = snap();
   recv({ type: 'done', runId: 'auth-fix', status: 'paused' });
   const paused = snap();
-  recv({ type: 'done', runId: 'seo-pSEO', status: 'done' });       // the last running run finishes
+  recv({ type: 'done', runId: 'seo-pSEO', status: 'done' });
   const finished = snap();
   await checkRows([
     { name: 'a paused pipeline counts in the amber Needs-you pill, and the live count steps aside for it', run: () => {
@@ -248,9 +218,6 @@ test('Runs badges: the live count is a grey number hidden at zero and behind the
   ]);
 });
 
-// Workspace runs list every member project in the child hint (clamped by CSS).
-// A run started by ANOTHER tab / the CLI arrives via the run-created broadcast
-// (hello is once-per-socket) and must carry its project metadata immediately.
 test('run-created broadcast lists the run under its project without a reload', async () => {
   const { window, recv } = await boot();
   recv({ type: 'hello', runs: [] });

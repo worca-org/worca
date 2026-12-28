@@ -1,0 +1,335 @@
+#!/usr/bin/env node
+// Usage: npm run verify:setup-guide [-- --root DIR] [--report-only], shots in SETUP_GUIDE_SHOTS
+import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { auditButtons, auditType, BUTTON_SPEC, TYPE_SPEC } from './button-audit.mjs';
+import { arg, connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
+
+const ROOT = path.resolve(arg('--root', fileURLToPath(new URL('..', import.meta.url))));
+const proof = createProof({ checks: proofChecks(import.meta.url) });
+const { log } = proof;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const check = (n, what, ok, detail) => proof.check(`${n}. ${what}`, ok, detail);
+async function finish() {
+  console.log(`shots: ${SHOTS}`);
+  await proof.shutdown();
+}
+
+const TITLES = {};
+{
+  const src = await readFile(path.join(ROOT, 'ui/public/setup-assistant/guide.mjs'), 'utf8');
+  const block = /const TITLES = Object\.freeze\(\{([\s\S]*?)\n\}\);/.exec(src);
+  for (const m of (block ? block[1] : '').matchAll(/^\s*(\w+): \['((?:[^'\\]|\\.)*)'/gm)) TITLES[m[1]] = m[2].replace(/\\(.)/g, '$1');
+}
+
+const SHOTS = process.env.SETUP_GUIDE_SHOTS ? path.resolve(process.env.SETUP_GUIDE_SHOTS) : await mkdtemp(path.join(tmpdir(), 'worca-sg-shots-'));
+await mkdir(SHOTS, { recursive: true });
+const home = await proof.tempDir('worca-sg-home-');
+const NEVER_FROM_THE_SHELL = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY'].flatMap((k) => [k, k.toLowerCase()])
+  .concat('CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_API_KEY', 'E2B_API_KEY');
+const { mod: { _testing }, base } = await startProofServer({ root: ROOT, home, env: {
+  WORCA_HOME: path.join(home, 'w'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1', ...Object.fromEntries(NEVER_FROM_THE_SHELL.map((k) => [k, undefined])) } });
+const fast = (v) => async () => v;
+const engine = (name, label, ready, cause) => ({ name, label, ready, reason: ready ? null : cause === 'signin' ? 'not signed in' : 'not installed', ...(cause ? { cause } : {}) });
+_testing.setSetupProbes({
+  claude: fast({ ready: true, bin: 'claude', hint: null, auth: 'signed-in', connected: true }),
+  git: fast({ available: true, version: '2.47.0', reason: 'ok' }),
+  gh: fast({ installed: false, signedIn: false }),
+  sourceEnv: () => ({}),
+  processEnv: () => ({}),
+  direct: fast(true),
+  engines: fast([engine('claude', 'Claude Code', true), engine('codex', 'OpenAI Codex', true), engine('cursor', 'Cursor', false, 'signin'),
+    ...[['copilot', 'GitHub Copilot'], ['gemini', 'Antigravity'], ['goose', 'Goose'], ['opencode', 'OpenCode'], ['qwen', 'Qwen Code']]
+      .map(([n, l]) => engine(n, l, false, 'missing'))]),
+  ollama: fast(null),
+  teamSetup: () => ({ found: false, path: path.join(home, '.worca-cc', 'team-setup.json') }),
+  docker: fast({ state: 'down', server: 'Docker on this machine (context default)' }),
+  e2b: fast({ keySet: false, installed: false, server: 'E2B Cloud' }),
+});
+let released = false; const held = []; const tested = [];
+const release = () => { released = true; while (held.length) held.shift()(); };
+proof.atEnd(release);
+_testing.setSetupDeps({ testModel: (id) => { tested.push(id); return released ? { ok: true } : new Promise((r) => held.push(() => r({ ok: true }))); } });
+{
+  const r = await (await fetch(`${base}/api/onboarding`)).json();
+  if (r.fresh !== true) throw new Error(`the home is not fresh: ${JSON.stringify(r)}`);
+}
+log(`server ${base} (root ${ROOT})`);
+
+const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--hide-scrollbars',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }), { timeoutMs: 20_000 });
+const errors = [];
+let applyRequest = null;
+on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => errors.push(d.exception?.description || d.text));
+on('Network.responseReceived', ({ requestId, response }) => { if (/\/api\/setup\/apply$/.test(response.url) && response.status === 202) applyRequest = requestId; });
+async function ev(expr) {
+  const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);
+  return r.result.value;
+}
+async function waitFor(expr, what, ms = 15000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await ev(expr)) return true; await sleep(120); }
+  throw new Error(`timed out waiting for ${what}`);
+}
+const tryWait = (expr, ms = 15000) => waitFor(expr, '', ms).then(() => true, () => false);
+const settle = () => ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r(true), 60))))');
+const q = (css) => `document.querySelector(${JSON.stringify(css)})`;
+async function click(expr) {
+  const p = await ev(`(() => { const e = ${expr}; if (!e) return null; e.scrollIntoView({ block: 'center' });
+    const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  if (!p) throw new Error(`nothing to click: ${expr}`);
+  await clickAt(p.x, p.y);
+}
+async function clickAt(x, y) {
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+  await settle();
+}
+async function press(key, code, vk, modifiers = 0) {
+  for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers });
+  await settle();
+}
+const clearToasts = async () => { await ev("document.getElementById('toasts')?.replaceChildren();0"); await settle(); };
+async function shot(name) {
+  await clearToasts();
+  const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+  const file = path.join(SHOTS, `${name}.png`);
+  await writeFile(file, Buffer.from(data, 'base64'));
+  log(`shot ${file}`);
+}
+async function scheme(dark) {
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+}
+async function size(w, h) {
+  await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 760 });
+  await settle();
+}
+const W = { wide: [1440, 900], narrow: [390, 844] };
+
+const CARD = '#setup-modal .sg-card';
+const stepNow = () => ev(`${q('#setup-modal .sg-body')}?.dataset.step ?? null`);
+const onStep = (id, ms = 15000) => tryWait(`(() => { const b = ${q('#setup-modal .sg-body')}; return !!b && b.dataset.step === ${JSON.stringify(id)}
+  && !b.querySelector('.sg-load') && [...document.querySelectorAll('#setup-modal .sg-nav-step')].every((n) => !n.disabled); })()`, ms);
+const navTo = async (id) => { await click(`${q('#setup-modal .sg-nav')}.querySelector('[data-step="${id}"]')`); return onStep(id); };
+const primary = () => click(q('#setup-modal .sg-foot .sg-primary'));
+const BUTTON_AUDIT = `(${auditButtons})(${q(CARD)}, ${JSON.stringify(BUTTON_SPEC)}, null)`;
+const TYPE_AUDIT = `(${auditType})(${q(CARD)}, ${JSON.stringify(TYPE_SPEC)}, null)`;
+
+await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('Network.enable');
+await scheme(false);
+await size(...W.wide);
+
+async function cardFits(at) {
+  const g = await ev(`(() => { const c = ${q(CARD)}; if (!c) return null; const m = c.parentElement; const r = c.getBoundingClientRect(); const ms = getComputedStyle(m);
+    const inner = m.clientWidth - parseFloat(ms.paddingLeft) - parseFloat(ms.paddingRight) - parseFloat(getComputedStyle(c).marginLeft) - parseFloat(getComputedStyle(c).marginRight);
+    return { w: r.width, left: r.left, right: r.right, vw: innerWidth, inner }; })()`);
+  const ok = !!g && (at === 1440 ? Math.abs(g.w - 920) <= 1
+    : g.left >= -0.5 && g.right <= g.vw + 0.5 && Math.abs(g.w - Math.min(920, g.inner)) <= 1 && g.w < g.vw + 0.5);
+  check('C1', `${at}px: the card is ${at === 1440 ? '920px wide' : 'the viewport minus its margins'}`, ok, JSON.stringify(g));
+}
+async function noOverflow(at, where) {
+  const o = await ev(`(() => { const b = ${q('#setup-modal .sg-body')}; const f = ${q('#setup-modal .sg-foot')}; if (!b || !f) return null;
+    const one = (e) => ({ sw: e.scrollWidth, cw: e.clientWidth }); return { body: one(b), scroller: one(b.parentElement), foot: one(f) }; })()`);
+  check('C4', `${where}, ${at}px: no horizontal overflow in .sg-body, its scroller or the foot`,
+    !!o && Object.values(o).every((x) => x.sw <= x.cw), JSON.stringify(o));
+}
+async function footButtons(at, where) {
+  await clearToasts();
+  const ids = await ev(`[...document.querySelectorAll('#setup-modal .sg-foot button')].filter((b) => b.getClientRects().length).map((b, i) => (b.dataset.sgProof = String(i)))`);
+  const hits = [];
+  for (const id of ids) {
+    hits.push(await ev(`(() => { const b = document.querySelector('#setup-modal .sg-foot [data-sg-proof="${id}"]'); b.scrollIntoView({ block: 'nearest' });
+      const r = b.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { text: b.textContent, r: [r.left, r.top, r.right, r.bottom], hit: !!h && (h === b || b.contains(h)) }; })()`));
+  }
+  const overlap = hits.some((a, i) => hits.some((b, j) => j > i && a.r[0] < b.r[2] - 0.5 && b.r[0] < a.r[2] - 0.5 && a.r[1] < b.r[3] - 0.5 && b.r[1] < a.r[3] - 0.5));
+  check('C6', `${where}, ${at}px: the foot buttons never overlap, each is the hit at its centre`,
+    hits.length > 0 && !overlap && hits.every((h) => h.hit), JSON.stringify(hits.map((h) => [h.text, h.hit, h.r.map(Math.round)])));
+}
+async function audits(at, where) {
+  await clearToasts();
+  const has = await ev(`!!${q(CARD)} && ${q(CARD)}.querySelectorAll('button').length > 0`);
+  const b = has ? await ev(BUTTON_AUDIT) : null; const t = has ? await ev(TYPE_AUDIT) : null;
+  check('C7', `${where}, ${at}px: auditButtons and auditType report nothing in the card`, has && b.length === 0 && t.length === 0,
+    JSON.stringify({ buttons: (b || []).slice(0, 6), type: (t || []).slice(0, 6) }));
+}
+
+let navButtons = 6;
+async function navAndTitle(id, at, name) {
+  const n = await ev(`(() => { const s = [...document.querySelectorAll('#setup-modal nav.sg-nav button.sg-nav-step')].filter((b) => b.getClientRects().length);
+    return { n: s.length, tops: [...new Set(s.map((b) => Math.round(b.getBoundingClientRect().top)))], current: s.filter((b) => b.getAttribute('aria-current') === 'step').map((b) => b.dataset.step),
+      title: ${q('#setup-modal h2#setup-title')}?.textContent ?? null }; })()`);
+  check('C2', `${id}, ${at}px: the nav holds ${navButtons} buttons on one row; "${id}" has aria-current="step"`,
+    n.n === navButtons && n.tops.length === 1 && JSON.stringify(n.current) === JSON.stringify([id]), JSON.stringify(n));
+  const want = (TITLES[id] || '').replace('{name}', name);
+  check('C3', `${id}, ${at}px: h2#setup-title is "${want}"`, !!TITLES[id] && n.title === want, JSON.stringify({ got: n.title, want }));
+}
+
+async function tabRing(id, at) {
+  await press('Tab', 'Tab', 9);
+  const f = await ev(`(() => { const a = document.activeElement; const cs = getComputedStyle(a);
+    return { inCard: !!a && a !== ${q(CARD)} && ${q(CARD)}.contains(a), tag: a.tagName + '.' + [...a.classList].join('.'), visible: a.matches(':focus-visible'),
+      style: cs.outlineStyle, w: parseFloat(cs.outlineWidth) }; })()`);
+  check('C8', `${id}, ${at}px: Tab moves focus to a control in the card with a visible :focus-visible outline`,
+    f.inCard && f.visible && f.style !== 'none' && f.w > 0, JSON.stringify(f));
+}
+
+const DISCARD = `[...document.querySelectorAll('dialog.discard-modal')].find((d) => d.open && d.querySelector('h2')?.textContent === 'Discard changes?')`;
+async function discardKeep(id, at) {
+  await press('Escape', 'Escape', 27);
+  const ask = await tryWait(`!!(${DISCARD})`, 5000);
+  if (ask) await click(`(${DISCARD}).querySelector('.discard-keep')`);
+  const back = ask && await tryWait(`!(${DISCARD}) && !!${q(CARD)} && ${q('#setup-modal .sg-body')}?.dataset.step === ${JSON.stringify(id)}`, 5000);
+  check('C9', `${id}, ${at}px: Escape after an edit opens "Discard changes?"; Keep editing returns`, ask && back, JSON.stringify({ ask, back, step: await stepNow() }));
+}
+
+async function insideCard(id, sel, what) {
+  const r = await ev(`(() => { const c = ${q(CARD)}.getBoundingClientRect(); const s = [...document.querySelectorAll(${JSON.stringify(`#setup-modal ${sel}`)})].filter((e) => e.getClientRects().length);
+    return { n: s.length, out: s.filter((e) => { const r = e.getBoundingClientRect(); return r.left < c.left - 0.5 || r.right > c.right + 0.5; }).map((e) => e.textContent.slice(0, 30)) }; })()`);
+  check('C10', `${id}, 390px: ${what} stay inside the card`, r.n > 0 && r.out.length === 0, JSON.stringify(r));
+}
+
+const QUICK = `${q('#setup-modal')}.querySelector('button.sg-role-pick[data-value="claude.quick"]')`;
+const MENU = `[...document.querySelectorAll('.mdl-pick-pop[role="menu"]')].find((m) => m.getClientRects().length)`;
+async function rolePicker(at, { pick = false } = {}) {
+  if (!(await ev(`!!${QUICK}`))) { await click(q('#setup-modal input.sg-opt-radio[value="each"]')); await settle(); }
+  await click(QUICK);
+  const open = await tryWait(`!!(${MENU})`, 5000);
+  const m = open ? await ev(`(() => { const r = (${MENU}).getBoundingClientRect(); return { r: [r.left, r.top, r.right, r.bottom].map(Math.round), vw: innerWidth, vh: innerHeight }; })()`) : null;
+  check('C11', `roles, ${at}px: the Quick jobs picker menu opens and stays inside the viewport`,
+    open && m.r[0] >= 0 && m.r[1] >= 0 && m.r[2] <= m.vw && m.r[3] <= m.vh, JSON.stringify(m));
+  if (!open) return null;
+  if (!pick) {
+    await click(QUICK);
+    if (!(await tryWait(`!(${MENU})`, 3000))) await clickAt(4, 4);
+    return null;
+  }
+  const used = await ev(`[...document.querySelectorAll('#setup-modal .sg-role-pick .sg-role-model')].map((e) => e.textContent)`);
+  const target = await ev(`(() => { const used = ${JSON.stringify(used)};
+    const items = [...(${MENU}).querySelectorAll('[role="menuitem"]')].filter((b) => b.getClientRects().length && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+      && !b.hasAttribute('data-ticked') && b.classList.contains('ask-model-item') && !/^(No model|Let )/.test(b.textContent.trim()) && !used.some((u) => b.textContent.includes(u)));
+    if (!items.length) return null; items[0].dataset.sgProof = 'pick'; return items[0].textContent.trim(); })()`);
+  if (!target) { check('C11', `roles, ${at}px: the menu offers another model`, false, JSON.stringify(used)); return null; }
+  await click(`(${MENU}).querySelector('[data-sg-proof="pick"]')`);
+  await tryWait(`!(${MENU})`, 3000);
+  const label = await ev(`${QUICK}?.querySelector('.sg-role-model')?.textContent ?? null`);
+  check('C11', `roles, ${at}px: picking "${target}" sets Quick jobs to it`, !!label && label !== used[2] && target.includes(label), JSON.stringify({ used, target, label }));
+  return label;
+}
+
+const visited = [];
+async function stepChecks(id, name) {
+  visited.push(id);
+  for (const at of [1440, 390]) {
+    await size(...(at === 1440 ? W.wide : W.narrow));
+    await cardFits(at);
+    await navAndTitle(id, at, name);
+    await noOverflow(at, id);
+    if (id === 'models') {
+      const c = await ev(`(() => { const l = ${q('#setup-modal .sg-provs')}; if (!l) return null; const r = l.getBoundingClientRect();
+        return { w: Math.round(r.width), heads: [...l.querySelectorAll('.sg-src')].map((h) => { const x = h.getBoundingClientRect(); return [Math.round(x.left), Math.round(x.right)]; }), box: [Math.round(r.left), Math.round(r.right)] }; })()`);
+      check('C5', `models, ${at}px: each provider row fills the list`, !!c && c.heads.length > 0 && c.heads.every((h) => h[0] >= c.box[0] && h[1] <= c.box[1] && h[1] - h[0] >= c.w - 3), JSON.stringify(c));
+    }
+    await footButtons(at, id);
+    await audits(at, id);
+    await tabRing(id, at);
+    await discardKeep(id, at);
+    if (at === 390 && id === 'welcome') await insideCard(id, '.sg-look-card', 'the needs-a-look rows');
+    if (at === 390 && id === 'harness') await insideCard(id, ':is(.sg-hc,.sg-missing)', 'the harness cards and the missing row');
+    if (id === 'roles') await rolePicker(at);
+    await ev(`${q('#setup-modal .sg-body')}.parentElement.scrollTop = 0;0`);
+    await shot(`${id}-${at}`);
+  }
+  await size(...W.wide);
+}
+
+await cdp('Page.navigate', { url: `${base}/?p=1#new` });
+if (!check('C0', '#new on a fresh home opens the guide on Welcome', await onStep('welcome', 30000), JSON.stringify(await ev(`({ hash: location.hash, modal: !!${q('#setup-modal')} })`)))) await finish();
+const name = await ev(`import('/setup-assistant/answers.mjs').then((m) => m.harnessName('claude'))`);
+const steps = await ev(`import('/setup-assistant/answers.mjs').then((m) => m.GUIDE_STEPS.map((s) => s.id))`);
+
+await navTo('roles');
+await rolePicker(1440);
+await size(...W.narrow);
+const picked = await rolePicker(390, { pick: true });
+await size(...W.wide);
+await navTo('welcome');
+
+await stepChecks('welcome', name);
+await primary();
+const afterStart = await onStep('harness') ? 'harness' : await stepNow();
+for (const id of ['harness', 'models', 'roles', 'prefs', 'review']) {
+  if (!(await onStep(id))) { check('C12', `Continue reaches ${id}`, false, String(await stepNow())); break; }
+  await stepChecks(id, name);
+  if (id !== 'review') await primary();
+}
+const reviewRoles = await ev(`[...document.querySelectorAll('#setup-modal table.sg-review tr[data-step="roles"]')].map((r) => r.textContent).join(' | ')`);
+check('C12', `the walk Start → … → Review reaches every step and keeps the Quick jobs pick "${picked}"`,
+  afterStart === 'harness' && JSON.stringify([...new Set(visited)].sort()) === JSON.stringify(steps.filter((s) => s !== 'network').sort()) && !!picked && reviewRoles.includes(picked),
+  JSON.stringify({ afterStart, visited, steps, picked, reviewRoles }));
+
+{
+  const sw = await ev(`${q('#setup-modal input.sg-test-roles')}?.checked ?? null`);
+  const label = await ev(`${q('#setup-modal .sg-foot .sg-primary')}?.textContent ?? null`);
+  await primary();
+  const applying = await tryWait(`${q('#setup-modal .sg-body')}?.dataset.step === 'apply' && document.querySelectorAll('#setup-modal ul.sg-apply li.sg-row').length > 0`, 15000);
+  await tryWait(`!!${q('#setup-modal ul.sg-apply li.sg-row:first-child[data-state="running"] .mk-phase-spin')}`, 10000);
+  let jobSteps = null;
+  if (applyRequest) { try { jobSteps = JSON.parse((await cdp('Network.getResponseBody', { requestId: applyRequest })).body).steps; } catch { jobSteps = null; } }
+  const rows = await ev(`[...document.querySelectorAll('#setup-modal ul.sg-apply li.sg-row')].map((li) => ({ step: li.dataset.step, state: li.dataset.state, spin: !!li.querySelector('.mk-phase-spin') }))`);
+  check('C13', 'Apply (with "Test models after applying" on) shows one li.sg-row per job step, a spinner on the first, while the role test is held',
+    sw === true && label === 'Apply' && applying && Array.isArray(jobSteps) && jobSteps.length > 0 && rows.length === jobSteps.length
+    && JSON.stringify(rows.map((r) => r.step)) === JSON.stringify(jobSteps.map((s) => s.id)) && rows[0].spin && rows[0].state === 'running' && held.length > 0,
+    JSON.stringify({ sw, label, jobSteps, rows, held: held.length }));
+  for (const at of [1440, 390]) {
+    await size(...(at === 1440 ? W.wide : W.narrow));
+    await cardFits(at); await noOverflow(at, 'applying'); await audits(at, 'applying');
+    await shot(`applying-${at}`);
+  }
+  await size(...W.wide);
+  release();
+  const ready = await tryWait(`${q('#setup-modal .sg-body')}?.dataset.step === 'ready'`, 20000);
+  const foot = await ev(`[...document.querySelectorAll('#setup-modal .sg-foot .btn-primary')].filter((b) => b.getClientRects().length).map((b) => b.textContent)`);
+  check('C13', 'once released the guide reaches Ready, whose foot has exactly one .btn-primary, "Finish"', ready && JSON.stringify(foot) === '["Finish"]',
+    JSON.stringify({ ready, foot, tested }));
+  for (const at of [1440, 390]) {
+    await size(...(at === 1440 ? W.wide : W.narrow));
+    await cardFits(at); await noOverflow(at, 'ready'); await footButtons(at, 'ready'); await audits(at, 'ready');
+    await shot(`ready-${at}`);
+  }
+  await size(...W.wide);
+}
+
+{
+  await click(q('#setup-modal .sg-foot .sg-finish'));
+  const done = await tryWait(`location.hash === '#chat' && !${q('#setup-modal')}`, 10000);
+  check('C14', 'Finish lands on #chat and #setup-modal is gone', done, JSON.stringify(await ev(`({ hash: location.hash, modal: !!${q('#setup-modal')} })`)));
+}
+
+{
+  await ev("location.hash = '#settings';0");
+  await tryWait(`!!${q('#setupRunAgain')} && ${q('#setupRunAgain')}.getClientRects().length > 0`, 15000);
+  await click(q('#setupRunAgain'));
+  const opened = await onStep('welcome', 15000);
+  const tag = await ev(`${q('#setup-modal .sg-entry-tag')}?.textContent ?? null`);
+  check('C15', 'Settings › Run setup opens the guide, with no entry tag', opened && tag === null, JSON.stringify({ opened, tag }));
+  if (opened) {
+    navButtons = 7;
+    await navTo('network');
+    await click(`[...document.querySelectorAll('#setup-modal .sg-net-mode .seg button')].find((b) => /proxy/i.test(b.textContent))`);
+    await stepChecks('network', name);
+  }
+  if (opened) {
+    await scheme(true);
+    for (const id of steps) { if (await navTo(id)) await shot(`${id}-1440-dark`); }
+    await scheme(false);
+    await click(q('#setup-modal .sg-foot .sg-later'));
+  }
+}
+
+check('C16', 'no page errors or exceptions', errors.length === 0, errors.slice(0, 4).join(' | '));
+await finish();

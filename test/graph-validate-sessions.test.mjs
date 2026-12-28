@@ -1,4 +1,3 @@
-// test/graph-validate-sessions.test.mjs — V25–V30 and the V17 sessions branch on the real seeds.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateGraph, SESSION_ISSUE_CODES } from '../src/shared/graph/validate.mjs';
@@ -65,7 +64,6 @@ test('every rule fires with its pinned message, nodeId and sessionId', async () 
       const w = validateGraph(join(seed('wf_no-clarify'), ['n_decompose', 'n_impl', 'n_review']), portsFn).warnings.filter((x) => x.code === 'V29');
       assert.deepEqual(w, [{ code: 'V29', nodeId: 'n_impl', sessionId: S, message: `node 'n_impl' fans out ×N in session '${S}'; its tasks run outside the session; fix rounds run inside` }]);
     } },
-    // The old Shaper's [roles, refine] pair left with its constant (plan 08, 08-12a): a role review on the diff is one too.
     { name: 'V29 role-review member (W): [impl, role-review reviewer]', run: () => {
       const t = seed('wf_quick-fix');
       t.nodes.find((n) => n.id === 'n_review').config.roleReview = { source: 'declared', target: 'diff', sink: 'implementer',
@@ -78,8 +76,6 @@ test('every rule fires with its pinned message, nodeId and sessionId', async () 
       assert.deepEqual(issues(join(seed('wf_provided-plan'), ['n_impl', 'n_review'])).filter((i) => i.code === 'V28'), []);
     } },
     { name: 'V28 does NOT fire when no member reaches the outside source of a crossing loop', run: () => {
-      // Implementation's fix input (loop:true, so its wire is in L) now comes from an outside planner the Task card
-      // feeds: w5 crosses into the session, but no member runs before that planner, so the session never waits on it.
       const t = join(seed('wf_quick-fix'), ['n_impl', 'n_review']);
       t.nodes.push({ id: 'n_fixer', kind: 'agent', key: 'planner', x: 700, y: 400, config: {} });
       t.wires.push({ id: 'w7', from: { node: 'n_task', port: 'task' }, to: { node: 'n_fixer', port: 'task' } });
@@ -92,8 +88,6 @@ test('every rule fires with its pinned message, nodeId and sessionId', async () 
       assert.deepEqual(r.warnings, []);
     } },
     { name: 'V28 never throws: a malformed wire sharing a crossing loop\'s id is V5/V6, not a TypeError', run: () => {
-      // sessionsOf keeps only well-formed wires, so crossingLoops names the real w9; a lookup in the RAW wires would
-      // find this { id: 'w9' } first.
       const t = join(seed('wf_provided-plan'), ['n_impl', 'n_review']);
       t.wires.unshift({ id: 'w9' });
       assert.deepEqual(sessionsOf(t, portsFn)[0].crossingLoops, ['w9', 'w14'], 'precondition: w9 is a crossing loop');
@@ -150,11 +144,9 @@ test('every rule fires with its pinned message, nodeId and sessionId', async () 
 });
 
 test('V28 fires on a loop through an outside agent', () => {
-  // [impl, review] in one session; the review loop now runs through an outside reviewer whose blocking output feeds
-  // Implementation's fix input. A clean graph: no error, w12 a real loop wire.
   const t = join(seed('wf_quick-fix'), ['n_impl', 'n_review']);
   t.nodes.push({ id: 'n_fixer', kind: 'agent', key: 'reviewer', x: 1100, y: 400, config: {} });
-  t.wires.find((w) => w.id === 'w5').to = { node: 'n_fixer', port: 'plan' };        // review.review → fixer.plan
+  t.wires.find((w) => w.id === 'w5').to = { node: 'n_fixer', port: 'plan' };
   t.wires.push({ id: 'w12', from: { node: 'n_fixer', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 3 } });
   t.wires.push({ id: 'w13', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_fixer', port: 'done' } });
   const r = validateGraph(t, portsFn);

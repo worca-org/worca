@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildGraphManifest, manifestPortsFn, manifestTemplate, manifestEngines, manifestWithoutEngines } from '../src/shared/graph/manifest.mjs';
+import { buildGraphManifest, manifestPortsFn, manifestTemplate, manifestEngines, manifestWithoutEngines, sanitizeIcon } from '../src/shared/graph/manifest.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { normalizeAgentMeta } from '../src/shared/graph/agent-meta.mjs';
 import { imageDataUrl } from '../src/shared/graph/agent-icon.mjs';
@@ -14,12 +14,7 @@ const AGENTS = {
     inputs: [{ id: 'plan', type: 'md', required: true }],
     outputs: [{ id: 'review', type: 'md', when: 'blocking' }, { id: 'pass', type: 'void', when: 'clean' }] },
 };
-// Two reviewers fan their blocking arms through an OR valve back into the
-// planner's loop input — the double-loop seed shape in miniature.
 const TPL = { id: 'wf_t', name: 'T', version: 2, domain: 'coding',
-  // The Task card carries `planStoreSeed` — `wf_provided-plan`'s shape
-  // (seed-templates.mjs:121, A2 parity-mandatory) — so a manifest that drops
-  // `node.config` is caught here instead of in P4's resume path.
   nodes: [{ id: 'n_task', kind: 'task', x: 60, y: 100, config: { planStoreSeed: true } },
     { id: 'n_plan', kind: 'agent', key: 'planner', x: 360, y: 100, config: { model: 'claude-sonnet-5', awaitAll: true } },
     { id: 'n_rev', kind: 'agent', key: 'reviewer', x: 660, y: 100, config: {} },
@@ -67,14 +62,9 @@ test('manifest head and node cells', () => {
   assert.deepEqual(plan.ports.outputs, [{ id: 'plan', type: 'md', when: 'always' }]);
   assert.equal(plan.ports.await, true, 'a boolean — the await port is never listed under inputs');
   assert.equal(plan.ports.inputs.some((p) => p.id === 'await'), false);
-  // Every cell carries the AUTHORED config verbatim — the manifest is the only
-  // persisted topology, so nothing may be dropped or rebuilt key by key.
   assert.deepEqual(plan.config, { model: 'claude-sonnet-5', awaitAll: true });
   assert.deepEqual(m.graph.nodes.find((n) => n.id === 'n_task').config, { planStoreSeed: true });
   assert.deepEqual(m.graph.nodes.find((n) => n.id === 'n_or').config, { arity: 2 });
-  // uiPhase: the builtin map wins; the key is the fallback. (The v1 sidecar
-  // `uiPhase` field died with the rest of the v1 wiring vocabulary — a custom
-  // agent buckets under its own key.)
   const custom = buildGraphManifest(
     { ...TPL, nodes: TPL.nodes.map((n) => (n.id === 'n_plan' ? { ...n, key: 'custom' } : n)) },
     { ...AGENTS, custom: { ...AGENTS.planner, key: 'custom', displayName: 'Custom', uiPhase: 'review' } });
@@ -118,6 +108,12 @@ test('node overlays win over template config', () => {
   assert.equal(plan.askQuestions, true);
 });
 
+test('a step whose picked model has no effort gets none, not the effort of the template', () => {
+  const tpl = { ...TPL, nodes: TPL.nodes.map((n) => (n.id === 'n_plan' ? { ...n, config: { ...n.config, effort: 'max' } } : n)) };
+  const effortWith = (pick) => buildGraphManifest(tpl, AGENTS, { overlays: { nodes: { n_plan: pick } } }).graph.nodes.find((n) => n.id === 'n_plan').effort;
+  assert.deepEqual([effortWith({ model: 'claude-haiku-4-5', effort: undefined }), effortWith({ askQuestions: true })], ['', 'max']);
+});
+
 test('a node carries its sub-agent model policy and investigator effort so a resumed run keeps them', async () => {
   await checkRows([
     { name: 'a node carries its sub-agent model policy so a resumed run keeps it', run: () => {
@@ -139,11 +135,6 @@ test('the icon is sanitized and dropped when oversized or script-ish', () => {
     .graph.nodes.find((n) => n.id === 'n_plan').icon;
   assert.equal(iconOf('<path onload="x()"/>'), '');
   assert.equal(iconOf(`<path d="${'M'.repeat(2100)}"/>`), '');
-  // The manifest is persisted and outlives the code, and a user/plugin sidecar is
-  // exactly the untrusted author v1's UI refuses to inline (`safeAgentIcon`), so
-  // the filter is an ALLOWLIST: these four all slipped past the old denylist.
-  // `\son[a-z]+=` misses `/`, `"` and `'` as attribute separators, and an
-  // entity-encoded `javascript:` decodes inside an attribute value.
   assert.equal(iconOf('<svg/onload=alert(1)>'), '');
   assert.equal(iconOf('<path d="M1 1"onload=alert(1)/>'), '');
   assert.equal(iconOf('<image/href=x/onerror=alert(1)>'), '');
@@ -151,7 +142,6 @@ test('the icon is sanitized and dropped when oversized or script-ish', () => {
   assert.equal(iconOf("<path d='M1 1'onmouseover='x()'/>"), '');
   assert.equal(iconOf('<path d="M1 1"/>trailing'), '', 'a text node is never markup an icon needs');
   assert.equal(iconOf('<foreignObject><script>x()</script></foreignObject>'), '');
-  // The real sidecar icons still ride through untouched.
   assert.equal(build().graph.nodes.find((n) => n.id === 'n_plan').icon, '<path d="M1 1"/>');
   assert.equal(iconOf('<circle cx="12" cy="17" r="0.7" fill="currentColor" stroke="none"/>'),
     '<circle cx="12" cy="17" r="0.7" fill="currentColor" stroke="none"/>');
@@ -159,9 +149,19 @@ test('the icon is sanitized and dropped when oversized or script-ish', () => {
     '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9.5 4V2.8h5V4" stroke-linejoin="round"/>');
 });
 
+test('an icon with an attribute or a tag that is not on the list is refused, also one that looks harmless', () => {
+  for (const tag of ['use', 'image', 'text', 'style', 'animate', 'defs']) assert.equal(sanitizeIcon(`<${tag}/><path d="M1 1"/>`), '', tag);
+  for (const attr of ['style="fill:url(https://x.test/a)"', 'class="a"', 'id="a"', 'href="#a"', 'filter="url(https://x.test/a)"']) {
+    assert.equal(sanitizeIcon(`<path ${attr} d="M1 1"/>`), '', attr);
+  }
+});
+
+test('an icon is refused when a browser would run what hides between two tags, in a closing tag or behind a stray quote', () => {
+  const evil = '<img src=x onerror=alert(1)';
+  for (const icon of [`${evil} <path d="M1 1"/>`, `<g></g "> ${evil}>">`, `<path "> ${evil}>" d="M1 1"/>`]) assert.equal(sanitizeIcon(icon), '', icon);
+});
+
 test('malformed nodes/wires entries never throw a manifest build', () => {
-  // `filter(Boolean)` kept a truthy non-object and an endpoint-less wire, and
-  // `w.from.node` threw one line later (manifest.mjs:104).
   const junk = { ...TPL, nodes: [null, 7, {}, ...TPL.nodes], wires: [{}, 'junk', { id: 'w0' }, ...TPL.wires] };
   const m = buildGraphManifest(junk, AGENTS);
   assert.deepEqual(m.graph.nodes.map((n) => n.id), TPL.nodes.map((n) => n.id));
@@ -178,9 +178,6 @@ test('the v1 shim cells reproduce buildStepperManifest exactly', () => {
   assert.deepEqual(m.steps.at(-1).nodes, [{ id: 'done', label: 'Done', sub: 'complete' }]);
   const cells = m.steps.slice(1, -1);
   assert.ok(cells.every((c) => c.kind === 'agents'));
-  // One cell per rank (loop wires excluded), nodes in launch order inside a cell.
-  // The OR has no forward predecessor — both its in-wires are loop wires — so it
-  // ranks 0 beside the task node.
   assert.deepEqual(cells.map((c) => c.nodes.map((n) => n.id)),
     [['n_task', 'n_or'], ['n_plan'], ['n_rev', 'n_rev2'], ['n_end']]);
   const planCell = cells[1].nodes[0];
@@ -204,9 +201,6 @@ test('manifestPortsFn + manifestTemplate round-trip the graph WITHOUT the regist
   assert.equal(tpl.version, 2);
   assert.deepEqual(tpl.nodes.map((n) => n.id), TPL.nodes.map((n) => n.id));
   assert.deepEqual(tpl.wires.map((w) => w.id), TPL.wires.map((w) => w.id));
-  // The round trip is LOSSLESS on config: rebuild it key by key and the Task
-  // card comes back without `planStoreSeed` and P3's runTaskExecution stops
-  // seeding the plan store after a resume.
   for (const n of TPL.nodes) {
     assert.deepEqual(tpl.nodes.find((x) => x.id === n.id).config, n.config, `${n.id} config survives`);
   }
@@ -244,7 +238,6 @@ test('a script cell is an agent-shaped keyed cell with a runtime and no model fi
   assert.equal(stepCell.sub, 'runs them', 'the v1 shim reads the script description');
   assert.equal(manifestPortsFn(m)({ id: 'n_tests' }).runtime, 'node');
   assert.equal(manifestTemplate(m).nodes.find((n) => n.id === 'n_tests').key, 'runTests');
-  // Without the scripts index the key still rides the cell (label falls back to it) — the manifest never crashes.
   const bare = buildGraphManifest(tpl, AGENTS).graph.nodes.find((n) => n.id === 'n_tests');
   assert.equal(bare.key, 'runTests');
   assert.equal(bare.label, 'runTests');
@@ -323,7 +316,6 @@ test('manifestEngines lists every pinned harness; manifestWithoutEngines is a co
   assert.deepEqual(manifestEngines(null), []);
 });
 
-// ── iconImage: an uploaded image icon rides the sidecar, the manifest cell and the ports fn ──
 const PNG_1X1 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 const IMG = imageDataUrl('image/png', PNG_1X1);
 const planCell = (planner) => buildGraphManifest(TPL, { ...AGENTS, planner: { ...AGENTS.planner, ...planner } })

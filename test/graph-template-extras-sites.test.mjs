@@ -1,4 +1,3 @@
-// test/graph-template-extras-sites.test.mjs — session membership and settings survive every copy of a template.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -18,7 +17,7 @@ useTempHome(after);
 const SID = 's_k3f9a2b1';
 const SETTINGS = { [SID]: { label: 'Build and review', hostEffort: 'low' } };
 function grouped() {
-  const t = structuredClone(SEED_TEMPLATES.find((s) => s.id === 'wf_quick-fix'));   // SEED_TEMPLATES is deep-frozen
+  const t = structuredClone(SEED_TEMPLATES.find((s) => s.id === 'wf_quick-fix'));
   for (const id of ['n_impl', 'n_review']) t.nodes.find((n) => n.id === id).config.session = SID;
   return { ...t, sessions: structuredClone(SETTINGS), codeGraph: false };
 }
@@ -57,7 +56,6 @@ test('import refuses a 5-member session with V26', async () => {
   await writeGraphWorkflow({ ...grouped(), id: 'wf_sess_five', name: 'Sess Five' });
   const five = await exportGraphJson('wf_sess_five');
   five.nodes.push(...['a', 'b', 'c'].map((s, i) => ({ id: `n_x${s}`, kind: 'agent', key: 'reviewer', x: 1500 + i * 300, y: 198, config: { session: SID } })));
-  // importGraphWorkflow throws err('invalid graph', 'INVALID_GRAPH', { errors }): the codes live on e.errors, not in the message.
   await assert.rejects(importGraphWorkflow(five, { name: 'Five', registry: realRegistryIndex() }),
     (e) => e.code === 'INVALID_GRAPH' && e.errors.some((i) => i.code === 'V26' && i.sessionId === SID));
 });
@@ -88,7 +86,7 @@ test('REVIEW FOCUS 4 — an older worca that saves the row without `sessions` ke
   await writeGraphWorkflow({ ...grouped(), id: 'wf_sess_old', name: 'Sess Old' });
   const row = getDb().prepare('SELECT graph FROM workflows WHERE id = ?').get('wf_sess_old');
   const g = JSON.parse(row.graph);
-  delete g.sessions;                                   // what an older writer's {nodes, wires, canvas?} copy does
+  delete g.sessions;
   getDb().prepare('UPDATE workflows SET graph = ? WHERE id = ?').run(JSON.stringify(g), 'wf_sess_old');
   const r = await readWorkflow('wf_sess_old');
   assert.equal(member(r, 'n_impl'), SID);
@@ -102,8 +100,8 @@ test('REVIEW FOCUS 4 — the seed refresh of a pristine seed row keeps membershi
   const stored = { nodes: structuredClone(seedT.nodes), wires: structuredClone(seedT.wires).slice(0, -1), codeGraph: false,
     sessions: structuredClone(SETTINGS), canvas: { x: 40, y: 12, scale: 0.8 } };
   for (const id of ['n_impl', 'n_review']) stored.nodes.find((n) => n.id === id).config.session = SID;
-  stored.nodes.find((n) => n.id === 'n_task').config.session = SID;             // not an agent in the shipped shape: not carried
-  const out = mergeShippedSeed(stored, seedT);                                  // the pure merge refreshShippedSeed writes
+  stored.nodes.find((n) => n.id === 'n_task').config.session = SID;
+  const out = mergeShippedSeed(stored, seedT);
   assert.equal(out.nodes.find((n) => n.id === 'n_impl').config.session, SID);
   assert.equal('session' in out.nodes.find((n) => n.id === 'n_task').config, false);
   assert.deepEqual(out.sessions, SETTINGS);
@@ -119,7 +117,6 @@ test('a seed refresh keeps a user\'s node time limits on cards that are still ag
   const cfg = (nodes, id) => nodes.find((n) => n.id === id).config;
   cfg(stored.nodes, 'n_impl').timeLimitMinutes = 30;
   Object.assign(cfg(stored.nodes, 'n_review'), { timeLimitMinutes: 45, idleLimitMinutes: 60 });
-  // The shipped shape turned n_review into a script card: a limit is an agent's setting and does not follow.
   const shipped = structuredClone(seedT);
   Object.assign(shipped.nodes.find((n) => n.id === 'n_review'), { kind: 'script', key: 'shell', config: {} });
   const out = mergeShippedSeed(stored, shipped);
@@ -137,5 +134,8 @@ test('guard: no copy site spells the extras by hand any more', () => {
     const src = readFileSync(join(root, rel), 'utf8');
     assert.doesNotMatch(src, /codeGraph === false/, `${rel} spells codeGraph by hand`);
     assert.match(src, /pickTemplateExtras/, `${rel} uses the picker`);
+  }
+  for (const rel of ['src/core/graph/shipped-seeds.mjs', 'src/core/node-pick.mjs']) {
+    assert.doesNotMatch(readFileSync(join(root, rel), 'utf8'), /codeGraph === false/, `${rel} spells codeGraph by hand`);
   }
 });

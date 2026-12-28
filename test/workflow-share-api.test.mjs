@@ -1,8 +1,3 @@
-// test/workflow-share-api.test.mjs
-// HTTP surface of issue #421: GET /api/workflows/:id/json (download),
-// POST /api/workflows/import-json(suffix-on-collision), and destination 'plugin'
-// on POST /api/workflows/:id/export. Boots the real server like
-// workflow-export-api.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -66,10 +61,8 @@ test('POST /api/workflows/import-jsonmints an id and suffixes a taken name', asy
   assert.equal(jb.renamed, true);
   assert.equal(jb.requestedName, 'Shared In');
   assert.notEqual(jb.workflow.id, 'wf_default', 'the file id is ignored');
-  // `name` in the body overrides the file's name.
   const c = await post('/api/workflows/import-json', { workflow: src, name: 'Body Name' });
   assert.equal((await c.json()).workflow.name, 'Body Name');
-  // The list shows all three next to the built-in.
   const list = (await (await fetch(`${base}/api/workflows`)).json()).workflows.map((w) => w.name);
   assert.ok(list.includes('Shared In') && list.includes('Shared In (2)') && list.includes('Body Name'), list.join(', '));
 });
@@ -148,7 +141,6 @@ test('a plugin folder pasted into "Add marketplace" is linked, not registered; P
   const rows = (await (await fetch(`${base}/api/workflows`)).json()).workflows;
   const row = rows.find((w) => w.id === 'wfp_link-me_default');
   assert.ok(row && row.origin === 'plugin:link-me', 'its workflow is in the library as plugin-owned');
-  // The direct route, and its refusal of a folder that is not a plugin.
   const bad = await post('/api/plugins/link', { dir: await tmp() });
   assert.equal(bad.status, 400);
   assert.match((await bad.json()).error, /cannot link/);
@@ -161,7 +153,6 @@ test('POST /api/workflows/import-json with script commands: dryRun 200 lists the
     nodes: [...exported.nodes, { id: 'n_sh', kind: 'script', key: 'shell', x: 900, y: 300, config: { params: { command: 'npm run lint' },
       ports: { inputs: [{ id: 'in', type: 'md', required: false }], outputs: [{ id: 'log', type: 'md', when: 'always', filename: 'shell-cycle{cycle}.md' }] } } }],
     wires: [...exported.wires, { id: 'w_sh', from: { node: 'n_task', port: 'task' }, to: { node: 'n_sh', port: 'in' } }] };
-  // One sequence: dry run, refused import, a string "confirmation", the list, the real import.
   const dry = await post('/api/workflows/import-json', { workflow: withShell, dryRun: true });
   const d = await dry.json();
   const refused = await post('/api/workflows/import-json', { workflow: withShell });

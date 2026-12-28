@@ -1,13 +1,4 @@
-# scripts/deck-pdf.py — the `deckPdf` card: print the finished deck to deck/deck.pdf
-# with headless Chrome, and assert the page count equals the slide count.
-#
-# Runs ONLY when the Clarify answers select a PDF (the default). The page-count
-# assertion is the one the contract defines for the PDF: `deck-stage.js` injects
-# `@page { size: <w>px <h>px }` from connectedCallback, so a print that fires before
-# the component mounts paginates a 16:9 canvas onto Letter — right page count, wrong
-# pages — which is why the virtual-time budget is not padding.
-#
-# Standard library only (python 3.8). stdout is protocol-reserved.
+# Why: runs on whatever Python the probe finds, from 3.8: no newer syntax and no packages.
 import json
 import os
 import re
@@ -47,14 +38,10 @@ def read_json(path):
 
 
 def answers_path(api):
-    """deck-outputs.json in the pipeline dir: the deckOutputs answers. Read by path rather than
-    through a wire (see presentation-workflow.mjs w37) — and the barrier on the builder guarantees
-    it is final by the time any optional card runs."""
     return os.path.join(api.ctx.pipelineDir, 'deck-outputs.json')
 
 
 def wants_pdf(answers):
-    """PDF is the default: anything but an explicit opt-out prints one."""
     if not answers or not isinstance(answers, dict):
         return True
     values = answers.get('values')
@@ -69,7 +56,6 @@ def wants_pdf(answers):
 
 
 def live_slides(html):
-    """<section> slides the print sheet keeps (data-deck-skip ones are hidden)."""
     return sum(1 for m in SECTION.finditer(html) if 'data-deck-skip' not in m.group(1))
 
 
@@ -113,6 +99,7 @@ def main(api):
 
     if os.path.exists(out):
         os.remove(out)
+    # Why: without the time budget it prints before deck-stage.js sets the page size, on Letter pages.
     cmd = [chrome, '--headless=new', '--disable-gpu', '--use-mock-keychain', '--no-pdf-header-footer',
            '--virtual-time-budget=10000', '--print-to-pdf=' + out, file_url(deck)]
     try:

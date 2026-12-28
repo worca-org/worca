@@ -1,4 +1,3 @@
-// test/ui-run-kind.test.mjs — Projects, any way (P1b): how a run worked, and the kind chips.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -43,8 +42,6 @@ test('kindChip: one chip per kind with the canvas words; nothing for an unknown 
 test('kind chip CSS: modifiers scoped to .kind-chip, readable tokens in both themes', () => {
   const css = readStyleCss();
   assert.match(css, /--teal-ink-strong:light-dark\(#1F6B63,#9FE0D8\)/);
-  // Runs redesign (D13): corners and type come from the one grouped chip rule; the own rule sets neither.
-  // The design-system feature put the 18px height first in that rule; corners and type still come only from it.
   assert.match(css, /^:is\(\.badge,[^{]*\.kind-chip[^{]*\)\{[^}]*border-radius:var\(--r-xs\);font:500 11px\/1 var\(--sans\);/m);
   assert.doesNotMatch(css, /(^|[^-\w])\.kind-chip\{[^}]*(font|border-radius|letter-spacing):/m);
   assert.match(css, /\.kind-chip\.kind-git\{background:var\(--blue-bg\);color:var\(--blue-ink-strong\);\}/);

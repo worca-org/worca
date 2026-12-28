@@ -1,9 +1,11 @@
-// test/release-ci-verdict.test.mjs — tools/release-ci-verdict.mjs: when a release tag may publish on dev CI's
-// verdict instead of running the suite again, and the release workflow's wiring around it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { realpathSync, readFileSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { awaitCiVerdict, ciRunVerdict, versionOnlyChange } from '../tools/release-ci-verdict.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const pkg = (version, extra = {}) => JSON.stringify({ name: '@worca/app', version, dependencies: { tar: '7.5.23' }, ...extra }, null, 2);
 const shrink = (version, top = version) => JSON.stringify({ name: '@worca/app', version: top, lockfileVersion: 3, packages: { '': { name: '@worca/app', version }, 'node_modules/tar': { version: '7.5.23' } } }, null, 2);
@@ -49,13 +51,20 @@ test('awaitCiVerdict waits out a pending run, gives up on a missing one after mi
   assert.equal(await awaitCiVerdict({ listRuns: async () => [run({ conclusion: 'failure' })], waitMs: 1, ...clock() }), 'failure');
 });
 
+test('the verdict runs in a checkout where nobody ran npm ci', () => {
+  const checkout = realpathSync(tmpDir('release-verdict-'));
+  for (const d of ['tools', 'src']) symlinkSync(fileURLToPath(new URL(`../${d}`, import.meta.url)), join(checkout, d), 'junction');
+  const { GITHUB_REPOSITORY: _repo, GH_TOKEN: _token, ...env } = process.env;
+  const r = spawnSync(process.execPath, ['--preserve-symlinks', '--preserve-symlinks-main', join(checkout, 'tools/release-ci-verdict.mjs')], { cwd: checkout, env, encoding: 'utf8' });
+  assert.deepEqual([r.status, r.stderr], [2, 'release-ci-verdict: GITHUB_REPOSITORY and GH_TOKEN are required\n']);
+});
+
 test('release workflow: publishes on ci-verdict or the fallback shards, and later jobs read their direct needs', () => {
   const yml = readFileSync(new URL('../.github/workflows/release-npm-app.yml', import.meta.url), 'utf8');
   assert.match(yml, /run: node tools\/release-ci-verdict\.mjs/);
   assert.match(yml, /actions: read/);
   assert.match(yml, /if: \$\{\{ needs\.ci-verdict\.outputs\.reuse != 'true' \}\}/, 'the shards run only when dev CI cannot be reused');
   assert.match(yml, /needs: \[ci-verdict, test\]\n\s+if: \$\{\{ !cancelled\(\) && needs\.ci-verdict\.result == 'success' && \(needs\.test\.result == 'success' \|\| \(needs\.test\.result == 'skipped' && needs\.ci-verdict\.outputs\.reuse == 'true'\)\) \}\}/);
-  // A job's block runs from `  <job>:` to the next two-space-indented key.
   const jobBlock = (job) => new RegExp(`^  ${job}:\\n((?:(?!  [a-z-]+:\\n).*\\n)*)`, 'm').exec(yml)?.[1] ?? '';
   for (const [job, cond] of [['image', "needs.build-and-publish.result == 'success'"], ['release', "needs.image.result == 'success'"], ['notify-platform', "needs.release.result == 'success'"]]) {
     assert.ok(jobBlock(job).includes(`if: \${{ !cancelled() && `) && jobBlock(job).includes(cond), `${job} tests !cancelled() and ${cond}`);

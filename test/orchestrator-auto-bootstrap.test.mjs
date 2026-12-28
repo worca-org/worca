@@ -66,8 +66,8 @@ test('_ask with a validate hook keeps the question PENDING on a malformed answer
   orch.state.status = 'running';
   const results = [];
   orch.on('question', (q) => setImmediate(() => {
-    results.push(orch.answer(q.id, { decision: 'maybe' }));                       // malformed: ignored, the question stays open
-    results.push(orch.answer(q.id, { decision: 'revise', text: '  shorter ' }));  // well-formed: resolved with the CLEAN value
+    results.push(orch.answer(q.id, { decision: 'maybe' }));
+    results.push(orch.answer(q.id, { decision: 'revise', text: '  shorter ' }));
   }));
   const validate = (raw) => (raw?.decision === 'revise' && typeof raw.text === 'string' && raw.text.trim() ? { decision: 'revise', text: raw.text.trim() } : null);
   const answer = await orch._ask({ id: 'auto-1', kind: 'workflow', workflow: { round: 1 }, validate });

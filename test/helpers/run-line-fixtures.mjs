@@ -1,7 +1,3 @@
-// test/helpers/run-line-fixtures.mjs
-// Graphs for the run page's one-line status bar and the step helpers under it (src/shared/graph/steps.mjs): every
-// shipped workflow built the way a run builds it, and small hand graphs with a fix loop. Also runs to cut at a row
-// (src/shared/run-line.mjs): the real ledger of run 0d95162d, hand ledgers, and the moments of the design sheets.
 import { readFileSync } from 'node:fs';
 import * as BUILTINS from '../../src/core/graph/builtin-workflows.mjs';
 import { GRAPH_PRESENTATION_WORKFLOW } from '../../src/core/graph/presentation-workflow.mjs';
@@ -14,11 +10,6 @@ import { buildGraphManifest } from '../../src/shared/graph/manifest.mjs';
 import { loadAgentRegistry } from '../../src/core/agent-registry.mjs';
 import { loadScriptRegistry } from '../../src/core/script-registry.mjs';
 
-/**
- * Every shipped workflow template, one per id: the built-ins with a graph (the auto stub has none), the presentation,
- * promo video, architecture, Build the plan and Shaper (`wf_plans`) workflows, and the seed templates.
- * @returns {object[]}
- */
 export function shippedGraphs() {
   const all = [
     ...Object.values(BUILTINS).filter((v) => v && typeof v === 'object' && typeof v.id === 'string' && Array.isArray(v.nodes)),
@@ -32,7 +23,6 @@ export function shippedGraphs() {
 }
 
 let registries = null;
-/** The shipped agents and scripts, no user folders and no plugins (built once). */
 function shippedRegistries() {
   if (!registries) {
     const agents = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
@@ -42,12 +32,6 @@ function shippedRegistries() {
   return registries;
 }
 
-/**
- * The manifest a run of the shipped workflow `id` carries. Built with the script registry: without it a script card
- * has no ports, and every loop wire leaving a script is lost.
- * @param {string} id
- * @returns {object}
- */
 export function shipped(id) {
   const tpl = shippedGraphs().find((t) => t.id === id);
   if (!tpl) throw new Error(`no shipped workflow ${id}`);
@@ -60,7 +44,6 @@ const wire = (id, from, to, loop = false) => ({
   id, from: { node: from, port: 'out' }, to: { node: to, port: loop ? 'fix' : 'in' }, loop,
 });
 
-/** Plan → Build → Review; Review → Fixer is the only loop wire and the only wire into Fixer; Fixer → Review is forward. */
 export function fixer() {
   return { version: 2, graph: {
     nodes: [card('n_task', 'task', 'Task', 0, 0), card('n_plan', 'agent', 'Plan', 200, 0),
@@ -71,7 +54,6 @@ export function fixer() {
   } };
 }
 
-/** Impl → Review; Review → Fix is the only loop wire and the only wire into Fix; Fix → Impl is forward. */
 export function fixerFirst() {
   return { version: 2, graph: {
     nodes: [card('n_task', 'task', 'Task', 0, 0), card('n_impl', 'agent', 'Impl', 200, 0),
@@ -81,24 +63,12 @@ export function fixerFirst() {
   } };
 }
 
-/**
- * Run 0d95162d (the user workflow wf_refine-decompose-implement-review): its manifest and its 20 ledger rows, every
- * one done. Parsed on each call, so a test may change what it gets.
- * @returns {{stepper:object, steps:object[]}}
- */
 export function pipeline() {
   return JSON.parse(readFileSync(new URL('../fixtures/run-line/pipeline.json', import.meta.url), 'utf8'));
 }
 
 const LEDGER_T0 = Date.parse('2026-11-20T10:00:00.000Z');
 
-/**
- * Ledger rows from short specs: `{ node, status = 'done', wires = [], ...rest }` gives a `cycle` row of `node`, its
- * execution `x:<node>:<n>` counted per node, `ordinal` = `cycle` = n, started one minute after the row before, and a
- * trigger on `wires`. `rest` is applied last (a slice's fields, an own `executionId`, `trigger: undefined`).
- * @param {object[]} specs
- * @returns {object[]}
- */
 export function ledger(specs) {
   const count = new Map();
   return specs.map(({ node, status = 'done', wires = [], ...rest }, i) => {
@@ -109,16 +79,6 @@ export function ledger(specs) {
   });
 }
 
-/**
- * The run's state at one row of `fixture` (`{ stepper, steps }`): the rows up to and including it, that row's status
- * `over.row ?? 'start'`, and `active` the scheduler's entry for it (a slice's composite parent) unless `over.active`
- * names one. `wireDeliveries` counts, per loop wire of the manifest, the kept executions whose trigger holds it. The
- * other keys of `over` replace the state's own last.
- * @param {{stepper:object, steps:object[]}} fixture
- * @param {string} executionId
- * @param {object} [over]
- * @returns {object}
- */
 export function at(fixture, executionId, over = {}) {
   const { row: rowStatus, active, ...rest } = over;
   const all = structuredClone(fixture.steps);
@@ -143,12 +103,6 @@ export function at(fixture, executionId, over = {}) {
   };
 }
 
-/**
- * The Pipeline sheet's seven moments (design-spec §2.4.10) on run 0d95162d: refining, decomposing, building task 3
- * of 8, the first review, the fix it sent back, the second review, and the finished run.
- * @param {number} n 1..7
- * @returns {object}
- */
 export function moment(n) {
   const p = pipeline();
   switch (n) {
@@ -164,12 +118,6 @@ export function moment(n) {
   }
 }
 
-/**
- * Task → n agents `n_s1`..`n_sn` → End on forward wires `w1`.., no loop.
- * @param {number} n
- * @param {string[]} [labels] the steps' labels, `Step i+1` for any missing
- * @returns {object} a v2 manifest
- */
 export function chain(n, labels = []) {
   const ids = Array.from({ length: n }, (_, i) => `n_s${i + 1}`);
   const nodes = [card('n_task', 'task', 'Task', 0, 0),
@@ -188,13 +136,6 @@ const link = (id, from, fromPort, to, toPort, extra = {}) => ({
   id, from: { node: from, port: fromPort }, to: { node: to, port: toPort }, loop: false, ...extra,
 });
 
-/**
- * The Nested sheet's graph (a loop inside a loop): Plan → Plan Review → Decompose → Implementation → Review
- * Implementation → Verifier → End, and both reviews send work back to Implementation through one OR card (`w8`,
- * `w9`; the OR → Implementation wire `w10` is a plain wire). Its ledger runs Verifier's send-back, then Review
- * Implementation's, then the Verifier again.
- * @returns {{stepper:object, steps:object[]}}
- */
 export function nested() {
   const nodes = [
     card('n_task', 'task', 'Task', 0, 0),

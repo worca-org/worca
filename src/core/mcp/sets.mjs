@@ -1,9 +1,3 @@
-// src/core/mcp/sets.mjs
-// Which sets a spawn's targets bring and each set's members — MCP servers and skills (MCP registry §5.1, skills registry
-// §4.2) — shared by the MCP resolver (registry.mjs) and the skills resolver; and the name a set's skills load under.
-// Pure: the store snapshot, the catalog and the Team inputs come in. A Team set's members derive from its policy's
-// required lists; a workspace target brings its member projects' sets and the workspace policy's Team set — workspaces
-// attach no sets of their own (F7).
 import { teamRecordsFor } from './identity.mjs';
 import { canonicalJson, sha256Hex } from './definitions.mjs';
 
@@ -12,17 +6,11 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const byKeys = (...keys) => (a, b) => { for (const k of keys) { const d = cmp(k(a), k(b)); if (d) return d; } return 0; };
 const nonEmpty = (v) => Array.isArray(v) && v.length > 0;
 
-/**
- * A Team set's members, derived from the policy's `mcp.required` entries (§11.2): a plugin reference maps to
- * `plugin:<p>/<s>`, an inline entry to `policy:<home>/<name>`; an entry whose server is not in the catalog is no
- * member (a checklist row). A member's state is `state[serverId]`, else off and never consented.
- * @returns {Array<{ serverId: string, state: { enabled: boolean, values: object, seeded: object, consent: string|null } }>}
- */
 export function teamMembers(home, required, catalog, state) {
   const ids = new Set(catalog.map((e) => e.id));
   const out = [];
   for (const r of Array.isArray(required) ? required : []) {
-    if (typeof r?.plugin === 'string' ? typeof r.server !== 'string' : typeof r?.name !== 'string') continue;   // not an entry
+    if (typeof r?.plugin === 'string' ? typeof r.server !== 'string' : typeof r?.name !== 'string') continue;
     const serverId = typeof r.plugin === 'string' ? `plugin:${r.plugin}/${r.server}` : `policy:${home}/${r.name}`;
     if (!ids.has(serverId) || out.some((m) => m.serverId === serverId)) continue;
     out.push({ serverId, state: own(state, serverId) ?? { enabled: false, values: {}, seeded: {}, consent: null } });
@@ -30,21 +18,12 @@ export function teamMembers(home, required, catalog, state) {
   return out;
 }
 
-/**
- * A Team set's skills (skills registry §4.2, F8), derived from the policy's `skills.required` entries `{ plugin, skill }`
- * as teamMembers derives servers: the id is `skill:plugin:<plugin>/<skill>`; an entry that is not one or whose skill is
- * not in the catalog is no member (a checklist row); a repeated skill name keeps the first entry (one name per set,
- * §3.2). A member's state is `state[skillId]`, else off and never consented. Its `consent` counts only when it is the
- * entry's consent hash (§2b-10: sha256 of canonical `{ plugin, skill }`, what the Team checklist's Turn on writes); any
- * other value reads as null, so the resolver and the checklist agree on who consented.
- * @returns {Array<{ skillId: string, state: { enabled: boolean, consent: string|null, pending?: boolean } }>}
- */
 export function teamSkillMembers(home, required, catalog, state) {
   const ids = new Set(catalog.map((e) => e.id));
   const names = new Set();
   const out = [];
   for (const r of Array.isArray(required) ? required : []) {
-    if (typeof r?.plugin !== 'string' || typeof r.skill !== 'string') continue;   // not an entry
+    if (typeof r?.plugin !== 'string' || typeof r.skill !== 'string') continue;
     const skillId = `skill:plugin:${r.plugin}/${r.skill}`;
     if (!ids.has(skillId) || names.has(r.skill)) continue;
     names.add(r.skill);
@@ -55,21 +34,10 @@ export function teamSkillMembers(home, required, catalog, state) {
   return out;
 }
 
-/**
- * §5.1: every set the targets bring, with the projects and routes that bring it, its best rank, its MCP members and its
- * skills. `teams[key] = { home, required, requiredSkills? } | null` (key: a project key, or `ws:<id>` for a workspace);
- * a Team set comes when either list holds an entry. `store = { catalog, sets, teams, projects }`: Team members and Team
- * skills derive over `store.catalog` — the MCP resolver passes the MCP catalog (its Team skills come out empty), the
- * skills resolver the skill catalog (its Team servers come out empty). A `pending` member or skill reads as off; a Team
- * skill's consent is teamSkillMembers'.
- * @returns {Map<string, { id, name, slug, group, provisional, rank, projects: Set<string>, routes: Map,
- *   members: object[], skills: Array<{ skillId: string, team: boolean, consent: string|null, enabled: boolean }> }>}
- */
 export function collectSets({ ask, targets, teams, store }) {
   const sets = new Map();
   const takenSlugs = [...Object.values(store.sets), ...Object.values(store.teams)].map((s) => s.slug).filter(Boolean);
   const requires = (t) => nonEmpty(t?.required) || nonEmpty(t?.requiredSkills);
-  // §4.4: a Team set with no record is named for reads the way a write would persist it (homes ascending).
   const homes = Object.values(teams).filter(requires).map((t) => t.home);
   const provisional = teamRecordsFor(store.teams, homes, takenSlugs);
   const teamRec = (home) => own(store.teams, home) ?? own(provisional, home);
@@ -103,7 +71,7 @@ export function collectSets({ ask, targets, teams, store }) {
     const a = own(store.projects, key) ?? {};
     return [...(a.includeGeneral !== false ? ['general'] : []), ...(Array.isArray(a.sets) ? a.sets : [])].filter((id) => own(store.sets, id));
   };
-  if (ask) bring('general', userSet('general'), { rank: 0 }, []);   // D12: always, and nobody's
+  if (ask) bring('general', userSet('general'), { rank: 0 }, []);
   for (const t of [...targets].sort(byKeys((x) => x.rank ?? 0, (x) => x.kind, (x) => x.key ?? x.id, (x) => x.route ?? ''))) {
     const projects = t.kind === 'workspace' ? (t.members ?? []).map((m) => m.key) : [t.key];
     for (const p of projects) for (const id of ownSets(p)) if (!(ask && id === 'general')) bring(id, userSet(id), t, [p]);
@@ -113,13 +81,6 @@ export function collectSets({ ask, targets, teams, store }) {
   return sets;
 }
 
-/**
- * The Claude Code plugin name a set's skills load under (skills registry §4.1): the set's persisted slug — `general` for
- * General, which has none — or, when a Claude Code plugin of that name is installed on this host (`takenPluginNames`),
- * `<slug>-set`, then `<slug>-set-2` and so on, so a set never replaces a user's plugin for a spawn. One rule for every surface:
- * a set's prefix is the same in pipelines, Ask and previews on one host.
- * @returns {{ pluginName: string, renamed: boolean }}
- */
 export function pluginNameFor(set, takenPluginNames = []) {
   const base = typeof set?.slug === 'string' && set.slug ? set.slug : 'general';
   const taken = new Set(takenPluginNames);

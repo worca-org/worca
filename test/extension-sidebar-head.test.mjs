@@ -1,5 +1,3 @@
-// test/extension-sidebar-head.test.mjs — the paired sidebar's head (the real sidebar.mjs in jsdom): the chat list plus
-// worca's New chat button, and the chat scope pill's list / empty / failed / pinned states.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootSidebar, stopSidebar, ok, pairedRoutes, SNAP } from './helpers/sidebar-harness.mjs';
@@ -40,7 +38,6 @@ test('every request the sidebar makes names the extension in X-Worca-Extension (
   for (const hd of h.headers) assert.equal(hd['X-Worca-Extension'], 'chrome-extension://wx-test');
 });
 
-// The chat scope is Ask's composer pill + popover (it replaced the head's project picker).
 const pill = (h) => h.$('.ask-scope-btn');
 const scopeItems = (h) => [...h.$$('.ask-pop-scope .ask-pop-item')];
 const scopeLabels = (h) => scopeItems(h).map((i) => [i.querySelector('.ask-model-name').textContent, !!i.querySelector('.ask-model-check')]);

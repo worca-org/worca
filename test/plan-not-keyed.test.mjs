@@ -1,5 +1,3 @@
-// Build a plan is an ordinary seeded workflow (plan 03 D6, D13; README S15; the owner's O6, O7): nothing is keyed on
-// its id or its name. Only its own file and the seed lines in db.mjs name it, and "takes a plan" is read from the graph.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -35,7 +33,6 @@ test('nothing outside its own file and the seed lines names Build a plan', () =>
   }
   assert.ok(scanned > 100, `scanned ${scanned} files`);
   assert.deepEqual(hits, [], hits.join('\n'));
-  // The two allowed files really are the ones that name it (a moved seed would leave this scan blind).
   assert.match(readFileSync(join(ROOT, 'src/core/graph/build-plan-workflow.mjs'), 'utf8'), /'wf_build_plan'/);
   assert.match(readFileSync(join(ROOT, 'src/core/db.mjs'), 'utf8'), /GRAPH_BUILD_PLAN_WORKFLOW/);
 });

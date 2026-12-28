@@ -1,7 +1,3 @@
-// test/promo-kit-tools.test.mjs
-// The promo kit's render + review tools: cue thinning, captions, the audio mix (voice-level gate), the
-// MP4 export, cue dumps, fluency checks and Chrome-rendered contact sheets. Cases that need Chrome or ffmpeg
-// skip with a reason when the host has neither (they run on a dev Mac and on CI with ffmpeg-static).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
@@ -21,17 +17,17 @@ import { readMP4, encodePNG } from '../assets/promo-kit/tools/analyze.mjs';
 import { findChrome, findFfmpeg } from '../assets/promo-kit/tools/find-tools.mjs';
 import { initFilm } from '../assets/promo-kit/tools/init-film.mjs';
 import { buildData } from '../assets/promo-kit/tools/build-data.mjs';
+import { openingStats, openingVerdict, openingCheck } from '../assets/promo-kit/tools/opening.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const CHROME = findChrome();
 const FFMPEG = findFfmpeg();
+const KIT_TOOLS = fileURLToPath(new URL('../assets/promo-kit/tools/', import.meta.url));
 const noChrome = CHROME ? false : 'no Chrome-family browser on this host (set WORCA_CHROME)';
 const noFfmpeg = FFMPEG ? false : 'no ffmpeg on this host (ffmpeg-static not installed; set WORCA_FFMPEG)';
 const noBoth = noChrome || noFfmpeg;
 const tmp = (p) => tmpDir(p);
 const ff = (args) => { const r = spawnSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { encoding: 'utf8' }); if (r.status) throw new Error(r.stderr); };
-
-/* ---------- pure ---------- */
 
 test('every kit Chrome launch keeps off the macOS keychain: mock keychain flags + the real HOME for Chrome', async () => {
   const { chromeArgs, chromeEnv, CHROME_SAFE_ARGS } = await import('../assets/promo-kit/tools/cdp.mjs');
@@ -46,7 +42,6 @@ test('every kit Chrome launch keeps off the macOS keychain: mock keychain flags 
   if (process.platform !== 'win32') assert.equal(env.HOME, userInfo().homedir, 'Chrome gets the real home, not the sandboxed one');
   assert.equal(env.PATH, '/usr/bin');
   assert.equal(fake.HOME, join(tmpdir(), 'promo-temp-home'), 'the caller env is not mutated');
-  // source guard: Chrome is only ever started by cdp.mjs launch() or capture/lib.mjs open(), both with the fix
   const kit = fileURLToPath(new URL('../assets/promo-kit/', import.meta.url));
   const files = ['capture/lib.mjs', ...readdirSync(join(kit, 'tools')).filter((f) => f.endsWith('.mjs')).map((f) => `tools/${f}`)];
   for (const f of files) {
@@ -78,7 +73,6 @@ test('browser proxy: flag on -> proxy.server is the local proxy URL; flag off ->
   assert.ok(argv.includes(`--proxy-server=${r.url}`));
   assert.ok(argv.includes('--proxy-bypass-list=intranet.acme.example'));
 
-  // Flag off, even with the user's own loopback proxy in HTTPS_PROXY: launches stay exactly as today.
   const off = { HTTPS_PROXY: 'http://127.0.0.1:3128' };
   await startEgressPolicy({ env: off, proxyOn: () => false });
   assert.equal('proxy' in launchOptions('/x/chrome', off), false);
@@ -126,7 +120,6 @@ test('thinCues merges 5 step cues inside 120 ms into one quiet cue, keeps others
   assert.deepEqual(out.find((c) => c.name === 'chime'), { t: 2, name: 'chime', gain: 0.7, pan: 0, dur: null, rate: 1 });
   assert.deepEqual(out.map((c) => c.t), [...out.map((c) => c.t)].sort((a, b) => a - b));
   assert.ok(out.every((c) => !('n' in c) && !('ducked' in c)));
-  // a later step outside the window is a new cue; input untouched
   assert.equal(thinCues([...steps, { t: 1.2, name: 'step', gain: 1 }]).filter((c) => c.name === 'step').length, 2);
   assert.equal(steps[0].gain, 1);
 });
@@ -174,8 +167,6 @@ test('mixAudio on a silent timeline passes the voice check and writes nothing', 
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
-/* ---------- ffmpeg ---------- */
-
 test('mixAudio levels the voice and gates on it: a loud SFX over the line fails, a quiet one passes', { skip: noFfmpeg }, async () => {
   const promo = tmp('promo-mix-');
   try {
@@ -200,7 +191,6 @@ test('mixAudio levels the voice and gates on it: a loud SFX over the line fails,
     assert.ok(Math.abs(quiet.duration - 4) < 1e-6);
     assert.ok(Math.abs(quiet.lufs - -14) <= 0.6, `integrated ${quiet.lufs} LUFS`);
     assert.ok(quiet.tp <= -0.9, `true peak ${quiet.tp}`);
-    // a narrated timeline whose line audio is missing is an error, not a silent mix
     rmSync(join(promo, 'audio', 'vo', 'v01.mp3'));
     writeFileSync(join(promo, 'timeline.json'), JSON.stringify({ version: 1, duration: 4, fps: 60, narrated: true,
       vo: { v01: { text: 'a', start: 0.5, dur: 1, words: [] }, v02: { text: 'b', start: 2, dur: 1, words: [] } }, scenes: [{ id: 'a', start: 0, end: 4 }] }));
@@ -215,7 +205,6 @@ test('mixAudio skips an undecodable SFX file (warns, counts it missing) instead 
     mkdirSync(join(promo, 'audio', 'vo'), { recursive: true });
     mkdirSync(join(promo, 'audio', 'sfx'), { recursive: true });
     ff(['-f', 'lavfi', '-i', 'sine=frequency=330:duration=2:sample_rate=44100', '-af', 'volume=-20dB', '-c:a', 'libmp3lame', '-b:a', '128k', join(promo, 'audio', 'vo', 'v01.mp3')]);
-    // the real failure: an ID3 header and one frame header, nothing decodable (a clip trimmed to nothing)
     writeFileSync(join(promo, 'audio', 'sfx', 'pop-high.mp3'), Buffer.concat([Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x22', 'latin1'), Buffer.alloc(30), Buffer.from([0xff, 0xfb, 0x90, 0xc0]), Buffer.alloc(420)]));
     ff(['-f', 'lavfi', '-i', 'sine=frequency=900:duration=0.2:sample_rate=44100', '-c:a', 'libmp3lame', '-b:a', '128k', join(promo, 'audio', 'sfx', 'pop.mp3')]);
     writeFileSync(join(promo, 'timeline.json'), JSON.stringify({ version: 1, duration: 4, fps: 60, narrated: true, music: false,
@@ -228,11 +217,11 @@ test('mixAudio skips an undecodable SFX file (warns, counts it missing) instead 
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
-/* ---------- Chrome (+ ffmpeg) ---------- */
-
-/** A tiny real film: kit + one scene (a box that slides, a pop cue), `dur` seconds. */
-function fixtureFilm(dur, sceneJs) {
-  const promo = tmp('promo-film-');
+function fixtureFilm(dur, sceneJs, { mascots = false } = {}) {
+  const P = tmp('promo-film-');
+  const promo = join(P, 'promo');
+  mkdirSync(promo, { recursive: true });
+  writeFileSync(join(P, 'promo-setup.json'), JSON.stringify({ values: { mascots } }));
   initFilm({ filmDir: join(promo, 'film') });
   writeFileSync(join(promo, 'timeline.json'), JSON.stringify({ version: 1, duration: dur, fps: 60, narrated: false, music: false,
     vo: {}, scenes: [{ id: 'hook', start: 0, end: dur }] }));
@@ -258,6 +247,35 @@ test('dumpCues loads the scene files listed in data.js and returns its cues, no 
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
+const SLIDE_MASCOT = SLIDE.replace("S.sfx(0.05, 'whoosh');", "S.mascot('plain', { x: 300, y: 800 }); S.sfx(0.05, 'whoosh');");
+
+test('dumpCues with mascots on and a scene mascot: the kit placeholder is a mascot-character violation; snap exits 2 on it', { skip: noChrome }, async () => {
+  assert.notEqual(SLIDE_MASCOT, SLIDE);
+  const promo = fixtureFilm(1, SLIDE_MASCOT, { mascots: true });
+  try {
+    const r = await dumpCues({ html: join(promo, 'film', 'index.html'), chrome: CHROME });
+    {
+      assert.equal(r.violations.length, 1, r.violations.join('|'));
+      assert.match(r.violations[0], /^mascot-character: .*kit placeholder/);
+      const cli = spawnSync(process.execPath, [join(KIT_TOOLS, 'snap.mjs'), '--promo', promo, '--cues', join(promo, 'c.json')],
+        { encoding: 'utf8', env: { ...process.env, WORCA_CHROME: CHROME } });
+      assert.equal(cli.status, 2, cli.stderr);
+      assert.match(cli.stdout, /mascot-character:/);
+    }
+  } finally { rmSync(promo, { recursive: true, force: true }); }
+});
+
+test('dumpCues with mascots on and no mascot created (none found): no violation; snap exits 0', { skip: noChrome }, async () => {
+  const promo = fixtureFilm(1, SLIDE, { mascots: true });
+  try {
+    const r = await dumpCues({ html: join(promo, 'film', 'index.html'), chrome: CHROME });
+    assert.deepEqual(r.violations, []);
+    const cli = spawnSync(process.execPath, [join(KIT_TOOLS, 'snap.mjs'), '--promo', promo, '--cues', join(promo, 'c.json')],
+      { encoding: 'utf8', env: { ...process.env, WORCA_CHROME: CHROME } });
+    assert.equal(cli.status, 0, cli.stderr);
+  } finally { rmSync(promo, { recursive: true, force: true }); }
+});
+
 test('exportFilm renders every frame to an H.264 MP4 at 60 fps and muxes the audio', { skip: noBoth }, async () => {
   const promo = fixtureFilm(1, SLIDE);
   try {
@@ -280,7 +298,6 @@ test('exportFilm renders every frame to an H.264 MP4 at 60 fps and muxes the aud
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
-// The audio mux must never cut the copied video where a short AAC track ends (CI saw "55 of its 60 frames").
 test('exportFilm keeps every frame when the audio ends early', { skip: noBoth }, async () => {
   const promo = fixtureFilm(1, SLIDE);
   try {
@@ -308,6 +325,26 @@ test('exportFilm stops at its signal with an AbortError and no file; every brows
     assert.equal(existsSync(out), false);
     assert.ok(hooked.length >= 2 && hooked.every((t) => t === 'function'), `the probe and each worker: ${hooked}`);
   } finally { rmSync(promo, { recursive: true, force: true }); }
+});
+
+test('openingCheck renders the first 3 s of a film to one sheet and rules on it', { skip: noChrome }, async () => {
+  const good = fixtureFilm(3, SLIDE);
+  const LATE = `F.scene({ id: 'hook', build(S) {
+    const b = S.el('div', { cls: 'box' });
+    S.tl.set(b, { x: 200, y: 440, autoAlpha: 0 }, 0).set(b, { autoAlpha: 1 }, 2.0);
+  }});`;
+  const late = fixtureFilm(3, LATE);
+  try {
+    const sheet = join(good, 'review', 'opening.jpg');
+    const r = await openingCheck({ html: join(good, 'film', 'index.html'), sheet, chrome: CHROME });
+    assert.deepEqual(r.frames.map((f) => f.t), [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75]);
+    assert.ok(existsSync(sheet) && readFileSync(sheet)[0] === 0xff, 'a JPEG sheet');
+    assert.deepEqual(r.weak, [], JSON.stringify(r.frames));
+    assert.equal(r.firstChangeAt, 0.25);
+    const w = await openingCheck({ html: join(late, 'film', 'index.html'), sheet: null, chrome: CHROME });
+    assert.match(w.weak.join(' '), /nothing moves by 1\.5 s/);
+    assert.match(w.weak.join(' '), /first frame is blank/, 'an empty stage at 0.0 s is blank on the real film too');
+  } finally { rmSync(good, { recursive: true, force: true }); rmSync(late, { recursive: true, force: true }); }
 });
 
 test('checkFluency flags a one-frame pop, paper-only frames and a frozen hold', { skip: noChrome }, async () => {
@@ -339,7 +376,6 @@ test('contactSheet renders labelled thumbnails into one JPEG with headless Chrom
     assert.equal(await contactSheet({ images, out, cols: 3, thumb: 160, chrome: CHROME }), out);
     const buf = readFileSync(out);
     assert.equal(buf[0], 0xff); assert.equal(buf[1], 0xd8);
-    // SOFn → height, width
     let o = 2, size = null;
     while (o < buf.length) {
       if (buf[o] !== 0xff) { o++; continue; }
@@ -350,4 +386,38 @@ test('contactSheet renders labelled thumbnails into one JPEG with headless Chrom
     assert.deepEqual(size, { w: 480, h: 180 });
     assert.ok(!readdirSync(dir).some((f) => f.endsWith('.html')), 'no temp page left next to the sheet');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('opening: a blank first frame, no motion by 1.5 s and a fade in are each weak; product-on-screen with early motion is strong', () => {
+  const W = 64 * 36;
+  const flat = (v) => new Uint8Array(W).fill(v);
+  const card = () => { const a = flat(240); for (let i = 0; i < W; i += 7) a[i] = 30; return a; };
+  const moved = (base, n) => { const a = Uint8Array.from(base); for (let i = 0; i < n; i++) a[i] = 255 - a[i]; return a; };
+  const strong = [card(), moved(card(), 40), moved(card(), 80), ...Array(9).fill(0).map(() => moved(card(), 120))];
+  assert.deepEqual(openingVerdict(openingStats(strong, 0.25)), []);
+  const blankStart = [flat(241), ...strong.slice(1)];
+  assert.match(openingVerdict(openingStats(blankStart, 0.25)).join(' '), /first frame is blank/);
+  const still = Array(12).fill(0).map(() => card());
+  assert.match(openingVerdict(openingStats(still, 0.25)).join(' '), /nothing moves by 1\.5 s/);
+  const fade = Array(12).fill(0).map((_, i) => { const a = flat(240); const k = Math.min(1, i / 6); for (let j = 0; j < W; j += 7) a[j] = 240 - Math.round(210 * k); return a; });
+  assert.match(openingVerdict(openingStats(fade, 0.25)).join(' '), /fades in/);
+  const at = (k) => Array(12).fill(0).map((_, i) => (i >= k ? moved(card(), 120) : card()));
+  assert.deepEqual(openingVerdict(openingStats(at(6), 0.25)), [], 'a first change at 1.5 s is in time');
+  assert.deepEqual(openingVerdict(openingStats(at(7), 0.25)), ['nothing moves by 1.5 s (first change: 1.75)']);
+});
+
+test('opening: a light plate pushed in from 0.0 s, then a bold card at 2 s, is no fade in (the later card sets the peak)', () => {
+  const w = 480; const h = 270;
+  const frame = (t) => {
+    const d = new Uint8Array(w * h).fill(240);
+    const pw = Math.round(w * (0.30 + 0.25 * Math.min(t, 1.5))); const ph = Math.round(pw * 0.6);
+    const x0 = (w - pw) >> 1; const y0 = (h - ph) >> 1;
+    for (let y = y0; y < y0 + ph; y++) for (let x = x0; x < x0 + pw; x++) d[y * w + x] = ((x * 7 + y * 13) % 33 === 0) ? 40 : 255;
+    if (t >= 2) for (let y = 160; y < 230; y++) for (let x = 60; x < 420; x++) d[y * w + x] = 30;
+    return d;
+  };
+  const stats = openingStats(Array.from({ length: 12 }, (_, i) => frame(i * 0.25)), 0.25);
+  assert.ok(stats.frames[0].contrast > 10 && stats.frames.at(-1).contrast > 80, JSON.stringify(stats.frames));
+  assert.equal(stats.fadeIn, false);
+  assert.deepEqual(openingVerdict(stats), []);
 });

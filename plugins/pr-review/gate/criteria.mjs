@@ -184,7 +184,6 @@ export function validateCriteria(name, obj) {
   if (errors.length) return { ok: false, errors: errors.map((m) => `${name}: ${m}`) };
   const value = structuredClone(obj);
   if (name === 'tripwires.json') {
-    // Regexes are compiled here once; non-enumerable, so the data still serialises as it was written.
     value.tripwires.forEach((t) => {
       Object.defineProperty(t, 're', { value: new RegExp(t.pattern, t.flags || '') });
       if (t.ignore) Object.defineProperty(t, 'ignoreRe', { value: new RegExp(t.ignore, t.flags || '') });
@@ -193,7 +192,6 @@ export function validateCriteria(name, obj) {
   return { ok: true, value };
 }
 
-// Reads <base>:<path> from git's object store, never the working tree. null = not on that base.
 function gitShow({ cwd, base, path }) {
   const r = spawnSync('git', ['-c', 'core.quotepath=off', 'show', `${base}:${path}`], {
     cwd,

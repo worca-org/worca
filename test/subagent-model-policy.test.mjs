@@ -1,17 +1,3 @@
-// test/subagent-model-policy.test.mjs
-// The per-node sub-agent model policy: what a fan-out node's Task/Agent children
-// run on. ONE wire — the prompt block (subagentModelDirective) — because the CLI
-// resolves a child's model as Task-call `model` > agent frontmatter `model:` >
-// env default > parent, so only an explicit Task-level `model` reliably binds
-// every child. The directive therefore instructs passing `model` on EVERY call.
-//   'auto'    (THE DEFAULT for an unset node) — the agent chooses per spawn via
-//             a who-checks-the-output rubric;
-//   a pin     ('sonnet'|'opus'|'fable') — pass exactly that value on every call;
-//   'inherit' — no block at all: children ride the CLI's own resolution
-//               (frontmatter, else the parent's model) — the pre-feature prompt.
-// Plus the persistence layers the setting travels through (step config, node
-// override, workflow defaults, resolved node, run manifest). The recorded
-// per-child model (runModel) is pinned in test/subagent-persist.test.mjs.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -38,7 +24,6 @@ const prevEnv = {
   WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
 };
 let proj;
-// Every test gets its own home and DB; so does every row of a merged test (it calls this first).
 async function freshHome() {
   const home = tmpDir('worca-cc-samp-home-');
   const whome = tmpDir('worca-cc-samp-whome-');
@@ -57,8 +42,6 @@ after(async () => {
   }
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
 });
-
-// ── the vocabulary ───────────────────────────────────────────────────────────
 
 test('vocabulary: storable values, unset/off-vocabulary resolves to auto, and subagentModelIssue', async () => {
   await checkRows([
@@ -95,8 +78,6 @@ test('CLAUDE_CODE_SUBAGENT_MODEL is a reserved model-env key: a catalog entry ca
     'the per-node prompt policy is the only sanctioned wire — an env floor from the catalog is dropped');
 });
 
-// ── resolution into the run ──────────────────────────────────────────────────
-
 test('ctxSubagentModel: node value wins, unset defaults to auto, no fan-out means inherit', () => {
   assert.equal(ctxSubagentModel({ node: { fanOut: true, subagentModel: 'opus' } }), 'opus');
   assert.equal(ctxSubagentModel({ node: { fanOut: true, subagentModel: SUBAGENT_INHERIT } }), SUBAGENT_INHERIT);
@@ -125,8 +106,6 @@ test('the policy never touches the spawn env: runOpts modelEnv is exactly the ca
   }
 });
 
-// ── the prompt wire ──────────────────────────────────────────────────────────
-
 test('subagentModelDirective: auto demands a model on every call with the who-checks rubric; a pin demands exactly that model; inherit/unknown add nothing', async () => {
   await checkRows([
     { name: 'the auto directive demands an explicit model on EVERY call and rubrics on who checks', run: async () => {
@@ -136,7 +115,6 @@ test('subagentModelDirective: auto demands a model on every call with the who-ch
       assert.match(text, /agent definition may pin its own default/,
         'says WHY omitting is unreliable (frontmatter outranks an omitted param)');
       for (const m of ['sonnet', 'opus']) assert.match(text, new RegExp('`' + m + '`'), `offers ${m}`);
-      // #1450: a premium model is never the agent's own pick; an explicit subagentModel 'fable' still pins it (below).
       assert.doesNotMatch(text, /`fable`/, 'the auto rubric offers no fable');
       assert.match(text, /Legal values: `sonnet`, `opus`\./);
       assert.doesNotMatch(text, /haiku/, 'haiku is not on the menu');
@@ -177,8 +155,6 @@ test('fanOutDirective: inherit keeps the pre-feature bytes; auto/pin append afte
   }
 });
 
-// ── persistence: per-role step config ────────────────────────────────────────
-
 test('setStep: persists a pin, stores inherit, keeps it across a write that omits it, clears it on an explicit empty value', async () => {
   await checkRows([
     { name: 'setStep persists a sub-agent model and clears it on an explicit empty value', run: async () => {
@@ -218,22 +194,17 @@ test('setStep and setNodeModel reject a model outside the alias enum', async () 
   ]);
 });
 
-// ── persistence: per-node run config ─────────────────────────────────────────
-
 test('setNodeModel round-trips the setting through the normalized node row', async () => {
   await setNodeModel(proj, 'wf_x', 'n_impl', { subagentModel: 'sonnet' });
   const cfg = await readRunConfig(proj);
   assert.equal(cfg.workflows.wf_x.nodes.n_impl.subagentModel, 'sonnet');
 
-  // A later model-only write must not wipe it (same preserve rule as the toggles).
   await setNodeModel(proj, 'wf_x', 'n_impl', { model: '' });
   assert.equal((await readRunConfig(proj)).workflows.wf_x.nodes.n_impl.subagentModel, 'sonnet');
 
   await setNodeModel(proj, 'wf_x', 'n_impl', { subagentModel: '' });
   assert.equal((await readRunConfig(proj)).workflows.wf_x, undefined, 'the row is gone once nothing is set');
 });
-
-// ── persistence: workflow-template defaults ──────────────────────────────────
 
 test('sanitizeNodeDefaults keeps every legal value and drops an illegal one', () => {
   assert.deepEqual(sanitizeNodeDefaults({ subagentModel: 'fable' }), { subagentModel: 'fable' });
@@ -242,8 +213,6 @@ test('sanitizeNodeDefaults keeps every legal value and drops an illegal one', ()
   assert.equal(sanitizeNodeDefaults({ subagentModel: 'haiku' }), undefined, 'dropped, never stored');
   assert.equal(sanitizeNodeDefaults({ subagentModel: '' }), undefined);
 });
-
-// ── resolution: which layer a node's policy comes from ──────────────────────
 
 const REGISTRY = {
   planner: {
@@ -282,9 +251,6 @@ test('resolveGraph layers the policy (override > template > unset) and drops an 
     } },
     { name: 'an off-vocabulary TEMPLATE value is dropped at resolve time, not resolved verbatim', run: async () => {
       await freshHome();
-      // validateGraph whitelists the key but never inspects the value (a plugin
-      // template import comes through exactly this path), so the resolver is the
-      // last line of defense before the manifest freezes the run.
       await writeGraphWorkflow(GRAPH({ subagentModel: 'haiku' }));
       const resolved = await resolveGraph(proj, 'wf_sam', REGISTRY);
       assert.equal(resolved.nodes.n_plan.subagentModel, '',
@@ -292,8 +258,6 @@ test('resolveGraph layers the policy (override > template > unset) and drops an 
     } },
   ]);
 });
-
-// ── endpoint-routed nodes: the same-endpoint directive ───────────────────────
 
 test('ctxEndpointRouted mirrors ctxFanOut: node field wins, ctx-level covers the node-less scanner', () => {
   assert.equal(ctxEndpointRouted(null), false);

@@ -1,39 +1,23 @@
-// test/ui-history-routing.test.mjs
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
+import { settle } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
-
-// Behavior tests for the saved run in the Runs pane: `#history/<projectKey>/<id>`
-// routes through the existing parseHash/showView machinery into `#hist-detail`,
-// inside `#runs-pane`, beside the compact list. Side by side (the `split` layout,
-// jsdom's default) a bare `#runs`/`#history` reopens the remembered run, so nothing
-// on the page closes the pane; in the narrow `slide` layout (set by hand: jsdom has
-// no ResizeObserver) `#runs` (Back / Escape) slides the saved run away and returns
-// to the list. We boot the REAL app.js against the REAL index.html under jsdom, stub
-// fetch + WebSocket, and drive navigation purely through the hash.
-//
-// Each test gets a fresh DOM + a fresh module import (cache-busted) so module
-// top-level state can't leak between cases.
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const PROJECT = '/tmp/proj';
 
-// Boot app.js into a fresh jsdom window. Cloned from test/ui-history.test.mjs:23-96
-// with one change: `url` is a parameter so a deep-link case can boot straight
-// onto a detail hash.
 async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url }));
   const { window } = dom;
 
-  // jsdom doesn't implement scrollIntoView; the viewer modal calls it on open.
   window.Element.prototype.scrollIntoView = function () {};
 
   const wsBox = { ws: null };
@@ -77,24 +61,15 @@ async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
     try {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
-    } catch {
-      /* read-only global already present — leave it */
-    }
+    } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0)); // let loadProjects/loadConfig settle
+  await new Promise((r) => setTimeout(r, 0));
 
   return { window, calls, wsBox };
-}
-
-// There is no shared settle helper: ui-history.test.mjs inlines single ticks and
-// ui-history-pr.test.mjs loops 4. Three macrotasks covers fetch -> safeJson ->
-// paint for both the list and the detail load.
-async function settle(window, n = 3) {
-  for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
 function go(window, hash) {
@@ -102,8 +77,6 @@ function go(window, hash) {
   window.dispatchEvent(new window.Event('hashchange'));
 }
 
-// The narrow layout, by hand: jsdom has no ResizeObserver, so #runs-shell stays `split`
-// unless a test flips it (measureRunsLayout keeps the last value on a 0px width).
 function slide(window) {
   window.document.getElementById('runs-shell').dataset.layout = 'slide';
 }
@@ -132,20 +105,11 @@ const DETAIL = {
 
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
-// ARM ORDER IS LOAD-BEARING: `/api/history` is a prefix of the POST
-// /api/history/pr enrichment call, and the detail URL is a prefix of the log and
-// diff URLs. Most-specific first, and every history arm matches with endsWith,
-// never includes — `'/api/history/proj-alpha-abcd1234/…'.includes('/api/history/pr')`
-// is TRUE (the project key starts with "pr"), so an `includes` PR arm swallows
-// the detail fetch and hands it `{ok:true}`, which surfaces as the detail
-// screen's "no saved details for this pipeline yet" error.
-// The /diff and /log arms deliberately fall through (this task issues neither);
-// they hold the mandated order so later tasks can fill them in place.
 function handlerFor(rows, detail = DETAIL) {
   return (url) => {
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
     if (url.endsWith('/diff')) return null;
-    if (url.endsWith('/log')) return null;
+    if (url.split('?')[0].endsWith('/log')) return null;
     if (url.endsWith('/api/history')) return ok({ pipelines: rows, ghAvailable: false });
     for (const r of rows) {
       const key = String(r.projectKey || '');
@@ -179,17 +143,14 @@ test('#history/<key>/<id> opens the detail screen and fetches the keyed detail U
   assert.equal(window.document.querySelector('#hist-detail .hd-title').textContent, ROW.title);
 });
 
-test('back/Back button/Escape: side by side keeps the saved run, the slide layout returns to the list', async () => {
+test('back/Back button/Escape: side by side keeps the saved run, the slide layout returns to the list', async (t) => {
   const ctx = await boot({ fetchHandler: handler });
-  // Each row starts side by side on a freshly opened saved run. Reopening right after a
-  // slide-out is safe: its 600ms fallback clears the screen only while no run is open.
   await checkRows([
     { name: 'back to #history: side by side it reopens the saved run; in the slide it closes the detail screen', run: async () => {
       split(ctx.window);
       const shell = await openDetail(ctx);
       assert.ok(shell.classList.contains('detail-open'));
 
-      // Split: a bare #history is #runs, which restores the run the pane showed last (D6).
       go(ctx.window, 'history');
       await settle(ctx.window);
       assert.equal(ctx.window.location.hash.replace(/^#/, ''), detailHash, 'side by side the pane keeps the saved run');
@@ -200,9 +161,6 @@ test('back/Back button/Escape: side by side keeps the saved run, the slide layou
       await settle(ctx.window);
       assert.equal(ctx.window.location.hash, '#runs', 'the legacy bare hash lands on #runs');
       assert.equal(shell.classList.contains('detail-open'), false, 'the pane slides back to the list');
-      // NOT asserting #hist-detail is empty here: this is the ANIMATED close path and
-      // jsdom never fires `transitionend`, so the screen is emptied only by the 600ms
-      // fallback timer.
     } },
     { name: 'the Back button returns to the list in both layouts', run: async () => {
       split(ctx.window);
@@ -210,7 +168,6 @@ test('back/Back button/Escape: side by side keeps the saved run, the slide layou
       const back = ctx.window.document.querySelector('#hist-detail .hd-back');
       assert.ok(back, 'the detail header carries a Back button');
 
-      // Slice 2: split shows Back too; it asks for the list itself (goRunsList), never the remembered run.
       back.dispatchEvent(new ctx.window.Event('click', { bubbles: true }));
       await settle(ctx.window);
       assert.equal(ctx.window.location.hash.replace(/^#/, ''), 'runs');
@@ -240,34 +197,30 @@ test('back/Back button/Escape: side by side keeps the saved run, the slide layou
       assert.equal(ctx.window.location.hash.replace(/^#/, ''), 'runs');
       assert.equal(shell.classList.contains('detail-open'), false);
     } },
-    // Moved from the removed Chat run panel's test (C14): closeHistDetail's deferred clear empties only a host that
-    // shows no saved run, so a run re-opened while the slide-out runs keeps its screen.
     { name: 'slide layout: going back to the list empties the saved host after the slide; a run re-opened during the slide keeps its screen', run: async () => {
       const doc = ctx.window.document;
       slide(ctx.window);
-      await openDetail(ctx);
-      go(ctx.window, 'runs');                           // the slide-out: #hist-detail empties after transitionend or 600 ms
-      await settle(ctx.window);
-      await new Promise((r) => setTimeout(r, 650));
-      assert.equal(doc.querySelector('#hist-detail').children.length, 0, 'no stale screen left in the page host');
-      await openDetail(ctx);
-      go(ctx.window, 'runs');
-      await settle(ctx.window);
-      await openDetail(ctx);                            // re-opened before the slide-out's clear runs
-      await new Promise((r) => setTimeout(r, 650));
-      assert.ok(doc.querySelector('#hist-detail .hd'), 'the re-opened screen survives the earlier clear');
+      const timers = useAppTimers(t);
+      const hop = async (hash) => { go(ctx.window, hash); await timers.settle(); };
+      try {
+        await hop(detailHash);
+        await hop('runs');
+        await timers.advance(600);
+        assert.equal(doc.querySelector('#hist-detail').children.length, 0, 'no stale screen left in the page host');
+        await hop(detailHash);
+        await hop('runs');
+        await hop(detailHash);
+        await timers.advance(600);
+        assert.ok(doc.querySelector('#hist-detail .hd'), 'the re-opened screen survives the earlier clear');
+      } finally { t.mock.timers.reset(); }
     } },
   ]);
 });
 
 test('Escape is swallowed while a modal owns it', async () => {
   const ctx = await boot({ fetchHandler: handler });
-  // Slide: there a leaked Escape WOULD navigate to #runs (side by side it does nothing anyway).
   slide(ctx.window);
   const shell = await openDetail(ctx);
-  // At this task the detail screen has no overlay trigger of its own, so reveal
-  // #confirm-modal directly. This exercises the same capture-phase guard every
-  // arm uses (viewer / confirm / plugin).
   ctx.window.document.querySelector('#confirm-modal').classList.remove('hidden');
 
   ctx.window.document.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -320,7 +273,6 @@ test('unknown id renders the detail error state with a working Back', async () =
   assert.equal(err.hidden, false, 'the error slot is revealed');
   assert.match(err.textContent, /Could not load run/);
 
-  // Back is shown in the slide layout only (side by side the list is in view).
   slide(window);
   window.document.querySelector('#hist-detail .hd-back').dispatchEvent(new window.Event('click', { bubbles: true }));
   await settle(window);
@@ -331,9 +283,6 @@ test('unknown id renders the detail error state with a working Back', async () =
 test('deep-link boot opens the detail directly and upgrades the stub record when both endpoints answer', async () => {
   await checkRows([
     { name: 'deep-link boot opens the detail directly (the list still loads behind it)', run: async () => {
-      // NOT "without a list paint first": on a deep-link boot prevView is null, so
-      // showView DOES call loadHistoryView() and the list paints behind the track.
-      // That is intended — the row is what upgrades the detail's record.
       const { window, calls } = await boot({
         fetchHandler: handler,
         url: `http://localhost:4317/#${detailHash}`,
@@ -346,15 +295,6 @@ test('deep-link boot opens the detail directly and upgrades the stub record when
         'and its row is in the list beside the pane');
     } },
     { name: 'deep-link boot with BOTH endpoints live still upgrades the record from the stub', run: async () => {
-      // THE regression this exists for. showView calls loadHistoryView() BEFORE
-      // routeHistoryDetail(), so the list fetch is issued first and usually resolves
-      // first: the list paint runs while the detail's `data` is still null and cannot
-      // upgrade it. Without loadHistDetailScreen's own re-resolve step the minimal
-      // {id, projectKey} stub sticks for the life of the screen.
-      //
-      // The observable proof is the title fallback chain (data.state.title ->
-      // record.title -> the raw run id): serve a detail payload with NO state.title,
-      // so the header can only read ROW.title off an UPGRADED record.
       const titleless = { ...DETAIL, state: { ...DETAIL.state, title: '' } };
       const { window } = await boot({
         fetchHandler: handlerFor([ROW], titleless),

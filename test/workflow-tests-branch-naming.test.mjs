@@ -1,5 +1,3 @@
-// test/workflow-tests-branch-naming.test.mjs — P35: a workflow-test try's branch is always `worca-cc/…`, even with Smart
-// run naming on (a try lives only in Worca's copy, and the boot sweep removes `worca-cc/*` leftovers only).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

@@ -16,7 +16,8 @@ before into the vault, once:
   holds a `worca:vault:v1:…` reference instead of the value.
 - The migration never writes a secret back into a JSON file on its own. A failed or interrupted migration leaves every
   secret it did not move where it was, in its config file, and tries again at the next start.
-- A `settings.json` that does not parse moves nothing at that start.
+- A `settings.json` that does not parse moves nothing at that start, and no change is written over it
+  ([Storage](storage.md#a-json-file-with-a-typing-error)).
 
 An install with remote access moves nothing: keys already in files stay there. Keys you enter there go into the vault.
 To store a saved one in the vault, remove it and enter it again.

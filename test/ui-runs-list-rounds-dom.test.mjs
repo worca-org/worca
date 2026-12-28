@@ -1,20 +1,16 @@
-// test/ui-runs-list-rounds-dom.test.mjs — a run's PR fix rounds drawn as one stack (plans/pr-fix-rounds-stacking-plan.md
-// Task 5, D6/D7/D9): the stack line with its ▸ k rounds toggle, the open list (5, then "+n earlier"), each round a link
-// to its own page, the same stack inside a group's members. The last test boots app.js: the toggle and "+n earlier"
-// repaint the list, focus returns to the toggle, and the badge counts the stack once.
-// boot() follows test/ui-runs-view.test.mjs (no shared harness, by convention). jsdom: the app needs a DOM.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
-import { buildRunsModel, renderRunsList, roundLine } from '../ui/public/runs-list.mjs';
+import { buildRunsModel, listLine, renderRunsList, roundLine } from '../ui/public/runs-list.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { cssRules } from './helpers/css-rules.mjs';
 
 const trackDom = useDomRelease(afterEach);
-const NOW = new Date(2026, 8, 30, 15, 0).getTime();           // Wed Sep 30 2026, 15:00 local
+const NOW = new Date(2026, 8, 30, 15, 0).getTime();
 const at = (d, h, m) => new Date(2026, 8, d, h, m).toISOString();
 const PR947 = { url: 'https://github.com/worca-org/worca/pull/947', number: 947, state: 'OPEN', mergeable: 'CONFLICTING' };
 const marker = (n, extra = {}) => ({ pipelineId: 'ba22d7fd', round: n, request: 'merge dev in', by: 'watch', kinds: ['conflicts'],
@@ -39,6 +35,8 @@ test('roundLine (D7): the request and the outcome, else the status; a live round
   assert.equal(roundLine({ n: 3, request: 'merge dev in', outcome: { kind: 'failed', reason: 'conflict-markers' }, status: 'done' }, NOW),
     'Round 3 · merge dev in · nothing pushed: conflicts remain');
   assert.equal(roundLine({ n: 4, request: 'x', outcome: { kind: 'failed', reason: 'odd-thing' }, status: 'done' }, NOW), 'Round 4 · x · nothing pushed: odd-thing');
+  assert.match(roundLine({ n: 5, request: 'x', outcome: { kind: 'failed', reason: 'base-not-fetched:upstream/dev' }, status: 'done' }, NOW),
+    /nothing pushed: the pull request's base commit is not in upstream\/dev/);
   assert.equal(roundLine({ n: 5, request: 'x', outcome: { kind: 'ended', reason: 'merged' }, status: 'done' }, NOW), 'Round 5 · x · PR merged');
   assert.equal(roundLine({ n: 6, request: 'tighten the copy', status: 'error' }, NOW), 'Round 6 · tighten the copy · failed');
   assert.equal(roundLine({ n: 9, request: 'merge dev in', status: 'running', activityMs: NOW }, NOW), 'Round 9 · merge dev in · running');
@@ -57,7 +55,6 @@ test('a round whose merge back into its feature was refused: the stack says so a
   const head = needs.rows.find((r) => r.pipelineId === '2302da6f');
   assert.ok(head, 'the stack is in Needs you');
   assert.match(head.roundsLine, /^Round 2 · not merged back · Finish the scan/);
-  // The same round merged back reads done and needs nothing.
   const merged = hist('8fd9f332', { ...round, run: { ...round.run, mergeBack: { merged: true } } });
   const ok = buildRunsModel({ history: [origin, merged], now: NOW });
   assert.equal(ok.sections.find((s) => s.id === 'needs'), undefined);
@@ -72,7 +69,6 @@ test('a stack draws its line and a closed toggle; open shows the newest 5 and "+
   assert.match(item.querySelector(':scope > .runs-rounds-line .runs-rounds-text').textContent, /^Round 8 · merge dev in · pushed 8e4f5a6 · /);
   const tog = item.querySelector(':scope > .runs-rounds-line > button.runs-rounds-toggle');
   assert.deepEqual([tog.textContent, tog.getAttribute('aria-expanded'), tog.dataset.roundsKey], ['7 rounds', 'false', 'rounds:ba22d7fd']);
-  // The chevron is an icon, never a text glyph (ui-design-language, spec §1.3): right while closed, down while open.
   assert.equal(tog.querySelector(':scope > .ic[aria-hidden="true"] path').getAttribute('d'), 'M9.5 6l6 6-6 6');
   assert.equal(item.querySelector('.runs-rounds'), null, 'closed by default (D9)');
   assert.equal(item.querySelector(':scope > a.runs-row').dataset.roundKeys.split(' ').includes('p:rnd5'), true, 'the selection reads its rounds');
@@ -145,7 +141,6 @@ test('style.css: the stack is tokens only — indented under the title behind a 
   for (const r of rules) assert.doesNotMatch(r, /#[0-9a-f]{3,8}\b|rgba?\(/i, `tokens only: ${r}`);
 });
 
-// ── app.js: the toggle, "+n earlier", focus, the badge ──
 async function settle(window, n = 4) { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); }
 function go(window, hash) { window.location.hash = hash; window.dispatchEvent(new window.Event('hashchange')); }
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true, cancelable: true }));
@@ -174,7 +169,7 @@ async function boot({ history, archived = [] }) {
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
@@ -230,7 +225,6 @@ test('app: a letter key on a focused round link does nothing — E never archive
   await settle(window, 8);
   assert.equal(bulk(), 0, 'no archive request for the head');
   assert.equal(doc.querySelector('.wfv-menu'), null, 'no ⋯ menu opened');
-  // The control: the same key on the row itself archives it.
   press(host.querySelector('a.runs-row'), 'e');
   await settle(window, 8);
   assert.equal(bulk(), 1);
@@ -245,6 +239,7 @@ test('app (D4): rounds of an archived run stay out of the active list once the a
 
 test('a group row with a PR draws no chip; a spans-projects list names the group; a usage-limit pause names the clock', async () => {
   const { GROUP_ROW_STATES, NOW } = await import('./fixtures/group-row-states.mjs');
+  const { dueTime } = await import('../src/shared/format.mjs');
   const item = (key, over = {}) => ({ ...GROUP_ROW_STATES.find((s) => s.key === key).item, groupName: 'worca-cc', ...over });
   const list = (rows, spansProjects) => render({ sections: [{ id: 'running', title: 'Running', count: rows.length, rows }], spansProjects, now: NOW, view: { show: 'all' } });
   const base = item('in-review');
@@ -252,6 +247,52 @@ test('a group row with a PR draws no chip; a spans-projects list names the group
   assert.equal(list([rv], false).querySelector('.runs-item.is-group .pr-chip'), null, 'no PR chip on the group row');
   assert.equal(list([rv], false).querySelector('.runs-row-rest').textContent.includes('worca-cc'), false);
   assert.match(list([rv], true).querySelector('.runs-row-rest').textContent, / · worca-cc$/);
-  const p = list([item('paused')], false).querySelector('.runs-row-rest').textContent;
-  assert.match(p, /usage limit, goes on at \d\d:\d\d/);
+  const reset = new Date(Date.now() + 2 * 86_400_000).toISOString();
+  const paused = item('paused');
+  paused.members = paused.members.map((mb, i) => (i === 2 ? { ...mb, run: { ...mb.run, limitResetAt: reset } } : mb));
+  const says = (row, words) => {
+    assert.equal(list([row], false).querySelector('.runs-row-rest').textContent, words);
+    assert.ok(listLine(row).endsWith(words), listLine(row));
+  };
+  says(paused, ` · usage limit, resets ${dueTime(reset)}`);
+  const resumesAt = (iso) => ({ ...paused, members: paused.members.map((mb, i) => (i === 2 ? { ...mb, resumesAt: iso } : mb)) });
+  const resume = new Date(Date.now() + 2 * 86_400_000 + 300_000).toISOString();
+  says(resumesAt(resume), ` · usage limit, resumes ${dueTime(resume)}`);
+  says(resumesAt(new Date(Date.now() - 60_000).toISOString()), ` · usage limit, resets ${dueTime(reset)}`);
+});
+
+test('a reviewer-stopped row: the line plus the whole reason is the tooltip, never markup; a person\'s stop has no tooltip', () => {
+  const stopped = (id, run) => hist(id, { status: 'stopped', run: { status: 'stopped', ...run } });
+  const model = buildRunsModel({ live: [], history: [
+    stopped('rv', { reviewStop: { reason: 'the plan said stop.' } }), stopped('rl', { reviewStop: { reason: 'x'.repeat(1200) } }),
+    stopped('rm', { reviewStop: { reason: '<img src=x onerror=1>' } }), stopped('rp', {})], now: NOW });
+  const host = render(model);
+  const sub = (id) => host.querySelector(`.runs-item[data-row-key$="${id}"] > a .runs-row-sub, .runs-item[data-row-key$="${id}"] .runs-row-sub`);
+  assert.equal(sub('rv').title, `${sub('rv').textContent}\nthe plan said stop.`);
+  assert.ok(!sub('rv').textContent.includes('plan said stop'));
+  const long = sub('rl').title;
+  assert.ok(long.startsWith(`${sub('rl').textContent}\n`));
+  assert.ok(long.includes('x'.repeat(1200)) && !long.includes('….'));
+  assert.ok(!sub('rl').textContent.includes('xxx'));
+  assert.equal(sub('rm').title, `${sub('rm').textContent}\n<img src=x onerror=1>.`);
+  assert.equal(host.querySelector('img'), null);
+  assert.equal(sub('rp').title, '');
+});
+
+test('a group row whose run the reviewer stopped: its line plus the whole reason is the tooltip; a person\'s stop has the line alone', () => {
+  const mk = (id, run) => ({ id, groupKind: 'chain', title: id, members: [
+    { position: 1, title: 'One', pipelineId: `${id}1`, kind: 'hist', run }] });
+  const reason = 'r'.repeat(1200);
+  const groups = [mk('grv', { status: 'stopped', reviewStop: { reason } }), mk('gpe', { status: 'stopped' })];
+  const history = [hist('grv1', { status: 'stopped', run: { status: 'stopped', reviewStop: { reason } } }), hist('gpe1', { status: 'stopped', run: { status: 'stopped' } })];
+  const host = render(buildRunsModel({ history, groups, now: NOW }));
+  const sub = (id) => host.querySelector(`.runs-item[data-row-key*="${id}"] .runs-row-sub`);
+  assert.equal(sub('grv').title, `${sub('grv').textContent}\n${reason}.`);
+  assert.equal(sub('gpe').title, sub('gpe').textContent);
+});
+
+test('a Runs row line with a tooltip stays on one line and cuts with an ellipsis', () => {
+  const rule = cssRules(readStyleCss()).find((r) => r.sel.split(',').map((x) => x.trim()).includes('.runs-row-sub[title]'));
+  assert.ok(rule, 'a rule for .runs-row-sub[title]');
+  for (const d of ['white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis']) assert.ok(rule.body.includes(d), d);
 });

@@ -1,7 +1,3 @@
-// Boot preamble = test/api-run-auto.test.mjs (WORCA_MOCK=1 keeps /api/run offline;
-// the mock classifier answers from recipes.mjs). Every test uses a FRESH project dir and
-// awaits its run's terminal state before the next POST, so "the newest pipelines row"
-// is always this test's run.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -11,7 +7,6 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { setHumanInLoop } from '../src/core/config.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -22,7 +17,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -47,14 +42,6 @@ const api = async (method, path, body) => {
   return { status: res.status, body: await res.json().catch(() => null) };
 };
 const newestRow = () => getDb().prepare('SELECT id, status, stepper FROM pipelines ORDER BY started_at DESC, rowid DESC LIMIT 1').get();
-/**
- * The newest pipelines row once `pred` holds, polling ≤ 60 s. `notId` is the row
- * that was newest BEFORE this test's POST: /api/run answers 200 before the new
- * row is inserted, so without it a `status === 'done'` wait could return the
- * previous test's already-settled row, leave THIS test's run alive, and let the
- * next test (or the after-hook's rm of the home) trip over it.
- */
-/** The text of `file` once it exists and matches `re`, polling ≤ 60 s like waitForRow. */
 async function waitForLog(file, re) {
   for (let i = 0; i < 600; i += 1) {
     if (existsSync(file)) {
@@ -74,7 +61,6 @@ async function waitForRow(pred, notId = null) {
   }
   throw new Error('timed out waiting for the pipelines row');
 }
-/** The id of the newest row right now (null on an empty table), for waitForRow's `notId`. */
 const newestId = () => newestRow()?.id ?? null;
 
 const withFlags = async (value, fn) => {

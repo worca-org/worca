@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { probeDelayMs, waitForNetwork, networkResumeEligible, createNetworkWatch, NETWORK_ACTOR } from '../src/core/network-wait.mjs';
 
-/** A clock whose sleep advances time instantly (and honours an abort). */
 function fakeClock(start = 0) {
   let t = start;
   return { now: () => t, sleep: async (ms, signal) => { if (!signal?.aborted) t += ms; }, advance: (ms) => { t += ms; } };

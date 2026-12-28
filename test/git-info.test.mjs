@@ -1,4 +1,3 @@
-// test/git-info.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -62,8 +61,6 @@ test('findPrForBranch branch search: argv, normalization, OPEN > MERGED > CLOSED
       });
       const pr = await findPrForBranch({ projectDir: '/repo', head: 'worca-cc/feat-1' });
       assert.deepEqual(pr, { state: 'MERGED', url: 'https://gh/x/pull/9', number: 9, isDraft: false, mergeable: 'UNKNOWN' });
-      // Queries by head, includes merged/closed, scans up to 30 matches; the same call reads
-      // whether each PR is a draft and merges cleanly (the Runs list's PR glyph).
       assert.deepEqual(seen, [[
         'gh', 'pr', 'list', '--head', 'worca-cc/feat-1',
         '--state', 'all', '--json', 'number,state,url,isDraft,mergeable', '--limit', '30',
@@ -79,7 +76,6 @@ test('findPrForBranch branch search: argv, normalization, OPEN > MERGED > CLOSED
       rows = [{ number: 5, state: 'OPEN', url: 'https://gh/x/pull/5', isDraft: false, mergeable: 'MERGEABLE' }];
       assert.deepEqual(await findPrForBranch({ projectDir: '/r', head: 'b' }),
         { state: 'OPEN', url: 'https://gh/x/pull/5', number: 5, isDraft: false, mergeable: 'MERGEABLE' });
-      // An older gh (or a stub) that answers without the fields: not a draft, mergeability unknown.
       rows = [{ number: 6, state: 'OPEN', url: 'https://gh/x/pull/6' }];
       assert.deepEqual(await findPrForBranch({ projectDir: '/r', head: 'b' }),
         { state: 'OPEN', url: 'https://gh/x/pull/6', number: 6, isDraft: false, mergeable: 'UNKNOWN' });
@@ -93,11 +89,10 @@ test('findPrForBranch branch search: argv, normalization, OPEN > MERGED > CLOSED
       gitInfo.reset();
     } },
     { name: 'findPrForBranch prefers OPEN, then MERGED, over a newer CLOSED PR', run: async () => {
-      // A newer CLOSED PR must NOT mask an older MERGED one (requirement is "open or merged").
       gitInfo.setRunner(() => Promise.resolve({
         ok: true,
         stdout: JSON.stringify([
-          { number: 30, state: 'CLOSED', url: 'https://gh/x/pull/30' }, // newest
+          { number: 30, state: 'CLOSED', url: 'https://gh/x/pull/30' },
           { number: 12, state: 'MERGED', url: 'https://gh/x/pull/12' },
         ]),
         stderr: '', code: 0,
@@ -119,7 +114,6 @@ test('findPrForBranch branch search: argv, normalization, OPEN > MERGED > CLOSED
       gitInfo.reset();
     } },
     { name: 'findPrForBranch ignores closed-only PRs (returns null)', run: async () => {
-      // Only a closed/declined PR exists -> "no active PR" -> the button should re-appear.
       gitInfo.setRunner(() => Promise.resolve({
         ok: true,
         stdout: JSON.stringify([{ number: 1, state: 'CLOSED', url: 'https://gh/x/pull/1' }]),
@@ -129,11 +123,10 @@ test('findPrForBranch branch search: argv, normalization, OPEN > MERGED > CLOSED
       gitInfo.reset();
     } },
     { name: 'findPrForBranch includeClosed: the newest closed PR when no open or merged one exists', run: async () => {
-      // The Runs list draws a PR dropped without merging; every other caller keeps null.
       gitInfo.setRunner(() => Promise.resolve({
         ok: true,
         stdout: JSON.stringify([
-          { number: 3, state: 'CLOSED', url: 'https://gh/x/pull/3', isDraft: true },   // newest
+          { number: 3, state: 'CLOSED', url: 'https://gh/x/pull/3', isDraft: true },
           { number: 1, state: 'CLOSED', url: 'https://gh/x/pull/1' },
         ]),
         stderr: '', code: 0,
@@ -155,7 +148,6 @@ test('findPrForBranch branch search: argv, normalization, OPEN > MERGED > CLOSED
       gitInfo.setRunner(() => Promise.resolve({ ok: true, stdout: 'not json', stderr: '', code: 0 }));
       assert.equal(await findPrForBranch({ projectDir: '/r', head: 'b' }), null);
 
-      // Empty stdout is treated as "[]" (no PR), not an error.
       gitInfo.setRunner(() => Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 }));
       assert.equal(await findPrForBranch({ projectDir: '/r', head: 'b' }), null);
 
@@ -172,7 +164,6 @@ test('lookupPrForBranch tells a failed lookup apart from no PR', async () => {
   const ok = (v) => ({ ok: true, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '', code: 0 });
   const merged = { number: 12, state: 'MERGED', url: 'https://gh/x/pull/12', isDraft: false, mergeable: 'UNKNOWN' };
   const prUrl = 'https://github.com/o/r/pull/7';
-  // Stub by call: the PR-URL view, the verdict view (other --json fields) and the branch list.
   const stub = ({ view, verdict, list }) => gitInfo.setRunner((cmd, args) => {
     if (args[1] === 'list') return Promise.resolve(list);
     if (args[1] === 'view' && args.includes(PR_FIELDS)) return Promise.resolve(view);
@@ -253,15 +244,14 @@ test('commitsAhead in a ref snapshot: remembered per commit ids, asked again onc
     revs.push(args.at(-1));
     return Promise.resolve({ ok: true, stdout: '2\n', stderr: '', code: 0 });
   });
-  // three refreshes, each its own scope (one request each): git counts once
   for (let i = 0; i < 3; i += 1) assert.equal(await withRefSnapshot(() => commitsAhead('/r', 'main', 'f')), 2);
   assert.deepEqual(revs, ['main..f']);
-  tip = C;                                                    // a commit on the branch: a new id, so git is asked again
+  tip = C;
   assert.equal(await withRefSnapshot(() => commitsAhead('/r', 'main', 'f')), 2);
   assert.equal(revs.length, 2);
   assert.equal(await withRefSnapshot(() => commitsAhead('/r', 'main', 'same')), 0, 'equal tips are 0 without rev-list');
   assert.equal(revs.length, 2);
-  await commitsAhead('/r', 'main', 'f');                     // outside a scope every call asks git
+  await commitsAhead('/r', 'main', 'f');
   assert.equal(revs.length, 3);
   gitInfo.reset();
 });
@@ -282,7 +272,6 @@ test('readPrBody / editPrBody use gh pr view --json body / gh pr edit --body', a
   gitInfo.reset();
 });
 
-// ── commitFilesSince (Requirements A7: files changed since a brief's commit) ──────────────
 import { commitFilesSince } from '../src/core/git-info.mjs';
 import { mkdtempSync as mkTmp, rmSync as rmTmp, writeFileSync as wf } from 'node:fs';
 import { tmpDir } from './helpers/tmp.mjs';

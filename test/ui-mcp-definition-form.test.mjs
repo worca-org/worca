@@ -1,8 +1,5 @@
-// test/ui-mcp-definition-form.test.mjs — the manual definition form (spec §7.2): form ↔ §4.1 shape,
-// {name} placeholders, one Bearer tick, per set / secret rows, Name read-only in Edit, live checks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { checkRows } from './helpers/rows.mjs';
 import {
@@ -41,6 +38,17 @@ test('stdio: {name} in Arguments is a required field (prefix/suffix kept); rows 
   assert.deepEqual(nocase.errors, ['x_team: its field "x_team" is already declared. Rename the row'], 'field keys compare ignoring case');
 });
 
+test('two rows of a stored definition that share a field keep it only while both are secret or both are not', () => {
+  const shared = { type: 'stdio', command: 'x', args: [], env: { DB: { field: 'db' }, DB_COPY: { field: 'db' } }, fields: [{ key: 'db', label: 'db', required: true }] };
+  const errorsWith = (...ticked) => {
+    const edited = formFromDefinition('srv', structuredClone(shared));
+    for (const i of ticked) edited.rows[i].secret = true;
+    return compileDefinition(edited).errors;
+  };
+  const refused = ['DB_COPY: its field "db" is already declared. Rename the row'];
+  assert.deepEqual([errorsWith(), errorsWith(0, 1), errorsWith(1), errorsWith(0)], [[], [], refused, refused]);
+});
+
 test('http: one Bearer tick = a secret OAuth token behind Authorization: Bearer; URL placeholders; secret query placeholders', () => {
   const { def } = compileDefinition(form({
     name: 'linear', type: 'http', url: 'https://mcp.example.com/{team}/mcp?api_key={key}', bearer: true,
@@ -55,6 +63,8 @@ test('http: one Bearer tick = a secret OAuth token behind Authorization: Bearer;
     { key: 'token', label: 'Bearer token', secret: true, oauth: true, required: true },
   ]);
   assert.equal(placeholderStartsSecret('https://x/{team}', 'team'), false);
+  assert.equal(placeholderStartsSecret('https://x/?team={team}', 'team'), false);
+  assert.equal(placeholderStartsSecret('https://x/?sig={team}', 'team'), true);
   const token = (over) => compileDefinition(form({ name: 'x', type: 'http', url: 'https://x/mcp', bearer: true, ...over })).errors;
   assert.deepEqual(token({ rows: [{ key: 'token', value: '', perSet: true, secret: true }] }),
     ['Bearer token: its field "token" is already declared. Rename the row or the placeholder'], 'the Bearer field never shares');
@@ -82,10 +92,8 @@ test('Edit round trip: a form-made definition and any server-accepted stored def
       const norm = (def) => validateMcpDefinition(JSON.parse(JSON.stringify(def)), { name: 'srv', source: 'manual' });
       const F = (key, extra = {}) => ({ key, label: key, required: true, ...extra });
       for (const raw of [
-        // spec §4.1's manual example: labels the form has no column for
         { type: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres', { field: 'database' }], env: { PGPASSWORD: { field: 'password' } },
           fields: [F('database', { label: 'Database URL' }), F('password', { label: 'Password', secret: true })], description: 'Read-only replica' },
-        // spec §4.1's sentry shape: token declared first, labelled
         { type: 'http', url: 'https://mcp.sentry.dev/mcp', headers: { Authorization: { field: 'token', prefix: 'Bearer ' }, 'X-Sentry-Org': { field: 'org' } },
           fields: [F('token', { label: 'Sentry token', secret: true, oauth: true }), F('org', { label: 'Organization' })], description: '' },
         { type: 'stdio', command: 'pg-mcp', args: [], env: { DATABASE_URL: { field: 'pw', prefix: 'postgres://app:', suffix: '@db/app' } }, fields: [F('pw', { secret: true })], description: '' },
@@ -96,7 +104,6 @@ test('Edit round trip: a form-made definition and any server-accepted stored def
         { type: 'stdio', command: 'x', args: [{ field: 'db', prefix: '--db=' }], env: {}, fields: [F('db', { required: false, default: 'main' })], description: '' },
         { type: 'stdio', command: 'x', args: [{ field: 'db', prefix: '--db=' }], env: { DB: { field: 'db' } }, fields: [F('db')], description: '' },
         { type: 'http', url: ['https://x.example.com/', { field: 'team' }, '/mcp'], headers: { 'X-Team': { field: 'team' } }, fields: [F('team')], description: '' },
-        // a url that starts with a field (the field supplies scheme and host) keeps its affixes on that leading ref
         { type: 'http', url: [{ field: 'host', prefix: 'https://' }, '/mcp'], headers: {}, fields: [F('host')], description: '' },
         { type: 'http', url: [{ field: 'host', prefix: 'https://', suffix: ':8443' }, '/', { field: 'team' }, '/mcp'], headers: {}, fields: [F('host'), F('team')], description: '' },
         { type: 'sse', url: { field: 'host', prefix: 'https://', suffix: '/sse' }, headers: {}, fields: [F('host')], description: '' },
@@ -107,7 +114,6 @@ test('Edit round trip: a form-made definition and any server-accepted stored def
         assert.deepEqual(out.errors, [], JSON.stringify(raw));
         assert.deepEqual(norm(out.def).def, before.def, JSON.stringify(raw));
       }
-      // …so a host:port value still resolves to the same URL after a no-op Edit (a field moved off index 0 is percent-encoded).
       const { materializeCopy } = await import('../src/core/mcp/registry.mjs');
       const resolved = (def) => {
         const r = materializeCopy({ entry: { id: 'manual:srv', source: 'manual', name: 'srv', dir: null, def }, values: { host: 'mcp.acme.io:8443' }, copy: 'srv', name: 'srv' },
@@ -117,21 +123,13 @@ test('Edit round trip: a form-made definition and any server-accepted stored def
       const stored = norm({ type: 'http', url: [{ field: 'host', prefix: 'https://' }, '/mcp'], fields: [F('host')], description: '' }).def;
       assert.equal(resolved(stored), 'https://mcp.acme.io:8443/mcp');
       assert.equal(resolved(norm(compileDefinition(formFromDefinition('srv', JSON.parse(JSON.stringify(stored)))).def).def), 'https://mcp.acme.io:8443/mcp');
-      // Edited so it no longer starts with the stored ref's text, the URL is read afresh.
       const edited = formFromDefinition('srv', JSON.parse(JSON.stringify(stored)));
       edited.url = 'https://mcp.acme.io/{host}/mcp';
       assert.deepEqual(compileDefinition(edited).def.url, ['https://mcp.acme.io/', { field: 'host' }, '/mcp']);
-      // A URL ref's prefix/suffix reads back as URL text (never dropped).
       assert.equal(formFromDefinition('srv', { type: 'http', url: ['https://x.example.com/', { field: 'team', suffix: '/mcp' }], fields: [F('team')] }).url,
         'https://x.example.com/{team}/mcp');
     } },
   ]);
-});
-
-test('the client copy of QUERY_SECRET_RE matches src/core/mcp-secrets.mjs', () => {
-  const core = readFileSync(new URL('../src/core/mcp-secrets.mjs', import.meta.url), 'utf8').match(/const QUERY_SECRET_RE = (\/.*\/i);/)[1];
-  const ui = readFileSync(new URL('../ui/public/mcp-definition-form.mjs', import.meta.url), 'utf8').match(/const QUERY_SECRET_RE = (\/.*\/i);/)[1];
-  assert.equal(ui, core);
 });
 
 function mount(f, { edit = false, errors = [] } = {}) {

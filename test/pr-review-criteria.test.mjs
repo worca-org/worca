@@ -46,7 +46,6 @@ test("defaults: no person's name, handle or home path", () => {
     /\bapprov/i,
   ];
   for (const file of walk(ROOT)) {
-    // No tripwire pattern carries a literal @sha256 or @v pin today; none is allowed by name here.
     const text = readFileSync(file, 'utf8');
     for (const rx of forbidden) assert.doesNotMatch(text, rx, `${file} matches ${rx}`);
   }

@@ -1,4 +1,3 @@
-// test/ask-command-card.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -20,7 +19,7 @@ test('a running command: the command, a live tail, a Stop button', () => {
   assert.equal(stop.hidden, false);
   stop.click();
   assert.deepEqual(stops, ['t-0000000001']);
-  assert.equal(stop.disabled, true);                      // one click
+  assert.equal(stop.disabled, true);
 });
 
 test('ended: exit pill, no Stop; a failure is red, a cap stop says so', () => {
@@ -122,7 +121,6 @@ test('the folder label shows the command\'s terminal tab (onShow with the sessio
   assert.deepEqual(shown, ['t-0000000001']);
 });
 
-// Command summaries (#911): the one-line row mode.
 const SUM = { ...CARD, summary: 'Syncing the latest code from dev', command: 'git checkout dev && git pull --ff-only origin dev' };
 
 test('summary mode: one row, green dot and the time after exit 0; no kicker, no exit chip (#911)', () => {
@@ -326,11 +324,13 @@ test('commandTokens: first word per segment, operators, flags, quoted strings; j
 
 test('commandSpans: text only, never HTML', () => {
   const doc = dom();
-  const code = doc.createElement('code');
-  code.append(...commandSpans(doc, 'echo <img src=x onerror=alert(1)> | cat'));
-  assert.equal(code.querySelector('img'), null);
-  assert.equal(code.textContent, 'echo <img src=x onerror=alert(1)> | cat');
-  assert.ok([...code.querySelectorAll('*')].every((n) => n.tagName === 'SPAN' && n.children.length === 0));
+  for (const cmd of ['echo <img src=x onerror=alert(1)> | cat', 'echo "<img src=x onerror=alert(1)>" | cat']) {
+    const code = doc.createElement('code');
+    code.append(...commandSpans(doc, cmd));
+    assert.equal(code.querySelector('img'), null, cmd);
+    assert.equal(code.textContent, cmd);
+    assert.ok([...code.querySelectorAll('*')].every((n) => n.tagName === 'SPAN' && n.children.length === 0));
+  }
 });
 
 test('summary mode: opening the row shows the output directly (no inner Output toggle), pinned to the end', () => {

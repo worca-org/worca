@@ -1,5 +1,3 @@
-// plugins/pr-review/measure/report.mjs — the measurement report as Markdown. Pure; no I/O.
-
 const num = (n) => (n === null || n === undefined ? 'not measured' : n.toFixed(2));
 const usd = (n) => (n === null || n === undefined ? 'not measured' : `$${n.toFixed(2)}`);
 const cell = (s) => String(s).replace(/\|/g, '\\|').replace(/\s+/g, ' ');
@@ -34,7 +32,6 @@ function barLine(c) {
   return `- ${c.pass ? 'pass' : 'fail'}: ${name} ${show(c.value)}, ${side} ${limit} asked`;
 }
 
-/** `report.json`'s content → `report.md`. */
 export function renderReportMd(report) {
   const t = report.totals;
   const n = t.counts;

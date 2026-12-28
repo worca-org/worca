@@ -1,5 +1,3 @@
-// test/engine-mock-run.test.mjs — a Codex run makes no Claude call (cascading-settings-design.md D8):
-// a whole mock run, its title included, records only codex spawns.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

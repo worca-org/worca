@@ -1,9 +1,3 @@
-// test/bridge-view-openrouter.test.mjs
-// The model editor's OpenRouter routing (docs/models.md › OpenRouter): under
-// Connection › Advanced, fallback models, provider order, allow-fallbacks and
-// sort — shown only for an openai chat-completions entry whose base URL (its
-// own, else the provider's) is OpenRouter's, round-tripped through
-// set/collect, and never collected for any other endpoint.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -66,7 +60,6 @@ test('OpenRouter routing: follows the provider\'s base URL when the entry has no
   assert.equal(gw.querySelector('.mv-conn-or').hidden, true);
   assert.equal(collectConnection(gw).upstream.openrouter, undefined, 'a hidden block is never stored');
 
-  // Typing an OpenRouter base URL reveals it; switching to the Responses API hides it again.
   gw.querySelector('.mv-conn-baseurl').value = 'https://openrouter.ai/api/v1';
   applyConnectionMode(gw);
   assert.equal(gw.querySelector('.mv-conn-or').hidden, false);

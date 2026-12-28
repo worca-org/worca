@@ -1,7 +1,3 @@
-// test/office-lite-docx.test.mjs — the simplified preview's .docx path (ui/public/artifacts/office-docx.mjs): docx-preview renders
-// into an inert document, its HTML goes through DOMPurify (blob: URLs of this render only), its CSS through scopeDocxCss,
-// and image references are budgeted before docx-preview sees the archive. jsdom with scripts evaluated outside-only (the
-// vendor UMD files), real DOMPurify from node_modules.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -189,7 +185,6 @@ test('T-D8 imageRefBudget: 40 references to one 64 KB picture count 2.5 MB; past
   const zip = await openCappedZip(s.JSZip, fixture('refs.docx'), tight);
   await assert.rejects(renderDocx({ zip, docx: spy, createDOMPurify, win: s.win, limits: tight }), (e) => e instanceof OfficeLiteError && e.code === 'EXPANDS');
   assert.equal(parses, 0);
-  // The picture stored under a backslash name, which docx-preview's loader also finds: still counted.
   const bs = await NodeZip.loadAsync(fixture('refs.docx'));
   const media = Object.keys(bs.files).find((n) => n.startsWith('word/media/') && !bs.files[n].dir);
   bs.file(media.replace(/\//g, '\\'), await bs.file(media).async('uint8array'), { createFolders: false });
@@ -210,8 +205,6 @@ test('T-D8 imageRefBudget: 40 references to one 64 KB picture count 2.5 MB; past
 });
 
 const CT_NS = 'http://schemas.openxmlformats.org/package/2006/content-types';
-/** memo.docx with its [Content_Types].xml and its one picture's bytes replaced; `target` rewrites the picture's
- *  relationship target, `backslash` stores the picture under its backslash name. */
 async function memoWith({ types, image, target, backslash = false }) {
   const z = await NodeZip.loadAsync(fixture('memo.docx'));
   z.file('[Content_Types].xml', `<?xml version="1.0"?><Types xmlns="${CT_NS}">${types}</Types>`);
@@ -249,8 +242,6 @@ test('T-D9 a picture blob never takes the type the document declares: a raster t
     assert.ok(out.vendor.created.length > 0, 'docx-preview made the blob');
     for (const t of out.vendor.types) assert.equal(t, 'application/octet-stream', `${types} / ${image}`);
   }
-  // Paths docx-preview loads under another name than the entry's: a target resolving to a leading-slash path (its get()
-  // strips one `/`, blobToURL compares the raw path) and a picture stored under its backslash name.
   for (const over of [{ target: '//docx//word/media/image1.png' }, { target: 'http://docx//word/media/image1.png' }, { backslash: true }]) {
     const out = await renderBytes(await memoWith({ types: html, image: '<html><script>alert(1)</script></html>', ...over }));
     assert.ok(out.vendor.created.length > 0, `docx-preview made the blob: ${JSON.stringify(over)}`);
@@ -287,7 +278,8 @@ test('T-D10 imageRefBudget counts every relationship a reference names, resolved
     `Type="${REL}/image" Target="..//word/media/big.png"`,
     `Type="${REL}/image" Target="media/big.png" TargetMode="External"`,
   ]) assert.throws(run(attrs), expands, attrs);
-  // Two relationships with one Id: docx-preview loads the first (rels.find), so the first is what is budgeted.
+  assert.throws(run(`Type="${REL}/image" Target="//docx///word/media/big.png"`, { media: '/word/media/big.png' }), expands,
+    'an entry name that starts with a slash: docx-preview strips one slash of the target, not all');
   const dup = new Map([['word/document.xml', doc], ['word/_rels/document.xml.rels', '<Relationships xmlns="urn:r">'
     + `<Relationship Id="rBig" Type="${REL}/image" Target="media/big.png"/><Relationship Id="rBig" Type="${REL}/image" Target="media/tiny.png"/></Relationships>`]]);
   assert.throws(() => imageRefBudget(dup, (n) => ({ 'word/media/big.png': big, 'word/media/tiny.png': 1 })[n] || 0, win.DOMParser, tight,

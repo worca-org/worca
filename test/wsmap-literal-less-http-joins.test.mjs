@@ -1,7 +1,3 @@
-// test/wsmap-literal-less-http-joins.test.mjs — M6 shape 6, the catalog half (spec §6.3 step 5): an http consume whose
-// path has no literal segment (`GET /`, `GET /{}`) names no route. It joins only through a host that names a member
-// (C28, `strict`); an outside host, a localhost port or a Feign service id never lands it on whichever member happens
-// to serve `GET /` or `GET /{}` (a mounted Express router). A path with a literal segment still joins by norm.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorkspace } from './helpers/wsmap-fixtures.mjs';
@@ -9,7 +5,6 @@ import { extractWorkspace } from '../src/core/workspace-map/extract.mjs';
 import { buildCatalog } from '../src/core/workspace-map/catalog.mjs';
 import { joinMap } from '../src/core/workspace-map/join.mjs';
 
-/** extract → catalog → join over a fresh workspace (static facts only) → sorted 'from -> to norm (confidence)'. */
 async function edges(spec) {
   const w = await makeWorkspace(spec);
   try {
@@ -18,7 +13,6 @@ async function edges(spec) {
     return map.edges.filter((e) => e.kind !== 'pkg').map((e) => `${e.from} -> ${e.to} ${e.norm} (${e.confidence})`).sort();
   } finally { await w.cleanup(); }
 }
-// a router mounted elsewhere serves `GET /` and `GET /{}` — the member every placeholder-only call used to land on
 const USERS_SVC = { 'package.json': '{ "name": "users-svc" }\n', 'src/users.js': "const express = require('express');\nconst router = express.Router();\nrouter.get('/', listUsers);\nrouter.get('/:id', getUser);\nrouter.get('/users/:id', getUser);\nmodule.exports = router;\n" };
 
 test('M6 shape 6: a call with no literal path segment joins only through a host naming a member — never an outside host or localhost; a literal path and a topic still join', async () => {

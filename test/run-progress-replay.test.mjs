@@ -1,6 +1,3 @@
-// test/run-progress-replay.test.mjs — Known bug 3: over a recorded run the bar moves only on events and never back.
-// Regenerate after a deliberate engine change (review the diff):
-//   UPDATE_RUN_REPLAY=1 WORCA_HOME=$(mktemp -d) node --test test/run-progress-replay.test.mjs
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -29,7 +26,6 @@ async function record() {
     stepper ||= s.stepper;
     const f = { status: s.status, steps: (s.steps || []).map((r) => pick(r, ROW_KEYS)), active: s.active || [],
       endReached: s.endReached === true,
-      // Only what runProgress reads: a token's `path` is an absolute temp path and must never land in the fixture.
       tokens: Object.fromEntries(Object.entries(s.tokens || {}).map(([k, t]) => [k, { seq: t.seq, firedAt: t.firedAt }])),
       progressFacts: s.progressFacts || null,
       pendingQuestion: pq ? { kind: pq.kind, questions: pq.questions || [] } : null };
@@ -49,7 +45,7 @@ useTempHome(after);
 before(async () => {
   home = tmpDir('worca-replay-home-');
   process.env.HOME = home; process.env.USERPROFILE = home;
-  process.env.WORCA_MAX_PARALLEL = '4';           // as test/seed-traces.test.mjs pins it, so a re-record is stable
+  process.env.WORCA_MAX_PARALLEL = '4';
 });
 after(async () => {
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -72,7 +68,6 @@ test('recorded wf_default run: the fill never decreases and moves only on an eve
       assert.ok(p.fraction >= last.fraction, `frame ${i}: ${p.fraction} < ${last.fraction}`);
       for (let s = 0; s < 4; s++) assert.ok(p.fill[s] >= last.fill[s], `frame ${i}: section ${s} went back`);
     }
-    // No event, only time: the same frame an hour later gives the same fill and the same line.
     const a = runModel(st, { memo: { ...memo }, now: Date.parse('2026-10-18T10:00:00Z'), timeZone: 'UTC' });
     const b = runModel(st, { memo: { ...memo }, now: Date.parse('2026-10-18T11:00:00Z'), timeZone: 'UTC' });
     assert.equal(a.progress.fraction, b.progress.fraction, `frame ${i}: moved on time`);

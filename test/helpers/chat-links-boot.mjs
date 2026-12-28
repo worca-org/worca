@@ -1,14 +1,13 @@
-// test/helpers/chat-links-boot.mjs — the shared boot and fixtures of ui-chat-links-app.test.mjs and ui-chat-links-app-panel.test.mjs (split to keep each host file near 12 tests).
 import assert from 'node:assert/strict';
-// Static, so its afterEach (each test's jsdom window released, its timers stopped) is a file-level hook.
 import { bootChat, ok } from './chat-panel-boot.mjs';
+import { sleep } from './wait.mjs';
 
 export const PK = 'app-0000aaaa';
 export const TID = 'ask_0000c11c';
 export const realMarkdown = async () => ({ marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default });
 export const ANSWER = 'See src/a.js:12, [the docs](https://docs.example.org/x), [repo](https://github.com/a/b), [dev](http://localhost:5173/), [home](http://localhost:4317/#runs), [pdf](http://localhost:4317/api/x/file.pdf) and [mail](mailto:a@b.c).';
 export const TEXT40 = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
-export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+export const wait = sleep;
 export const until = async (fn, tries = 200) => { for (let i = 0; i < tries; i++) { if (fn()) return true; await wait(5); } return false; };
 
 export async function boot({ url = `http://localhost:4317/#chat/${TID}`, settings = () => ({}), settingsDelay = 0, frame = () => ({ framable: null }),
@@ -53,7 +52,6 @@ export async function boot({ url = `http://localhost:4317/#chat/${TID}`, setting
   return { ...ctx, doc, rec, link, clickLink, items, model };
 }
 
-// One files card holding every kind a card shows (row 12b / 12c / 12e).
 export const KIND_ITEMS = [
   ['report.pdf', 'pdf', 'application/pdf'], ['deck.docx', 'office', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
   ['notes.md', 'markdown', 'text/markdown'], ['data.csv', 'csv', 'text/csv'], ['data.json', 'json', 'application/json'],
@@ -62,7 +60,6 @@ export const KIND_ITEMS = [
 ].map(([name, kind, mime], i) => ({ attId: `att_0000000${i}`, name, kind, mime, bytes: 120 }));
 export const KIND_CARD = { kind: 'card', id: 'card_00000001', state: 'shown', card: { type: 'files', title: 'Every kind', items: KIND_ITEMS } };
 export const IMAGES = new Set(['image', 'svg']);
-/** Click each item's main control in turn; → per item 'popup' or the new Files tab's attKind. The pop-up is closed after each. */
 export async function clickEveryKind(a) {
   const seen = [];
   for (const item of KIND_ITEMS) {

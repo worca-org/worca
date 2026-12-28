@@ -1,21 +1,4 @@
 #!/usr/bin/env node
-// tools/workspace-map-eval.mjs
-// Precision / recall of a workspace map against labelled truth (spec D18). Offline: no LLM,
-// no network. Reads worca's database only to resolve a run id or a workspace's overrides —
-// set WORCA_HOME when you want a home other than your own.
-//
-//   node tools/workspace-map-eval.mjs --map <file|runFolder|runId> --labels <labels.json> [--json]
-//   node tools/workspace-map-eval.mjs --map <file|runFolder|runId> --overrides <workspaceId> [--json]
-//   node tools/workspace-map-eval.mjs --map <file|runFolder|runId> --init <labels.json>
-//
-// --map      a workspace-map.json file (a stored map_json doc { map, synthesis } too), a run
-//            folder, or the id of a Workspace scan run (its run folder's workspace-map.json);
-//            only an id-shaped argument is looked up in the database.
-// --labels   a labels doc: { version: 1, workspace, edges: [{ from, to, kind, key?, truth }] }
-// --overrides score against a workspace's review: confirmed = true, rejected = false,
-//            manual = true (a relation the scan missed)
-// --init     write a labels template for the map (truth: null everywhere); never overwrites
-// Exit: 0 report printed / template written; 2 usage or input error.
 
 import { realpathSync } from 'node:fs';
 import { readFile, writeFile, stat } from 'node:fs/promises';
@@ -24,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { evaluate, labelsFromMap, labelsFromOverrides, formatReport } from '../src/core/workspace-map/eval.mjs';
-import { findPipelineRowById, runDirForRow } from '../src/core/artifacts.mjs';
+import { findPipelineRowById, runDirForRow } from '../src/core/runs/run-rows.mjs';
 import { readWorkspaceMap, isWorkspaceMap, WORKSPACE_KEY_RE } from '../src/core/workspaces.mjs';
 import { WORKSPACE_MAP_FILE } from '../src/core/workspace-scan-run.mjs';
 
@@ -33,16 +16,13 @@ export const USAGE = 'usage: node tools/workspace-map-eval.mjs --map <file|runFo
 
 class InputError extends Error {}
 
-/** A run id (8 hex) or a run folder name ending in -<id>: the only --map values worth a DB lookup. */
 const RUN_ID_RE = /^(?:[\w.-]*-)?[0-9a-f]{8}$/i;
 
 async function kindOf(p) {
   try { const s = await stat(p); return s.isFile() ? 'file' : s.isDirectory() ? 'dir' : null; } catch { return null; }
 }
-/** JSON.parse that tolerates a UTF-8 BOM (Windows editors write one). */
 const parseJson = (text) => JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
 
-/** --map: a file, a run folder, else a run id -> <run folder>/workspace-map.json. */
 export async function loadMap(arg) {
   let text;
   const kind = await kindOf(arg);
@@ -78,11 +58,6 @@ async function loadOverrides(id) {
   return stored.overrides;
 }
 
-/**
- * @param {string[]} argv
- * @param {{out?: {write:Function}, err?: {write:Function}}} [io]
- * @returns {Promise<number>} exit code
- */
 export async function main(argv, { out = process.stdout, err = process.stderr } = {}) {
   let values;
   try {
@@ -108,7 +83,6 @@ export async function main(argv, { out = process.stdout, err = process.stderr } 
     if (values.init !== undefined) {
       const template = labelsFromMap(map);
       try {
-        // 'wx': refuses atomically when anything is at that path (never overwrites a labelled file).
         await writeFile(values.init, `${JSON.stringify(template, null, 2)}\n`, { flag: 'wx' });
       } catch (e) {
         throw new InputError(e && e.code === 'EEXIST'
@@ -133,8 +107,6 @@ export async function main(argv, { out = process.stdout, err = process.stderr } 
   }
 }
 
-/** True when this file is the process entry — compared by real path, so a symlinked checkout
- *  path (macOS /tmp -> /private/tmp) still runs main(). */
 function invokedDirectly() {
   if (!process.argv[1]) return false;
   try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }

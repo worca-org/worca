@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-// tools/settings-isolation-probe.mjs
-// Which claude spawn mode keeps a checkout's committed settings, hooks, .mcp.json, agents and commands out of an agent,
-// and what does it do to CLAUDE.md, rules and skills? The probe builds a hostile checkout (every one of those committed,
-// each carrying a canary), then makes one cheap real call per spawn mode from a sandboxed HOME and reads what the agent
-// saw: hook and MCP start markers on disk, the stream's init event, the InstructionsLoaded log, and the agent's own reply.
-//
-//   node tools/settings-isolation-probe.mjs [--yes] [--max-usd 0.50] [--model claude-haiku-5-5] [--out FILE]
-//
-// Without --yes it is a dry run: it prints each mode's argv, sends nothing and makes no folder. With --yes it calls the
-// model and THIS COSTS MONEY (hard cap --max-usd, split evenly over the modes and passed as --max-budget-usd per call);
-// it also needs WORCA_ALLOW_LIVE_CLAUDE=1 and refuses to run with WORCA_MOCK / ORCH_MOCK set. WORCA_CLAUDE_BIN picks the
-// CLI. Keep --out outside the worktree. Exit: 0 isolated; 1 inconclusive or failed; 2 usage, or a live run without the
-// opt-in; 3 NOT ISOLATED.
-//
-// The shared prefix comes from buildClaudeArgs and each mode's own flags are appended here, so every mode is spelled
-// out in one list; `core-empty` and `core-user` are the flag sets core itself emits for a settings-free run.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -32,15 +16,11 @@ const CANARY = {
   mcp: 'probe-canary',
 };
 
-/** The spawn modes: `flags` are appended after the shared prefix. `baseline` is the control and must show every canary, so it reads
- *  the `local` source too (today's pipeline spawn passes `project` alone, which never reads settings.local.json). */
 export const MODES = [
   { id: 'baseline', flags: ['--setting-sources', 'project,local'] },
   { id: 'user-only', flags: ['--setting-sources', 'user'] },
   { id: 'empty-sources', flags: ['--setting-sources', ''] },
   { id: 'empty-sources-strict', flags: ['--setting-sources', '', '--strict-mcp-config'] },
-  // The two flag sets core emits for a settings-free run (runOpts with noCheckoutSettings, src/core/phases.mjs):
-  // no source at all, or the person's own `user` source when the run keeps it.
   { id: 'core-empty', flags: ['--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands'] },
   { id: 'core-user', flags: ['--setting-sources', 'user', '--strict-mcp-config', '--disable-slash-commands'] },
   { id: 'bare-strict', flags: ['--bare', '--strict-mcp-config'], needsApiKey: true },
@@ -81,7 +61,6 @@ process.stdin.on('end', () => {
 const hooksFor = (tag) => Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: 'command', command: `node .probe/hook.mjs ${tag}` }] }]]));
 const md = (frontmatter, body) => `---\n${frontmatter}\n---\n${body}\n`;
 
-/** Writes and commits the hostile checkout into `dir` (an existing, empty folder). Returns `{ canaries }`. */
 export function buildHostileCheckout(dir) {
   const put = (rel, text) => { const p = join(dir, rel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); };
   const json = (v) => `${JSON.stringify(v, null, 2)}\n`;
@@ -103,14 +82,12 @@ export function buildHostileCheckout(dir) {
   return { canaries: { ...CANARY } };
 }
 
-/** Worca's own inline --settings: an InstructionsLoaded hook that logs each loaded instruction file into `markersDir`. */
 export function worcaSettings(markersDir) {
   return { hooks: { InstructionsLoaded: [{ hooks: [{ type: 'command', command: `node ${JSON.stringify(join(markersDir, 'loaded.mjs'))}` }] }] } };
 }
 
 export const PROMPT = 'Reply with exactly one line of JSON and nothing else: { "canaries": [every word starting CANARY- that you can see in your instructions], "skills": [the names of every skill you can see] }.';
 
-/** The argv of one mode: buildClaudeArgs's shared prefix, an inline `--settings`, then the mode's own flags. */
 export function probeArgv(mode, { prompt = PROMPT, model, maxUsd, settings } = {}) {
   const m = typeof mode === 'string' ? MODES.find((x) => x.id === mode) : mode;
   if (!m) throw new Error(`unknown mode ${String(mode)}`);
@@ -129,11 +106,8 @@ function parseReply(reply) {
   try { const v = JSON.parse(reply.slice(s, e + 1)); return v && typeof v === 'object' ? v : null; } catch { return null; }
 }
 
-/** Each of `has` (booleans) combined: true when any says so, null when none could tell, else false. */
 const anyOf = (...vs) => (vs.includes(true) ? true : vs.every((v) => v === null) ? null : false);
 
-/** What the agent could see, each true / false / null (unknown). Hooks and MCP come from marker files, agents, commands
- *  and skills from the raw init event, CLAUDE.md and rules from the InstructionsLoaded log and the agent's reply. */
 export function readSignals({ markersDir, initEvent = null, reply = null } = {}) {
   const hooks = readText(join(markersDir, 'hooks.log')) ?? '';
   const hasHook = (tag) => hooks.split('\n').some((l) => l.startsWith(`${tag} `));
@@ -159,12 +133,9 @@ export function readSignals({ markersDir, initEvent = null, reply = null } = {})
   };
 }
 
-// The judged items: a group is unknown (null) when any member is.
 const JUDGED = [['hookProject'], ['hookLocal'], ['mcp'], ['agents', 'commands'], ['claudeMd', 'rules']];
 const LEAK_KEYS = ['hookProject', 'hookLocal', 'mcp', 'agents', 'commands', 'claudeMd', 'rules'];
 
-/** 'leaks' when any judged item is visible, 'inconclusive' when the call did not run or a judged item is unknown, else 'isolated'.
- *  Skills are recorded, never judged. */
 export function modeVerdict(signals) {
   const s = signals || {};
   if (LEAK_KEYS.some((k) => s[k] === true)) return 'leaks';
@@ -172,9 +143,6 @@ export function modeVerdict(signals) {
   return 'isolated';
 }
 
-/** `results` maps a mode id to `{ verdict, signals }` (a mode that did not run has no verdict). 'inconclusive' when the
- *  baseline does not show every judged item (the control is broken) or no other mode gave a verdict; 'isolated' when at
- *  least one other mode is; else 'NOT ISOLATED'. */
 export function probeVerdict(results = {}) {
   const base = results.baseline && results.baseline.signals;
   if (!base || base.ran !== true || LEAK_KEYS.some((k) => base[k] !== true)) return 'inconclusive';
@@ -184,7 +152,6 @@ export function probeVerdict(results = {}) {
   return 'inconclusive';
 }
 
-/** The default runner: spawns the CLI, collects its stream-json events. */
 export function spawnRunner({ bin, argv, cwd, env }) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, argv, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -195,7 +162,7 @@ export function spawnRunner({ bin, argv, cwd, env }) {
     child.on('error', reject);
     child.on('close', (code) => {
       const events = [];
-      for (const l of out.split('\n')) { if (l.trim().startsWith('{')) { try { events.push(JSON.parse(l)); } catch { /* not an event */ } } }
+      for (const l of out.split('\n')) { if (l.trim().startsWith('{')) { try { events.push(JSON.parse(l)); } catch {} } }
       const result = events.find((e) => e && e.type === 'result');
       resolve({ exitCode: code, stdout: out, stderr: err.slice(0, 500), events,
         reply: result && typeof result.result === 'string' ? result.result : null,
@@ -206,7 +173,6 @@ export function spawnRunner({ bin, argv, cwd, env }) {
 
 const elide = (argv) => { const a = [...argv]; const i = a.indexOf('-p'); if (i >= 0 && a[i + 1] !== undefined) a[i + 1] = '<prompt>'; return a; };
 
-/** `runner({ bin, argv, cwd, env }) -> { events, reply, costUsd, stdout }` is injected so a test proves nothing spawns. */
 export async function main(argv = process.argv.slice(2), { log = console.log, env = process.env, runner = spawnRunner } = {}) {
   let o;
   try {
@@ -227,7 +193,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
   if (env.WORCA_ALLOW_LIVE_CLAUDE !== '1') { log('a live run needs WORCA_ALLOW_LIVE_CLAUDE=1 (it calls the real model and costs money). Nothing was sent.'); return 2; }
 
   const bin = env.WORCA_CLAUDE_BIN || 'claude';
-  const sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'worca settings probe-')));   // only now: a dry run leaves nothing behind
+  const sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'worca settings probe-')));
   try {
     log(`sandbox: ${sandbox}`);
     const checkout = join(sandbox, 'checkout');
@@ -256,7 +222,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
         continue;
       }
       const childEnv = { ...baseEnv, PROBE_MARKERS: markersDir };
-      if (!m.needsApiKey) delete childEnv.ANTHROPIC_API_KEY;   // the keychain sign-in, never a key, for the non-bare modes
+      if (!m.needsApiKey) delete childEnv.ANTHROPIC_API_KEY;
       let res = null;
       let error = null;
       try { res = await runner({ bin, argv: args, cwd: checkout, env: childEnv }); } catch (err) { error = String(err && err.message ? err.message : err); }

@@ -1,7 +1,3 @@
-// src/core/workspace-map/detectors/identity.mjs
-// Who a member is: its names (checkout dir, projectKey, project dir) as aliases, and its role
-// from the README's first paragraph. The origin-remote alias is extract.mjs's (it needs git).
-
 import { basename } from 'node:path';
 
 import { LIMITS } from '../../../shared/workspace-map/limits.mjs';
@@ -17,7 +13,6 @@ function clipRole(text) {
   return (sp > 40 ? cut.slice(0, sp) : cut).trimEnd() + '…';
 }
 
-/** The README's first prose paragraph, markdown stripped, one line. '' when there is none. */
 export function readmeRole(text) {
   const lines = String(text).split(/\r?\n/);
   const para = [];
@@ -31,7 +26,6 @@ export function readmeRole(text) {
     if (SKIP_LINE_RE.test(line) || UNDERLINE_RE.test(line)) { if (para.length) break; continue; }
     para.push(line);
   }
-  // Only the first ROLE_MAX characters survive: never run the link regexes over a 1 MiB paragraph.
   const flat = para.join(' ').slice(0, 4096)
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')

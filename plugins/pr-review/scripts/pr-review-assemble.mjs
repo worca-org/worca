@@ -1,6 +1,3 @@
-// plugins/pr-review/scripts/pr-review-assemble.mjs — the `prReviewAssemble` script: merge what survived the
-// challenge, score it, render the comment from the template and write the review verdict. score.json and the
-// template come from the BASE branch (never the pull request's own copies), with the plugin's defaults behind them.
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,7 +19,6 @@ function challengeVerdict(dir) {
   try { v = JSON.parse(readFileSync(join(dir, hits[0].f), 'utf8')); } catch (err) {
     throw new Error(`prReviewAssemble: ${hits[0].f} is not valid JSON (${err.message})`);
   }
-  // Anything but a list of issues with known severities stops the run: a result with no list must never read as "no issues".
   const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
   const bad = !isObj(v) ? 'it is not a JSON object'
     : !Array.isArray(v.issues) ? '"issues" is not a list'
@@ -31,7 +27,6 @@ function challengeVerdict(dir) {
   return v;
 }
 
-// Whether the head or the base has a file at `path`: a location must name a file (not a folder) of the repository or of the change.
 function inRepoOf(cwd, base) {
   const has = (rev, path) => spawnSync('git', ['cat-file', '-t', `${rev}:${path}`], { cwd, encoding: 'utf8' }).stdout?.trim() === 'blob';
   return (path) => has('HEAD', path) || (Boolean(base) && has(base, path));
@@ -39,13 +34,11 @@ function inRepoOf(cwd, base) {
 
 function readScan(inputs) {
   let scan = null;
-  try { scan = JSON.parse(readFileSync(inputs.scan.path, 'utf8')); } catch { /* reported below */ }
+  try { scan = JSON.parse(readFileSync(inputs.scan.path, 'utf8')); } catch {}
   if (!scan || scan.version !== 1) throw new Error("prReviewAssemble: the gate's scan is missing or not version 1");
   return scan;
 }
 
-// One file of the criteria folder on the base branch; the plugin's default (`fallback`) when it is absent or unusable.
-// `check(text)` returns { ok, value } or { ok: false, errors }.
 function baseFile({ cwd, base, dir, file, fallback, check, warn }) {
   const builtIn = () => check(readFileSync(join(DEFAULTS_DIR, fallback), 'utf8')).value;
   const path = `${String(dir).replace(/\/+$/, '')}/${file}`;
@@ -79,8 +72,6 @@ function verdictWord(policy, issues) {
 }
 
 export default async function ({ inputs, outputs, params, ctx, log }) {
-  // A link out of the checkout that the pull request adds is the whole review: no reviewer ran (scripts/pr-review-hold.mjs),
-  // so there is no challenge result, and one left in the run folder is not read. The gate's scan is the plugin's own file.
   let scan = null;
   let scanError = null;
   try { scan = readScan(inputs); } catch (err) { scanError = err; }

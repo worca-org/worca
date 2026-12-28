@@ -1,6 +1,3 @@
-// test/ui-workflow-test-stop-checking.test.mjs — board 59 C (approved 2026-11-21): "Check them on these tries" gets "Stop checking" on its
-// band; after a stop the band says how many tries Worca checked, with "Check them on these tries". The line stays until a new check or a
-// test starts, or the page is left. The view, then the controller (tests-app.mjs) on a fake server.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -82,7 +79,6 @@ test('board 59 C: after a stop: "You stopped the check. Worca checked N of M tri
   assert.equal(root.querySelector('.wft-crit-band-l').textContent, CHECKING, 'a new check shows its band');
 });
 
-// ---- The controller ----
 function harness(routes) {
   const w = new JSDOM('<!doctype html><html data-flags="workflowTests"><body><div id="wfv-tests"></div></body></html>', { url: 'http://localhost/#workflows' }).window;
   const doc = w.document;
@@ -146,7 +142,7 @@ test('board 59 C: tests-app.mjs: Stop checking calls the stop route, then the li
   click(btnByText(h.root, 'Stop checking'));
   await settle();
   assert.equal(h.root.querySelector('.wft-crit-band-l').textContent, line);
-  click(btnByText(h.root, 'Tests'));   // the crumb: the page is left
+  click(btnByText(h.root, 'Tests'));
   await settle();
   click(h.root.querySelector('.wft-latest'));
   await settle();
@@ -165,7 +161,6 @@ test('review M6: after Stop checking, focus moves to "Check them on these tries"
 });
 
 test('round 5 review M6: after a stop with no count, focus moves to the band that follows (its first button, else the band), never the body', () => {
-  // The criteria changed after the test: the usual band and its "Check them on these tries".
   const a = bootCmp(cmp({ criteria: crit({ checking: true, stoppable: true }) }), { stopCheck: () => {} });
   btnByText(a.root, 'Stop checking').focus();
   a.again(cmp(), { checkStopped: { runId: 7 } });
@@ -173,7 +168,6 @@ test('round 5 review M6: after a stop with no count, focus moves to the band tha
   assert.notEqual(band.querySelector('.wft-crit-band-l').textContent.slice(0, 16), 'You stopped the ', 'no count: the usual band, no new words');
   assert.equal(a.root.ownerDocument.activeElement, band.querySelector('button'));
   assert.equal(band.querySelector('button').dataset.busyKey, 'wft-crit-check', 'still busy as every "Check them on these tries"');
-  // Every criterion checked: the band has no button, so the band itself takes the focus.
   const b = bootCmp(cmp({ criteria: crit({ checking: true, stoppable: true }) }), { stopCheck: () => {} });
   btnByText(b.root, 'Stop checking').focus();
   b.again(cmp({ notes: { unreliableOnly: [], notChecked: [] } }), { checkStopped: { runId: 7 } });

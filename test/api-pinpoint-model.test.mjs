@@ -1,7 +1,3 @@
-// test/api-pinpoint-model.test.mjs — Pinpoint picks its model through the job resolver (AC-6): the Chat slot's model
-// (borrowed: never its effort), else the Everyday role with its effort, else Worca's Everyday default at effort low;
-// signed out with an empty role it answers 409 model-role-unset before any NDJSON header and spawns nothing.
-// In-process like test/api-pinpoint-mock-stream.test.mjs; the spawn is a recording fake (pinpointDeps.run).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';

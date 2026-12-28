@@ -1,9 +1,3 @@
-// test/broker-plugin-slots.test.mjs
-// Plugin slots (docs/credential-broker.md "Plugin slots"): on a shared instance with a
-// curated plugin set, a plugin model whose key is a plugin secret gets its own
-// per-person broker slot, derived by worca and registered with the broker; no operator
-// slots file. Covers the derivation, the broker's validation and storage, a saved key
-// that stays bound to the host it was saved for, the boot guard, and a spawn end to end.
 import { test, describe, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -33,7 +27,6 @@ const SECRET = 'q'.repeat(48);
 const KEY = 'acme-key-0123456789abcdef';
 const VK = Buffer.alloc(32, 9).toString('base64');
 
-/** A gateway that serves Messages under any prefix, has no model list, and records requests. */
 async function startGateway() {
   const requests = [];
   const server = http.createServer((req, res) => {
@@ -59,8 +52,6 @@ const envModel = (base, extra = {}) => ({
   plugin: 'acme', id: 'acme-1', env: { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: { secret: 'acmeKey' }, ...extra },
 });
 
-// ── derivation (pure) ───────────────────────────────────────────────────────
-
 test('derive: an env-style model gets p-<plugin>-<secret>, pinned to its origin, paths under its base path', () => {
   const d = derivePluginSlots([envModel('https://llm.acme.dev/anthropic')], { secretLabel: () => 'Acme key' });
   assert.deepEqual(d.problems, []);
@@ -72,7 +63,6 @@ test('derive: an env-style model gets p-<plugin>-<secret>, pinned to its origin,
   assert.equal(s.auth, 'bearer');
   assert.deepEqual(s.paths, [['POST', '/anthropic/v1/messages'], ['POST', '/anthropic/v1/messages/count_tokens'], ['GET', '/anthropic/v1/models']]);
   assert.deepEqual(d.routes.get('acme-1'), { slot: 'p-acme-acmekey', prefix: '/anthropic' });
-  // ANTHROPIC_API_KEY goes as x-api-key; two models on one secret share the slot.
   const two = derivePluginSlots([
     { plugin: 'acme', id: 'a', env: { ANTHROPIC_BASE_URL: 'https://llm.acme.dev', ANTHROPIC_API_KEY: { secret: 'k' } } },
     { plugin: 'acme', id: 'b', env: { ANTHROPIC_BASE_URL: 'https://llm.acme.dev', ANTHROPIC_API_KEY: { secret: 'k' } } },
@@ -95,10 +85,15 @@ test('derive: what the broker cannot serve is refused by name, never routed', ()
   assert.match(d.routes.get('two-keys').error, /sets both/);
   assert.match(d.routes.get('hdr').error, /not ANTHROPIC_CUSTOM_HEADERS/);
   assert.match(d.routes.get('plain-http').error, /https/);
-  // The first model on a secret wins its host; the second can't send that secret elsewhere.
   assert.ok(d.routes.get('same-secret-other-host').slot);
-  // A model with no plugin secret is left alone (a keyless local server, say).
   assert.equal(derivePluginSlots([{ plugin: 'x', id: 'local', env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434' } }]).slots.length, 0);
+});
+
+test('derive: a secret pinned to one host is never sent to a second host', () => {
+  const d = derivePluginSlots([envModel('https://llm.acme.dev'), { ...envModel('https://other.example'), id: 'acme-2' }]);
+  assert.deepEqual(d.slots.map((s) => s.upstream), ['https://llm.acme.dev']);
+  assert.ok(d.routes.get('acme-1').slot);
+  assert.match(d.routes.get('acme-2').error, /its secret "acmeKey" is used for more than one host/);
 });
 
 test('derive: a bridged plugin model gets a slot only for an origin nobody else pins', () => {
@@ -118,8 +113,6 @@ test('slot ids stay inside the broker\'s id rule, however long the names', () =>
   assert.notEqual(id, pluginSlotId('a-very-long-plugin-name-indeed', 'and-a-long-secret-key-2'));
 });
 
-// ── broker: validation, storage, binding ─────────────────────────────────────
-
 test('broker: plugin slots are narrow, can\'t shadow a slot, and an operator can\'t use p- ids', () => {
   const ok = { id: 'p-acme-k', protocol: 'anthropic', upstream: 'https://llm.acme.dev', auth: 'bearer', paths: [['POST', '/v1/messages']] };
   assert.equal(validatePluginSlots([ok])[0].credential, 'per-person');
@@ -134,7 +127,6 @@ test('broker: plugin slots are narrow, can\'t shadow a slot, and an operator can
   assert.throws(() => validatePluginSlots([ok, ok]), /duplicate/);
   assert.throws(() => validatePluginSlots([ok], ['p-acme-k']), /duplicate/);
   assert.throws(() => mergeSlots(builtinSlots(), [{ ...ok, credential: 'per-person' }]), /belong to plugin slots/);
-  // Single mode may name a plugin slot's key before worca has registered it.
   const { errors } = loadBroker({ WORCA_BROKER_MODE: 'single', WORCA_BROKER_SECRET: SECRET, WORCA_BROKER_KEY_P_ACME_K: KEY });
   assert.deepEqual(errors, []);
 });
@@ -165,7 +157,6 @@ test('broker: registered over /internal, kept across a restart, a saved key neve
     const info = await internal('GET', '/internal/info');
     assert.equal(info.body.slots.find((s) => s.id === 'p-acme-acmekey').plugin, 'acme');
 
-    // The gateway has no model list: the key is still accepted (only a refusal rejects it).
     assert.equal((await service.saveCredential('alice@acme.dev', 'p-acme-acmekey', 'wrong-key-0123456789')).ok, false);
     assert.equal((await service.saveCredential('alice@acme.dev', 'p-acme-acmekey', KEY)).ok, true);
     const st = service.slotStatus('alice@acme.dev').find((s) => s.id === 'p-acme-acmekey');
@@ -182,11 +173,9 @@ test('broker: registered over /internal, kept across a restart, a saved key neve
     assert.equal(gw.requests.at(-1).url, '/gw/v1/messages');
     assert.equal(gw.requests.at(-1).headers.authorization, `Bearer ${KEY}`, 'the broker added alice\'s key');
 
-    // A restart over the same store still knows the slot.
     const again = createBrokerService({ config, slots: builtinSlots(), store });
     assert.ok(again.slotById.has('p-acme-acmekey'));
 
-    // The plugin now points somewhere else: alice's key is not sent there.
     await internal('PUT', '/internal/plugin-slots', { slots: [slot(gw2.url)] });
     const moved = await call();
     assert.equal(moved.status, 403);
@@ -194,7 +183,6 @@ test('broker: registered over /internal, kept across a restart, a saved key neve
     assert.equal(gw2.requests.length, 0);
     assert.equal(service.slotStatus('alice@acme.dev').find((s) => s.id === 'p-acme-acmekey').state, 'invalid');
 
-    // A disabled plugin's slot goes away.
     await internal('PUT', '/internal/plugin-slots', { slots: [] });
     assert.ok(!service.slotById.has('p-acme-acmekey'));
   } finally {
@@ -223,7 +211,6 @@ test('broker: single mode sends an operator plugin key only to the origin the op
     try { await steps({ service, internal, call }); } finally { server.close(); server.closeAllConnections?.(); store.close(); }
   };
   try {
-    // No approved origin: whoever registers the slot (worca, or anyone holding the shared secret) cannot aim the key.
     await run({}, async ({ service, internal, call }) => {
       await internal('PUT', '/internal/plugin-slots', { slots: [slot(gw.url)] });
       const r = await call();
@@ -232,7 +219,6 @@ test('broker: single mode sends an operator plugin key only to the origin the op
       assert.equal(gw.requests.length, 0);
       assert.equal(service.slotStatus('local').find((s) => s.id === 'p-acme-k').state, 'invalid');
     });
-    // Approved: the key goes there, and never follows the slot to another host.
     await run({ WORCA_BROKER_KEY_P_ACME_K_ORIGIN: `${origin}/` }, async ({ service, internal, call }) => {
       await internal('PUT', '/internal/plugin-slots', { slots: [slot(gw.url)] });
       assert.equal((await call()).status, 200);
@@ -248,8 +234,6 @@ test('broker: single mode sends an operator plugin key only to the origin the op
   } finally { await gw.close(); await gw2.close(); }
 });
 
-// ── boot guard ───────────────────────────────────────────────────────────────
-
 test('guard: a brokered plugin model\'s base URL is fine; a plugin secret saved in worca is not', () => {
   const models = [{ id: 'Acme-1', plugin: 'acme', env: { ANTHROPIC_BASE_URL: 'https://llm.acme.dev' } }];
   assert.match(findLocalCredentials({ models, brokerUrl: 'http://broker:8080' }).join('\n'), /routes around the broker/);
@@ -257,8 +241,6 @@ test('guard: a brokered plugin model\'s base URL is fine; a plugin secret saved 
   const f = findLocalCredentials({ pluginSecrets: [{ plugin: 'acme', key: 'acmeKey' }] });
   assert.match(f[0], /plugin "acme": Model secret acmeKey is set/);
 });
-
-// ── end to end: an installed plugin, a spawn, the person's own key ─────────────
 
 describe('end to end', () => {
   let gw; let broker; let dir; let stub; let homeDir; let worcaHome;
@@ -280,7 +262,6 @@ describe('end to end', () => {
       models: [{ id: 'acme-1', label: 'Acme 1', env: { ANTHROPIC_BASE_URL: `${gw.url}/gw`, ANTHROPIC_AUTH_TOKEN: { secret: 'acmeKey' } } }],
     }));
     writePluginsLock({ ...readPluginsLock(), acme: { repo: 'https://example.com/r', subdir: '', pinnedSha: 'x'.repeat(40), version: '1', enabled: true } });
-    // A key saved in the plugin before the broker was turned on: it must never reach a spawn.
     await writePluginConfig('acme', modelSecretsSchema('acme'), { acmeKey: 'sk-plugin-saved-should-not-leak' });
 
     const { config, errors } = readBrokerConfig({
@@ -292,7 +273,6 @@ describe('end to end', () => {
 
     dir = tmpDir('worca-pslots-stub-');
     stub = join(dir, 'claude-stub.mjs');
-    // Calls ANTHROPIC_BASE_URL like the CLI, and reports any plugin key it can see.
     await writeFile(stub, `#!/usr/bin/env node
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 out({ type: 'system', subtype: 'init', session_id: 's1' });
@@ -330,11 +310,9 @@ out({ type: 'result', result: JSON.stringify({ base: process.env.ANTHROPIC_BASE_
     const modelEnv = resolveModelEnv('acme-1');
     assert.ok(!JSON.stringify(modelEnv).includes('sk-plugin-saved'), 'the plugin secret is not resolved with the broker on');
 
-    // Bob has no key: refused with the slot's name.
     const err = await withBillTo('bob@acme.dev', () => runClaude({ bin: stub, prompt: 'hi', model: 'acme-1', modelEnv })).catch((e) => e);
     assert.match(err.message, /worca-broker: no Acme key \(acme\) for bob@acme\.dev/);
 
-    // Alice adds hers on the key page; her spawn goes out with it, to the plugin's path.
     assert.equal((await broker.service.saveCredential('alice@acme.dev', 'p-acme-acmekey', KEY)).ok, true);
     gw.requests.length = 0;
     const r = await withBillTo('alice@acme.dev', () => runClaude({ bin: stub, prompt: 'hi', model: 'acme-1', modelEnv }));

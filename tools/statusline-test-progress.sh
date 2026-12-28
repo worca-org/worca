@@ -19,7 +19,6 @@ for tp_file in "${WORCA_TEST_PROGRESS_DIR:-/tmp/test-progress-$UID}"/*.json; do
           + (if .failed > 0 then " \\033[31m\(.failed | commas) failed\\033[0m" else "" end)
           + (if .etaSec == null then "" elif .etaSec < 60 then " <1m left" else " ~\(.etaSec / 60 | round)m left" end)
         end' "$tp_file" 2>/dev/null) || continue
-    # A run that was killed leaves its file behind: skip it once its process is gone.
     [ -n "$tp_line" ] && kill -0 "${tp_line%% *}" 2>/dev/null && test_progress="${test_progress}  ${tp_line#* }"
 done
 # --- end test progress --------------------------------------------------------

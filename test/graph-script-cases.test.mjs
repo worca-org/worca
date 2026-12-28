@@ -1,9 +1,3 @@
-// test/graph-script-cases.test.mjs
-// Saved test cases (workbench spec §3.2, W5/W9/W18). One normalizer behind the
-// store's hard 400, the plugin validator and the bench UI, so this table IS the
-// contract: ids, the 32/80/256KiB limits, port-set resolution (sidecar ports or
-// the case's own set for a ports:"config" script), typed inputs, the scratch/
-// project cwd rule (shipped cases are scratch-only) and the expectation reader.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -12,7 +6,6 @@ import {
   CASES_VERSION, MAX_CASES, MAX_CASE_NAME, MAX_CASE_INPUT_BYTES, CASE_ID_RE, EXPECT_VERDICTS,
 } from '../src/shared/graph/script-cases.mjs';
 
-/** A normalized sidecar meta (normalizeScriptMeta output shape, P1a Task 3). */
 const META = {
   key: 'runTests', metaVersion: 2, displayName: 'Run tests', runtime: 'shell',
   params: [
@@ -113,10 +106,8 @@ test('inputs: declared ports only, void is fired, md/json text, the 256 KiB cap,
   assert.deepEqual(errsOf(one({ inputs: { facts: { text: '{oops' } } })), ['case "c1": input "facts" is not valid JSON']);
   assert.deepEqual(normalizeCases(one({ inputs: { facts: { text: '{"a":1}' } } }), META).cases[0].inputs,
     { facts: { text: '{"a":1}' } });
-  // A multi-byte string is measured in BYTES, not characters (W9's cap is bytes).
-  const near = '€'.repeat(90000);                                   // 270 000 bytes, 90 000 chars
+  const near = '€'.repeat(90000);
   assert.deepEqual(errsOf(one({ inputs: { plan: { text: near } } })), ['case "c1": input "plan" is over 262144 bytes']);
-  // A port that is not listed is unbound, exactly as in a run.
   assert.deepEqual(Object.keys(normalizeCases(one({}), META).cases[0].inputs), []);
 });
 
@@ -196,15 +187,10 @@ test('lenient READ path: a case survives a sidecar edit (undeclared skipped, cha
       assert.deepEqual(cases[0].inputs, { plan: { text: '# p' } });
       assert.deepEqual(cases[0].expect, { verdict: 'blocking', fired: ['log'] });
       assert.deepEqual(stale.cases[0].expect.fired, ['log', 'vanished'], 'pure: the input is not mutated');
-      // Everything else is still an error, lenient or not.
       assert.deepEqual(normalizeCases(file([{ id: 'c1', timeoutMs: 10 }]), META, { lenient: true }).errors,
         ['case "c1": timeoutMs must be an integer >= 1000']);
     } },
     { name: 'lenient: a declaration that CHANGED under a stored value is skipped, not a dropped case', run: () => {
-      // The param and the ports are still declared — their SHAPE changed (an enum option
-      // dropped on the Overview tab, a port retyped). Dropping the whole case blanks the
-      // page's list, and its next case action (it writes the full list it was given)
-      // deletes the case for good — the very loss the lenient read exists to prevent.
       const retyped = { ...META,
         params: [{ id: 'mode', type: 'enum', required: false, options: ['b'] }],
         inputs: [{ id: 'plan', type: 'void', required: false }, { id: 'facts', type: 'json', required: false }] };
@@ -217,7 +203,6 @@ test('lenient READ path: a case survives a sidecar edit (undeclared skipped, cha
       assert.deepEqual(cases.map((c) => c.id), ['c1']);
       assert.deepEqual(cases[0].params, {}, 'the value is skipped like an undeclared param');
       assert.deepEqual(cases[0].inputs, {});
-      // The other direction: a void port that grew a type keeps nothing, never the { fired } spec.
       const grew = { ...META, inputs: [{ id: 'done', type: 'md', required: false }] };
       const fired = normalizeCases(file([{ id: 'c1', inputs: { done: { fired: true } } }]), grew, { lenient: true });
       assert.deepEqual(fired.errors, []);
@@ -226,14 +211,12 @@ test('lenient READ path: a case survives a sidecar edit (undeclared skipped, cha
     { name: 'lenient: a case written for a ports:"config" script survives the sidecar losing that mode', run: () => {
       const own = { inputs: [{ id: 'in', type: 'md', required: false }], outputs: [{ id: 'log', type: 'md', when: 'always', filename: 'shell-{cycle}.md' }] };
       const kase = { id: 'c1', ports: own, inputs: { in: { text: '# hi' } } };
-      // The script swapped ports:"config" for declared ports: the stored set is now illegal.
       const flat = { ...CONFIG_META, ports: undefined, defaultPorts: undefined, inputs: own.inputs, outputs: own.outputs };
       assert.deepEqual(normalizeCases(file([kase]), flat).cases, [], 'strict (the WRITE path) still refuses it');
       const lenient = normalizeCases(file([kase]), flat, { lenient: true });
       assert.deepEqual(lenient.errors, []);
       assert.equal(lenient.cases[0].ports, null, 'the stale set is dropped, the sidecar`s ports stand');
       assert.deepEqual(lenient.cases[0].inputs, { in: { text: '# hi' } });
-      // And a stored set that no longer validates (the verdict went away, so a conditional output is illegal).
       const conditional = { ...own, outputs: [...own.outputs, { id: 'fail', type: 'md', when: 'blocking', filename: 'shell-{cycle}.md' }] };
       const noVerdict = { ...CONFIG_META, verdict: undefined };
       const kept = normalizeCases(file([{ id: 'c1', ports: conditional, inputs: { in: { text: '# hi' } } }]), noVerdict, { lenient: true });

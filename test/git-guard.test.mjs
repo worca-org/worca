@@ -1,11 +1,7 @@
-// test/git-guard.test.mjs — security G2: worca's own git calls in a project or run checkout never run a hook or
-// a config command an agent planted in the shared .git (hooks, core.fsmonitor, filter / diff drivers). A
-// fixture repo gets every one of them, each touching a marker file; worca's commit, status, diff, push and
-// fast-forward paths then run and no marker may appear. The end-of-run commit keeps the project's hooks on a
-// local install (documented), never under agent isolation.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync, chmodSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -15,9 +11,11 @@ import { commitStagedWork, createWorktree, createDetachedWorktree } from '../src
 import { openBranchWorktree } from '../src/core/terminal/worktrees.mjs';
 import { pushBranch, diffPatch, diffNumstat } from '../src/core/git-info.mjs';
 import { fetchRemote, fastForward } from '../src/core/git-sync.mjs';
-import { guardEntries, parseConfigList, safeLocalSshCommand, guardedGitEnv, guardedGitEnvSync, guardedWorktreeAdd, _testing as guardTesting } from '../src/core/git-guard.mjs';
+import { guardEntries, parseConfigList, safeLocalSshCommand, guardedGitEnv, guardedGitEnvSync, guardedWorktreeAdd, worktreeIsOwnCheckout, _testing as guardTesting } from '../src/core/git-guard.mjs';
 import { existsSync } from 'node:fs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
 
 useTempHome(after);
 const created = [];
@@ -28,10 +26,10 @@ const git = (cwd, ...args) => {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
+const symlinkOnce = (to, p) => { if (!existsSync(p)) symlinkSync(to, p); };
 const tmp = (p) => { const d = realpathSync(tmpDir(p)); created.push(d); return d; };
 
 const HOOKS = ['pre-commit', 'commit-msg', 'post-commit', 'pre-push', 'reference-transaction', 'post-checkout', 'post-merge'];
-/** Plant every hook and config command in `repo`'s .git; returns the marker dir they write into. */
 function plant(repo) {
   const marks = tmp('worca-cc-g2-marks-');
   const common = join(repo, git(repo, 'rev-parse', '--git-common-dir'));
@@ -128,6 +126,23 @@ test('diffs (git-info diffPatch / diffNumstat) run no textconv or diff driver', 
   assert.deepEqual(fired(marks), []);
 });
 
+test('a diff command planted in the repository never runs, also where git then fails for want of one', POSIX, async () => {
+  const { repo } = repoWithOrigin();
+  writeFileSync(join(repo, 'seed.txt'), 'seed\nchanged\n');
+  const marks = plant(repo);
+  spawnSync('git', ['diff'], { cwd: repo, env: await guardedGitEnv(repo) });
+  assert.deepEqual(fired(marks), []);
+});
+
+test('guarded git still reads the config of the machine: git-lfs can be set up there, and a checkout without it holds bare pointers', POSIX, async () => {
+  const { repo } = repoWithOrigin();
+  const machine = join(tmp('worca-cc-g2-machine-'), 'gitconfig');
+  writeFileSync(machine, '[filter "lfs"]\n\tsmudge = git-lfs smudge -- %f\n');
+  const { GIT_CONFIG_NOSYSTEM: _, ...mine } = process.env;
+  const env = await guardedGitEnv(repo, { env: { ...mine, GIT_CONFIG_SYSTEM: machine, GIT_CONFIG_GLOBAL: '/dev/null' } });
+  assert.equal(spawnSync('git', ['config', 'filter.lfs.smudge'], { cwd: repo, env, encoding: 'utf8' }).stdout, 'git-lfs smudge -- %f\n');
+});
+
 test('fetch + fast-forward (git-sync) run no planted smudge filter or hook', POSIX, async () => {
   const { repo, origin } = repoWithOrigin();
   const other = tmp('worca-cc-g2-other-');
@@ -143,9 +158,6 @@ test('fetch + fast-forward (git-sync) run no planted smudge filter or hook', POS
   assert.deepEqual(fired(marks), []);
 });
 
-/** A filter driver the project listing never sees: a conditional include that matches only inside a linked
- *  worktree (`gitdir:` on .git/worktrees, or `onbranch:`), applied by `.git/info/attributes` (no tracked file,
- *  no commit). Returns the marker dir. */
 function plantConditional(repo, kind) {
   const marks = tmp('worca-cc-g2-marks-');
   const common = join(repo, git(repo, 'rev-parse', '--git-common-dir'));
@@ -179,7 +191,6 @@ test('every worktree add runs no filter from a conditional include the project l
   }
 });
 
-// ── the override set, pure ────────────────────────────────────────────────────────────
 const map = (entries) => entries.reduce((m, [k, v]) => (m.set(k, [...(m.get(k) || []), v]), m), new Map());
 const L = (key, value) => ({ scope: 'local', key, value });
 const G = (key, value) => ({ scope: 'global', key, value });
@@ -230,19 +241,87 @@ test('guardEntries: safe local shapes are kept, pinned; first-wins keys refuse t
   for (const v of ['ssh -i k; evil', 'sh -c evil', 'ssh -F cfg', 'ssh $(evil)']) assert.equal(safeLocalSshCommand(v), false, v);
   assert.equal(guardEntries([L('remote.origin.uploadpack', 'evil')], { env: {} }).refused, 'remote.origin.uploadpack');
   assert.equal(guardEntries([L('core.gitProxy', 'evil')], { env: {} }).refused, 'core.gitproxy');
-  // core.worktree moves the work tree, so a checkout or reset writes files wherever the repository says, as worca.
   assert.deepEqual(guardEntries([L('core.worktree', '/tmp/elsewhere')], { env: {} }).worktrees, [{ scope: 'local', value: '/tmp/elsewhere' }]);
   assert.deepEqual(guardEntries([{ scope: 'worktree', key: 'core.worktree', value: '/x' }], { env: {} }).worktrees, [{ scope: 'worktree', value: '/x' }]);
   assert.deepEqual(guardEntries([G('core.worktree', '/x')], { env: {} }).worktrees, [], 'a person\'s own global config is theirs');
-  // extensions.worktreeConfig decides whether a linked worktree reads the shared core.worktree; git's boolean spelling.
   for (const v of [null, 'true', 'YES', 'on', '1', '2']) assert.equal(guardEntries([L('extensions.worktreeConfig', v)], { env: {} }).worktreeConfig, true, String(v));
   for (const v of ['false', 'No', 'off', '0', '']) assert.equal(guardEntries([L('extensions.worktreeConfig', v)], { env: {} }).worktreeConfig, false, v);
   assert.equal(guardEntries([], { env: {} }).worktreeConfig, false);
-  // Git reads the flag from the shared config file's own lines only, so a later `false` (an include, a worktree's
-  // config.worktree) does not turn it off there: any row that turns it on counts.
   assert.equal(guardEntries([L('extensions.worktreeConfig', 'true'), L('extensions.worktreeConfig', 'false')], { env: {} }).worktreeConfig, true);
   assert.equal(guardEntries([L('extensions.worktreeConfig', 'true'), { scope: 'worktree', key: 'extensions.worktreeConfig', value: 'false' }],
     { env: {} }).worktreeConfig, true);
+});
+
+test('a worktree whose files cannot be checked out goes again: by git, or by the caller\'s own `undo` and never by git too', async () => {
+  const repo = templateRepo('g2-undo', { branch: 'main', user: true, files: { 'a.txt': 'one of a kind\n' }, prefix: 'worca-cc-g2-undo-' }); created.push(repo);
+  const blob = git(repo, 'rev-parse', 'HEAD:a.txt');
+  rmSync(join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)), { force: true });
+  const base = tmp('worca-cc-g2-undo-wt-');
+  assert.equal((await guardedWorktreeAdd(repo, join(base, 'plain'), 'main', { detach: true })).ok, false);
+  assert.equal(existsSync(join(base, 'plain')), false);
+  let undone = 0;
+  assert.equal((await guardedWorktreeAdd(repo, join(base, 'own'), 'main', { detach: true, undo: async () => { undone += 1; } })).ok, false);
+  assert.deepEqual([undone, existsSync(join(base, 'own'))], [1, true]);
+});
+
+test('what takes the place of a new worktree while it is made is not removed, and the answer says that it was replaced', POSIX, async () => {
+  const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const moved = (dir, victim) => `"${real}" worktree move --force "${victim}" "${dir}"`;
+  for (const [name, take, unseen = false] of [
+    ['another worktree, moved there by git', moved],
+    ['another worktree, and the disk does not say what stands there', moved, true],
+    ['a link to it', (dir, victim) => `ln -s "${victim}" "${dir}"`],
+  ]) {
+    const { repo } = repoWithOrigin();
+    const base = tmp('worca-cc-g2-taken-');
+    const [dir, victim, bin] = ['wt', 'victim', 'bin'].map((n) => join(base, n));
+    assert.equal((await guardedWorktreeAdd(repo, victim, 'HEAD', { detach: true })).ok, true);
+    writeFileSync(join(victim, 'work.txt'), 'not committed\n');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\n"${real}" "$@"; e=$?\nif [ "$1" = worktree ] && [ "$2" = add ]; then mv "${dir}" "${dir}-away"; ${take(dir, victim)}; fi\nexit $e\n`, { mode: 0o755 });
+    const was = process.env.PATH; process.env.PATH = `${bin}:${was}`;
+    const restore = patchFs('lstat', (lstat) => async (p, ...a) => {
+      if (unseen && p === dir) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+      return lstat(p, ...a);
+    });
+    let r;
+    try { r = await guardedWorktreeAdd(repo, dir, 'HEAD', { detach: true }); } finally { process.env.PATH = was; restore(); }
+    assert.deepEqual([r.ok, r.replaced, existsSync(join(dir, 'work.txt'))], [false, true, true], `${name}: ${r.stderr}`);
+  }
+});
+
+test('a stop before a new worktree is made, or while the config is read for it, starts no more git', POSIX, async () => {
+  for (const [when, started] of [['before', []], ['while the config is read', ['config']]]) {
+    const { repo } = repoWithOrigin();
+    guardTesting.clearMemo();
+    const stop = new AbortController();
+    if (when === 'before') stop.abort();
+    const calls = await gitCalls(() => guardedWorktreeAdd(repo, join(tmp('worca-cc-g2-stop-'), 'wt'), 'HEAD', { detach: true, signal: stop.signal }), { before: () => stop.abort() });
+    assert.deepEqual(calls.map((c) => c.split(' ')[1]), started, when);
+  }
+});
+
+async function placeTakenBefore(call) {
+  const { repo } = repoWithOrigin();
+  const base = tmp('worca-cc-g2-late-');
+  const [dir, other] = ['wt', 'other'].map((n) => join(base, n));
+  assert.equal((await guardedWorktreeAdd(repo, other, 'HEAD', { detach: true })).ok, true);
+  writeFileSync(join(other, 'seed.txt'), 'not committed\n');
+  const calls = await gitCalls(() => guardedWorktreeAdd(repo, dir, 'HEAD', { detach: true }), { before: ([name]) => {
+    if (existsSync(other) && existsSync(dir) && call(name)) { renameSync(dir, `${dir}-away`); renameSync(other, dir); }
+  } });
+  assert.equal(existsSync(other), false, 'precondition: the other worktree took the place');
+  return { dir, started: calls.map((c) => c.split(' ')[1]) };
+}
+
+test('a new worktree that is swapped for another folder while its config is read: git is not started to fill that one in', POSIX, async () => {
+  const { started } = await placeTakenBefore((name) => name === 'config');
+  assert.deepEqual(started.filter((name) => name !== 'config'), ['worktree']);
+});
+
+test('another worktree that takes the place of a new one at the last moment keeps its uncommitted changes', POSIX, async () => {
+  const { dir } = await placeTakenBefore((name) => name !== 'config');
+  assert.equal(readFileSync(join(dir, 'seed.txt'), 'utf8'), 'not committed\n');
 });
 
 test('core.worktree naming the checkout itself (a submodule) is no refusal; anywhere else is', POSIX, async () => {
@@ -254,10 +333,73 @@ test('core.worktree naming the checkout itself (a submodule) is no refusal; anyw
   assert.match(git(lib, 'config', '--local', 'core.worktree'), /vendor\/lib/, 'git set core.worktree for the submodule');
   assert.ok(Number(guardedGitEnvSync(lib).GIT_CONFIG_COUNT) > 0, 'a submodule checkout is guarded, not refused');
   assert.ok(Number((await guardedGitEnv(lib)).GIT_CONFIG_COUNT) > 0);
-  git(repo, 'config', 'core.worktree', '.');   // relative to the git dir: the .git folder itself
+  git(repo, 'config', 'core.worktree', '.');
   assert.throws(() => guardedGitEnvSync(repo), { code: 'GIT_CONFIG_REFUSED', key: 'core.worktree' });
-  git(repo, 'config', 'core.worktree', '..');  // the checkout itself
+  git(repo, 'config', 'core.worktree', '..');
   assert.ok(Number(guardedGitEnvSync(repo).GIT_CONFIG_COUNT) > 0);
+});
+
+test('core.worktree is read as git reads it: past a link, never as text', POSIX, async () => {
+  const setUp = () => {
+    const repo = realpathSync(repoWithOrigin().repo);
+    const victim = tmp('worca-cc-g2-victim-');
+    mkdirSync(join(victim, 'd1', 'd2'), { recursive: true });
+    symlinkSync(join(victim, 'd1', 'd2'), join(repo, '.git', 'l'));
+    symlinkSync(repo, join(victim, 'to-repo'));
+    return { repo, victim };
+  };
+  const cases = [
+    ['..', true], ['../', true], ['./../', true], ['refs/../..', true], [(r) => r.repo, true], [(r) => join(r.victim, 'to-repo'), true],
+    ['l/../..', false], [(r) => `${r.repo}/.git/l/../..`, false], ['nope/../..', false], ['', false], [(r) => r.victim, false], ['l', false],
+  ];
+  for (const [value, allowed] of cases) {
+    const r = setUp();
+    const v = typeof value === 'function' ? value(r) : value;
+    git(r.repo, 'config', 'core.worktree', v);
+    const name = `core.worktree = ${JSON.stringify(typeof value === 'function' ? String(value) : v)}`;
+    if (!allowed) {
+      assert.equal(worktreeIsOwnCheckout(r.repo, v), false, name);
+      await assert.rejects(guardedGitEnv(r.repo), name);
+      assert.throws(() => guardedGitEnvSync(r.repo), name);
+      continue;
+    }
+    assert.equal(git(r.repo, 'rev-parse', '--show-toplevel'), r.repo, `precondition, git agrees: ${name}`);
+    assert.ok(Number((await guardedGitEnv(r.repo)).GIT_CONFIG_COUNT) > 0, name);
+  }
+  const { repo, victim } = setUp();
+  git(repo, 'branch', 'feature');
+  const dir = join(tmp('worca-cc-g2-wt-'), 'wt');
+  assert.equal((await guardedWorktreeAdd(repo, dir, 'feature')).ok, true);
+  const own = git(dir, 'rev-parse', '--absolute-git-dir');
+  symlinkSync(join(victim, 'd1', 'd2'), join(own, 'l'));
+  git(repo, 'config', 'extensions.worktreeConfig', 'true');
+  writeFileSync(join(own, 'config.worktree'), '[core]\n\tworktree = l/../..\n');
+  assert.equal(git(dir, 'rev-parse', '--show-toplevel'), victim, 'precondition: git goes where the link leads');
+  await assert.rejects(guardedGitEnv(dir), { code: 'GIT_CONFIG_REFUSED', key: 'core.worktree' });
+});
+
+test('the checkout a core.worktree is compared with is the one git finds, whatever the .git there is', POSIX, () => {
+  const { repo } = repoWithOrigin();
+  const other = repoWithOrigin().repo;
+  const top = tmp('worca-cc-g2-ptr-');
+  mkdirSync(join(top, 'deep', 'er'), { recursive: true });
+  symlinkSync(join(other, 'sub'), join(top, 'k'));
+  mkdirSync(join(other, 'sub'));
+  git(other, 'config', 'core.worktree', top);
+  symlinkSync(join(other, '.git'), join(other, 'x'));
+  for (const [text, own] of [['gitdir: k/../x\n', true], [`gitdir: ${join(repo, '.git')}\n`, false], ['gitdir: g \n', false], ['gitdir:k/../x\n', false], [' gitdir: k/../x\n', false]]) {
+    writeFileSync(join(top, '.git'), text);
+    symlinkOnce(join(other, '.git'), join(top, 'g'));
+    assert.equal(worktreeIsOwnCheckout(top, own ? top : '..'), own, JSON.stringify(text));
+  }
+  const outer = repoWithOrigin().repo;
+  mkdirSync(join(outer, 'in', '.git'), { recursive: true });
+  assert.equal(worktreeIsOwnCheckout(join(outer, 'in'), '..'), false);
+  assert.equal(worktreeIsOwnCheckout(join(outer, '.git'), '..'), false, 'inside the git folder itself');
+  symlinkSync(join(outer, 'in'), join(repo, 'link'));
+  rmSync(join(outer, 'in', '.git'), { recursive: true });
+  assert.equal(worktreeIsOwnCheckout(join(repo, 'link'), outer), true);
+  assert.equal(worktreeIsOwnCheckout(join(repo, 'link'), repo), false);
 });
 
 test('core.worktree from a conditional include or a worktree\'s config.worktree never moves a checkout', POSIX, async () => {
@@ -269,13 +411,11 @@ test('core.worktree from a conditional include or a worktree\'s config.worktree 
     writeFileSync(inc, `[core]\n\tworktree = ${victim}\n`);
     created.push(inc);
     git(repo, 'config', '--add', kind === 'gitdir' ? 'includeIf.gitdir:**/.git/worktrees/**.path' : 'includeIf.onbranch:feature.path', inc);
-    // Git finds the work tree before it follows includes, so an included value is listed but never used.
     const dir = join(tmp('worca-cc-g2-wt-'), 'wt');
     const r = await guardedWorktreeAdd(repo, dir, 'feature');
     assert.equal(r.ok, true, `${kind}: ${r.stderr}`);
     assert.ok(existsSync(join(dir, 'seed.txt')), `${kind}: the files are checked out where worca asked`);
     assert.deepEqual(readdirSync(victim), [], `${kind}: nothing written where the include points`);
-    // A linked worktree's own config.worktree IS read: it is refused before any git call runs there.
     git(repo, 'config', 'extensions.worktreeConfig', 'true');
     writeFileSync(join(git(dir, 'rev-parse', '--absolute-git-dir'), 'config.worktree'), `[core]\n\tworktree = ${victim}\n`);
     await assert.rejects(guardedGitEnv(dir), { code: 'GIT_CONFIG_REFUSED', key: 'core.worktree' });
@@ -291,17 +431,13 @@ test('a shared core.worktree moves a linked worktree once extensions.worktreeCon
   const own = git(dir, 'rev-parse', '--absolute-git-dir');
   const victim = tmp('worca-cc-g2-victim-');
   git(repo, 'config', 'core.worktree', victim);
-  // worktreeConfig off: a linked worktree reads only its own config.worktree, so the shared value cannot move it.
   assert.equal(git(dir, 'rev-parse', '--show-toplevel'), dir);
   assert.ok(Number(guardedGitEnvSync(dir).GIT_CONFIG_COUNT) > 0, 'worktreeConfig off: the linked checkout is guarded, not refused');
-  // An agent turns it on in the shared config: git now applies the shared value in every linked worktree.
   git(repo, 'config', 'core.repositoryformatversion', '1');
   git(repo, 'config', 'extensions.worktreeConfig', 'true');
   assert.equal(git(dir, 'rev-parse', '--show-toplevel'), victim, 'this git moves the linked worktree to the shared value');
   await assert.rejects(guardedGitEnv(dir), { code: 'GIT_CONFIG_REFUSED', key: 'core.worktree' });
   assert.throws(() => guardedGitEnvSync(dir), { code: 'GIT_CONFIG_REFUSED', key: 'core.worktree' });
-  // Git reads the flag only from the shared file's own lines. A later `false` in the worktree's config.worktree or in
-  // an include is listed after the `true`, yet git keeps the flag on and still moves the worktree: still refused.
   const off = join(victim, '..', `${victim.split('/').pop()}.off.cfg`);
   writeFileSync(off, '[extensions]\n\tworktreeConfig = false\n');
   created.push(off);
@@ -328,7 +464,6 @@ test('guardedGitEnv refuses a repository whose config sets a first-wins command 
   assert.ok(Number(missing.GIT_CONFIG_COUNT) > 0);
 });
 
-// U-T1 (F1): on Windows an agent's `git config …` in a sibling checkout replaces the shared config while worca lists it.
 test('guardedGitEnv lists the config once more on Windows when the file was busy; never elsewhere, never for other errors', async () => {
   const busy = Object.assign(new Error('Command failed'), { code: 128 });
   const fake = (results) => {
@@ -336,7 +471,7 @@ test('guardedGitEnv lists the config once more on Windows when the file was busy
     const fn = (cmd, args, opts, cb) => { calls.push([cmd, ...args]); const [err, out, errOut] = results[Math.min(calls.length - 1, results.length - 1)]; setImmediate(() => cb(err, out, errOut)); };
     return { fn, calls };
   };
-  const okOut = 'global\0file:/home/a/.gitconfig\0user.name\nA\0';   // the --show-origin form: scope, origin, key and value
+  const okOut = 'global\0file:/home/a/.gitconfig\0user.name\nA\0';
   const denied = [busy, '', "fatal: unable to access '.git/config': Permission denied"];
   const a = fake([denied, [null, okOut, '']]);
   const env = await guardedGitEnv('/repo', { env: {}, execFile: a.fn, platform: 'win32' });
@@ -363,12 +498,10 @@ test('parseConfigList with origin: scope, origin, then key and value', () => {
       { scope: 'command line:', origin: '', key: 'x.y', value: null }]);
 });
 
-// The listing memo (perf): one listing per repository while nothing it reads changed. It sits on the trust
-// boundary, so every way an agent can change what git would read must list again.
 const settle = () => new Promise((r) => setTimeout(r, 5));
 async function memoRepo(t) {
   guardTesting.clearMemo();
-  const prev = guardTesting.setRacyMs(0);   // fixtures are seconds old at most; the racy rule has its own test
+  const prev = guardTesting.setRacyMs(0);
   t.after(() => { guardTesting.setRacyMs(prev); guardTesting.clearMemo(); });
   const { repo } = repoWithOrigin();
   await settle();
@@ -382,7 +515,6 @@ test('memo: a second call in an unchanged repository lists nothing; async and sy
   assert.equal(await listingsFor(() => guardedGitEnv(repo)), 1);
   assert.equal(await listingsFor(() => guardedGitEnv(repo)), 0);
   assert.equal(await listingsFor(() => guardedGitEnvSync(repo)), 0);
-  // Another env that names config files is another key.
   assert.equal(await listingsFor(() => guardedGitEnv(repo, { env: { ...process.env, GIT_CONFIG_GLOBAL: join(repo, 'g') } })), 1);
 });
 
@@ -393,13 +525,58 @@ test('memo: a local config write lists again and the new driver is pinned', POSI
   assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(repo)), true)), 1);
 });
 
-test('memo: a config rewritten with its old mtime put back still lists again (ctime)', POSIX, async (t) => {
+test('memo: an include named through a link is watched where git reads it', POSIX, async (t) => {
   const repo = await memoRepo(t);
+  const away = tmp('worca-cc-g2-inc-');
+  mkdirSync(join(away, 'd'));
+  symlinkSync(join(away, 'd'), join(repo, '.git', 'l'));
+  writeFileSync(join(away, 'inc.cfg'), '');
+  git(repo, 'config', 'include.path', 'l/../inc.cfg');
+  await settle();
   await guardedGitEnv(repo);
+  assert.equal(await listingsFor(() => guardedGitEnv(repo)), 0);
+  writeFileSync(join(away, 'inc.cfg'), '[filter "evil"]\n\tclean = touch /tmp/x\n');
+  assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(repo)), true)), 1);
+});
+
+test('memo: a file that an include behind a link includes in turn is watched where git reads it', POSIX, async (t) => {
+  const repo = await memoRepo(t);
+  const away = tmp('worca-cc-g2-inc-');
+  mkdirSync(join(away, 'd'));
+  symlinkSync(join(away, 'd'), join(repo, '.git', 'l'));
+  writeFileSync(join(away, 'inc.cfg'), '[include]\n\tpath = more.cfg\n');
+  writeFileSync(join(away, 'more.cfg'), '');
+  git(repo, 'config', 'include.path', 'l/../inc.cfg');
+  await settle();
+  await guardedGitEnv(repo);
+  assert.equal(await listingsFor(() => guardedGitEnv(repo)), 0);
+  writeFileSync(join(away, 'more.cfg'), '[filter "evil"]\n\tclean = touch /tmp/x\n');
+  assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(repo)), true)), 1);
+});
+
+test('a command planted in the repository that GIT_DIR names is pinned as soon as git would run it', POSIX, async (t) => {
+  const repo = await memoRepo(t);
+  const { repo: named } = repoWithOrigin();
+  writeFileSync(join(named, 'planted.inc'), '[filter "evil"]\n\tclean = touch /tmp/x\n');
+  git(named, 'config', 'includeIf.onbranch:other.path', join(named, 'planted.inc'));
+  await settle();
+  const env = { ...process.env, GIT_DIR: join(named, '.git') };
+  assert.equal(pinsFilter(await guardedGitEnv(repo, { env })), false);
+  git(named, 'checkout', '-q', '-b', 'other');
+  assert.equal(pinsFilter(await guardedGitEnv(repo, { env })), true);
+});
+
+test('memo: a config rewritten at its old size, with its old mtime put back, still lists again (ctime)', POSIX, async (t) => {
+  const repo = await memoRepo(t);
   const cfg = join(repo, '.git', 'config');
-  const before = statSync(cfg);
-  writeFileSync(cfg, `${readFileSync(cfg, 'utf8')}[filter "evil"]\n\tclean = touch /tmp/x\n`);
-  utimesSync(cfg, before.atime, before.mtime);
+  const own = readFileSync(cfg, 'utf8');
+  const planted = '[filter "evil"]\n\tclean = touch /tmp/x\n';
+  const write = (more) => { writeFileSync(cfg, `${own}${more}`); utimesSync(cfg, 1_000_000, 1_000_000); };
+  write(`${'#'.repeat(planted.length - 1)}\n`);
+  await settle();
+  await guardedGitEnv(repo);
+  assert.equal(await listingsFor(() => guardedGitEnv(repo)), 0);
+  write(planted);
   assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(repo)), true)), 1);
 });
 
@@ -416,6 +593,13 @@ test('memo: creating or changing an include target lists again, even one that di
   assert.equal(await listingsFor(() => guardedGitEnv(repo)), 0);
   writeFileSync(join(repo, 'branch.inc'), '[diff "evil"]\n\ttextconv = touch /tmp/y\n');
   assert.equal(await listingsFor(() => guardedGitEnv(repo)), 1);
+});
+
+test('memo: with an include that only git can find (`~name/…`) every call lists: a change of it would go unseen', POSIX, async (t) => {
+  const repo = await memoRepo(t);
+  git(repo, 'config', 'include.path', `~${userInfo().username}/worca-cc-no-such-file.cfg`);
+  await settle();
+  assert.deepEqual([await listingsFor(() => guardedGitEnv(repo)), await listingsFor(() => guardedGitEnv(repo))], [1, 1]);
 });
 
 test('memo: a HEAD change (includeIf.onbranch) lists again', POSIX, async (t) => {
@@ -435,6 +619,32 @@ test('memo: a linked worktree\'s own config.worktree appearing lists again there
   git(repo, 'config', 'extensions.worktreeConfig', 'true');
   git(dir, 'config', '--worktree', 'filter.evil.clean', 'touch /tmp/x');
   assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(dir)), true)), 1);
+});
+
+test('memo: a checkout reached through a link that now leads to another repository is listed there, never answered from the first', POSIX, async (t) => {
+  const first = await memoRepo(t);
+  const { repo: second } = repoWithOrigin();
+  git(second, 'config', 'filter.evil.clean', 'touch /tmp/x');
+  await settle();
+  const link = join(tmp('worca-cc-g2-link-'), 'checkout');
+  for (const read of [guardedGitEnv, guardedGitEnvSync]) {
+    symlinkSync(first, link);
+    assert.equal(pinsFilter(await read(link)), false);
+    rmSync(link);
+    symlinkSync(second, link);
+    assert.equal(pinsFilter(await read(link)), true, read.name);
+    rmSync(link);
+  }
+});
+
+test('memo: a folder of a repository that became a repository of its own lists again there', POSIX, async (t) => {
+  const sub = join(await memoRepo(t), 'sub');
+  mkdirSync(sub);
+  assert.equal(pinsFilter(await guardedGitEnv(sub)), false);
+  assert.equal(await listingsFor(() => guardedGitEnv(sub)), 0);
+  git(sub, 'init', '-q');
+  git(sub, 'config', 'filter.evil.clean', 'touch /tmp/x');
+  assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(sub)), true)), 1);
 });
 
 test('memo: a config changed just before the listing is never reused (racy window)', POSIX, async (t) => {

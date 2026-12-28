@@ -1,5 +1,3 @@
-// test/marketplace-update-model.test.mjs — the Update review sheet's rules (board 3.2, U2): which card is ready,
-// what the footer says, which access chip and "What changes" lines a preview gives.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

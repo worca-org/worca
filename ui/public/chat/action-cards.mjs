@@ -1,12 +1,5 @@
-// ui/public/chat/action-cards.mjs — worca Chat P2 (CONTRACT §4): the chat's three action cards, built from the block
-// and the card ctx (CONTRACT §2) alone.
-//  - receipt: an action worca already applied (a setting, pause, resume, Away mode, a schedule, a direction) — what
-//    it changed, before → after, and Revert (R6).
-//  - run-stop: the stop warning itself (R7) — "Keep running" or the red "Stop run".
-//  - pull-request: a finished run's pull request offer (R9) — its button opens the Create PR dialog with the card's link.
-// The chrome is the Ask card's (.ask-card, .ask-mcard-*, .ask-card-not-now / -err); style.css
-// "Chat P2: Action cards" adds the rest. Emphasis is a background wash, never an edge line.
-import { CREATE_PR_LABEL, PR_CREATED, VIEW_PR_LABEL } from '../ship-words.mjs';
+import { CREATE_PR_LABEL, PR_CREATED, VIEW_PR_LABEL } from '../../../src/shared/ship-words.mjs';
+import { button, h as make } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { registerChatCard } from './extensions.mjs';
 import { buildChangesChatCard } from './changes-card.mjs';
@@ -20,30 +13,15 @@ export const RECEIPT_CHIPS = Object.freeze({
   'schedule-pause': 'Schedule paused', 'schedule-resume': 'Schedule resumed', direction: 'Direction sent',
 });
 
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text !== undefined && text !== null) n.textContent = String(text);
-  return n;
-}
-function makeButton(doc, cls, text, attr) {
-  const b = make(doc, 'button', cls, text);
-  b.type = 'button';
-  if (attr) b.setAttribute(attr, '');
-  return b;
-}
 const errorOf = (err) => String((err && err.body && err.body.error) || (err && err.message) || err || 'Something went wrong');
 const announce = (ctx, text) => { if (ctx && typeof ctx.announce === 'function') ctx.announce(text); };
 const shortKey = (key) => String(key || '').replace(/-[0-9a-f]{8}$/, '');
-/** The head's title: one line, cut with an ellipsis (style.css), the whole text on hover. */
 function titleSpan(doc, text) {
   const span = make(doc, 'span', 'ask-mcard-title', text);
   span.title = String(text ?? '');
   return span;
 }
 
-/** The receipt's title: the setting's label, or what the action acted on (a run, a schedule). Away now has none: its
- *  chip already says "Away mode". */
 function receiptTitle(card) {
   const t = card.target || {};
   if (card.kind === 'away-now') return '';
@@ -65,7 +43,7 @@ export function buildReceiptCard(block, ctx) {
   const reverted = state === 'reverted';
   const chip = RECEIPT_CHIPS[card.kind] || 'Change';
   const title = receiptTitle(card);
-  const name = title || chip;                          // what aria-labels and announcements call it
+  const name = title || chip;
   const root = make(doc, 'div', `ask-card ask-mcard ask-rcard is-${state}`);
   root.setAttribute('data-chat-receipt', state);
   root.setAttribute('role', 'group');
@@ -83,7 +61,7 @@ export function buildReceiptCard(block, ctx) {
     change.append(make(doc, 'span', 'ask-mcard-before', card.before), make(doc, 'span', 'ask-mcard-arrow', '→'), make(doc, 'span', 'ask-mcard-after', card.after));
     body.appendChild(change);
   }
-  const note = make(doc, 'div', 'ask-rcard-note');   // no live region: ctx.announce speaks each outcome once
+  const note = make(doc, 'div', 'ask-rcard-note');
   if (reverted) note.textContent = 'Reverted';
   else if (result.code === 'CHANGED_SINCE') note.textContent = 'Not reverted: it changed since';
   body.appendChild(note);
@@ -93,7 +71,7 @@ export function buildReceiptCard(block, ctx) {
   root.appendChild(err);
   if (!reverted && card.revertible === true) {
     const actions = make(doc, 'div', 'ask-mcard-actions');
-    const revert = makeButton(doc, 'btn btn-sm btn-quiet ask-card-not-now ask-rcard-revert', 'Revert', 'data-chat-revert');
+    const revert = button(doc, 'Revert', { size: 'sm', variant: 'quiet', cls: 'ask-card-not-now ask-rcard-revert', data: { chatRevert: '' } });
     revert.setAttribute('aria-label', `Revert ${name}`);
     if (result.code === 'CHANGED_SINCE') revert.disabled = true;
     revert.addEventListener('click', async () => {
@@ -103,12 +81,12 @@ export function buildReceiptCard(block, ctx) {
         await ctx.postCard(block, { state: 'reverted' });
         revert.textContent = 'Revert';
         note.textContent = 'Reverted';
-        actions.hidden = true;                         // the server's frame rebuilds the card as reverted
+        actions.hidden = true;
         announce(ctx, `Reverted ${name}`);
       } catch (e) {
         const code = e && e.body && e.body.code;
         revert.textContent = 'Revert';
-        if (code === 'CHANGED_SINCE' || code === 'ALREADY_REVERTED') {   // stays disabled (R6)
+        if (code === 'CHANGED_SINCE' || code === 'ALREADY_REVERTED') {
           note.textContent = code === 'CHANGED_SINCE' ? 'Not reverted: it changed since' : 'Already reverted';
           announce(ctx, note.textContent);
           return;
@@ -150,9 +128,9 @@ export function buildRunStopCard(block, ctx) {
   root.appendChild(err);
   if (block.state === 'proposed') {
     const actions = make(doc, 'div', 'ask-mcard-actions');
-    // Like #stop-modal: the way out keeps a paused run paused.
-    const keep = makeButton(doc, 'btn btn-sm btn-quiet ask-card-not-now', card.status === 'paused' ? 'Keep paused' : 'Keep running', 'data-chat-stop-keep');
-    const stop = makeButton(doc, 'btn btn-sm btn-danger', 'Stop run', 'data-chat-stop-confirm');
+    const keep = button(doc, card.status === 'paused' ? 'Keep paused' : 'Keep running', { size: 'sm', variant: 'quiet', cls: 'ask-card-not-now',
+      data: { chatStopKeep: '' } });
+    const stop = button(doc, 'Stop run', { size: 'sm', variant: 'danger', data: { chatStopConfirm: '' } });
     const busy = (on, label = 'Stop run') => { keep.disabled = on; stop.disabled = on; stop.textContent = label; };
     keep.addEventListener('click', async () => {
       busy(true); err.textContent = '';
@@ -161,7 +139,6 @@ export function buildRunStopCard(block, ctx) {
     stop.addEventListener('click', async () => {
       busy(true, 'Stopping…'); err.textContent = '';
       try {
-        // The route answers 200 with the card flipped to failed when the stop was refused (an interrupted run).
         const out = await ctx.postCard(block, { state: 'applied' });
         const b = out && out.block;
         announce(ctx, b && b.state === 'failed' ? `Could not stop: ${b.error || 'unknown error'}` : `Stopping ${title}`);
@@ -174,21 +151,16 @@ export function buildRunStopCard(block, ctx) {
   return { el: root };
 }
 
-/** The watch tooltips of applied pull-request cards' links (one per PR), live while their card is: refreshChatPrWatch
- *  re-reads the ones a pr-watch-changed frame names; a card's dispose drops them. Shaper s5 (D23): the watch is the
- *  link's tooltip, never a line under the card. */
 const watchLines = new Set();
 
 function paintWatchLine(line, view) {
   line.el.title = prWatchTooltip(line.number, view);
 }
-/** GET /api/pr/watch for one line; a change announced while a read is out reads once more after it. */
 function loadWatchLine(line) {
   if (line.dead) return;
   if (line.loading) { line.again = true; return; }
   line.loading = true;
   const q = new URLSearchParams({ id: line.pipelineId, projectKey: line.projectKey, ...(line.memberKey ? { memberKey: line.memberKey } : {}) });
-  // The read goes out now (a throw becomes a rejection); its answer paints later.
   new Promise((resolve) => resolve(line.fetch(`/api/pr/watch?${q}`)))
     .then((r) => (r && r.ok ? r.json() : null))
     .catch(() => null)
@@ -199,8 +171,6 @@ function loadWatchLine(line) {
       paintWatchLine(line, view);
     });
 }
-/** pr-watch-changed (app.js): re-read every chat watch line for that run's PR — the frame names the run that opened it
- *  and, on a workspace run, the member. → the number of lines re-read */
 export function refreshChatPrWatch(frame) {
   if (!frame || typeof frame.pipelineId !== 'string') return 0;
   let n = 0;
@@ -233,7 +203,7 @@ export function buildPullRequestCard(block, ctx) {
   }
   if (Number.isFinite(card.filesChanged)) {
     const files = `${card.filesChanged} file${card.filesChanged === 1 ? '' : 's'}`;
-    body.appendChild(make(doc, 'div', 'ask-prcard-stat', `${files} · +${Number(card.additions) || 0} −${Number(card.deletions) || 0}`));   // U+2212: a count
+    body.appendChild(make(doc, 'div', 'ask-prcard-stat', `${files} · +${Number(card.additions) || 0} −${Number(card.deletions) || 0}`));
   }
   const result = card.result || null;
   const lines = [];
@@ -250,7 +220,6 @@ export function buildPullRequestCard(block, ctx) {
       if (m.draft) links.appendChild(make(doc, 'span', 'ask-mcard-kind', 'Draft'));
     }
     body.appendChild(links);
-    // Watch PR: each link's tooltip says whether its PR is watched (the run page keeps the switch).
     if (card.pipelineId && typeof ctx.fetch === 'function') {
       for (const [m, el] of anchors) {
         const line = { el, number: String(m.url).split('/').filter(Boolean).pop(), fetch: ctx.fetch, pipelineId: card.pipelineId,
@@ -260,8 +229,7 @@ export function buildPullRequestCard(block, ctx) {
         loadWatchLine(line);
       }
     }
-    // Shaper s5: Ask for changes on the opened PR's run (the server mints the changes card).
-    if (card.pipelineId && !card.workspaceId && typeof ctx.postChanges === 'function') {   // a workspace run has no single branch to change
+    if (card.pipelineId && !card.workspaceId && typeof ctx.postChanges === 'function') {
       body.appendChild(renderAskChanges(doc, { onSend: (t) => ctx.postChanges({ pipelineId: card.pipelineId }, t) }).el);
     }
   }
@@ -273,9 +241,9 @@ export function buildPullRequestCard(block, ctx) {
   if (block.state === 'proposed') {
     const actions = make(doc, 'div', 'ask-mcard-actions');
     actions.dataset.needsGit = '';
-    const later = makeButton(doc, 'btn btn-sm btn-quiet ask-card-not-now', 'Not now', 'data-chat-pr-decline');
-    const create = makeButton(doc, 'btn btn-sm btn-primary', CREATE_PR_LABEL, 'data-chat-pr-create');
-    create.prepend(icon(doc, 'pr-create', 14));      // PR controls (design system): the glyph leads
+    const later = button(doc, 'Not now', { size: 'sm', variant: 'quiet', cls: 'ask-card-not-now', data: { chatPrDecline: '' } });
+    const create = button(doc, CREATE_PR_LABEL, { size: 'sm', variant: 'primary', data: { chatPrCreate: '' } });
+    create.prepend(icon(doc, 'pr-create', 14));
     const lock = (on) => { later.disabled = on; create.disabled = on; };
     later.addEventListener('click', async () => {
       lock(true); err.textContent = '';
@@ -284,18 +252,16 @@ export function buildPullRequestCard(block, ctx) {
     create.addEventListener('click', async () => {
       err.textContent = '';
       if (typeof ctx.openShipIt !== 'function') { err.textContent = 'Could not open the Create PR dialog.'; return; }
-      lock(true);                                      // one dialog per card, until it closes
+      lock(true);
       let r = null;
       try {
-        // P1's ctx delegates to app.js chatDeps.openShipIt (openShipItFor) at call time; it settles when the dialog closes.
         r = await ctx.openShipIt({ pipelineId: card.pipelineId, projectKey: card.projectKey, ...(card.workspaceId ? { workspaceId: card.workspaceId } : {}) },
           { askThreadId: ctx.threadId(), askCardId: block.id });
       } catch (e) { r = { opened: false, error: errorOf(e) }; }
-      if (!r || typeof r !== 'object') r = { opened: false, error: 'Could not open the Create PR dialog.' };   // no opener assigned yet
+      if (!r || typeof r !== 'object') r = { opened: false, error: 'Could not open the Create PR dialog.' };
       if (r.error) err.textContent = r.error;
-      if (r.opened) { announce(ctx, PR_CREATED); return; }   // POST /api/pr flipped the card; it rebuilds as applied
+      if (r.opened) { announce(ctx, PR_CREATED); return; }
       lock(false);
-      // The dialog took the focus: give it back to the button that opened it (Chrome drops it on <body>, jsdom on the hidden dialog).
       const a = doc.activeElement;
       if (!a || a === doc.body || (typeof a.closest === 'function' && a.closest('.hidden'))) create.focus();
     });
@@ -308,9 +274,6 @@ export function buildPullRequestCard(block, ctx) {
 const CLOSED_TAIL = 'This card is from an earlier version of Worca.';
 const CLOSED_MAX = 80;
 
-/** An old chat's card of a removed kind (the old Shaper's Ship, Route and requirement-change cards, a feature's Changes
- *  card; plan 08, D14): one closed line saying what the card was, then that it is from an earlier version. No button,
- *  no handler, no fetch. */
 export function buildClosedCard(block, ctx) {
   const card = (block && block.card) || {};
   let summary = String(card.title || card.featureTitle || card.text || '').trim();
@@ -320,14 +283,11 @@ export function buildClosedCard(block, ctx) {
   return { el };
 }
 
-/** Register the three cards, the Changes card and the closed line with the chat's card registry (CONTRACT §2) — app.js
- *  calls it before the chat mounts. A second call replaces the first (P1 registry rule): app.js is re-evaluated on every
- *  jsdom boot. */
 export function registerChatActionCards() {
   registerChatCard('receipt', (block, ctx) => buildReceiptCard(block, ctx));
   registerChatCard('run-stop', (block, ctx) => buildRunStopCard(block, ctx));
   registerChatCard('pull-request', (block, ctx) => buildPullRequestCard(block, ctx));
   registerChatCard('changes', (block, ctx) => (featureChanges(block.card) ? buildClosedCard(block, ctx) : buildChangesChatCard(block, ctx)));
   for (const type of ['ship', 'route', 'req-change']) registerChatCard(type, (block, ctx) => buildClosedCard(block, ctx));
-  registerChatCard(SEQUENCE_STOP_TYPE, (block, ctx) => buildSequenceStopCard(block, ctx));   // plan 04 C9 (chat/sequence-stop-card.mjs)
+  registerChatCard(SEQUENCE_STOP_TYPE, (block, ctx) => buildSequenceStopCard(block, ctx));
 }

@@ -1,4 +1,3 @@
-// test/marketplace-browse.test.mjs — the Browse tab: rail, grouped tiles, header, empty states (marketplace P3, boards 1.1, 4.2).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useDomRelease } from './helpers/jsdom-release.mjs';

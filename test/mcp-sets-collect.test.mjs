@@ -1,6 +1,3 @@
-// test/mcp-sets-collect.test.mjs — set collection shared by the MCP and skills resolvers (skills registry §4.2): collectSets
-// in src/core/mcp/sets.mjs returns each set's servers and skills; Team skills derive from `skills.required`; workspaces
-// bring their members' sets only (F7); the plugin name a set's skills load under (§4.1); the policy-cache readers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { collectSets, teamMembers, teamSkillMembers, pluginNameFor } from '../src/core/mcp/sets.mjs';
@@ -14,7 +11,7 @@ const NOTES = 'skill:library:release-notes';
 const SENTRY = 'plugin:acme-tools/sentry';
 const SKILL_CATALOG = [{ id: DEPLOY }, { id: LINT }, { id: NOTES }, { id: 'skill:plugin:other-tools/lint' }];
 const TEAM = 'team-acme-platform-9333';
-const consentOf = (plugin, skill) => sha256Hex(canonicalJson({ plugin, skill }));   // the Team checklist's consent hash (§2b-10)
+const consentOf = (plugin, skill) => sha256Hex(canonicalJson({ plugin, skill }));
 const DEPLOY_OK = consentOf('acme-tools', 'deploy-checklist');
 function store(over = {}) {
   return {
@@ -79,7 +76,7 @@ test('teamSkillMembers: plugin entries only, valid ids in the catalog; a repeate
   assert.deepEqual(teamSkillMembers('acme/platform', required, SKILL_CATALOG, nul({ [LINT]: { enabled: true, consent: LINT_OK } })), [
     { skillId: LINT, state: { enabled: true, consent: LINT_OK } },
     { skillId: DEPLOY, state: { enabled: false, consent: null } }]);
-  for (const consent of ['h', consentOf('other-tools', 'lint'), DEPLOY_OK, LINT_OK.toUpperCase()]) {   // a hand edit, another entry's hash
+  for (const consent of ['h', consentOf('other-tools', 'lint'), DEPLOY_OK, LINT_OK.toUpperCase()]) {
     assert.deepEqual(teamSkillMembers('acme/platform', required, SKILL_CATALOG, nul({ [LINT]: { enabled: true, consent } }))[0],
       { skillId: LINT, state: { enabled: true, consent: null } }, `${consent}: not this entry's consent hash ⇒ never consented`);
   }

@@ -64,7 +64,7 @@ test('the classifier refuses with no model at all, and its effort never rides on
   };
   const refusal = { code: 'model-role-unset', job: 'classifier', role: 'everyday', engine: 'claude', message: 'Set the Everyday tasks role' };
   const refused = make({ model: null, effort: 'medium', source: 'none', refusal });
-  refused.orch.claude.mock = false;   // mock runs never refuse (no model is spawned)
+  refused.orch.claude.mock = false;
   await assert.rejects(refused.orch._decideTopologyInner(), (e) => e instanceof JobModelRefusal && /Everyday tasks/.test(e.message));
   assert.equal(refused.seen.length, 0, 'no classifier round');
   const prevEnv = process.env[AUTO_MODEL_ENV];
@@ -77,7 +77,6 @@ test('the classifier refuses with no model at all, and its effort never rides on
   await rm(dir, { recursive: true, force: true });
 });
 
-// The settings tier: sandbox HOME (settings.json lives under HOME, not WORCA_HOME).
 let home, srv, base, prev;
 before(async () => {
   home = tmpDir('worca-cc-automodel-');
@@ -118,9 +117,6 @@ test('settings: autoWorkflowModel round-trips through the API, validates BEFORE 
   assert.equal((await get()).titleModel, null, 'the sibling key of a rejected body was not written either');
   r = await post({ autoWorkflowModel: '' });
   assert.equal((await r.json()).autoWorkflowModel, '');
-  // The route CLEARS root for a POST that names no SETTINGS_POST_KEYS key — pin the
-  // CONSEQUENCE, not just the list membership (measured: with the key missing from
-  // the list, an autoWorkflowModel-only POST wiped root and no existing test noticed).
   const rootDir = tmpDir('worca-cc-automodel-root-');
   try {
     assert.equal((await (await post({ root: rootDir })).json()).root, rootDir);

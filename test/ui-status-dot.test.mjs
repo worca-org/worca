@@ -1,4 +1,3 @@
-// test/ui-status-dot.test.mjs — the one status-dot renderer (spec §2.1): Needs you and Failed are 12px symbols, never dots.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -120,6 +119,5 @@ test('the green check: 16px, role img, named Done', () => {
   const css = readStyleCss();
   assert.match(css, /\.status-dot\.is-done-check\{width:16px;height:16px;color:var\(--green\);\}/);
   assert.match(css, /\.status-dot\.is-done-check > svg\{width:16px;height:16px;\}/);
-  // After the 12px symbol rule, so the 16px wins at equal specificity.
   assert.ok(css.indexOf('.status-dot.is-done-check{') > css.indexOf('.status-dot.has-sym{width:12px'));
 });

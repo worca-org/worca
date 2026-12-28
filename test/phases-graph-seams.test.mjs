@@ -1,7 +1,3 @@
-// test/phases-graph-seams.test.mjs
-// The five prompt-library seams the v2 executor imports from phases.mjs, plus the
-// extracted reviewer diff sentence. These are EXPORT-ONLY additions: the pins here
-// are the exact live bytes, so a reword of any of them fails here first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

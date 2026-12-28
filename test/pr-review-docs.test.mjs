@@ -1,4 +1,3 @@
-// test/pr-review-docs.test.mjs — the prReview flag's registry entry and its docs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';

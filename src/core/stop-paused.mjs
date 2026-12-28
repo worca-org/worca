@@ -1,22 +1,8 @@
-// src/core/stop-paused.mjs
-// Stop a PAUSED run for good — ONE implementation behind the UI (POST /api/stop), `worca
-// stop <id>` and chat `/stop *<ref>`. A paused run has no process driving it, so there is
-// nothing to abort: its orchestrator is rebuilt from the saved row (the resume loader and
-// factory) and RunHarness.stopPaused settles it the way a live stop settles — the row
-// reads stopped, the resume point is gone, the work so far is committed onto the kept
-// branch and the worktree is removed. Interrupted runs are refused on purpose: they stay
-// resumable (a crash is something you fix and resume, not something you discard).
-
-import { readPipelineForResume } from './artifacts.mjs';
+import { readPipelineForResume } from './runs/run-ownership.mjs';
 import { createOrchestratorFor } from './engine-select.mjs';
 import { runProjectDir } from './store.mjs';
 
 export class StopPausedError extends Error {
-  /**
-   * @param {string} code    machine-readable reason (BAD_REQUEST, NOT_FOUND, INTERRUPTED, …)
-   * @param {string} message what a surface shows
-   * @param {number} [status] the HTTP status a route answers with
-   */
   constructor(code, message, status = 409) {
     super(message);
     this.code = code;
@@ -24,7 +10,6 @@ export class StopPausedError extends Error {
   }
 }
 
-/** The checkout a saved row lives in: the workspace's members, or its one project dir. */
 async function targetOf(row, projectDirFor) {
   if (row.target === 'workspace') {
     let meta = null;
@@ -39,26 +24,11 @@ async function targetOf(row, projectDirFor) {
       },
     };
   }
-  const projectDir = await runProjectDir(row, projectDirFor);   // P3: a run without a project is its own work folder
+  const projectDir = await runProjectDir(row, projectDirFor);
   if (!projectDir) throw new StopPausedError('NO_PROJECT', 'project for this pipeline is not onboarded on this machine', 400);
   return { projectDir, workspace: null };
 }
 
-/**
- * Stop the paused run `pipelineId`. Awaited to the end — the teardown commits the work and
- * removes the worktree — so every caller reports what actually happened.
- * @param {string} pipelineId
- * @param {object} opts
- * @param {(projectKey:string) => (Promise<string|null>|string|null)} opts.projectDirFor maps a row's project key to its dir
- * @param {string} [opts.by]        who asked (identity.mjs actor); the audit names them
- * @param {string} [opts.agentsDir]
- * @param {object} [opts.claude]    { mock } — a mock server's stop records no team metrics, like its runs
- * @param {(orch:object) => void} [opts.beforeStop] runs SYNCHRONOUSLY right before the claim,
- *   nothing awaited in between: the server's last "did a resume go live meanwhile?" check and
- *   its event wiring. A throw aborts the stop before anything is touched.
- * @returns {Promise<{ok:true, pipelineId:string, status:'stopped'}>}
- * @throws {StopPausedError}
- */
 export async function stopPausedRun(pipelineId, { by = 'local', projectDirFor, agentsDir, claude, beforeStop } = {}) {
   if (!pipelineId || typeof pipelineId !== 'string') throw new StopPausedError('BAD_REQUEST', 'pipelineId is required', 400);
   const saved = readPipelineForResume(pipelineId);

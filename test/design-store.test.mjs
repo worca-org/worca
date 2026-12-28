@@ -1,4 +1,3 @@
-// test/design-store.test.mjs — the Design store: designs and their library folders (plan Task 7).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { statSync, readdirSync, existsSync, mkdirSync, writeFileSync, symlinkSync, rmSync, chmodSync } from 'node:fs';
@@ -58,6 +57,14 @@ test('updateDesign patches only its fields; an unknown id is NOT_FOUND', () => {
   assert.throws(() => requireDesign('d_000000000000'), bad('NOT_FOUND'));
 });
 
+test('a design whose model picks cannot be read is listed with none, and the others with theirs', () => {
+  const models = { lead: { model: 'claude-opus-4-8' } };
+  const [broken, fine] = [createDesign({ kind: 'web', models }), createDesign({ kind: 'web', models })];
+  prepare('UPDATE designs SET models_json = ? WHERE id = ?').run('{"lead":', broken.id);
+  const picks = new Map(listDesigns().map((d) => [d.id, d.models]));
+  assert.deepEqual([picks.get(broken.id), picks.get(fine.id)], [{}, models]);
+});
+
 test('a design has no sound until one is set; the store keeps only the checked shape', () => {
   const d = createDesign({ title: 'Film', kind: 'video' });
   assert.equal(d.sound, null);
@@ -113,7 +120,6 @@ test('deleteDesign: folder and rows go; the ledger stays, so a delete never lowe
   assert.equal(prepare('SELECT COUNT(*) AS n FROM design_cost_ledger WHERE design_id = ?').get(d.id).n, 1);
   assert.equal(deleteDesign(d.id), false);
   assert.equal(deleteDesign('../d_000000000000'), false, 'a malformed id never reaches the disk');
-  // Each folder a malformed id would name if an anchor of DESIGN_ID_RE went missing: it must survive.
   const canaries = [['../d_0123456789ab', join(designRoot(), '..', 'd_0123456789ab')], ['d_0123456789ab/../../x', join(designRoot(), '..', 'x')],
     ['d_0123456789abc', join(designRoot(), 'd_0123456789abc')]];
   for (const [id, canary] of canaries) {

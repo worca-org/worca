@@ -1,6 +1,3 @@
-// test/theme-settings.test.mjs — the stored theme mode (spec §6.1): system|light|dark,
-// default system, invalid stored value ⇒ default loudly, the setter persists and
-// deletes the key for the default, and the POST key list knows it.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';

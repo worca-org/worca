@@ -1,10 +1,3 @@
-// test/model-pick-cleaner-single.test.mjs
-// One model-pick cleaner: src/shared/graph/role-slots.mjs owns cleanPick, and every other `{ model, effort }`
-// pair trim in shipping code is a known look-alike (a validator or a different contract), pinned by an exact
-// per-file count so a new cleaner cannot hide next to one. The role-key regex has one home too.
-//
-// COMMENTS ARE STRIPPED BEFORE MATCHING (as in test/v1-remnants-removed.test.mjs): prose naming `.model.trim()`
-// is documentation, not a cleaner.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -29,30 +22,21 @@ function files() {
   return out;
 }
 
-/** Blank out line and block comments, preserving line count. */
 function stripComments(text) {
   return text
     .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
     .replace(/(^|[^:"'`\\])\/\/[^\n]*/g, (m, p1) => p1 + ' '.repeat(m.length - p1.length));
 }
 
-// Read and strip each file once; all tests share it.
 const SOURCES = new Map(files().map((f) => [f, stripComments(readFileSync(f, 'utf8'))]));
 
-// A model and an effort trimmed within 300 characters of each other: a pick being cleaned.
 const PAIR_TRIM = /\.model\.trim\(\)[\s\S]{0,300}?\.effort\.trim\(\)|\.effort\.trim\(\)[\s\S]{0,300}?\.model\.trim\(\)/g;
 
-// The known look-alikes outside role-slots. None is a second cleanPick; routing one through it changes behaviour.
 const LOOK_ALIKES = Object.freeze({
-  // setStep and setNodeModel validate and throw; cleanNodeSel carries a node's extra keys (fanOut, askQuestions, …).
   'src/core/config.mjs': 3,
-  // pickPair returns undefined for "layer absent" (layerValue reads it) and has no bounds.
   'src/core/settings-cascade.mjs': 1,
-  // assertModelPairInput throws; normalizeRolePair and normalizeModelPair report errors for the settings API.
   'src/core/settings.mjs': 3,
-  // nodeDefaultsError reports a shared workflow's bad node default; it builds no pick.
   'src/core/workflow-share.mjs': 1,
-  // sanitizeNodeDefaults keeps a workflow's other node-default keys and has no bounds.
   'src/core/workflows.mjs': 1,
 });
 

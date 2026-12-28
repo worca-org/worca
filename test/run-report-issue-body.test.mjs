@@ -1,13 +1,3 @@
-// test/run-report-issue-body.test.mjs — the FULL issue body: the same narrative +
-// metrics table renderIssueBody prints, but with the complete JSON report embedded
-// in a collapsed <details> block instead of a "paste it yourself" placeholder.
-//
-// This body never rides a URL (a measured run reaches 40 KB pretty, and the
-// issues/new cap is ~8 KB encoded); it is written to a file and handed to
-// `gh issue create --body-file`, so the only ceiling is GitHub's own 65536-char
-// issue body. The contract that matters is round-tripping: what a maintainer
-// copies out of the fence must JSON.parse back to the exact payload the reporter
-// saw in the preview.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -37,7 +27,6 @@ function payload(over = {}) {
   };
 }
 
-/** Pull the one fenced block out of the <details> and parse it. */
 function embeddedJson(body) {
   const m = /^(`{3,})json\n([\s\S]*?)\n\1$/m.exec(body);
   assert.ok(m, 'the body carries exactly one ```json fence');
@@ -59,10 +48,6 @@ test('the full body keeps the narrative + table and embeds the whole payload', (
 });
 
 test('the fence widens past any backtick run inside the payload', () => {
-  // A `prompt` opt-in carries the user's own text, which routinely contains fenced
-  // code. A fixed ``` fence would be closed early by the payload and the rest of the
-  // JSON would land as prose — unparseable, and a silent leak of the tail out of the
-  // collapsed block.
   const p = payload({ run: { ...payload().run, prompt: 'fix this:\n```js\nfoo()\n```\nthanks' } });
   const body = renderIssueBodyFull(p);
   assert.deepEqual(embeddedJson(body), p, 'still round-trips with ``` inside the JSON');
@@ -83,8 +68,6 @@ test('payload size: a big-but-legal payload ships minified, a too-big one degrad
         'an oversized report falls back to asking for the paste, naming the button that provides it');
     } },
     { name: 'a big-but-legal payload is embedded minified rather than dropped', run: () => {
-      // Pretty-printing costs ~50% on a step-heavy run. A payload that overflows only
-      // because of indentation must still ship whole.
       const steps = Array.from({ length: 600 }, (_, i) => ({
         nodeId: `node-${i}`, agentKey: 'implementer', cycle: 1, status: 'done', activeMs: 1234,
       }));

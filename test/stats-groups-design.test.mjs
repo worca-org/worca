@@ -1,6 +1,3 @@
-// test/stats-groups-design.test.mjs — Design spend (design_cost_ledger) under the Statistics filters, Group by and
-// the Cost report: like Chat and Requirements spend it counts in Spent, gets its own row (last) in every group table
-// so the rows still reconcile with Spent, a filter (tags, person) drops it, and the `design` flag off hides only figures.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -26,7 +23,7 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-const NOW = new Date(2026, 8, 10, 12);                   // Thu 2026-09-10 local → lastMonth = August
+const NOW = new Date(2026, 8, 10, 12);
 const at = (m, d, hh = 12) => +new Date(2026, m - 1, d, hh);
 const iso = (m, d, hh = 12) => new Date(2026, m - 1, d, hh).toISOString();
 const sum = (rows) => roundUsd(rows.reduce((a, r) => a + r.spentUsd, 0));
@@ -39,7 +36,6 @@ before(async () => {
   recordAskCostDelta({ threadId: 't1', messageId: 'm1', amountUsd: 0.75, tokens: 10, model: 'x', tsMs: at(8, 20) });
   recordRequirementsCostDelta({ featureSeq: 1, turnId: 1, amountUsd: 0.5, tsMs: at(8, 10) });
   recordRequirementsCostDelta({ featureSeq: 2, turnId: 2, amountUsd: 0.25, tsMs: at(8, 11) });
-  // Two rows of d_a pin COUNT(DISTINCT design_id).
   recordDesignCostDelta({ designId: 'd_a', amountUsd: 0.25, tsMs: at(8, 10) });
   recordDesignCostDelta({ designId: 'd_a', amountUsd: 0.25, tsMs: at(8, 10, 13) });
   recordDesignCostDelta({ designId: 'd_b', amountUsd: 0.25, tsMs: at(8, 11) });
@@ -50,7 +46,7 @@ const ON = { designEnabled: true, requirementsEnabled: true };
 test('unfiltered: Spent carries Design spend; every group table has a Design row last that reconciles', () => {
   const s = getStats({ ...ON, range: 'lastMonth', now: NOW, groupBy: 'tag:client', tagKeys: ['client'] });
   assert.deepEqual(s.totals.design, { spendUsd: 0.75, designs: 2 });
-  assert.equal(s.totals.spentUsd, 4.25);                 // 2 run + 0.75 Chat + 0.75 Requirements + 0.75 Design
+  assert.equal(s.totals.spentUsd, 4.25);
   const row = s.groups.rows.at(-1);
   assert.deepEqual([row.kind, row.label, row.spentUsd, row.designs, row.runs], ['design', 'Design', 0.75, 2, 0]);
   assert.equal(sum(s.groups.rows), s.totals.spentUsd);

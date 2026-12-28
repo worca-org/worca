@@ -1,7 +1,3 @@
-// test/design-craft-prompts.test.mjs — the Craft rules of a Design build (src/core/design/prompts.mjs): what makes a
-// design look made on purpose when the brief brings no brand. Every kind's lead and builders read the shared rules,
-// the lead also sets the design system and the direction, a web page adds its motion rules, and the lead's last pass
-// checks the sections against them. The web kit CONTRACT says the same.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,7 +6,6 @@ import { builderSystemPrompt, integratePrompt, leadChangePrompt, leadSystemPromp
 const KINDS = ['web', 'presentation', 'pitch', 'video'];
 const kit = (kind) => readFileSync(new URL(`../assets/design-kit/${kind}/CONTRACT.md`, import.meta.url), 'utf8');
 
-/** One line of the prompts for each rule a design is held to; the motion rule is a web page's own (see below). */
 const RULES = {
   'no filler badges, no embellishments': 'A badge, pill, eyebrow label, icon tile, divider, glow or background ornament stays only if the reader would miss what it says.',
   'no redundant labels': 'A label that repeats the heading, the logo or the thing beside it goes.',
@@ -76,7 +71,7 @@ test('the web kit CONTRACT states the same rules, and no kit ties brand.md to a 
   const web = kit('web');
   assert.match(web, /^## Craft$/m);
   for (const [rule, line] of Object.entries(RULES)) {
-    if (rule === 'the actual product') continue;   // the contract adds the web page's 12px floor inside that sentence
+    if (rule === 'the actual product') continue;
     assert.ok(web.includes(line), rule);
   }
   for (const must of ['A product, a screen or a result is shown as it is and large enough to read, text in it at least 12px', 'Animate only what answers the person',
@@ -103,7 +98,6 @@ test('a document\'s lead and builders read each Craft rule once, and worca\'s lo
   assert.doesNotMatch(lead, /^\d\. `global\.js`/m, 'no global.js item');
   assert.ok(lead.indexOf('\nDesign:\n') < lead.indexOf('\nCraft:\n') && lead.indexOf('\nCraft:\n') < lead.indexOf('\nFiles:\n'));
   for (const no of ['the system font stack', 'choose one direction', '`css` and `js` when the section needs them']) assert.equal(lead.includes(no), false, no);
-  // The web keeps its own default.
   assert.match(leadSystemPrompt({ kind: 'web' }), /choose one direction and keep to it/);
 });
 

@@ -1,23 +1,17 @@
-// test/cli-container-proxy-ca.test.mjs
-// `worca container` and the network a box gets: a loopback proxy from the shell (Worca's own
-// local proxy) never reaches the box, and a corporate CA is mounted through compose.ca.yml.
-// Compose takes a variable from the shell before .env, so every case asserts the env the
-// compose call gets. Settings and the saved login are injected; nothing here needs Docker.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { cmdContainer, boxProxyEnv, boxCaCert, isLoopbackProxy, dotenvValue, initDir } from '../src/cli/container.mjs';
+import { cmdContainer, boxProxyEnv, boxCaCert, isLoopbackProxy, dotenvValue, initDir, ensureEgressSecret } from '../src/cli/container.mjs';
 import { SPAWN_ENV_BASE } from '../src/core/engines/spawn.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 const LOCAL = 'http://127.0.0.1:53128';
-/** The proxy variables Worca's terminal and children carry with the corporate proxy on (egressChildEnv). */
 const worcaShell = { HTTPS_PROXY: LOCAL, HTTP_PROXY: LOCAL, https_proxy: LOCAL, http_proxy: LOCAL,
   NO_PROXY: '127.0.0.1,localhost,::1,*.corp', WORCA_EGRESS_PROXY_URL: LOCAL, WORCA_CORPORATE_PROXY_URL: LOCAL, PATH: '/usr/bin' };
 const noLogin = () => null;
@@ -149,7 +143,6 @@ test('up from a Worca terminal: the compose call gets the upstream, not the loca
     assert.ok(o.lines.some((l) => /overlays: ssh, ca/.test(l)));
     assert.deepEqual(JSON.parse(readFileSync(join(dir, '.worca-container.json'), 'utf8')).with, ['ssh'], 'ca is not remembered: it follows the CA');
 
-    // login / run / shell interpolate the same way; down needs neither.
     for (const verb of [['login'], ['shell'], ['run', '--', 'runs']]) {
       calls.length = 0;
       assert.equal(await cmdContainer(verb, { ...o, exec, dir, env, settings, login: noLogin }), 0);
@@ -162,7 +155,6 @@ test('up from a Worca terminal: the compose call gets the upstream, not the loca
   } finally { rmSync(dir, { recursive: true, force: true }); rmSync(scratch, { recursive: true, force: true }); }
 });
 
-/** fakeExec, plus an image that carries the egress sidecar label (`label`: its value). */
 function sidecarExec(label = '1') {
   const calls = [];
   const exec = (cmd, args, opts = {}) => {
@@ -182,7 +174,6 @@ test('up with a login-only corporate proxy: the egress sidecar gets the proxy an
     assert.equal(await cmdContainer(['up'], { ...o, exec, dir, env: worcaShell,
       settings: () => ({ networkProxy: { upstream: 'http://proxy.corp:3128' } }), login: savedLogin }), 0);
     const up = calls.find((k) => k.args.includes('up'));
-    // compose.proxy.yml gives the box http://egress:3128; this HTTPS_PROXY reaches the sidecar only.
     assert.ok(up.args.includes('compose.proxy.yml'), up.args.join(' '));
     assert.equal(up.env.HTTPS_PROXY, 'http://proxy.corp:3128');
     assert.equal(up.env.WORCA_BROKER_PROXY, 'http://egress:3128');
@@ -195,6 +186,24 @@ test('up with a login-only corporate proxy: the egress sidecar gets the proxy an
     assert.equal(o.lines.filter((l) => l.startsWith('proxy') && /holds the proxy login/.test(l)).length, 1);
     assert.equal(o.lines.filter((l) => l.startsWith('proxy') && /wrote WORCA_EGRESS_SECRET/.test(l)).length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('up --with proxy,egress: the sidecar with the login comes last, whatever the order given', async () => {
+  const dir = await containerDir();
+  try {
+    const { exec, calls } = sidecarExec();
+    assert.equal(await cmdContainer(['up', '--with', 'proxy,egress'], { ...io(), exec, dir, env: {}, settings: () => ({}), login: noLogin }), 0);
+    assert.deepEqual(calls.find((k) => k.args.includes('up')).args, ['compose', '-f', 'compose.yml', '-f', 'compose.egress.yml', '-f', 'compose.proxy.yml', 'up', '-d']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an .env made by hand is closed to other users once the sidecar secret is in it', { skip: process.platform === 'win32' && 'POSIX modes' }, () => {
+  const dir = tmpDir('worca-container-');
+  const file = join(dir, '.env');
+  writeFileSync(file, 'TZ=Europe/Berlin\n');
+  chmodSync(file, 0o644);
+  assert.equal(ensureEgressSecret(dir), true);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
 test('up refuses an image without the egress sidecar, with one clear line, and starts nothing', async () => {
@@ -221,7 +230,6 @@ test('a login in .env HTTPS_PROXY starts the sidecar; down keeps the overlay aft
     const up = calls.find((k) => k.args.includes('up'));
     assert.ok(up.args.includes('compose.proxy.yml'));
     assert.equal(up.env.HTTPS_PROXY, undefined, 'compose reads .env itself: the URL goes to the sidecar only (compose.proxy.yml)');
-    // proxy login from the host: the password is piped into the sidecar, never an argument.
     const input = Readable.from(['ACME\\jdoe\nS3cret!\n']);
     const c2 = sidecarExec();
     assert.equal(await cmdContainer(['proxy', 'login'], { ...io(), exec: c2.exec, dir, env: {}, settings: () => ({}), login: noLogin, stdin: input }), 0);

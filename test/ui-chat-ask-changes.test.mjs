@@ -1,4 +1,3 @@
-// test/ui-chat-ask-changes.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

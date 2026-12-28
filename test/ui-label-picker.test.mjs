@@ -1,4 +1,3 @@
-// test/ui-label-picker.test.mjs — the run label chip and picker (slice 1): create, indeterminate, filter mode, one at a time.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -49,7 +48,7 @@ test('Enter on a known prefix picks the existing label, not Create; Create then 
   assert.equal(list.lastElementChild.textContent, 'Create "spi"');
   f.p.el.querySelector('.lp-search').dispatchEvent(new f.window.KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
   assert.deepEqual(f.calls, [['spike', true]]);
-  f.type('ike');   // a contains-only match is not a prefix: Create stays first and Enter creates
+  f.type('ike');
   assert.equal(list.firstElementChild.textContent, 'Create "ike"');
 });
 
@@ -121,6 +120,19 @@ test('openPickerShell: one popover per document; closeLabelPickerFor closes a ta
   doc.getElementById('p').dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
   assert.ok(!s4.el.isConnected);
   assert.equal(doc.activeElement, a, 'an outside press on a plain target returns focus');
+});
+
+test('the button that opened a toggling picker closes it with one click and opens it again with the next', () => {
+  const { window } = new JSDOM('<!doctype html><button id="a">Tags</button>');
+  const doc = window.document;
+  const a = doc.getElementById('a');
+  a.addEventListener('click', () => openPickerShell({ doc, anchor: a, title: 'Tags', toggle: true }));
+  const press = () => {
+    a.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+    a.click();
+    return doc.querySelectorAll('.label-picker').length;
+  };
+  assert.deepEqual([press(), press(), press()], [1, 0, 1]);
 });
 
 test('labelRow: counts are optional', () => {

@@ -1,7 +1,3 @@
-// test/ask-panel-drop.test.mjs — drag-and-drop onto the sheet and file paste
-// into the composer both feed the same addFiles() the "+" button uses. jsdom
-// has no DataTransfer: a plain object carrying `types`/`files` is pinned onto
-// the event with defineProperty, the way the composer suite injects input.files.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -35,7 +31,6 @@ test('ask-panel-drop: a file drop on the sheet attaches chips through the "+" va
       const data = fileDrag([mkFile(ctx, 'a.md', 'one'), mkFile(ctx, 'b.txt', 'two')]);
       assert.equal(fire(ctx, sheet, 'dragenter', data).defaultPrevented, true);
       assert.equal(fire(ctx, sheet, 'dragover', data).defaultPrevented, true, 'dragover must be cancelled or drop never fires');
-      // dropped on a child: the whole sheet is the target
       const drop = fire(ctx, ctx.doc.querySelector('.ask-transcript'), 'drop', data);
       assert.equal(drop.defaultPrevented, true, 'the browser must not open the file in the tab');
       await ctx.tick(); await ctx.tick();

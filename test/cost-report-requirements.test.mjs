@@ -1,7 +1,3 @@
-// test/cost-report-requirements.test.mjs — Requirements spend (plans/requirements-design.md D9) in the Statistics ›
-// Cost report, mirroring the Ask Worca (Chat) tests in cost-allocation, ui-cost-report and stats-groups: its own last
-// row, part of the total, never allocated, out of the hours chart, dropped by a filter; with the flag off only money
-// already spent shows.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -16,7 +12,6 @@ import { recordCostDelta, recordAskCostDelta, recordRequirementsCostDelta, round
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// ---- allocation (pure) ----
 const run = (id, usd, tags) => ({ id, usd, hours: 1, inCohort: true, status: 'finished', pr: null,
   person: 'Developer A', project: 'web-app', workflow: 'Default', tags, spend: [[0, usd]], hourBucket: 0 });
 const RUNS = [run('a', 6, { client: 'acme' }), run('g', 3, { client: 'globex' }), run('x', 1, {})];
@@ -50,7 +45,6 @@ test('CSV: the Requirements row is a row of its own', () => {
   assert.ok(reportCsv(m, { byLabel: 'Client' }).split('\r\n').some((l) => l.startsWith('Requirements,0.5,')));
 });
 
-// ---- the report UI ----
 const mem = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
 const DATA = {
   bucket: 'day', humanRateUsd: 35,
@@ -77,7 +71,7 @@ test('report UI: a muted Requirements row after Chat, no hours, and Spent adds i
   assert.ok(tr.classList.contains('cr-kind-requirements'));
   assert.equal(tr.cells[3].textContent, '—', 'no human hours');
   assert.equal(tr.cells[6].textContent, '—', 'no runs');
-  assert.match(doc.querySelector('.cr-kpis .stat-tile').textContent, /\$11\.25/);     // 10 runs + 0.5 Chat + 0.75 Requirements
+  assert.match(doc.querySelector('.cr-kpis .stat-tile').textContent, /\$11\.25/);
   assert.match(readStyleCss(), /\.cr-table tr\.cr-kind-requirements td/);
 });
 
@@ -94,10 +88,9 @@ test('report UI: a filter chip drops Requirements like Chat', () => {
   assert.equal(rowLabels(doc).includes('Chat'), false);
 });
 
-// ---- GET /api/stats?report=1 data (getStats) ----
 useTempHome(after);
 let sandboxHome; const prevEnv = {};
-const NOW = new Date(2026, 8, 10, 12);                  // lastMonth = August 2026
+const NOW = new Date(2026, 8, 10, 12);
 const at = (m, d, hh = 12) => +new Date(2026, m - 1, d, hh);
 before(async () => {
   sandboxHome = tmpDir('worca-costreq-');
@@ -107,7 +100,7 @@ before(async () => {
   recordCostDelta({ pipelineId: id, amountUsd: 2, tsMs: at(8, 3) });
   recordAskCostDelta({ threadId: 't1', messageId: 'm1', amountUsd: 0.5, tokens: 10, model: 'x', tsMs: at(8, 4) });
   recordRequirementsCostDelta({ featureSeq: 1, turnId: 1, amountUsd: 0.75, tsMs: at(8, 5) });
-  recordRequirementsCostDelta({ featureSeq: 1, turnId: 2, amountUsd: 0.25, tsMs: at(7, 5) });    // the month before
+  recordRequirementsCostDelta({ featureSeq: 1, turnId: 2, amountUsd: 0.25, tsMs: at(7, 5) });
 });
 after(async () => {
   for (const k of ['HOME', 'USERPROFILE']) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }

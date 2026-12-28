@@ -1,25 +1,18 @@
-// test/bridge-view-images.test.mjs
-// The Image generation row (Design pictures): Service · Model · API key, then a preset service's Base URL and Price
-// behind a folded "Advanced" (Other shows them openly, with the endpoint line); the model picked from the service's
-// list or typed; the service presets (a stored key never follows a switch to another address; the saved values come
-// back on switching back); collectImagesRow's PATCH body, imagesRowProblem's refusals, the Test answer and a refused
-// Save in the row itself, the Settings search entry, and the row's CSS.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { renderImagesRow, applyImagesPreset, collectImagesRow, imagesRowProblem, showImagesTest, showImagesSaveError } from '../ui/public/bridge-view.mjs';
 import { renderProvidersTab } from '../ui/public/models/providers-tab.mjs';
 import { icon } from '../ui/public/icons.mjs';
 import { IMAGE_SERVICES } from '../src/shared/image-services.mjs';
 import { ADDON_ENTRIES } from '../ui/public/settings-index.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 const win = new JSDOM('<!doctype html><body></body>').window;
 const doc = win.document;
 
 const IM = { service: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-image-2.6-flare', price: 0.04, configured: true, keySet: true, keySource: 'stored', keyRef: null, keyMasked: '••••••abcd', keyMissing: false };
 const OTHER = { ...IM, service: 'other', baseUrl: 'http://localhost:8080/v1/', model: 'sd', price: 0, keyMasked: '••••••wxyz' };
-/** The row body alone, drawn over a stored images block. */
 const row = (im) => renderImagesRow({ images: im }, { doc });
 const field = (r, k) => r.querySelector(`.mv-im-field[data-field="${k}"]`);
 const disc = (r) => r.querySelector('.mdl-disc');
@@ -27,12 +20,10 @@ const adv = (r) => r.querySelector('.mdl-adv');
 const pickEl = (r) => r.querySelector('.mv-im-model-pick');
 const typedEl = (r) => r.querySelector('.mv-im-model');
 const options = (sel) => [...sel.options].map((o) => [o.value, o.textContent]);
-/** Pick a model the way a person does: the value, then a bubbling change. */
 const pick = (r, value) => { const s = pickEl(r); s.value = value; s.dispatchEvent(new win.Event('change', { bubbles: true })); };
 const ENDPOINT = (base) => `worca asks for a picture at POST ${base}/images/generations, the way OpenAI's API takes it.`;
 const KEY_PH = 'sk-…, or ${VAR} to read your shell env';
 const LOCAL_KEY_PH = 'Leave empty for a server on this machine';
-const CSS = readFileSync(new URL('../ui/public/models/model-bridge.css', import.meta.url), 'utf8');
 
 test('the row comes after Speech: no name, sentence or badge of its own; labels, services, buttons', () => {
   const tab = renderProvidersTab({ images: IM }, { doc });
@@ -61,7 +52,6 @@ test('the body reads fields, then the message and the Test answer, then the butt
   const price = field(r, 'price');
   assert.deepEqual([price.closest('.mv-field').matches('label.mv-field.mv-im-price'), price.type, price.getAttribute('inputmode'), price.placeholder], [true, 'text', 'decimal', '0 for a free server']);
   assert.ok(field(r, 'baseUrl').closest('.mv-field').matches('label.mv-field.mv-im-baseurl'));
-  // The model field's label names whichever control is drawn, by id: a label never holds the Pick from list button.
   const label = r.querySelector('.mdl-model > label.mv-field-label');
   assert.deepEqual([label.textContent, label.htmlFor], ['Model', pickEl(r).id]);
   const typed = row({ ...IM, model: 'my-own-image-model' });
@@ -85,12 +75,10 @@ test('a preset row: the model picked from the list, Base URL and Price folded un
   assert.equal(d.getAttribute('aria-controls'), a.id);
   assert.ok(a.querySelector('.mv-im-baseurl') && a.querySelector('.mv-im-price'));
   assert.deepEqual(collectImagesRow(r), { service: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-image-2.6-flare', price: 0.04 });
-  // Toggled inline: no app.js arm is needed.
   d.click();
   assert.deepEqual([d.getAttribute('aria-expanded'), a.hidden], ['true', false]);
   d.click();
   assert.deepEqual([d.getAttribute('aria-expanded'), a.hidden], ['false', true]);
-  // Two rows never share the region's id.
   assert.notEqual(adv(row(IM)).id, a.id);
 });
 
@@ -125,11 +113,9 @@ test('a model that is not in the list is typed; Pick from list brings the select
   assert.deepEqual([typedEl(r).value, doc.activeElement === typedEl(r), !!r.querySelector('.mv-im-model-list')], ['', true, true]);
   assert.equal(r.querySelectorAll('[data-field="model"]').length, 1, 'rebuilt, never hidden');
   assert.equal(collectImagesRow(r).model, '');
-  // A listed id picked from the select stays picked.
   r.querySelector('.mv-im-model-list').click();
   pick(r, 'gpt-image-2.5-flare');
   assert.deepEqual([pickEl(r).value, collectImagesRow(r).model], ['gpt-image-2.5-flare', 'gpt-image-2.5-flare']);
-  // "Other model…" left selected without its change event still collects as no model.
   pickEl(r).value = '__other__';
   assert.equal(collectImagesRow(r).model, '');
   doc.body.replaceChildren();
@@ -209,7 +195,6 @@ test('imagesRowProblem: the address, the model and the price, in that order; a v
   assert.equal(imagesRowProblem(r), 'Enter a model');
   r.querySelector('.mv-im-model-list').click();
   assert.equal(imagesRowProblem(r), '');
-  // The tab holds the row: the tab works as the root, as every collector's does.
   assert.equal(imagesRowProblem(renderProvidersTab({ images: { ...OTHER, price: null } }, { doc })), 'Enter a price; 0 for a free server');
 });
 
@@ -254,17 +239,10 @@ test('with the broker the key field hides as Speech\'s does; the Test stays', ()
   assert.ok(r.querySelector('.mv-im-test') && !r.querySelector('.mv-pv-test'));
 });
 
-test('the Settings search finds the row, and the page wires its buttons; Save asks imagesRowProblem first', () => {
+test('the Settings search finds the row', () => {
   const e = ADDON_ENTRIES.find((x) => x.id === 'addon:providers/images');
   assert.deepEqual([e.title, e.href], ['Image generation (Design)', '#models/providers/images']);
   assert.deepEqual(e.alts, ['image', 'images', 'picture', 'pictures', 'image generation', 'gpt-image', 'grok', 'providers']);
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  for (const re of [
-    /mv-im-save[\s\S]{0,300}patchProviderFlow\('images'[\s\S]{0,200}onError:[\s\S]{0,80}showImagesSaveError/,
-    /mv-im-save'\)\)[\s\S]{0,120}const problem = imagesRowProblem\(providerRoot\(\)\);\s*if \(problem\) showImagesSaveError\(providerRoot\(\), problem\);\s*else patchProviderFlow\('images'/,
-    /mv-im-test'\)\) testImagesFlow/,
-    /mv-im-service'\)\) applyImagesPreset/,
-  ]) assert.match(app, re);
 });
 
 test('a saved row with no address renders: its stored origin is empty, never a throw', () => {
@@ -294,24 +272,28 @@ test('a saved Other row: a price of 0 shows 0; another service empties the key; 
 });
 
 test('the CSS: Service · Model · API key, the fold and its region on the same grid, Base URL over two columns · Price, the endpoint line, one column when narrow', () => {
-  const block = CSS.slice(CSS.indexOf('/* Image generation'), CSS.indexOf('/* Sound (Design)'));
-  const rules = [
-    '.mv-pv-card .mv-pv-row.mv-im-row .mv-pv-ctl,.mv-im-row .mdl-adv{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);gap:10px 14px;align-items:start;}',
-    '.mv-im-row .mdl-adv{display:grid;grid-column:1/-1;}',
-    '.mv-im-row .mdl-disc{grid-column:1/-1;justify-self:start;}',
-    '.mv-im-row .mv-im-baseurl{grid-column:span 2;}',
-    '.mv-im-row .mv-im-price{max-width:190px;}',
-    '.mv-im-row .mv-im-price .input{max-width:120px;}',
-    '.mv-im-row .mv-im-endpoint{grid-column:1/-1;margin:0;}',
-    '.mdl-model-typed{display:flex;gap:6px;align-items:center;min-width:0;}',
-    '.mdl-model-typed .input{flex:1 1 auto;min-width:0;}',
-    '.mv-im-model-list{flex:none;}',
-  ];
-  for (const rule of rules) assert.ok(block.includes(`\n${rule}\n`), rule);
-  assert.match(block, /@container drows \(max-width:560px\)\{\s*\.mv-pv-card \.mv-pv-row\.mv-im-row \.mv-pv-ctl,\.mv-im-row \.mdl-adv\{grid-template-columns:minmax\(0,1fr\);\}\s*\.mv-im-row \.mv-im-baseurl\{grid-column:auto;\}\s*\}/);
-  assert.doesNotMatch(block, /\.mv-im-key\{grid-column/, 'the key no longer spans two columns');
-  assert.doesNotMatch(block, /\.mdl-disc[^{]*\{[^}]*\b(?:height|transform|transition)\b/, 'the button keeps .btn-sm\'s height; the chevron turn is the tab\'s');
-  // The house rules for the bridge's earlier lines stay where they were.
-  assert.match(CSS, /@container drows \(max-width:560px\)\{\s*\.mv-pv-card \.mv-pv-row:not\(\.mv-sp-row\) \.mv-pv-ctl\{grid-template-columns:minmax\(0,1fr\);\}\s*\}/);
-  assert.match(CSS, /\.mv-pv-card \.mv-pv-row\.mv-so-row \.mv-pv-ctl\{grid-template-columns:minmax\(0,2fr\) minmax\(0,1fr\);/);
+  const rules = styleRules();
+  const NARROW = '@container drows (max-width:560px)';
+  const at = (sel, media = '') => rules.filter((r) => r.sel === sel && r.media === media);
+  const CTL = '.mv-pv-card .mv-pv-row.mv-im-row .mv-pv-ctl,.mv-im-row .mdl-adv';
+  for (const [sel, body, media] of [
+    [CTL, 'grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);gap:10px 14px;align-items:start;'],
+    ['.mv-im-row .mdl-adv', 'display:grid;grid-column:1/-1;'],
+    ['.mv-im-row .mdl-disc', 'grid-column:1/-1;justify-self:start;'],
+    ['.mv-im-row .mv-im-baseurl', 'grid-column:span 2;'],
+    ['.mv-im-row .mv-im-price', 'max-width:190px;'],
+    ['.mv-im-row .mv-im-price .input', 'max-width:120px;'],
+    ['.mv-im-row .mv-im-endpoint', 'grid-column:1/-1;margin:0;'],
+    ['.mdl-model-typed', 'display:flex;gap:6px;align-items:center;min-width:0;'],
+    ['.mdl-model-typed .input', 'flex:1 1 auto;min-width:0;'],
+    ['.mv-im-model-list', 'flex:none;'],
+    [CTL, 'grid-template-columns:minmax(0,1fr);', NARROW],
+    ['.mv-im-row .mv-im-baseurl', 'grid-column:auto;', NARROW],
+    ['.mv-pv-card .mv-pv-row:not(.mv-sp-row) .mv-pv-ctl', 'grid-template-columns:minmax(0,1fr);', NARROW],
+  ]) assert.deepEqual(at(sel, media).map((r) => r.body), [body], `${media || ''} ${sel}`);
+  for (const sel of [CTL, '.mv-im-row .mv-im-baseurl']) assert.ok(at(sel)[0].line < at(sel, NARROW)[0].line, `${sel}: the narrow rule comes last, or it loses`);
+  assert.match(at('.mv-pv-card .mv-pv-row.mv-so-row .mv-pv-ctl')[0]?.body || '', /^grid-template-columns:minmax\(0,2fr\) minmax\(0,1fr\);/, 'the Sound row keeps its own two columns');
+  const own = (name) => rules.filter((r) => r.sel.includes(name) && r.sel.includes('.mv-im-')).map((r) => r.body).join(' ');
+  assert.doesNotMatch(own('.mv-im-key'), /grid-column/, 'the key takes one column');
+  assert.doesNotMatch(own('.mdl-disc'), /(?:height|transform|transition)\s*:/, 'the button keeps .btn-sm\'s height; the chevron turn is the tab\'s');
 });

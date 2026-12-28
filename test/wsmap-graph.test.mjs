@@ -1,5 +1,3 @@
-// test/wsmap-graph.test.mjs — graphify read side: load, enclosing symbol, callers, edge
-// enrichment from FRESH graphs only (wsmap P7). Mock runs never build graphs: all hand-written.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, stat, symlink } from 'node:fs/promises';

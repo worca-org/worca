@@ -1,4 +1,3 @@
-// test/smoke-tree.test.mjs — tools/smoke-tree.mjs id normalisation (file mode)
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -21,10 +20,8 @@ test('an 8-hex id with no letter is an id wherever an id can sit', () => {
   assert.equal(normalise('Pipeline created (id 73866114).'), 'Pipeline created (id <ID>).');
   assert.equal(normalise('"projectKeys": [ "worca-cc-smoke-ws-b-Ab3dEf-18071353" ]'),
     '"projectKeys": [ "worca-cc-smoke-ws-b-<RND>-<ID>" ]');
-  // A DB row is normalised as JSON.stringify output: a JSON-string column escapes its quotes.
   assert.equal(normalise('{"data":"{\\"key\\":\\"proj-18071353\\"}"}'), '{"data":"{\\"key\\":\\"proj-<ID>\\"}"}');
   assert.equal(normalise('runs/18071353.json'), 'runs/<ID>.json');
-  // The letter-bearing id keeps its own rule.
   assert.equal(normalise('(id 7a866114)'), '(id <ID>)');
 });
 

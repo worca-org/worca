@@ -1,5 +1,3 @@
-// test/cli-pr-post.test.mjs — `worca pr post`: a run's verdict, or a verdict file, posted as a PR review through
-// the existing builder and hosts. Spawns the real CLI; a fake `gh` script stands in for the GitHub host.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -31,7 +29,6 @@ function run(args, extraEnv = {}, { flag = true } = {}) {
 
 const verdict = (name, obj) => { const p = join(home, name); writeFileSync(p, typeof obj === 'string' ? obj : JSON.stringify(obj)); return p; };
 
-/** A fake `gh` first on PATH: logs argv; GitHub's `--include` form on stdout. */
 function fakeGh(tag, { reviewStatus = '200 OK' } = {}) {
   const dir = join(home, `bin-${tag}`);
   mkdirSync(dir, { recursive: true });

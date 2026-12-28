@@ -1,4 +1,3 @@
-// test/ui-composer-sessions.test.mjs — authoring a session on the canvas: one undo step per gesture, cards never deleted.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { open } from './helpers/composer-shell.mjs';
@@ -27,7 +26,7 @@ test('join mints one id for both cards in one undo step; undo restores; ungroup 
 test('⌘G joins the single next step; ⇧⌘G ungroups; Delete on a session ungroups, never deletes', async () => {
   const s = await open({ template: loopFixture() });
   const { c, doc } = s;
-  doc.documentElement.dataset.flags = 'sessionGroups';            // ⌘G is a creation control: Task 24 gates it on the Labs flag
+  doc.documentElement.dataset.flags = 'sessionGroups';
   c.select({ kind: 'node', id: 'n_agent' });
   key(doc, 'g', { metaKey: true });
   const sid = sidOf(c, 'n_agent');
@@ -61,12 +60,12 @@ test('deleting a member prunes a lone session; the error chip counts a V27 sessi
   assert.equal(sidOf(c, 'n_agent'), undefined);
 });
 
-test('a header drag moves every member by the same snapped offset as ONE undo entry', async () => {
+test('a header drag moves every member by the same snapped offset as ONE undo entry, and Undo puts them all back', async () => {
   const s = await open({ template: loopFixture() });
   const { c, win } = s;
   c.sessions.join('n_agent', 'n_rev');
   const sid = sidOf(c, 'n_agent');
-  c.view.setTransform({ x: 0, y: 0, z: 1 });                       // world === client coordinates (RECT at 0,0)
+  c.view.setTransform({ x: 0, y: 0, z: 1 });
   const r = c.view.sessionRects().get(sid);
   const x0 = c.template().nodes.find((n) => n.id === 'n_agent').x;
   const xr = c.template().nodes.find((n) => n.id === 'n_rev').x;
@@ -81,11 +80,11 @@ test('a header drag moves every member by the same snapped offset as ONE undo en
   assert.equal(c.template().nodes.find((n) => n.id === 'n_agent').x, x0 + 44, '44 = 4 snaps of 11');
   assert.equal(c.template().nodes.find((n) => n.id === 'n_rev').x, xr + 44);
   assert.equal(c.undoDepth(), depth + 1);
+  c.undo();
+  assert.deepEqual(['n_agent', 'n_rev'].map((id) => c.template().nodes.find((n) => n.id === id).x), [x0, xr]);
 });
 
-// ── corrections: every pinned branch has its own case ──
 const tick = () => new Promise((r) => setTimeout(r, 0));
-/** n_task → n_a → n_b → n_c → n_end, three plain steps in a chain. */
 function chain() {
   const t = loopFixture();
   t.nodes = t.nodes.filter((n) => n.id === 'n_task' || n.id === 'n_end');
@@ -128,7 +127,7 @@ test('a refused join commits nothing and says why; leave and prune; ⌘G with no
   doc.documentElement.dataset.flags = 'sessionGroups';
   const depth = c.undoDepth();
   const r = c.sessions.join('n_a', 'n_c');
-  assert.deepEqual(r, { ok: false, reason: "planner and planner aren't wired together" });   // the shell loads no agent metas
+  assert.deepEqual(r, { ok: false, reason: "planner and planner aren't wired together" });
   assert.equal(c.undoDepth(), depth);
   c.sessions.join('n_a', 'n_b');
   const sid = sidOf(c, 'n_a');
@@ -151,7 +150,7 @@ test('the error chip counts a session issue and shows it by selecting the sessio
   c.sessions.join('n_a', 'n_b');
   c.sessions.join('n_b', 'n_c');
   const sid = sidOf(c, 'n_a');
-  c.sessions.leave('n_b');                                    // n_a and n_c stay: not wired together (V27)
+  c.sessions.leave('n_b');
   await tick();
   assert.deepEqual(c.report().errors.map((e) => [e.code, e.sessionId]), [['V27', sid]]);
   assert.equal(el.errors.textContent, '1 error');
@@ -161,13 +160,13 @@ test('the error chip counts a session issue and shows it by selecting the sessio
 
 test('Delete on a session toasts, keeps the cards and selects the first step; nudge and anchor work on a session', async () => {
   const { c, doc } = await open({ template: loopFixture() });
-  doc.documentElement.dataset.flags = 'sessionGroups';            // the ⇧⌘G below: Task 24 gates the shortcuts on the flag
+  doc.documentElement.dataset.flags = 'sessionGroups';
   const toasts = [];
   c.hooks.onToast = (t) => toasts.push(t);
   c.sessions.join('n_agent', 'n_rev');
   const sid = sidOf(c, 'n_agent');
   c.select({ kind: 'session', id: sid });
-  c.view.setTransform({ x: 0, y: 0, z: 1 });                       // world === client coordinates (RECT at 0,0)
+  c.view.setTransform({ x: 0, y: 0, z: 1 });
   const r = c.view.sessionRects().get(sid);
   assert.deepEqual(c.selectionAnchor(), { x: r.x + r.w / 2, y: r.y + r.h, top: r.y, kind: 'session' }, 'under the tray\'s bottom centre');
   const ys = ['n_agent', 'n_rev'].map((id) => c.template().nodes.find((n) => n.id === id).y);
@@ -190,7 +189,7 @@ test('a header drag survives a redo that removes a card it moves: the release co
   const sid = c.sessions.join('n_agent', 'n_rev').sid;
   c.select({ kind: 'node', id: 'n_rev' });
   c.deleteSelection();
-  c.undo();                                                        // the redo stack now removes n_rev
+  c.undo();
   c.view.setTransform({ x: 0, y: 0, z: 1 });
   const r = c.view.sessionRects().get(sid);
   const x0 = c.template().nodes.find((n) => n.id === 'n_agent').x;
@@ -274,7 +273,7 @@ test('split keeps the longest consecutive run and drops the rest in one commit',
   t.wires = t.wires.filter((w) => w.id !== 'w4').concat([
     { id: 'w4', from: { node: 'n_c', port: 'plan' }, to: { node: 'n_d', port: 'task' } },
     { id: 'w5', from: { node: 'n_d', port: 'plan' }, to: { node: 'n_end', port: 'result' } }]);
-  for (const id of ['n_a', 'n_b', 'n_d']) t.nodes.find((n) => n.id === id).config.session = 's_aaaaaaaa';   // n_c runs between: V27
+  for (const id of ['n_a', 'n_b', 'n_d']) t.nodes.find((n) => n.id === id).config.session = 's_aaaaaaaa';
   const { c } = await open({ template: t });
   const depth = c.undoDepth();
   assert.deepEqual(c.sessions.split('s_aaaaaaaa'), { ok: true, kept: ['n_a', 'n_b'] });
@@ -282,7 +281,7 @@ test('split keeps the longest consecutive run and drops the rest in one commit',
   assert.deepEqual(['n_a', 'n_b', 'n_d'].map((id) => sidOf(c, id)), ['s_aaaaaaaa', 's_aaaaaaaa', undefined]);
   c.undo();
   for (const id of ['n_a', 'n_b']) delete c.template().nodes.find((n) => n.id === id).config.session;
-  c.template().nodes.find((n) => n.id === 'n_c').config.session = 's_aaaaaaaa';   // {n_c, n_d} vs nothing else: one run
+  c.template().nodes.find((n) => n.id === 'n_c').config.session = 's_aaaaaaaa';
   assert.deepEqual(c.sessions.split('s_aaaaaaaa').kept, ['n_c', 'n_d']);
 });
 
@@ -296,8 +295,18 @@ test('no toast hook: the injected notify says it', async () => {
   assert.equal(sidOf(c, 'n_agent'), undefined);
 });
 
+test('a session of more than ten steps is refused a split: trying every subset would freeze the page', async () => {
+  const t = chain();
+  const ids = Array.from({ length: 11 }, (_, i) => `n_s${i}`);
+  t.nodes = ids.map((id, i) => ({ id, kind: 'agent', key: 'planner', x: 320 * i, y: 80, config: { session: 's_aaaaaaaa' } }));
+  t.wires = [];
+  const { c } = await open({ template: t });
+  const depth = c.undoDepth();
+  assert.deepEqual(c.sessions.split('s_aaaaaaaa'), { ok: false, reason: 'too many steps to split' });
+  assert.equal(c.undoDepth(), depth);
+});
+
 test('split prefers the earliest first step between two equally long runs', async () => {
-  // Two branches, n_a → n_d and n_b → n_c: {n_a, n_d} and {n_b, n_c} are the only legal pairs.
   const t = loopFixture();
   t.nodes = t.nodes.filter((n) => n.id === 'n_task' || n.id === 'n_end');
   for (const [id, x, y] of [['n_a', 400, 80], ['n_b', 400, 400], ['n_c', 720, 400], ['n_d', 720, 80]]) t.nodes.push({ id, kind: 'agent', key: 'planner', x, y, config: { session: 's_aaaaaaaa' } });
@@ -372,7 +381,7 @@ test('split with no legal pair ungroups in one commit; a split or join that chan
 
 test('a warning-only chip and a header pip select the session', async () => {
   const t = loopFixture();
-  t.nodes.find((n) => n.id === 'n_agent').config.session = 's_aaaaaaaa';     // V26, a lone member: a warning
+  t.nodes.find((n) => n.id === 'n_agent').config.session = 's_aaaaaaaa';
   const { c, el, win } = await open({ template: t });
   el.errors.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
   assert.deepEqual(c.selection(), { kind: 'session', id: 's_aaaaaaaa' });
@@ -406,7 +415,7 @@ test('a held ⌘G joins one step, not one per key repeat', async () => {
   doc.documentElement.dataset.flags = 'sessionGroups';
   c.select({ kind: 'node', id: 'n_a' });
   key(doc, 'g', { metaKey: true });
-  key(doc, 'g', { metaKey: true, repeat: true });                 // the member's next step is n_c: a repeat must not take it
+  key(doc, 'g', { metaKey: true, repeat: true });
   assert.match(sidOf(c, 'n_a'), SESSION_ID_RE);
   assert.equal(sidOf(c, 'n_b'), sidOf(c, 'n_a'));
   assert.equal(sidOf(c, 'n_c'), undefined, 'the repeat joined nothing');

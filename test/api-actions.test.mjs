@@ -1,25 +1,21 @@
-// test/api-actions.test.mjs — the Actions server surface (issue #529, plan Step 10), local mode.
-// Check out a finished run, run its setup once, start/stop a service on an allocated port,
-// the action-* WS frames with replay, the raw-command and agent-isolation refusals (D4/D5),
-// the project config PUT, queued starts behind setup (D25), setup failure, stop by instance
-// id (D28), discard, and a workspace stack step that runs its member's pending setup (D29).
-// The tests share one checkout and run in file order; discard comes after every test that
-// needs a live checkout. Commands are "<execPath>" "<script>", so nothing depends on a shell tool.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
-import { join, basename } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { writeFile, rm, realpath } from 'node:fs/promises';
+import { join, basename, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { _resetForTests, getDb } from '../src/core/db.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { worktreeOutOfReach } from './helpers/own-worktree.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-const prev = { WORCA_HOME: process.env.WORCA_HOME, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+after(stopActionsAndServer);
+const homeDir = useTempHome(after, 'worca-cc-apiact-home-');
 const created = [];
-let homeDir, srv, base, wsBase, repo, key, id, id2, id3, id4, SRV;
-let factsWs, factsMs, factsRun;            // the change-facts workspace run; the 409 guard test reuses it
+let srv, base, wsBase, ctx, repo, key, id, id2, id3, id4, SRV;
+let factsWs, factsMs, factsRun;
 const JSONH = { 'Content-Type': 'application/json' };
 const NODE = `"${process.execPath}"`;
 const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -34,12 +30,45 @@ const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH,
 const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: JSONH, body: JSON.stringify(body) });
 const getJson = async (p) => (await fetch(`${base}${p}`)).json();
 let RUN;
+async function seed(feature) {
+  const { seedPipeline } = await import('./helpers/db-seed.mjs');
+  const { worcaHome } = await import('../src/core/projects.mjs');
+  git(repo, ['branch', feature]);
+  const s = await seedPipeline(repo, { status: 'done',
+    branch: { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+  getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`)
+    .run(join(worcaHome(), 'runs', s.id, 'repos', s.key), s.id);
+  return s;
+}
+async function workspaceRun(name) {
+  const { createWorkspace, workspaceMembers } = await import('../src/core/workspaces.mjs');
+  const { addProject, worcaHome } = await import('../src/core/projects.mjs');
+  const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
+  const a = await freshRepo('worca-cc-apiact-wa-');
+  const b = await freshRepo('worca-cc-apiact-wb-');
+  for (const d of [a, b]) await addProject({ name: basename(d), path: d });
+  const ws = await createWorkspace({ name, projectPaths: [a, b] });
+  const members = await workspaceMembers(ws.id);
+  const wsId = randomUUID().slice(0, 8);
+  const branches = {};
+  for (const [i, m] of members.entries()) {
+    const feature = `worca-cc/ws${i}`;
+    git(m.projectDir, ['switch', '-q', '-c', feature]);
+    git(m.projectDir, ['commit', '-q', '--allow-empty', '-m', 'work']);
+    git(m.projectDir, ['switch', '-q', 'main']);
+    branches[m.projectKey] = { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true,
+      worktreeDir: join(worcaHome(), 'runs', wsId, 'repos', m.projectKey) };
+  }
+  seedPipelineRow({ id: wsId, projectKey: members[0].projectKey, workspaceKey: ws.id, target: 'workspace', status: 'done',
+    workspaceMeta: { runRootMode: 'detached', projects: members.map((m) => ({ projectKey: m.projectKey, projectDir: m.projectDir, projectName: m.name })), branches } });
+  return { ws, members, wsId, scope: `workspaceId=${ws.id}` };
+}
 const configure = (setup) => put(`/api/projects/${key}/actions`, { setup, actions: [RUN] });
 
 function openWs(query = '') {
   const ws = new WebSocket(`${wsBase}${query}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -54,11 +83,6 @@ async function waitFor(pred, timeoutMs = 20000) {
 }
 
 before(async () => {
-  homeDir = tmpDir('worca-cc-apiact-home-');
-  process.env.WORCA_HOME = homeDir;
-  process.env.HOME = homeDir;               // settingsFile() lives under HOME: defaults, never the developer's
-  process.env.USERPROFILE = homeDir;
-  _resetForTests();
   SRV = join(homeDir, 'srv.mjs');
   await writeFile(SRV, `import http from 'node:http';
 http.createServer((q, s) => s.end('ok')).listen(Number(process.env.PORT), '127.0.0.1');
@@ -67,18 +91,9 @@ console.log('listening on ' + process.env.PORT);
   RUN = { id: 'run', label: 'Run', kind: 'service', cmd: `${NODE} "${SRV}"`,
     env: [{ name: 'PORT', type: 'port', value: 'auto' }], openUrl: 'http://localhost:{PORT}', ready: { kind: 'port' } };
 
-  const { seedPipeline } = await import('./helpers/db-seed.mjs');
-  const { addProject, worcaHome } = await import('../src/core/projects.mjs');
-  repo = await realpath(await freshRepo());   // the store records the realpath (macOS /var -> /private/var)
+  const { addProject } = await import('../src/core/projects.mjs');
+  repo = await realpath(await freshRepo());
   await addProject({ name: basename(repo), path: repo });
-  const seed = async (feature) => {
-    git(repo, ['branch', feature]);
-    const s = await seedPipeline(repo, { status: 'done',
-      branch: { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
-    getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`)
-      .run(join(worcaHome(), 'runs', s.id, 'repos', s.key), s.id);
-    return s;
-  };
   ({ id, key } = await seed('worca-cc/x'));
   ({ id: id2 } = await seed('worca-cc/x2'));
   ({ id: id3 } = await seed('worca-cc/x3'));
@@ -86,6 +101,7 @@ console.log('listening on ' + process.env.PORT);
 
   const mod = await import('../ui/server.mjs');
   srv = mod.server;
+  ({ ctx } = mod._testing);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
   base = `http://127.0.0.1:${port}`;
@@ -93,7 +109,7 @@ console.log('listening on ' + process.env.PORT);
   assert.equal((await configure(`${NODE} -e "console.log('installing')"`)).status, 200);
 });
 
-after(async () => {
+async function stopActionsAndServer() {
   delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME;
   if (base) {
     for (const s of await getJson('/api/actions/running').catch(() => [])) {
@@ -101,10 +117,8 @@ after(async () => {
     }
   }
   if (srv) await new Promise((r) => srv.close(r));
-  _resetForTests();
-  for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  await Promise.all([homeDir, ...created].filter(Boolean).map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 })));
-});
+  await Promise.all(created.map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 })));
+}
 
 test('GET /api/runs/:id/actions shows not-checked-out with copy command', async () => {
   const r = await getJson(`/api/runs/${id}/actions?projectKey=${key}`);
@@ -117,26 +131,21 @@ test('checkout runs setup once and streams action-* frames with replay', async (
   const { ws, msgs, opened } = openWs(); await opened;
   const res = await post(`/api/runs/${id}/checkout?projectKey=${key}`, {});
   assert.equal(res.status, 200);
-  await waitFor(() => msgs.some((m) => m.type === 'actions-changed'));   // the strips refetch (audit F-2)
+  await waitFor(() => msgs.some((m) => m.type === 'actions-changed'));
   await waitFor(() => msgs.some((m) => m.type === 'action-status' && m.snapshot.actionId === '__setup' && m.snapshot.status === 'exited'));
-  // The Actions tab follows actions-changed only: once setup has settled (its job gone), one more frame tells it,
-  // so the card leaves "Setting up" without a manual refresh.
   await waitFor(() => msgs.some((m) => m.type === 'actions-changed' && m.action === 'setup-done'));
   const model = await getJson(`/api/runs/${id}/actions?projectKey=${key}`);
   assert.equal(model.members[0].checkout.setup.status, 'ok');
   assert.equal(model.members[0].setupQueued, false, 'the frame comes after the setup job is gone');
   assert.equal(model.members[0].state, 'checked-out');
-  // second checkout: idempotent, setup NOT re-run
   const before = msgs.filter((m) => m.type === 'action-status' && m.snapshot.actionId === '__setup').length;
   assert.equal((await post(`/api/runs/${id}/checkout?projectKey=${key}`, {})).status, 200);
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(msgs.filter((m) => m.type === 'action-status' && m.snapshot.actionId === '__setup').length, before);
-  // replay on reconnect
   const setupId = `act:${id}:${key}:__setup`;
   const again = openWs(); await again.opened;
   again.ws.send(JSON.stringify({ type: 'subscribe', instanceId: setupId }));
   await waitFor(() => again.msgs.some((m) => m.type === 'action-line' && m.instanceId === setupId));
-  // ?instanceId= on connect replays as well
   const third = openWs(`?instanceId=${encodeURIComponent(setupId)}`); await third.opened;
   await waitFor(() => third.msgs.some((m) => m.type === 'action-line' && m.instanceId === setupId && /installing/.test(m.text)));
   ws.close(); again.ws.close(); third.ws.close();
@@ -172,7 +181,6 @@ test('agent isolation: a loopback caller cannot start actions or set the actions
     const s = await post('/api/settings', { actions: { editor: '/tmp/x.sh' } });
     assert.equal(s.status, 403);
     assert.equal((await s.json()).code, 'AGENT_CALLER_BLOCKED');
-    // G1: no part of the API answers a possible agent, other settings included
     assert.equal((await post('/api/settings', { schedule: {} })).status, 403);
     const t = await post('/api/actions/launchers/try', { kind: 'editor', line: 'true' });
     assert.equal(t.status, 403, 'Try runs a command line: the same guard as saving one');
@@ -197,7 +205,6 @@ test('running rows carry histKey; a service stops by instance id without a run s
 });
 
 test('action entries never appear as live runs', async () => {
-  // runs BEFORE the discard test: it needs a live checkout to start a service in
   const s = await (await post(`/api/runs/${id}/actions/run/start?projectKey=${key}`, {})).json();
   assert.ok(s.instanceId);
   const { ws, msgs, opened } = openWs(); await opened;
@@ -217,6 +224,26 @@ test('discard stops services first then removes the worktree', async () => {
   assert.equal((await getJson(`/api/runs/${id}/actions?projectKey=${key}`)).members[0].state, 'not-checked-out');
 });
 
+test('a run that reads done while its worktree is still being saved cannot be checked out yet', async () => {
+  const run = await seed('worca-cc/ending');
+  ctx.runs.set('ending', { id: 'ending', pipelineId: run.id, status: 'done', events: [], settled: false });
+  try {
+    const r = await post(`/api/runs/${run.id}/checkout?projectKey=${key}`, {});
+    assert.deepEqual([r.status, (await r.json()).code], [409, 'NOT_FINISHED']);
+  } finally { ctx.runs.delete('ending'); }
+});
+
+test('a run whose service or terminal belongs to another Worca on this home is in use, so its checkout is not released', async () => {
+  const files = [ctx.actionsPidFileNow(), ctx.terminalPidFileNow()];
+  try {
+    for (const [i, file] of files.entries()) {
+      mkdirSync(dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify([{ pid: 1, ownerPid: process.ppid, instanceId: `act:run-of-another-${i}:${key}:run` }]));
+    }
+    assert.deepEqual([...ctx.busyActionRunIds()].filter((x) => x.startsWith('run-of-another')), ['run-of-another-0', 'run-of-another-1']);
+  } finally { for (const file of files) await rm(file, { force: true }); }
+});
+
 test('PUT /api/projects/:key/actions validates and stores; a javascript: open link is refused', async () => {
   const bad = await put(`/api/projects/${key}/actions`, { actions: [{ id: 'x', kind: 'daemon', cmd: 'a' }] });
   assert.equal(bad.status, 400);
@@ -229,33 +256,38 @@ test('PUT /api/projects/:key/actions validates and stores; a javascript: open li
 });
 
 test('start while setup is still running is queued (202) and runs after setup (D25)', async () => {
-  await configure(`${NODE} -e "setTimeout(() => {}, 800)"`);          // the PUT test above left actions: []
-  await post(`/api/runs/${id2}/checkout?projectKey=${key}`, {});      // id2: a second done run of the same project
+  await configure(`${NODE} -e "setTimeout(() => {}, 800)"`);
+  await post(`/api/runs/${id2}/checkout?projectKey=${key}`, {});
   const r = await post(`/api/runs/${id2}/actions/run/start?projectKey=${key}`, {});
   assert.equal(r.status, 202);
   const { queued, instanceId } = await r.json();
   assert.equal(queued, true);
   await waitFor(async () => (await getJson('/api/actions/running')).some((x) => x.instanceId === instanceId));
   const model = await getJson(`/api/runs/${id2}/actions?projectKey=${key}`);
-  assert.equal(model.members[0].checkout.setup.status, 'ok');                // setup finished BEFORE the start
+  assert.equal(model.members[0].checkout.setup.status, 'ok');
   await post(`/api/runs/${id2}/actions/run/stop?projectKey=${key}`, {});
 });
 
-test('setup failure blocks start with 409 SETUP_FAILED; POST /setup re-runs it', async () => {
+test('setup failure blocks start with 409 SETUP_FAILED; POST /setup re-runs it, and the messages of the second run count on from the first', async () => {
+  const { ws, msgs, opened } = openWs(); await opened;
   await configure(`${NODE} -e "process.exit(3)"`);
-  await post(`/api/runs/${id3}/checkout?projectKey=${key}`, {});      // id3: a third done run
+  await post(`/api/runs/${id3}/checkout?projectKey=${key}`, {});
   await waitFor(async () => (await getJson(`/api/runs/${id3}/actions?projectKey=${key}`)).members[0].checkout?.setup?.status === 'failed');
   const r = await post(`/api/runs/${id3}/actions/run/start?projectKey=${key}`, {});
   assert.equal(r.status, 409);
   assert.equal((await r.json()).code, 'SETUP_FAILED');
   assert.equal((await post(`/api/runs/${id3}/setup?projectKey=${key}`, {})).status, 202);
   await waitFor(async () => (await getJson(`/api/runs/${id3}/actions?projectKey=${key}`)).members[0].setupQueued === false);
+  const frames = () => msgs.filter((m) => m.instanceId === `act:${id3}:${key}:__setup`);
+  await waitFor(() => frames().filter((m) => m.snapshot?.status === 'exited').length === 2);
+  assert.ok(frames().every((m, i, all) => i === 0 || m.seq > all[i - 1].seq), `${frames().map((m) => m.seq)}`);
+  ws.close();
 });
 
 test('a queued start whose setup fails sends a snapshot-less action-status with the reason', async () => {
   await configure(`${NODE} -e "setTimeout(() => process.exit(3), 400)"`);
   const { ws, msgs, opened } = openWs(); await opened;
-  await post(`/api/runs/${id4}/checkout?projectKey=${key}`, {});      // id4: a fourth done run
+  await post(`/api/runs/${id4}/checkout?projectKey=${key}`, {});
   const r = await post(`/api/runs/${id4}/actions/run/start?projectKey=${key}`, {});
   assert.equal(r.status, 202);
   const { instanceId } = await r.json();
@@ -266,30 +298,9 @@ test('a queued start whose setup fails sends a snapshot-less action-status with 
   ws.close();
 });
 
-// ── workspace section ───────────────────────────────────────────────────────────────────
 test('a stack step on a member whose setup is pending runs that setup first (D29)', async () => {
-  const { createWorkspace, workspaceMembers } = await import('../src/core/workspaces.mjs');
-  const { addProject, worcaHome } = await import('../src/core/projects.mjs');
-  const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
   const { setSetupState } = await import('../src/core/checkout.mjs');
-  const a = await freshRepo('worca-cc-apiact-wa-');
-  const b = await freshRepo('worca-cc-apiact-wb-');
-  for (const d of [a, b]) await addProject({ name: basename(d), path: d });
-  const ws = await createWorkspace({ name: 'Actions WS', projectPaths: [a, b] });
-  const members = await workspaceMembers(ws.id);
-  const wsId = randomUUID().slice(0, 8);
-  const branches = {};
-  for (const [i, m] of members.entries()) {
-    const feature = `worca-cc/ws${i}`;
-    // A commit on the branch: Check out with no members takes only the projects the run changed.
-    git(m.projectDir, ['switch', '-q', '-c', feature]);
-    git(m.projectDir, ['commit', '-q', '--allow-empty', '-m', 'work']);
-    git(m.projectDir, ['switch', '-q', 'main']);
-    branches[m.projectKey] = { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true,
-      worktreeDir: join(worcaHome(), 'runs', wsId, 'repos', m.projectKey) };
-  }
-  seedPipelineRow({ id: wsId, projectKey: members[0].projectKey, workspaceKey: ws.id, target: 'workspace', status: 'done',
-    workspaceMeta: { runRootMode: 'detached', projects: members.map((m) => ({ projectKey: m.projectKey, projectDir: m.projectDir, projectName: m.name })), branches } });
+  const { ws, members, wsId, scope } = await workspaceRun('Actions WS');
   const pk = members[0].projectKey;
   const setupSrc = join(homeDir, 'ws-setup.mjs');
   await writeFile(setupSrc, `setTimeout(() => console.log('installed'), 300);\n`);
@@ -303,8 +314,6 @@ test('a stack step on a member whose setup is pending runs that setup first (D29
   assert.equal(wsModel.stacks[0].id, 'dev');
   assert.ok(wsModel.members.every((m) => typeof m.alias === 'string'));
 
-  const scope = `workspaceId=${ws.id}`;
-  // Check out (setup runs once), then mark one member `pending`, as a kept-by-policy checkout is.
   assert.equal((await post(`/api/runs/${wsId}/checkout?${scope}`, {})).status, 200);
   await waitFor(async () => (await getJson(`/api/runs/${wsId}/actions?${scope}`)).members.every((m) => m.checkout?.setup?.status === 'ok'));
   setSetupState(wsId, pk, { status: 'pending' });
@@ -322,8 +331,34 @@ test('a stack step on a member whose setup is pending runs that setup first (D29
   assert.equal((await fetch(`${base}/api/runs/${wsId}/checkout?${scope}`, { method: 'DELETE', headers: JSONH, body: '{}' })).status, 200);
 });
 
-test('GET /actions carries per-member change facts and a totals object', async () => {
-  // Build a 2-member workspace run, freeze results.json so one member changed and one did not.
+test('a discard while a stack is starting ends the stack: its next step does not start in the discarded project', { skip: process.platform === 'win32' && 'no SIGTERM there' }, async () => {
+  const { ws, members, wsId, scope } = await workspaceRun('Discard WS');
+  const [first, second] = members.map((m) => m.projectKey);
+  const asked = join(homeDir, 'asked-to-stop');
+  const service = async (name, text, code) => {
+    await writeFile(join(homeDir, `${name}.mjs`), `import { existsSync, writeFileSync } from 'node:fs';\nconst asked = ${JSON.stringify(asked)};\n${code}`);
+    return { id: name, label: name, kind: 'service', cmd: `${NODE} "${join(homeDir, `${name}.mjs`)}"`, ready: { kind: 'output', text } };
+  };
+  const slow = await service('slow', 'up', "setInterval(() => { if (existsSync(asked)) console.log('up'); }, 20);");
+  const held = await service('held', 'on', "process.on('SIGTERM', () => { writeFileSync(asked, ''); setTimeout(() => process.exit(), 250); }); setInterval(() => {}, 1000); console.log('on');");
+  await put(`/api/projects/${first}/actions`, { setup: '', actions: [slow] });
+  await put(`/api/projects/${second}/actions`, { setup: '', actions: [held, RUN] });
+  await put(`/api/workspaces/${ws.id}/actions`, { stacks: [{ id: 'dev', label: 'Dev', kind: 'service', steps: [{ member: first, action: 'slow', env: [] }, { member: second, action: 'run', env: [] }] }] });
+  const model = () => getJson(`/api/runs/${wsId}/actions?${scope}`);
+  const statusOf = async (action) => (await model()).instances.find((x) => x.actionId === action)?.status;
+  await post(`/api/runs/${wsId}/checkout?${scope}`, {});
+  await waitFor(async () => (await model()).members.every((m) => m.checkout?.setup?.status === 'none' && !m.setupQueued));
+  await post(`/api/runs/${wsId}/actions/held/start?${scope}`, { member: second });
+  await waitFor(async () => await statusOf('held') === 'ready');
+  await post(`/api/runs/${wsId}/stacks/dev/start?${scope}`, {});
+  await waitFor(async () => await statusOf('slow') === 'running');
+  assert.equal((await fetch(`${base}/api/runs/${wsId}/checkout?${scope}`, { method: 'DELETE', headers: JSONH, body: JSON.stringify({ members: [second], force: true }) })).status, 200);
+  await waitFor(async () => await statusOf('slow') === 'stopped' || await statusOf('run'));
+  assert.deepEqual([await statusOf('run'), (await model()).members.find((m) => m.projectKey === second).checkout], [undefined, null]);
+});
+
+async function factsWorld() {
+  if (factsRun) return;
   const { createWorkspace, workspaceMembers } = await import('../src/core/workspaces.mjs');
   const { addProject } = await import('../src/core/projects.mjs');
   const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
@@ -340,7 +375,10 @@ test('GET /actions carries per-member change facts and a totals object', async (
   const sum = (n, add) => ({ filesNew: n, filesChanged: 0, filesDeleted: 0, linesAdded: add, linesRemoved: 0 });
   await writeFile(join(factsRun.dir, 'results.json'), JSON.stringify({ summary: sum(3, 30),
     perProject: { [factsMs[0].projectKey]: { summary: sum(3, 30) }, [factsMs[1].projectKey]: { summary: sum(0, 0) } } }));
+}
 
+test('GET /actions carries per-member change facts and a totals object', async () => {
+  await factsWorld();
   const r = await getJson(`/api/runs/${factsRun.id}/actions?workspaceId=${factsWs.id}`);
   const byKey = Object.fromEntries(r.members.map((m) => [m.projectKey, m]));
   assert.equal(byKey[factsMs[0].projectKey].affected, true);
@@ -351,7 +389,6 @@ test('GET /actions carries per-member change facts and a totals object', async (
 });
 
 test('GET /actions totals: a count no changed member carries is null, not 0', async () => {
-  // A run still going: no git (live:false), so every member is unknown (counts as changed) with no counts.
   const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
   const branches = Object.fromEntries(factsMs.map((m, i) => [m.projectKey, { source: 'main', feature: `worca-cc/f${i}` }]));
   const projects = factsMs.map((m) => ({ projectKey: m.projectKey, projectDir: m.projectDir, projectName: m.name }));
@@ -359,7 +396,6 @@ test('GET /actions totals: a count no changed member carries is null, not 0', as
     projects, projectKeys: factsMs.map((m) => m.projectKey), branches, branch: {} }, projects);
   const r = await getJson(`/api/runs/${going.id}/actions?workspaceId=${factsWs.id}`);
   assert.deepEqual(r.totals, { members: 2, changed: 2, files: null, added: null, removed: null });
-  // and a check out on it is answered by the core's not-finished check, not by the change facts
   const refused = await post(`/api/runs/${going.id}/checkout?workspaceId=${factsWs.id}`, { members: [factsMs[1].projectKey] });
   assert.equal(refused.status, 409);
   assert.equal((await refused.json()).code, 'NOT_FINISHED');
@@ -373,10 +409,8 @@ test('checkout refuses a member the run did not change (409), and an all-members
   assert.equal(body.code, 'NOT_AFFECTED');
   assert.equal(body.error, 'No changes in this project');
   assert.deepEqual(body.members, [factsMs[1].projectKey]);
-  // the changed member still checks out
   assert.equal((await post(`/api/runs/${factsRun.id}/checkout?${scope}`, { members: [factsMs[0].projectKey] })).status, 200);
   await fetch(`${base}/api/runs/${factsRun.id}/checkout?${scope}`, { method: 'DELETE', headers: JSONH, body: JSON.stringify({ force: true }) });
-  // an all-members call (Ship It's "Try it first", History's Try it send {}) means the changed members only
   const all = await post(`/api/runs/${factsRun.id}/checkout?${scope}`, {});
   assert.equal(all.status, 200);
   assert.deepEqual((await all.json()).members.map((m) => m.projectKey), [factsMs[0].projectKey]);
@@ -405,25 +439,22 @@ test('checkout with no members on a workspace run that changed nothing: 409 NOT_
 
 test('a stack step on a member the run did not change checks it out itself, so the 409 guard is not a dead end', async () => {
   const scope = `workspaceId=${factsWs.id}`;
-  const cold = factsMs[1].projectKey;                        // the member whose frozen summary is all zeros
-  // No setup command: the fresh checkout's `pending` stamp settles as `none`, and the step starts.
+  const cold = factsMs[1].projectKey;
   assert.equal((await put(`/api/projects/${cold}/actions`, { setup: '', actions: [RUN] })).status, 200);
   assert.equal((await put(`/api/workspaces/${factsWs.id}/actions`,
     { stacks: [{ id: 'cold', label: 'Cold', kind: 'service', steps: [{ member: cold, action: 'run', env: [] }] }] })).status, 200);
   const before = await getJson(`/api/runs/${factsRun.id}/actions?${scope}`);
   assert.equal(before.members.find((m) => m.projectKey === cold).checkout, null, 'it starts out not checked out');
-  // The tab offers no checkout for it and the route refuses one, so the stack is the only way in.
   assert.equal((await post(`/api/runs/${factsRun.id}/checkout?${scope}`, { members: [cold] })).status, 409);
 
   assert.equal((await post(`/api/runs/${factsRun.id}/stacks/cold/start?${scope}`, {})).status, 200);
-  // The stack can read `running` a moment before the member's checkout record lands: wait for both, but stop at once
-  // on an error so a real failure shows its message below.
-  const model = await waitFor(async () => {
+  const stackStartedAndCheckoutRecorded = async () => {
     const m = await getJson(`/api/runs/${factsRun.id}/actions?${scope}`);
     const s = m.stackStates.find((x) => x.stackId === 'cold');
     if (!s || s.status === 'starting') return null;
     return s.error || m.members.find((x) => x.projectKey === cold)?.checkout?.worktreeDir ? m : null;
-  });
+  };
+  const model = await waitFor(stackStartedAndCheckoutRecorded);
   const state = model.stackStates.find((x) => x.stackId === 'cold');
   assert.equal(state.error, null, 'not "<name> is not checked out"');
   assert.equal(state.status, 'running');
@@ -435,10 +466,76 @@ test('a stack step on a member the run did not change checks it out itself, so t
   await fetch(`${base}/api/runs/${factsRun.id}/checkout?${scope}`, { method: 'DELETE', headers: JSONH, body: JSON.stringify({ force: true }) });
 });
 
+async function heldStack(t) {
+  await factsWorld();
+  const scope = `workspaceId=${factsWs.id}`; const member = factsMs[0].projectKey; const ids = ['one', 'two', 'three'];
+  assert.equal((await put(`/api/projects/${member}/actions`, { setup: '', actions: ids.map((x) => ({ ...RUN, id: x, label: x })) })).status, 200);
+  assert.equal((await put(`/api/workspaces/${factsWs.id}/actions`,
+    { stacks: [{ id: 'held', label: 'Held', kind: 'service', steps: ids.map((action) => ({ member, action, env: [] })) }] })).status, 200);
+  assert.equal((await post(`/api/runs/${factsRun.id}/checkout?${scope}`, { members: [member] })).status, 200);
+  const model = () => getJson(`/api/runs/${factsRun.id}/actions?${scope}`);
+  await waitFor(async () => { const m = (await model()).members.find((x) => x.projectKey === member); return m.checkout?.setup?.status === 'none' && !m.setupQueued; });
+  t.after(() => fetch(`${base}/api/runs/${factsRun.id}/checkout?${scope}`, { method: 'DELETE', headers: JSONH, body: JSON.stringify({ force: true }) }));
+  const held = { started: [], waits: [], onStop: async () => {}, turn: () => new Promise((r) => setImmediate(r)),
+    ask: async (verb) => assert.equal((await post(`/api/runs/${factsRun.id}/stacks/held/${verb}?${scope}`, {})).status, 200, verb),
+    state: async () => (await model()).stackStates.find((s) => s.stackId === 'held') };
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.mock.method(ctx.actions, 'start', async ({ action }) => { held.started.push(action.id); return { instanceId: action.id }; });
+  t.mock.method(ctx.actions, 'waitFor', () => new Promise((end) => { held.waits.push((status) => end({ status })); }));
+  t.mock.method(ctx.actions, 'stop', (x) => held.onStop(x));
+  return held;
+}
+
+test('Stop while a stack is starting never starts its next service', async (t) => {
+  const held = await heldStack(t);
+  await held.ask('start');
+  await waitFor(() => held.waits.length === 1);
+  held.waits[0]('ready');
+  await waitFor(() => held.waits.length === 2);
+  held.onStop = async () => { held.waits[1]('ready'); await held.turn(); };
+  await held.ask('stop');
+  await held.turn();
+  assert.deepEqual([held.started, await held.state()], [['one', 'two'], undefined]);
+});
+
+test('a stack that is stopped and started again while it was starting starts each service once', async (t) => {
+  const held = await heldStack(t);
+  await held.ask('start');
+  await waitFor(() => held.waits.length === 1);
+  await held.ask('stop');
+  await held.ask('start');
+  await waitFor(() => held.waits.length === 2);
+  held.waits[0]('ready');
+  await held.turn();
+  held.waits[1]('ready');
+  await waitFor(() => held.started.length >= 3);
+  await held.turn();
+  assert.deepEqual(held.started, ['one', 'one', 'two']);
+  await held.ask('stop');
+});
+
+test('a stack whose first service fails and then cannot be stopped reads failed, and the server goes on', async (t) => {
+  const held = await heldStack(t);
+  const lost = [];
+  const onLost = (e) => lost.push(e.message);
+  process.on('unhandledRejection', onLost);
+  try {
+    held.onStop = async () => { throw new Error('no such process'); };
+    await held.ask('start');
+    await waitFor(() => held.waits.length === 1);
+    held.waits[0]('failed');
+    await waitFor(async () => (await held.state()).status === 'failed');
+    await held.turn();
+  } finally { process.off('unhandledRejection', onLost); }
+  assert.deepEqual(lost, []);
+  held.onStop = async () => {};
+  await held.ask('stop');
+});
+
 test('a branch checked out in the project folder: the model names it (heldBy), Check out answers 409 with the holder, useExisting links it', async () => {
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
   const { worcaHome } = await import('../src/core/projects.mjs');
-  git(repo, ['switch', '-q', '-c', 'worca-cc/held']);                 // the person works on the run's branch in the project folder
+  git(repo, ['switch', '-q', '-c', 'worca-cc/held']);
   try {
     const s = await seedPipeline(repo, { status: 'done',
       branch: { source: 'main', feature: 'worca-cc/held', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
@@ -459,7 +556,6 @@ test('a branch checked out in the project folder: the model names it (heldBy), C
     assert.equal(m1.checkout.external, true);
     assert.equal(await realpath(m1.checkout.worktreeDir), repo);
     assert.equal(m1.checkout.setup.status, 'skipped', 'setup never runs by itself in the person\'s folder');
-    // The Editor built-in runs the saved command line through the shell; a failure at once says why.
     assert.equal((await post('/api/settings', { actions: { editor: `${NODE} -e "process.exit(3)"` } })).status, 200);
     const failed = await post(`/api/runs/${s.id}/builtins/editor?${q}`, { member: key });
     assert.equal(failed.status, 409);
@@ -482,7 +578,6 @@ test('launchers: what Choose… lists and the examples for this OS; Try runs a l
   if (process.platform === 'darwin') assert.ok(l.terminal.some((t) => t.label === 'Terminal'));
 
   assert.equal((await post('/api/actions/launchers/try', { kind: 'browser', line: 'x' })).status, 400);
-  // Browse… with no app picker on this machine answers unsupported (the page then lists what it found).
   process.env.WORCA_NO_NATIVE_DIALOG = '1';
   try {
     assert.deepEqual(await (await post('/api/actions/launchers/browse', { kind: 'editor' })).json(), { status: 'unsupported' });
@@ -506,9 +601,6 @@ test('launchers: what Choose… lists and the examples for this OS; Try runs a l
   assert.equal((await post('/api/settings', { actions: { editor: 'x'.repeat(2001) } })).status, 400);
 });
 
-// ── open-in-editor (the Diff tab's open controls) ───────────────────────────────────────
-// The Editor is a Settings line that runs a node script writing its argv to a file, so nothing
-// launches a real IDE and a refusal is proven by the file NOT being written.
 let ARGV_OUT;
 async function useArgvEditor(tail = '{folder} {file} {line}') {
   const script = join(homeDir, 'argv-editor.mjs');
@@ -539,7 +631,7 @@ test('open-in-editor: a live run opens its worktree, and a file there at its lin
   const mod = await import('../ui/server.mjs');
   const s = await liveSeed('running');
   const runId = `uuid-OPEN-${randomUUID().slice(0, 6)}`;
-  mod.runs.set(runId, { id: runId, pipelineId: s.id, kind: 'run', status: 'running', title: 'live', projectDir: repo });
+  mod._testing.ctx.runs.set(runId, { id: runId, pipelineId: s.id, kind: 'run', status: 'running', title: 'live', projectDir: repo });
   try {
     await useArgvEditor();
     const r = await openIn(s.id, `projectKey=${key}`, {});
@@ -548,7 +640,7 @@ test('open-in-editor: a live run opens its worktree, and a file there at its lin
     await rm(ARGV_OUT, { force: true });
     assert.equal((await openIn(s.id, `projectKey=${key}`, { file: 'src/a.mjs', line: 3 })).status, 200);
     assert.deepEqual(await argvOf(), [s.dir, join(s.dir, 'src', 'a.mjs'), '3']);
-  } finally { mod.runs.delete(runId); }
+  } finally { mod._testing.ctx.runs.delete(runId); }
 });
 
 test('open-in-editor: a paused run opens its worktree', async () => {
@@ -611,7 +703,7 @@ test('open-in-editor: editor off → 409 DISABLED; no editor → 409 NOT_AVAILAB
 test('open-in-editor: not checked out → 409 and nothing changes; after Check out the file opens in the checkout', async () => {
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
   const { worcaHome } = await import('../src/core/projects.mjs');
-  git(repo, ['switch', '-q', '-c', 'worca-cc/open1']);               // a commit on the branch: Check out offers only a changed run
+  git(repo, ['switch', '-q', '-c', 'worca-cc/open1']);
   git(repo, ['commit', '-q', '--allow-empty', '-m', 'work']);
   git(repo, ['switch', '-q', 'main']);
   const s = await seedPipeline(repo, { status: 'done',
@@ -633,6 +725,30 @@ test('open-in-editor: not checked out → 409 and nothing changes; after Check o
   assert.deepEqual(await argvOf(), [dir, join(dir, 'README.md'), '1']);
   await fetch(`${base}/api/runs/${s.id}/checkout?${q}`, { method: 'DELETE', headers: JSONH, body: JSON.stringify({ force: true }) });
   assert.equal((await post('/api/settings', { actions: { editor: '' } })).status, 200);
+});
+
+test('a branch held by a folder that cannot be found: the model offers no such folder, and Check out says why it cannot go on, or frees the branch of a deleted one', async () => {
+  const { seedPipeline } = await import('./helpers/db-seed.mjs');
+  const { worcaHome } = await import('../src/core/projects.mjs');
+  const s = await seedPipeline(repo, { status: 'done', branch: { source: 'main', feature: 'worca-cc/unseen', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+  getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`).run(join(worcaHome(), 'runs', s.id, 'repos', s.key), s.id);
+  git(repo, ['branch', 'worca-cc/unseen']);
+  const own = worktreeOutOfReach(repo, 'worca-cc/unseen');
+  const q = `projectKey=${key}`;
+  for (const [says, body] of [[/cannot be found now/, {}], [/cannot be found now/, { useExisting: true }], [/has no "\.git" any more/, { useExisting: true }]]) {
+    if (/git/.test(says.source)) mkdirSync(own.dir);
+    const [m] = (await getJson(`/api/runs/${s.id}/actions?${q}`)).members;
+    assert.deepEqual([m.state, m.heldBy], ['not-checked-out', undefined]);
+    const refused = await post(`/api/runs/${s.id}/checkout?${q}`, body);
+    const said = await refused.json();
+    assert.deepEqual([refused.status, said.code, said.holder], [409, 'BRANCH_OUT_OF_REACH', own.dir]);
+    assert.ok(said.error.includes(own.dir) && says.test(said.error), said.error);
+  }
+  await rm(own.dir, { recursive: true });
+  mkdirSync(join(dirname(own.dir), 'something-else'));
+  assert.equal((await post(`/api/runs/${s.id}/checkout?${q}`, {})).status, 200);
+  assert.equal((await getJson(`/api/runs/${s.id}/actions?${q}`)).members[0].state, 'checked-out');
+  assert.equal((await fetch(`${base}/api/runs/${s.id}/checkout?${q}`, { method: 'DELETE', headers: JSONH, body: '{}' })).status, 200);
 });
 
 test('open-in-editor: a linked folder (Use that folder) opens the file there', async () => {
@@ -699,7 +815,7 @@ test('live-diff carries protectedPaths, and the cached body is never written to'
   const runId = `uuid-LD-${randomUUID().slice(0, 6)}`;
   const entry = { id: runId, pipelineId: `p-${runId}`, kind: 'run', status: 'running', title: 'ld', projectDir: repo,
     orch: { liveDiff: async () => { calls += 1; return { results: { summary: {} }, patch, untrackedCapped: false }; } } };
-  mod.runs.set(runId, entry);
+  mod._testing.ctx.runs.set(runId, entry);
   try {
     const first = await getJson(`/api/runs/${runId}/live-diff`);
     assert.deepEqual(first.protectedPaths, ['.env']);
@@ -707,5 +823,5 @@ test('live-diff carries protectedPaths, and the cached body is never written to'
     const second = await getJson(`/api/runs/${runId}/live-diff`);
     assert.deepEqual(second, first, 'a second read within 3 s answers the same body');
     assert.equal(calls, 1);
-  } finally { mod.runs.delete(runId); }
+  } finally { mod._testing.ctx.runs.delete(runId); }
 });

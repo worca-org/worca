@@ -1,7 +1,3 @@
-// test/db-pause-schema.test.mjs
-// writeState round-trips pipelines.resume_point + pipeline_steps.session_id (and clears
-// resume_point when state carries none). The v5 columns themselves are pinned by the
-// fresh-DB and self-heal tests in test/db.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

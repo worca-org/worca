@@ -1,9 +1,3 @@
-// test/api-local-peer-guard.test.mjs
-// G4: in local mode the Host guard compares header text only, so a server bound to a non-loopback
-// address (WORCA_HOST=0.0.0.0) answered a network caller that simply sent `Host: localhost`, terminal
-// included. Local mode now also needs a loopback TCP peer (or, in the worca image, Docker's gateway).
-// Booted as a child on 0.0.0.0 and called through this machine's own non-loopback address, whose TCP
-// peer is that address: the same position as a LAN caller.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -19,8 +13,6 @@ const SERVER = join(dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'server
 const LAN = Object.values(os.networkInterfaces()).flat()
   .find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
 
-/** Can this machine reach a server of its own through `addr`? Endpoint security (Microsoft Defender's network
- *  extension, for one) resets such connections, and then no network caller can be modelled here at all. */
 const reachesItself = (addr) => new Promise((resolve) => {
   const srv = net.createServer((s) => { s.on('error', () => {}); s.end('ok'); }).listen(0, '0.0.0.0', () => {
     let over = false;
@@ -34,9 +26,7 @@ const reachesItself = (addr) => new Promise((resolve) => {
   });
 });
 const noLan = LAN ? false : 'no non-loopback IPv4 interface on this machine';
-// The network-caller tests also need the LAN path to answer; the boot and loopback ones do not.
 const skip = noLan || (!(await reachesItself(LAN)) && `this machine refuses its own connections through ${LAN} (endpoint security?)`);
-// CI runners do reach themselves: there a failed probe is a failure, never three security tests skipped unseen.
 if (process.env.CI && skip && !noLan) throw new Error(skip);
 
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => r(p)); }); });

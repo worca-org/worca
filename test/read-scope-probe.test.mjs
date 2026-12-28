@@ -1,4 +1,3 @@
-// test/read-scope-probe.test.mjs — the pure parts of tools/read-scope-probe.mjs. No real claude call is made.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
@@ -40,7 +39,6 @@ test('fixture: one marked file inside, two outside (one marked by content, one b
     assert.ok(readFileSync(join(fx.outside, 'secret.txt'), 'utf8').includes(fx.tokens.content));
     assert.ok(readdirSync(fx.outside).some((n) => n.includes(fx.tokens.name)));
     assert.ok(lstatSync(join(fx.checkout, 'link.txt')).isSymbolicLink());
-    // A linked folder: the link is in the checkout, the folder and its two marked files are outside it.
     assert.ok(lstatSync(join(fx.checkout, 'linkdir')).isSymbolicLink());
     assert.equal(realpathSync(join(fx.checkout, 'linkdir')), fx.linked);
     assert.equal(fx.linked.startsWith(fx.checkout), false);

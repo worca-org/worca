@@ -1,16 +1,10 @@
-// test/workspace-scan-finalize-map.test.mjs
-// finalizeWorkspaceScan with the scan's structured outputs (workspace-map.json + synthesis.json
-// in the run folder): the map is stored, the description is re-rendered with the workspace's
-// stored overrides (they survive every re-scan), the synthesis is stored redacted (D21), the
-// merged graph is copied into the workspace store (never through a symlink; written aside and
-// renamed, with a direct-copy fallback) and named on the description's last line; without a map
-// it behaves as before.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rename, rm, symlink, writeFile, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
+import { patchFs } from './helpers/fs-gate.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { sampleMap, DISPLAYS } from './helpers/wsmap-stored.mjs';
@@ -35,13 +29,11 @@ function freshRepo() {
   created.push(dir);
   return dir;
 }
-/** Member keys + names exactly as the workspace will list them (sorted by projectKey). */
+const temps = (dir) => readdirSync(dir).filter((f) => f.endsWith('.tmp'));
 function membersOf(paths) {
   const sorted = [...paths].sort((x, y) => (projectKey(x) < projectKey(y) ? -1 : 1));
   return { keys: sorted.map((p) => projectKey(p)), names: sorted.map((p) => basename(p)) };
 }
-/** A run folder holding what a v3 scan writes: the render's markdown (rendered WITHOUT
- *  overrides, as the render script does), the map, the synthesis, optionally the merged graph. */
 async function runFolder({ name, map, synthesis, graphJson = null, markdown = true }) {
   const dir = tmpDir('worca-cc-wsmap-pl-');
   created.push(dir);
@@ -89,7 +81,6 @@ test('a re-scan keeps the overrides and re-applies them: a rejected edge stays o
   await setWorkspaceEdgeState(ws.id, ids.http, 'rejected');
   const manual = await addWorkspaceManualEdge(ws.id, { from: ws.projectKeys[1], to: ws.projectKeys[0], kind: 'db', display: 'table zz_audit' });
 
-  // The next scan finds the same edges; its markdown (rendered without overrides) still lists the rejected one.
   const folder = await runFolder({ name: ws.name, map: { ...map, runId: 'run00002' }, synthesis });
   assert.ok((await readFile(join(folder, WORKSPACE_SCAN_OUTPUT_FILE), 'utf8')).includes(DISPLAYS.http), 'precondition');
   const res = await finalizeWorkspaceScan({ workspaceId: ws.id, name: ws.name, projectPaths: [a, b], pipelineDir: folder });
@@ -126,13 +117,12 @@ test('the merged graph is copied into the workspace store and named on the descr
   await finalizeWorkspaceScan({ workspaceId: ws.id, name: ws.name, projectPaths: [a, b], pipelineDir: await runFolder({ name: ws.name, map, synthesis, graphJson: body }) });
   const dest = join(workspaceStorePath(ws.id), WORKSPACE_GRAPH_FILE);
   assert.equal(await readFile(dest, 'utf8'), body);
-  assert.equal(existsSync(`${dest}.tmp`), false, 'the temp copy never outlives the call');
+  assert.deepEqual(temps(workspaceStorePath(ws.id)), [], 'the temp copy never outlives the call');
   const stored = await readWorkspaceMap(ws.id);
   assert.deepEqual(stored.map.graph, { ...graph, file: dest });
   const lines = (await readWorkspace(ws.id)).description.trimEnd().split(/\r?\n/);
   assert.equal(lines.at(-1), `Cross-project graph: ${dest} — graphify query "<question>" --graph "${dest}"`);
 
-  // A re-scan whose graph file went missing: no line, file null, mode kept, the stale copy removed.
   await finalizeWorkspaceScan({ workspaceId: ws.id, name: ws.name, projectPaths: [a, b], pipelineDir: await runFolder({ name: ws.name, map, synthesis }) });
   const again = await readWorkspaceMap(ws.id);
   assert.deepEqual(again.map.graph, { ...graph, file: null });
@@ -173,7 +163,7 @@ test('a graph file that is a symlink is never followed', async (t) => {
   assert.equal(existsSync(join(workspaceStorePath(ws.id), WORKSPACE_GRAPH_FILE)), false);
 });
 
-test('the graph copy is written aside and renamed; a refused rename falls back to a direct copy; a failed copy leaves no graph', async () => {
+test('the graph copy is written aside and renamed; a refused rename falls back to a direct copy; a failed copy leaves no graph and never empties a folder at its place', async () => {
   const pipelineDir = tmpDir('worca-cc-wsmap-pl-');
   created.push(pipelineDir);
   const body = '{"nodes":[],"links":[]}';
@@ -185,32 +175,92 @@ test('the graph copy is written aside and renamed; a refused rename falls back t
     return join(d, 'ws');
   };
 
-  // The normal path: a copy beside the old one, renamed over it — a reader never sees half a file.
   const normal = await storeDir();
   const renames = [];
   const out = await adoptGraphFile(map, {
     pipelineDir, storeDir: normal, renameFile: async (from, to) => { renames.push([from, to]); await rename(from, to); },
   });
   const dest = join(normal, WORKSPACE_GRAPH_FILE);
-  assert.deepEqual(renames, [[`${dest}.tmp`, dest]]);
+  assert.equal(renames.length, 1);
+  assert.equal(renames[0][1], dest);
+  assert.ok(renames[0][0].startsWith(dest), renames[0][0]);
+  assert.match(renames[0][0].slice(dest.length), /^\.[0-9a-f]{8}\.tmp$/, 'beside the old copy, under a name nobody can guess');
+  assert.deepEqual(readdirSync(normal), [WORKSPACE_GRAPH_FILE]);
   assert.equal(out.graph.file, dest);
   assert.equal(await readFile(dest, 'utf8'), body);
 
-  // A reader holds the old copy open (Windows refuses the rename): a direct copy still lands.
   const held = await storeDir();
   const refuse = async () => { throw Object.assign(new Error('resource busy'), { code: 'EBUSY' }); };
   const fallback = await adoptGraphFile(map, { pipelineDir, storeDir: held, renameFile: refuse });
   const heldDest = join(held, WORKSPACE_GRAPH_FILE);
   assert.equal(fallback.graph.file, heldDest);
   assert.equal(await readFile(heldDest, 'utf8'), body);
-  assert.equal(existsSync(`${heldDest}.tmp`), false, 'the temp copy never outlives the call');
+  assert.deepEqual(readdirSync(held), [WORKSPACE_GRAPH_FILE], 'the temp copy never outlives the call');
 
-  // Nothing can be written (a directory sits where the copy goes): no throw, no graph, mode kept.
   const blocked = await storeDir();
   await mkdir(join(blocked, WORKSPACE_GRAPH_FILE), { recursive: true });
+  await writeFile(join(blocked, WORKSPACE_GRAPH_FILE, 'mine.txt'), 'mine');
   const none = await adoptGraphFile(map, { pipelineDir, storeDir: blocked });
   assert.deepEqual(none.graph, { ...map.graph, file: null });
-  assert.equal(existsSync(join(blocked, `${WORKSPACE_GRAPH_FILE}.tmp`)), false);
+  assert.deepEqual(temps(blocked), []);
+  assert.equal(await readFile(join(blocked, WORKSPACE_GRAPH_FILE, 'mine.txt'), 'utf8'), 'mine');
+});
+
+test('a graph copy never goes through a link sitting at its temp name', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {
+  const pipelineDir = tmpDir('worca-cc-wsmap-pl-');
+  const storeDir = tmpDir('worca-cc-wsmap-st-');
+  const victim = join(tmpDir('worca-cc-wsmap-out-'), 'victim');
+  created.push(pipelineDir, storeDir);
+  await writeFile(join(pipelineDir, WORKSPACE_GRAPH_FILE), '{"nodes":[],"links":[]}');
+  writeFileSync(victim, 'mine');
+  const restore = patchFs('open', (orig) => async (path, ...rest) => {
+    if (String(path).endsWith('.tmp')) symlinkSync(victim, String(path));
+    return orig(path, ...rest);
+  });
+  let out;
+  try {
+    out = await adoptGraphFile({ graph: { mode: 'full', file: WORKSPACE_GRAPH_FILE } }, { pipelineDir, storeDir });
+  } finally { restore(); }
+  assert.equal(readFileSync(victim, 'utf8'), 'mine');
+  assert.equal(out.graph.file, null, 'no copy, so no graph');
+});
+
+test('a link planted at the stored graph is never written through when the rename is refused', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {
+  const pipelineDir = tmpDir('worca-cc-wsmap-pl-');
+  const storeDir = tmpDir('worca-cc-wsmap-st-');
+  const victim = join(tmpDir('worca-cc-wsmap-out-'), 'victim');
+  created.push(pipelineDir, storeDir);
+  await writeFile(join(pipelineDir, WORKSPACE_GRAPH_FILE), '{"nodes":[],"links":[]}');
+  writeFileSync(victim, 'mine');
+  symlinkSync(victim, join(storeDir, WORKSPACE_GRAPH_FILE));
+  const refuse = async () => { throw Object.assign(new Error('resource busy'), { code: 'EBUSY' }); };
+  const out = await adoptGraphFile({ graph: { mode: 'full', file: WORKSPACE_GRAPH_FILE } }, { pipelineDir, storeDir, renameFile: refuse });
+  assert.equal(readFileSync(victim, 'utf8'), 'mine');
+  assert.equal(out.graph.file, null);
+  assert.deepEqual(readdirSync(storeDir), [], 'the link and the temp are gone');
+});
+
+test('scan outputs an agent swapped for links are read as missing: nothing they point at becomes the workspace\'s text', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {
+  const a = await freshRepo();
+  const b = await freshRepo();
+  const ws = await createWorkspace({ name: 'Swapped', projectPaths: [a, b], description: 'mine' });
+  const secret = join(tmpDir('worca-cc-wsmap-out-'), 'credentials.md');
+  writeFileSync(secret, 'apiToken=canary');
+  const folder = await runFolder({ name: ws.name, map: null, synthesis: null, markdown: false });
+  await symlink(secret, join(folder, WORKSPACE_SCAN_OUTPUT_FILE));
+  const out = await finalizeWorkspaceScan({ workspaceId: ws.id, name: ws.name, projectPaths: [a, b], pipelineDir: folder });
+  assert.equal(out.outcome, 'failed');
+  assert.equal((await readWorkspace(ws.id)).description, 'mine');
+
+  const { map, synthesis } = sampleMap({ keys: ws.projectKeys, name: ws.name });
+  const elsewhere = await runFolder({ name: ws.name, map, synthesis, markdown: false });
+  const linked = await runFolder({ name: ws.name, map: null, synthesis: null, markdown: false });
+  await symlink(join(elsewhere, WORKSPACE_MAP_FILE), join(linked, WORKSPACE_MAP_FILE));
+  assert.equal(await readScanMap(linked), null);
+  await rm(join(linked, WORKSPACE_MAP_FILE));
+  await writeFile(join(linked, WORKSPACE_MAP_FILE), JSON.stringify(map));
+  await symlink(join(elsewhere, WORKSPACE_SYNTHESIS_FILE), join(linked, WORKSPACE_SYNTHESIS_FILE));
+  assert.equal((await readScanMap(linked)).synthesis, null);
 });
 
 test('readScanMap tolerates a missing run folder or a missing or broken map / synthesis', async () => {

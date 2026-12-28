@@ -1,17 +1,13 @@
-// ui/public/tag-input.mjs — the run-tag chip field (#718): chips with ×, a text input, native
-// <datalist> suggestions (keys, then values already in use). Pure DOM; `doc` is injected for jsdom.
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
 import { parseTag, formatTag, normaliseTags, MAX_TAGS } from '../../src/shared/run-tags.mjs';
-import { missingRequired, keyFromLabel, tagProblems, tagsProblemText } from '../../src/shared/tag-dimensions.mjs';
+import { missingRequired, keyFromLabel } from '../../src/shared/tag-dimensions.mjs';
 import { suggestKeys, suggestValues } from '../../src/shared/cost-tag-suggest.mjs';
 
-/** The autocomplete vocabulary (GET /api/tags), scoped to a project when one is given; shared by the New run form, run page and Ask card. */
 export const fetchTagVocabulary = (projectDir = null) =>
   fetch(projectDir ? `/api/tags?projectDir=${encodeURIComponent(projectDir)}` : '/api/tags')
     .then((r) => (r.ok ? r.json() : { keys: [], values: {} }));
 
-/** A read-only chip. */
 export function tagChip(doc, tag) {
   const s = doc.createElement('span');
   s.className = 'tag-chip';
@@ -19,7 +15,6 @@ export function tagChip(doc, tag) {
   return s;
 }
 
-/** A required key the run lacks (s2): a dashed amber slot, `client · missing`. With `onClick` it is a button (the tag line opens the picker at that key). */
 export function missingSlot(doc, key, { onClick = null } = {}) {
   const s = doc.createElement(onClick ? 'button' : 'span');
   s.className = 'tag-chip tag-missing';
@@ -28,7 +23,6 @@ export function missingSlot(doc, key, { onClick = null } = {}) {
   return s;
 }
 
-/** Suggestions for the typed text: `cli` → ['client:'], `client:a` → ['client:acme']; policy dimensions first (s2). */
 export function suggestionsFor(text, vocab, limit = 8, dims = []) {
   const t = String(text || '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trimStart();
   const i = t.indexOf(':');
@@ -43,11 +37,6 @@ export function suggestionsFor(text, vocab, limit = 8, dims = []) {
 }
 
 let seq = 0;
-/**
- * @param {Document} doc
- * @param {{ value?: string[], suggest?: () => Promise<object>, dims?: () => object[], placeholder?: string, strict?: boolean }} [o] strict (default): a run's tags are written key:value; a filter passes false. dims: the target's policy dimensions, read per keystroke (s2).
- * @returns {{ el: HTMLElement, get: () => string[], set: (tags: string[], o?: { dirty?: boolean }) => void, onChange: (fn: Function) => void, dirty: () => boolean, resetSuggestions: () => void }}
- */
 export function createTagInput(doc, { value = [], suggest = null, dims = () => [], placeholder = 'client:acme, team:web…', strict = true, label = 'Tags' } = {}) {
   const el = doc.createElement('div'); el.className = 'tag-input';
   const chips = doc.createElement('span'); chips.className = 'tag-input-chips';
@@ -82,8 +71,6 @@ export function createTagInput(doc, { value = [], suggest = null, dims = () => [
     paint(); emit(); return true;
   };
   input.addEventListener('keydown', (e) => {
-    // Enter always stays in the field (it must not submit the form). Tab commits valid text; on invalid text it
-    // shows the message and leaves the text in place, but never traps keyboard focus.
     if (e.key === 'Enter') { if (input.value.trim()) commit(); e.preventDefault(); }
     else if (e.key === 'Tab' && input.value.trim()) { if (commit()) e.preventDefault(); }
     else if (e.key === 'Backspace' && !input.value && tags.length) { tags = tags.slice(0, -1); edited = true; paint(); emit(); }
@@ -96,21 +83,16 @@ export function createTagInput(doc, { value = [], suggest = null, dims = () => [
   return {
     el,
     get: () => tags.slice(),
-    // A programmatic fill. `dirty: true` (an Ask card prefill) protects it from the project defaults
-    // that loadRunDefaults applies after the prefill switches the project. `clearText: true` (the reset
-    // after a start) also drops any uncommitted text and its error.
     set: (next, { dirty = false, clearText = false } = {}) => {
       tags = normaliseTags(next).tags; edited = dirty; paint();
       if (clearText) { input.value = ''; input.removeAttribute('aria-invalid'); hint.textContent = ''; }
     },
     onChange: (fn) => subs.push(fn),
     dirty: () => edited,
-    resetSuggestions: () => { vocab = null; },   // s2: the vocabulary is per project; refetch on the next focus
+    resetSuggestions: () => { vocab = null; },
   };
 }
 
-/** A value control for one dimension (D15): a select of its values (blank first), else a text input. A blank label is
- *  the select's empty option and, when `placeholder` is set, the empty input's placeholder too (the Default column). */
 export function valueControl(doc, d, { blank = '', cls = 'tag-dim-input', placeholder = false } = {}) {
   if (d.values?.length) {
     const s = doc.createElement('select'); s.className = `input ${cls}`;
@@ -123,20 +105,12 @@ export function valueControl(doc, d, { blank = '', cls = 'tag-dim-input', placeh
   return i;
 }
 
-/**
- * One slot per configured tag dimension (New run): label, then a select of the allowed values or a text input.
- * get() → ['cc:4410', …] (filled, valid slots only); set(tags) fills slots from a tag list and clears
- * dirty; missing() → required dimensions left empty; dirty() → the user typed since the last set().
- * edits() → Map key → text of the slots the user touched, a cleared one included (''). `edits` rebuilds
- * the slots with those carried over the `value` fill; untouched slots take the fill.
- * The caller decides: it warns, or gates Start when enforced.
- */
 export function createDimensionSlots(doc, dims, { value = [], edits = new Map() } = {}) {
   const el = doc.createElement('div'); el.className = 'tag-dims'; el.hidden = !dims.length;
   const inputs = new Map();
   const listeners = [];
   const touched = new Set();
-  const held = new Map();   // edits for keys this target has no slot for: they come back on a target that has one
+  const held = new Map();
   for (const d of dims) {
     const slot = doc.createElement('label'); slot.className = 'tag-dim-slot'; slot.dataset.key = d.key;
     const name = doc.createElement('span'); name.className = 'tag-dim-label'; name.textContent = d.label;
@@ -161,7 +135,6 @@ export function createDimensionSlots(doc, dims, { value = [], edits = new Map() 
     const r = text ? parseTag(`${key}:${text}`) : null;
     return r && !r.error ? [formatTag(r.tag)] : [];
   });
-  // A select given an off-list value stays blank, which reads as missing. set() fires no onChange.
   const set = (tags) => {
     touched.clear(); held.clear();
     for (const { input, hint } of inputs.values()) { input.value = ''; input.removeAttribute('aria-invalid'); hint.textContent = ''; }
@@ -173,12 +146,9 @@ export function createDimensionSlots(doc, dims, { value = [], edits = new Map() 
   return { el, get, set, dirty: () => touched.size > 0 || held.size > 0, edits: editsNow, missing: () => missingRequired(dims, get()), onChange: (fn) => listeners.push(fn) };
 }
 
-/** Settings › Tags › Values: chips plus a text box; Enter, comma or blur adds; × removes. */
 function createValueChips(doc, values, changed) {
   const el = doc.createElement('div'); el.className = 'tag-value-chips';
   const input = doc.createElement('input'); input.className = 'input tag-value-input'; input.placeholder = 'Any value'; input.setAttribute('aria-label', 'Values');
-  // The card's dirty tracker (feedback.mjs trackDirty) snapshots only input/select/textarea values;
-  // chips are spans. This hidden input mirrors the list so a values-only edit enables Save.
   const mirror = doc.createElement('input'); mirror.type = 'hidden'; mirror.className = 'tag-value-mirror';
   let list = [...values];
   const paint = () => {
@@ -204,7 +174,6 @@ function createValueChips(doc, values, changed) {
   return { el, get: () => [...list], setDisabled: (on) => { input.disabled = on; el.querySelectorAll('.tag-x').forEach((b) => { b.disabled = on; }); } };
 }
 
-/** Settings › Tags (D16, D17): one table row per tag — Tag (label, key small) · Values · Default · Mandatory · remove. */
 export function createDimensionEditor(doc, { value = [] } = {}) {
   const el = doc.createElement('div'); el.className = 'tag-dim-editor';
   const wrap = doc.createElement('div'); wrap.className = 'table-wrap';
@@ -214,7 +183,7 @@ export function createDimensionEditor(doc, { value = [] } = {}) {
   const rows = doc.createElement('tbody'); rows.className = 'tag-dim-rows';
   table.append(head, rows);
   const add = doc.createElement('button'); add.type = 'button'; add.className = 'btn btn-sm tag-dim-add'; add.textContent = 'Add key';
-  const changed = () => el.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));   // marks the card dirty
+  const changed = () => el.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
   const td = (label, ...kids) => { const c = doc.createElement('td'); if (label) c.dataset.label = label; c.append(...kids); return c; };
   const addRow = (d = { key: '', label: '', values: [], required: false }) => {
     const tr = doc.createElement('tr'); tr.className = 'tag-dim-row';
@@ -267,50 +236,4 @@ export function createDimensionEditor(doc, { value = [] } = {}) {
   wrap.append(table);
   el.append(wrap, add);
   return { el, get, set, setLocked };
-}
-
-/**
- * Ask run card (D15): mounts the target's tag rules on a chip field. update(info) swaps in a target's
- * pre-fill (the card's own value wins a key; chips this line added and the person left alone are
- * replaced on a target change) and, when enforced, shows one inline picker per mandatory tag missing
- * or off its list. blocked() → reason or null.
- */
-export function createTagRulesLine(doc, tagInput) {
-  const el = doc.createElement('span'); el.className = 'tag-rule-pickers';
-  const listeners = [];
-  let dims = []; let enforce = false; let added = []; let project = false;
-  const keyOf = (t) => parseTag(t).tag?.key;
-  const notify = () => listeners.forEach((fn) => fn());
-  const paint = () => {
-    el.replaceChildren();
-    const { missing, outside } = tagProblems(dims, tagInput.get());
-    // s2: when not enforced, a dashed slot per required key the chips lack (enforced keeps the pickers)
-    if (!enforce) { if (project) el.append(...missing.map((d) => missingSlot(doc, d.key))); return; }
-    for (const d of [...missing, ...outside.map((o) => o.dim)]) {
-      const pick = valueControl(doc, d, { blank: `${d.label}…`, cls: 'tag-rule-pick' });
-      const commit = () => {
-        const v = pick.value.trim(); if (!v) return;
-        const r = parseTag(`${d.key}:${v}`); if (r.error) return;
-        tagInput.set(normaliseTags([...tagInput.get(), formatTag(r.tag)]).tags, { dirty: true });
-        paint(); notify();
-      };
-      pick.addEventListener('change', commit);
-      if (pick.tagName === 'INPUT') pick.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
-      el.append(pick);
-    }
-  };
-  const update = (info) => {
-    const kept = tagInput.get().filter((t) => !added.includes(t));
-    const own = new Set(kept.map(keyOf));
-    // s2 + #923: the project's defaults, then the dimension slots (never the last run's other tags); the card's own keys win.
-    const fill = info?.autofill?.from ? info.autofill.tags : (info?.prefill || []);   // from null → prefill keeps dimension Defaults
-    project = !!info?.autofill;   // D8: the server sends autofill only for a project target
-    added = fill.filter((t) => !own.has(keyOf(t)));
-    dims = Array.isArray(info?.dims) ? info.dims : [];
-    enforce = info?.enforce === true;
-    tagInput.set(normaliseTags([...kept, ...added]).tags);
-    paint(); notify();
-  };
-  tagInput.onChange(() => { paint(); notify(); });
-  return { el, update, dims: () => dims, blocked: () => (enforce ? tagsProblemText(dims, tagInput.get()) : null), onChange: (fn) => listeners.push(fn) };
 }

@@ -1,4 +1,3 @@
-// test/ui-tool-mirror.test.mjs — the tool panel's mirror client (issue 1064 slice 3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTabModel } from '../ui/public/tool-tabs.mjs';
@@ -27,7 +26,7 @@ test('one PUT per changed chat or project scope; run tabs never; an emptied scop
   assert.deepEqual(r.calls, [['PUT', '/api/tools/tabs?scope=chat&threadId=ask_0000aaaa',
     { tabs: [{ id: 'tab_t1', kind: 'browser', url: 'http://localhost:4400/', at: r.model.get('tab_t1').at }], seen: [] }]]);
   r.calls.length = 0;
-  r.model.activate({ project: 'app-1', side: CHAT }, 'tab_t1');   // a save that changes no list
+  r.model.activate({ project: 'app-1', side: CHAT }, 'tab_t1');
   await r.run();
   assert.deepEqual(r.calls, []);
   r.model.close('tab_t1');
@@ -46,7 +45,6 @@ test('pull adopts only undelivered tabs, then the PUT names them as seen', async
   assert.deepEqual(await r.mirror.pull({ type: 'run', id: 'run-1' }), []);
 });
 
-// ── in the real app (app.js + index.html): the boot sync, a model change and the frame-driven pull ─────────────────────
 const PK = 'app-0000aaaa';
 const TID = 'ask_0000c0de';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -89,7 +87,7 @@ test('in the real app: an ask-tool-tabs frame for the chat on screen pulls the a
   await wait(MIRROR_DEBOUNCE_MS + 100);
   assert.deepEqual(a.puts, [], 'nothing mirrored yet');
   server = [{ id: 'tab_as1', kind: 'files', openedBy: 'assistant', delivered: false, at: 5 }];
-  a.dispatch({ type: 'ask-tool-tabs', threadId: 'ask_0000ffff' });   // another chat: not this page's business
+  a.dispatch({ type: 'ask-tool-tabs', threadId: 'ask_0000ffff' });
   await a.settle(6);
   assert.ok(!a.doc.querySelector('.tool-panel .tool-tab-close[aria-label="Close Files"]'));
   a.dispatch({ type: 'ask-tool-tabs', threadId: TID });
@@ -101,4 +99,11 @@ test('in the real app: an ask-tool-tabs frame for the chat on screen pulls the a
   const last = a.puts.at(-1);
   assert.equal(last.q, `scope=chat&threadId=${TID}`);
   assert.deepEqual([last.tabs.map((t) => t.id), last.seen], [['tab_as1'], ['tab_as1']]);
+});
+
+test('mirrorTab: a terminal tab with a member sends target {member}; without, none', async () => {
+  const { mirrorTab } = await import('../ui/public/tool-mirror.mjs');
+  assert.deepEqual(mirrorTab({ id: 'tab_a', kind: 'terminal', state: { member: 'api-2', sessionId: 't-1' }, at: 5 }), { id: 'tab_a', kind: 'terminal', target: { member: 'api-2' }, at: 5 });
+  assert.deepEqual(mirrorTab({ id: 'tab_b', kind: 'terminal', state: {}, at: 5 }), { id: 'tab_b', kind: 'terminal', at: 5 });
+  assert.deepEqual(mirrorTab({ id: 'tab_c', kind: 'browser', state: { member: 'api-2' }, at: 5 }), { id: 'tab_c', kind: 'browser', at: 5 });
 });

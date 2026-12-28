@@ -1,5 +1,3 @@
-// test/pr-review-measure-walk.test.mjs — the measurement harness end to end in mock mode, at no cost: the plugin
-// is linked into a temp home, the fixture set runs through the real CLI, and nothing reaches a host.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -25,7 +23,6 @@ test('walk: the fixture set runs in mock mode, writes a report with two rows, co
   const set = JSON.parse(readFileSync(join(FIX, 'set.json'), 'utf8'));
   for (const c of set.cases) Object.assign(c, { repo, head });
   writeFileSync(join(dir, 'set.json'), JSON.stringify(set));
-  // A fake gh in front of PATH: any call to a host would be logged here.
   const bin = join(dir, 'bin');
   const ghLog = join(dir, 'gh.log');
   spawnSync('mkdir', ['-p', bin]);
@@ -54,7 +51,6 @@ test('walk: the fixture set runs in mock mode, writes a report with two rows, co
     assert.ok(Array.isArray(row.issues));
     assert.ok(readFileSync(join(out, 'cases', row.id, 'review.md'), 'utf8').includes('### Worca review'));
   }
-  // Mock reviewers raise mock issues, so only the shape of the catch figures is checked.
   const [plantedRow, realRow] = report.rows;
   assert.equal(plantedRow.match.caught.length + plantedRow.match.missed.length, 2);
   assert.deepEqual(Object.keys(realRow.judge).sort(), ['invalid', 'unjudged', 'valid']);

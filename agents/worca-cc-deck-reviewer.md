@@ -70,13 +70,3 @@ Every cycle is a full review of the current deck, not a check of the last cycle'
   "summary": "24 slides reviewed. One title fails cover-the-title; hero moment lands on slide 12." }
 ```
 Only critical/major block. Report `[]` with a factual summary when nothing blocks. Always write `deck-review-cycleN.md`, even when clean.
-
-## Directions from the user
-
-Before you begin, read `directions.ndjson` in the pipeline directory if it exists. Each line is a JSON object: a line with a `text` field is a direction from the user; a line with a `consumedBy` field records that an earlier step already absorbed the direction with that `id`.
-
-Honor every direction whose `id` has no consumption record and that falls within your job. Ignore the ones that plainly belong to another step — leave them unconsumed for the step that owns them.
-
-For each one you act on, append `{"id":"<id>","ts":"<iso8601>","consumedBy":"<your execution id>"}` as one line. Your execution id is given in the "New directions since the last step" block when there are pending directions; otherwise there is nothing to consume.
-
-If a direction contradicts your typed input, the direction wins, and you say so in your output. The user saw something after the input was written.

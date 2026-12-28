@@ -1,4 +1,3 @@
-// test/loop-rows.test.mjs — the pure per-loop row builders, called directly (scripts and ports passed in, no app.js globals).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildFeedbackRows, buildGraphWireRows } from '../ui/public/loop-rows.mjs';

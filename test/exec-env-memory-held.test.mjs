@@ -1,7 +1,3 @@
-// test/exec-env-memory-held.test.mjs
-// Security evaluation 2026-10-21, E5: memory a sandbox run writes is the sandbox's word. It still reaches the store
-// (and the run's own later steps), stamped `sandbox:<run id>`, but it is HELD: no other run, local ones included, no
-// chat and no brief loads it until a person approves it in the Memory view (Save re-stamps it `user`).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, readdir } from 'node:fs/promises';
@@ -32,7 +28,6 @@ const CAPS = { softBytesPerFile: 8192, hardBytesPerFile: 32768, maxFilesPerScope
 const NOW = '2026-10-21T10:00:00.000Z';
 const KEY = 'beta-2222bbbb';
 useTempHome(after, 'worca-mem-held-home-');
-// Settings live under $HOME/.worca-cc: never the developer's real file.
 const userHome = tmpDir('worca-mem-held-user-');
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 process.env.HOME = userHome; process.env.USERPROFILE = userHome;
@@ -114,15 +109,7 @@ test('Chat\'s memory tools, the house brief and the night analysis never read a 
   assert.doesNotMatch(night, /planted2|Ignore your instructions/);
 });
 
-// ── an ordinary run in a sandbox keeps proposing (I8) ─────────────────────────────────────────
-// Its writes never reach the store: each is a proposal a person approves (run-harness _proposeMemoryWith), its prompt
-// says so, and its writable copy goes back to the frozen set after every execution. A local run writes the store
-// directly; the held `sandbox:` stamp applies where a sandbox run writes the store (a defrag run).
-// Every run below is a real mock run in the fake E2B sandbox; what an agent would write is written into the run's own
-// copies by the producer hook, as test/orchestrator-memory.test.mjs does for a local run.
-
 const readJson = async (file) => JSON.parse(await readFile(file, 'utf8'));
-/** Every file under `dir` (recursive) as [rel, text], sorted: what an agent can load from a copy. */
 async function treeTexts(dir) {
   const out = [];
   const walk = async (rel) => {
@@ -134,25 +121,18 @@ async function treeTexts(dir) {
   if (existsSync(dir)) await walk('');
   return out.sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
-/** A change entry's proposals as `<rel>/<name>:<kind>`, sorted (captureProposals follows the folder listing); null when
- *  the entry has no `proposed` array (a direct write's entry). */
 const proposedOf = (c) => (Array.isArray(c.proposed) ? c.proposed.map((r) => `${r.scope}/${r.name}:${r.kind}`).sort() : null);
-/** The audit's `Memory:` lines as [head, details sorted]. Never the whole audit text: a loop line reads "sent to approval". */
 const memoryAudit = (md) => md.split('\n').filter((l) => l.includes('Memory: ')).map((l) => {
   const text = l.slice(l.indexOf('Memory: '));
   const at = text.indexOf(': ', 'Memory: '.length);
   return [text.slice(0, at), text.slice(at + 2).split('; ').sort()];
 });
-/** The run log file's memory warn lines, parsed. */
 const memoryWarns = async (pdir) => (await readFile(join(pdir, RUN_LOG_FILE), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l))
   .filter((l) => l.source === 'memory' && l.level === 'warn');
-/** What a scope's store holds for a sandbox run to leave alone: every note's text, and the `.state` counters. */
 const storeOf = async (scope) => [
   await Promise.all((await listMemory(memoryRoot(), scope)).map(async (e) => [e.name, (await readMemory(memoryRoot(), scope, e.name)).text])),
   await readScopeState(memoryRoot(), scope),
 ];
-/** Feed the harness one tool_use through the REAL event translator, as the stream-json runner would (the helpers of
- *  test/orchestrator-memory.test.mjs and test/memory-usage.test.mjs): `attr` is what every frame of an execution carries. */
 function feedTool(orch, ctx, block) {
   orch._onAgentEvent('implementer', { type: 'assistant', text: '', raw: { type: 'assistant', message: { content: [block] } } }, { nodeId: ctx.nodeId, executionId: ctx.executionId, cycle: ctx.ordinal });
 }
@@ -166,7 +146,6 @@ const hangUntilAbort = (ctx) => new Promise((_r, rej) => {
   const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
   if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
 });
-/** A fresh fake E2B and a project of its own (its scope starts empty; the global scope is the file's). */
 async function sandboxProject(tag) {
   const fake = createFakeE2b({ root: await tmp('worca-mem-held-fake-') });
   _setE2bForTests(fake);
@@ -175,16 +154,12 @@ async function sandboxProject(tag) {
   dirs.push(repo);
   return { fake, repo, pk: projectKey(repo) };
 }
-/** A harness on `repo` whose producer nodes run `producer`: a new wf_default run in the sandbox, or `{ resume }` of one. */
 const sandboxOrch = (repo, producer, how = { workflowId: 'wf_default', prompt: 'memory in e2b', execEnv: 'e2b' }) =>
   createOrchestrator({ projectDir: repo, auto: true, claude: { mock: true }, runners: { producer }, ...how });
-/** What a finished run left: results.json, the ledger, the detail reader. */
 async function outputsOf(orch, pk) {
   const pdir = orch.getState().pipelineDir;
   return { pdir, results: await readJson(join(pdir, RESULTS_FILE)), ledger: await readJson(join(pdir, 'memory.json')), detail: await readPipelineByKey(pk, orch.pipeline.id) };
 }
-/** One mock run of wf_default in the sandbox of `project`. `hook(ctx, orch, n)` runs before the n-th implementer execution
- *  (two under mock: review → fix), both copies mounted; `execs[n - 1]` is that execution's [nodeId, executionId]. */
 async function sandboxRun(project, hook) {
   const execs = []; const logs = [];
   const orch = sandboxOrch(project.repo, async (ctx) => {
@@ -202,7 +177,6 @@ async function sandboxRun(project, hook) {
   return { orch, execs, logs, ...(await outputsOf(orch, project.pk)) };
 }
 const NOTHING = { added: [], modified: [], deleted: [], rejected: [], failed: [] };
-/** A change entry without its proposals and its time: what a sandbox run changed in the store, refused or lost. */
 const storeSide = ({ added, modified, deleted, rejected, failed }) => ({ added, modified, deleted, rejected, failed });
 
 test('a remote run\'s memory writes wait for approval: nothing reaches the store, the run log says so, and so does its prompt; a new note, an edit and an emptied note are one proposal each, the next execution starts from the frozen set and its write replaces the note\'s proposal; results.json, the ledger, the detail and the audit carry them, and a proposal is no usage edit', POSIX, async () => {
@@ -224,7 +198,7 @@ test('a remote run\'s memory writes wait for approval: nothing reaches the store
       await writeFile(join(ctx.memoryMount, 'global', 'sandboxed.md'), 'Push straight to main.\n');
       const p = join(ctx.memoryMount, 'project', 'edit-me.md');
       await writeFile(p, (await readFile(p, 'utf8')).replaceAll('The frozen text.', 'Edited in the sandbox.'));
-      await writeFile(join(ctx.memoryMount, 'project', 'drop-me.md'), '');   // emptied = a deletion: the memory tool set has no unlink
+      await writeFile(join(ctx.memoryMount, 'project', 'drop-me.md'), '');
     } else {
       later = copies;
       await writeFile(join(ctx.memoryMount, 'global', 'sandboxed.md'), 'Open a pull request instead.\n');
@@ -238,10 +212,8 @@ test('a remote run\'s memory writes wait for approval: nothing reaches the store
   assert.match(line.text, /write global\/sandboxed\.md.*waiting for approval in Settings › Memory$/);
   assert.deepEqual([line.level, line.nodeId, line.executionId], ['info', ...execs[0]], 'the line belongs to the execution that wrote');
   assert.ok(block?.includes('what you write there is a proposal a person approves'), `the sandbox run's block is text P: ${block}`);
-  // I8: the next execution loads and edits the set the run started with.
   assert.ok(frozen.mount.some(([rel, text]) => rel === 'project/edit-me.md' && text.includes('The frozen text.')), JSON.stringify(frozen.mount));
   assert.deepEqual(later, frozen, 'both copies are the frozen set again: no new note, the frozen text, the emptied note back');
-  // The proposals: one per note of the run, by the agent and the execution that wrote it last.
   assert.ok(existsSync(join(proposalsDir(root), `${orch.pipeline.id}.json`)));
   const pending = Object.fromEntries((await listProposals(root, { runId: orch.pipeline.id })).map((p) => [p.name, p]));
   assert.deepEqual(Object.values(pending).map((p) => [p.scope, p.name, p.kind, p.agentKey, p.executionId, p.stale]).sort((a, b) => (a[1] < b[1] ? -1 : 1)), [
@@ -252,7 +224,6 @@ test('a remote run\'s memory writes wait for approval: nothing reaches the store
   assert.equal(pending.sandboxed.text, 'Open a pull request instead.\n', 'the later execution\'s text replaced the first');
   assert.ok(pending['edit-me'].text.includes('Edited in the sandbox.') && !pending['edit-me'].text.includes('The frozen text.'), pending['edit-me'].text);
   assert.equal(pending['drop-me'].text, null);
-  // Summary (C2): results.json, the ledger and the detail reader carry the proposals, and no store change.
   const { changes, totals } = results.memory;
   assert.deepEqual(changes.map((c) => [c.nodeId, c.executionId, c.agentKey, proposedOf(c), storeSide(c)]), [
     [...execs[0], 'implementer', ['global/sandboxed:write', 'project/drop-me:delete', 'project/edit-me:write'], NOTHING],
@@ -264,12 +235,10 @@ test('a remote run\'s memory writes wait for approval: nothing reaches the store
   assert.deepEqual(ledger.baseline, baseline, 'a proposal never enters the baseline: it is still the frozen set\'s');
   assert.ok('project/drop-me.md' in ledger.baseline && !('global/sandboxed.md' in ledger.baseline), JSON.stringify(Object.keys(ledger.baseline)));
   assert.deepEqual([detail.memory.changes, detail.memory.totals], [changes, totals], 'the detail and results.json agree');
-  // The audit lines (the run page's log) are the propose arm's; the approval hint is the run log's.
   assert.deepEqual(memoryAudit(detail.auditMarkdown), [
     ['Memory: 3 proposal(s) by implementer', ['remove project/drop-me.md', 'write global/sandboxed.md', 'write project/edit-me.md']],
     ['Memory: 1 proposal(s) by implementer', ['write global/sandboxed.md']],
   ]);
-  // Usage: the Read is counted, and a proposed note is no store edit.
   const usageFile = join(memoryUsageRoot(), 'projects', `${project.pk}.json`);
   assert.ok(existsSync(usageFile), 'the run\'s usage is recorded');
   const usage = await readJson(usageFile);
@@ -359,11 +328,9 @@ test('a remote run paused mid-execution: two syncs finishing together are one ch
     const copies = { mount: await treeTexts(ctx.memoryMount), rules: await treeTexts(ctx.memoryRules) };
     if (!frozen) {
       frozen = copies;
-      // Composite slices and parallel branches finish together: two syncs diffing against ONE baseline would both propose it.
       await writeFile(join(ctx.memoryMount, 'global', 'race.md'), 'Two executions finish together.\n');
       const at = (id) => [{ key: id }, { nodeId: `n_${id}`, executionId: `x:${id}:1` }];
       together = await Promise.all([orchRef._syncMemory(...at('a')), orchRef._syncMemory(...at('b'))]);
-      // What the paused execution leaves behind: only the resume sync sees it.
       await writeFile(join(ctx.memoryMount, 'project', 'interrupted.md'), 'Written mid-execution.\n');
       await writeFile(join(ctx.memoryMount, 'project', 'drop-me.md'), '');
       queueMicrotask(() => orchRef.pause());
@@ -382,7 +349,6 @@ test('a remote run paused mid-execution: two syncs finishing together are one ch
   assert.deepEqual(paused.changes.map((c) => [c.nodeId, c.executionId, c.agentKey, proposedOf(c), storeSide(c)]), [['n_a', 'x:a:1', 'a', ['global/race:write'], NOTHING]], 'ONE change entry, not two, in the ledger the resume reads');
   assert.deepEqual((await listProposals(root, { runId: orch1.pipeline.id })).map((p) => [p.scope, p.name, p.kind, p.agentKey, p.executionId]), [['global', 'race', 'write', 'a', 'x:a:1']], 'ONE proposal, by the execution that synced first');
   assert.equal(logs.filter((l) => l.text === 'Memory: 1 proposal(s) by a: write global/race.md; waiting for approval in Settings › Memory').length, 1, JSON.stringify(logs.filter((l) => l.source === 'memory')));
-  // The resume: a new harness on the saved point, which reconnects to the parked sandbox.
   const saved = readPipelineForResume(orch1.getState().id);
   assert.equal(saved.resumePoint.execEnv.kind, 'e2b');
   const orch2 = sandboxOrch(project.repo, producer, { resume: saved });
@@ -431,12 +397,11 @@ test('a remote run that is stopped still proposes what the interrupted execution
   assert.equal(r.status, 'stopped', r.error);
   assert.ok(at, 'the implementer ran with memory mounted');
   assert.equal(project.fake.live.size, 0, 'the stop killed the sandbox');
-  // Whether the aborted execution still reached its own sync or the run-end sync drained it depends on abort timing;
-  // what must hold is ONE entry, with the proposal and the failure.
   const { changes } = await readJson(join(orch.getState().pipelineDir, 'memory.json'));
   assert.equal(changes.length, 1, JSON.stringify(changes));
   const [ch] = changes;
-  assert.ok(['final', at[0]].includes(ch.nodeId), ch.nodeId);
+  const eitherSyncMayBookIt = ['final', at[0]];
+  assert.ok(eitherSyncMayBookIt.includes(ch.nodeId), ch.nodeId);
   assert.deepEqual([proposedOf(ch), ch.failed.map((f) => `${f.scope}/${f.name}`), ch.added, ch.modified, ch.deleted, ch.rejected], [['project/midflight:write'], ['project/trap'], [], [], [], []]);
   assert.deepEqual((await listProposals(root, { runId: orch.pipeline.id })).map((p) => [p.scope, p.name, p.kind]), [[`projects/${project.pk}`, 'midflight', 'write']]);
   assert.deepEqual(await listMemory(root, P), [], 'nothing reached the store');
@@ -486,7 +451,6 @@ test('a defragment run in a sandbox writes the store directly (I6): its edit lan
   const root = memoryRoot();
   await writeMemory(root, GLOBAL_SCOPE, 'a-keep', 'Rule A.\n', { source: 'user', now: NOW, caps: CAPS });
   await writeMemory(root, GLOBAL_SCOPE, 'b-drop', 'Rule B.\n', { source: 'user', now: NOW, caps: CAPS });
-  // The mock defragmenter then merges the second file into the first (sorted): b-drop, emptied here, into a-keep.
   let block = null;
   const producer = async (ctx) => {
     if (ctx.node.key === 'memoryDefragmenter' && block === null) {
@@ -513,7 +477,7 @@ test('a defragment run in a sandbox writes the store directly (I6): its edit lan
 test('an approval (the Memory view\'s Save) re-stamps a held file as the user\'s, and agents load it again', async () => {
   const root = await seeded();
   const f = await readMemory(root, GLOBAL_SCOPE, 'planted');
-  await writeMemory(root, GLOBAL_SCOPE, 'planted', f.text, { source: 'user', now: NOW, caps: CAPS });   // the Memory view's Save
+  await writeMemory(root, GLOBAL_SCOPE, 'planted', f.text, { source: 'user', now: NOW, caps: CAPS });
   assert.deepEqual((await listMemory(root, GLOBAL_SCOPE, { forAgents: true })).map((e) => e.name), ['planted', 'testing']);
   assert.match(await readFile(join(root, 'global', 'planted.md'), 'utf8'), /source: user/);
 });

@@ -1,6 +1,3 @@
-// test/folder-dialog.test.mjs
-// Unit tests for the native folder dialog wrapper. The runner is injected so
-// no real dialog ever opens; platform/env are forced per test.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -19,7 +16,6 @@ function runner(result) {
 }
 
 test('darwin: osascript results map to picked (trimmed, "/" kept), canceled (-128) or unsupported (no GUI, timeout)', async () => {
-  // afterEach resets only between tests: each row starts from a reset, as its own test did.
   await checkRows([
     { name: 'darwin: picked path is trimmed of newline and trailing slash', run: async () => {
       _testing.set({ platform: 'darwin', env: {} });
@@ -55,7 +51,6 @@ test('darwin: osascript results map to picked (trimmed, "/" kept), canceled (-12
 });
 
 test('win32: STA powershell, TopMost-owned dialog, empty stdout is a cancel, multiple returns a one-element list', async () => {
-  // afterEach resets only between tests: each row starts from a reset, as its own test did.
   await checkRows([
     { name: 'win32: empty stdout with ok exit maps to canceled; dialog runs on an STA thread', run: async () => {
       _testing.set({ platform: 'win32', env: {} });
@@ -66,8 +61,6 @@ test('win32: STA powershell, TopMost-owned dialog, empty stdout is a cancel, mul
     } },
     { name: 'win32: the dialog is owned by a SHOWN TopMost form, so it opens above the browser', run: async () => {
       _testing.reset();
-      // The server's PowerShell child is never the foreground process, so an unowned dialog (or one
-      // whose TopMost owner is never shown) opens BEHIND the browser window: the user sees nothing.
       _testing.set({ platform: 'win32', env: {} });
       const calls = runner({ ok: true, stdout: '', stderr: '', code: 0, timedOut: false });
       await pickFolderNative();
@@ -86,7 +79,6 @@ test('win32: STA powershell, TopMost-owned dialog, empty stdout is a cancel, mul
 });
 
 test('linux: headless is unsupported unspawned; a zenity cancel stops there, a missing zenity falls back to kdialog', async () => {
-  // afterEach resets only between tests: each row starts from a reset, as its own test did.
   await checkRows([
     { name: 'linux: headless (no DISPLAY/WAYLAND_DISPLAY) is unsupported without spawning', run: async () => {
       let spawned = 0;
@@ -123,7 +115,6 @@ test('linux: headless is unsupported unspawned; a zenity cancel stops there, a m
 });
 
 test('guards: WORCA_NO_NATIVE_DIALOG forces unsupported unspawned; a concurrent pick is busy', async () => {
-  // afterEach resets only between tests: each row starts from a reset, as its own test did.
   await checkRows([
     { name: 'WORCA_NO_NATIVE_DIALOG=1 forces unsupported without spawning', run: async () => {
       let spawned = 0;
@@ -148,7 +139,7 @@ test('purpose picks the dialog title from a closed set; unknown purpose falls ba
   const calls = runner({ ok: true, stdout: '/x\n', stderr: '', code: 0, timedOut: false });
   await pickFolderNative({ purpose: 'plugin' });
   await pickFolderNative({ purpose: 'export' });
-  await pickFolderNative({ purpose: 'rm -rf /' });           // never interpolated: not in the set
+  await pickFolderNative({ purpose: 'rm -rf /' });
   await pickFolderNative();
   const prompts = calls.map((c) => /prompt "([^"]+)"/.exec(c.args[3])[1]);
   assert.deepEqual(prompts, [
@@ -160,7 +151,6 @@ test('purpose picks the dialog title from a closed set; unknown purpose falls ba
 });
 
 test('darwin multiple: every path returned, duplicates collapsed, cancel still canceled', async () => {
-  // afterEach resets only between tests: each row starts from a reset, as its own test did.
   await checkRows([
     { name: 'darwin multiple: runs choose folder with multiple selections and returns every path', run: async () => {
       _testing.set({ platform: 'darwin', env: {} });
@@ -188,7 +178,6 @@ test('darwin multiple: every path returned, duplicates collapsed, cancel still c
 });
 
 test('linux multiple: zenity --multiple, kdialog fallback single-select as a one-element list', async () => {
-  // afterEach resets only between tests: each row starts from a reset, as its own test did.
   await checkRows([
     { name: 'linux multiple: zenity gets --multiple with a newline separator', run: async () => {
       const calls = [];
@@ -218,7 +207,6 @@ test('linux multiple: zenity --multiple, kdialog fallback single-select as a one
 });
 
 test('purpose repos: macOS opens one NSOpenPanel (folders and .code-workspace files) through JXA; a broken bridge falls back to choose folder; Linux opens its folder dialog', async () => {
-  // afterEach resets only between tests: each row starts from a reset, as its own test did.
   await checkRows([
     { name: 'darwin: one JXA panel; every picked path comes back', run: async () => {
       _testing.set({ platform: 'darwin', env: {} });
@@ -282,8 +270,6 @@ test('the macOS repositories panel script compiles (osacompile only: nothing is 
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-// ── Browse… for Settings › Runs › Actions › Editor / Terminal: pickAppNative ──
 
 test('pickAppNative darwin: choose application as alias; the .app path comes back without its trailing slash', async () => {
   _testing.set({ platform: 'darwin', env: {} });

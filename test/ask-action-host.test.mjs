@@ -1,5 +1,3 @@
-// test/ask-action-host.test.mjs — worca Chat P2 Task 4: the parent applies what the child validated with the same
-// in-process functions the routes use, re-checking the run first (Review Focus 2), and reverts only an unchanged value.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createChatActionHost } from '../src/core/ask/action-deps.mjs';

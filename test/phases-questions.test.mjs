@@ -1,9 +1,9 @@
-// test/phases-questions.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { questionsPromptBlock } from '../src/core/phases.mjs';
+import { collectRunAnswers, runAnswersPromptBlock } from '../src/core/run-answers.mjs';
 import { readQuestionsFile } from '../src/core/protocol.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -69,7 +69,7 @@ test('readQuestionsFile: missing => empty, not malformed; bad JSON => malformed;
   const { questions, malformed } = await readQuestionsFile(join(d, 'q.json'));
   assert.equal(malformed, false);
   assert.equal(questions.length, 1);
-  assert.deepEqual(questions[0].options, ['x', 'y', 'z', 'w']); // blanks dropped, capped at 4
+  assert.deepEqual(questions[0].options, ['x', 'y', 'z', 'w']);
   assert.equal(questions[0].allowFreeText, true);
 });
 
@@ -85,4 +85,105 @@ test('runMock MOCK_ASK: writes one canned question and performs NO role side eff
   const { questions } = await readQuestionsFile(qPath);
   assert.equal(questions.length, 1);
   await assert.rejects(readFile(outPath, 'utf8'), undefined, 'role side effect must be skipped when asking');
+});
+
+const row = (over) => ({ nodeId: 'n_a', agentKey: 'planner', questions: [], answers: [{ id: 'q1', question: 'Engine?', choice: 'Postgres' }], ...over });
+
+test('collectRunAnswers: other steps only, answered only, in order, labelled, Away mode marked', () => {
+  const rows = [
+    row({ answeredBy: 'night-mode' }),
+    row({ nodeId: 'n_self' }),
+    row({ nodeId: 'n_b', agentKey: 'splitter', answers: [] }),
+    row({ nodeId: 'n_c', agentKey: 'other', night: { why: 'x' } }),
+    row({ nodeId: 'n_d', answeredBy: 'someone' }),
+    row({ nodeId: '', agentKey: '' }),
+    row({ nodeId: 'n_e', answers: [], formAnswer: { form: 'f', version: 2, values: { k: '[secret]' } } }),
+  ];
+  const got = collectRunAnswers(rows, { nodeId: 'n_self', labelOf: (r) => (r.agentKey === 'planner' ? 'Planning' : '') });
+  assert.deepEqual(got.map((e) => [e.nodeId, e.label, e.auto]), [
+    ['n_a', 'Planning', true], ['n_c', 'other', true], ['n_d', 'Planning', false], ['', 'an earlier step', false], ['n_e', 'Planning', false],
+  ]);
+  assert.deepEqual(got[0].answers, [{ id: 'q1', question: 'Engine?', choice: 'Postgres' }]);
+  assert.equal(got[0].form, null);
+  assert.deepEqual(got[4].answers, []);
+  assert.deepEqual(got[4].form, { form: 'f', version: 2, values: { k: '[secret]' }, title: '' });
+  assert.equal(collectRunAnswers([row({ nodeId: 'n_z' })])[0].label, 'planner');
+  assert.deepEqual(collectRunAnswers([], {}), []);
+  assert.deepEqual(collectRunAnswers(undefined), []);
+});
+
+test('collectRunAnswers: an earlier round of a form is kept and marked, a question keeps only its latest answer', () => {
+  const form = (over, values) => row({ nodeId: 'n_sys', answers: [], ask: { title: 'Approve the visual system' }, formAnswer: { form: 'approve-system', version: 1, values }, ...over });
+  const got = collectRunAnswers([
+    form({}, { decision: 'changes', notes: 'make the accent red' }),
+    form({ nodeId: 'n_other' }, { decision: 'changes' }),
+    row({ answers: [{ id: 'q1', question: 'Engine?', choice: 'Redis' }, { id: 'q2', question: 'Platform?', choice: 'iOS' }] }),
+    row({}),
+    form({}, { decision: 'approve' }),
+    form({}, { decision: 'approve' }),
+  ], { nodeId: 'n_self' });
+  assert.deepEqual(got.map((e) => [e.nodeId, e.form ? e.form.values.decision : e.answers.map((a) => a.choice), !!e.earlier]),
+    [['n_sys', 'changes', true], ['n_other', 'changes', false], ['n_a', ['iOS'], false], ['n_a', ['Postgres'], false], ['n_sys', 'approve', false]]);
+  const block = runAnswersPromptBlock({ runAnswers: got });
+  assert.match(block, /Approve the visual system _\(an earlier round of this form: [^)]+\)_\n```json\n\{\n  "decision": "changes",\n  "notes": "make the accent red"/);
+  assert.match(block, /Form `approve-system` \(version 1\): Approve the visual system\n```json\n\{\n  "decision": "approve"/);
+  assert.match(block, /Where two of them disagree, the one further down is later and counts, also when it is a note in a form/);
+  assert.match(block, /an approval of another step's work does not approve yours/);
+});
+
+test('runAnswersPromptBlock: an answer nobody gave is marked as not settled', () => {
+  const block = runAnswersPromptBlock({ runAnswers: [entry({ answers: [{ id: 'q1', question: 'Engine?', choice: 'Postgres', defaulted: true }] })] });
+  assert.match(block, /\*\*A:\*\* Postgres _\(not answered: the first option was used, so this is not settled\)_$/m);
+});
+
+const entry = (over) => ({ nodeId: 'n_a', label: 'Split', answers: [{ id: 'q1', question: 'Engine?', choice: 'Postgres' }], form: null, auto: false, ...over });
+
+test('runAnswersPromptBlock: empty when there is nothing to show', () => {
+  assert.equal(runAnswersPromptBlock({}), '');
+  assert.equal(runAnswersPromptBlock(null), '');
+  assert.equal(runAnswersPromptBlock({ runAnswers: [] }), '');
+  assert.equal(runAnswersPromptBlock({
+    runAnswers: [entry()], priorAnswers: [{ id: 'x', question: ' Engine? ', choice: 'Postgres ' }],
+  }), '');
+});
+
+test('runAnswersPromptBlock: shown with questions on or off, grouped by step, Away mode marked', () => {
+  const runAnswers = [
+    entry(),
+    entry({ answers: [{ id: 'q2', question: 'Platform?', choice: 'iOS' }], auto: true }),
+    entry({ nodeId: 'n_b', label: 'Sweep', answers: [], form: { form: 'deck', version: 3, values: { theme: 'dark' } }, auto: true }),
+  ];
+  for (const questionsEnabled of [false, true]) {
+    const block = runAnswersPromptBlock({ questionsEnabled, runAnswers });
+    assert.ok(block.startsWith('\n\n## Answered at other steps of this run — DO NOT ask these again\n'));
+    assert.ok(block.endsWith('\n'));
+    assert.equal(block.match(/^### Split$/gm).length, 1);
+    assert.equal(block.match(/^### Sweep$/gm).length, 1);
+    assert.match(block, /^- \*\*Q:\*\* Engine\? — \*\*A:\*\* Postgres$/m);
+    assert.match(block, /^- \*\*Q:\*\* Platform\? — \*\*A:\*\* iOS _\(chosen automatically by Away mode\)_$/m);
+    assert.match(block, /Form `deck` \(version 3\) _\(chosen automatically by Away mode\)_\n```json\n\{\n  "theme": "dark"\n\}\n```/);
+  }
+});
+
+test('runAnswersPromptBlock: answers already on the answers port are not repeated', () => {
+  const extra = entry({ answers: [...entry().answers, { id: 'q2', question: 'Platform?', choice: 'iOS' }] });
+  const priorAnswers = [{ id: 'q1', question: 'Engine?', choice: 'Postgres' }];
+  const block = runAnswersPromptBlock({ runAnswers: [extra], priorAnswers });
+  assert.match(block, /Engine\?/);
+  assert.match(block, /Platform\?/);
+  const form = entry({ answers: [], form: { form: 'deck', version: 1, values: { theme: 'dark', tags: ['a'] } } });
+  const projected = [{ id: 'theme', question: 'theme', choice: 'dark' }, { id: 'tags', question: 'tags', choice: '["a"]' }];
+  assert.equal(runAnswersPromptBlock({ runAnswers: [form], priorAnswers: projected }), '');
+  assert.match(runAnswersPromptBlock({ runAnswers: [form], priorAnswers: projected.slice(0, 1) }), /Form `deck`/);
+});
+
+test('collectRunAnswers: a withdrawn question is left out and does not replace a real answer', () => {
+  const withdrawn = row({ answers: [{ id: 'q1', question: 'Engine?', choice: 'Redis' }], source: 'withdrawn' });
+  assert.deepEqual(collectRunAnswers([withdrawn]), []);
+  assert.deepEqual(collectRunAnswers([row(), withdrawn]).flatMap((e) => e.answers.map((a) => a.choice)), ['Postgres']);
+});
+
+test('runAnswersPromptBlock: an answer an unattended run gave itself says that no person chose it', () => {
+  const block = runAnswersPromptBlock({ runAnswers: collectRunAnswers([row({ source: 'auto' })]) });
+  assert.match(block, /\*\*A:\*\* Postgres _\(chosen automatically, no person confirmed it\)_$/m);
 });

@@ -1,21 +1,15 @@
-// test/ask-sources.test.mjs
-// Plugin task sources in Ask Worca (docs/scheduled-runs.md "Chat", source-spec.mjs): the
-// propose_run `source` is validated against what is installed (inputs, profiles, bindings), the
-// parent looks the task up once, and list_task_sources / find_tasks / get_task read through the
-// plugin shim with the same two ops the New pipeline pane may drive.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { validateRunSource, checkTask, runSourceOf, shapeTask, shapeSources } from '../src/core/ask/source-spec.mjs';
 import { createProposalValidator } from '../src/core/ask/proposal.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { shapeSources as realShapeSources, shapeTask as realShapeTask } from '../src/core/ask/source-spec.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const JIRA = {
   type: 'plugin', plugin: 'jira-source', sourceId: 'jira', displayName: 'Jira',
   inputs: [
-    // Options as listTaskSources serves them: normalizeManifest turns every option into {value, label}.
     { key: 'writeBack', type: 'select', label: 'Write result back', default: 'yes', options: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }] },
     { key: 'task', type: 'task-browser', label: 'Issue' },
   ],
@@ -51,7 +45,6 @@ test('source spec: reference, bound profile, input defaults; every refusal with 
       assert.match(err({ plugin: 'jira-source', sourceId: 'jira', taskId: 'P-1' }, { resolveProfile: bound({}) }), /several profiles and this project is not bound to one — ask the user which: acme, globex/);
       assert.match(err({ plugin: 'jira-source', sourceId: 'jira', taskId: 'P-1' }, { listTaskSources: () => [{ ...JIRA, profiles: [] }], resolveProfile: bound({}) }), /no profile yet/);
       assert.match(err({ plugin: 'github-source', sourceId: 'github', taskId: 'a/b#1', profile: 'acme' }), /does not use profiles/);
-      // A workspace resolves through its members' bindings.
       let seen = null;
       validateRunSource({ plugin: 'jira-source', sourceId: 'jira', taskId: 'P-1' }, {
         target: { target: 'workspace', workspaceId: 'wks-team-00000001', members: [{ projectKey: 'a-00000001' }, { projectKey: 'b-00000002' }] },
@@ -76,6 +69,18 @@ test('checkTask: found → title and an http(s) link; missing refuses; a transie
   assert.match(transient.warning, /could not reach Jira just now \(network\); the run fetches the task when it starts/);
   assert.match((await checkTask(src, async () => { throw Object.assign(new Error('401 bad token'), { kind: 'auth' }); })).error, /^Jira: 401 bad token$/);
   assert.deepEqual(await checkTask(src, null), { ok: true, task: null }, 'the child does not look up');
+});
+
+test('a secret in a task is redacted before each field is cut', async () => {
+  const { redactAskText } = await import('../src/core/ask/redact.mjs');
+  const TOKEN = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2';
+  const at = (n) => `${'x'.repeat(n - 11)} ${TOKEN}`;
+  const t = shapeTask({ id: 'P-1', title: at(300), url: `https://x/${'x'.repeat(480)}?${TOKEN}`, state: at(40), labels: [at(60)], body: at(20_000), meta: { note: at(3990) } },
+    { redact: redactAskText, withBody: true });
+  assert.doesNotMatch(JSON.stringify(t), /ghp_A/);
+  const src = { plugin: 'jira-source', sourceId: 'jira', taskId: 'PROJ-123', displayName: 'Jira' };
+  assert.doesNotMatch((await checkTask(src, async () => ({ title: at(200) }))).task.title, /ghp_A/);
+  assert.doesNotMatch((await checkTask(src, async () => { throw new Error(at(300)); })).error, /ghp_A/);
 });
 
 test('shapeTask / shapeSources: redacted, clipped, the task browser hidden', () => {

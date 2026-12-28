@@ -1,4 +1,3 @@
-// test/ui-new-run-no-project.test.mjs — P3: New run's Target segment gains No project (every level).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -66,7 +65,6 @@ test('no projects yet: New run opens on No project, shows where it works, and po
   assert.equal(doc.querySelector('.field-error'), null, 'no "Select a project first (or add one)."');
   for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
   assert.equal(window.location.hash, '#running/run-1');
-  // Before its first frame, the new run's page already knows it is a run without a project: no git tab or words (U17).
   const tabs = [...doc.querySelectorAll('#run-detail .rd-tab')].map((b) => b.dataset.sec);
   for (const k of ['diff', 'actions']) assert.equal(tabs.includes(k), false, `${k} in ${tabs.join(',')}`);
   assert.doesNotMatch(doc.getElementById('run-detail').textContent, /worktree/i);
@@ -84,7 +82,7 @@ test('with projects: Project stays the default; picking No project hides branche
   assert.equal(doc.querySelector('#target-seg [data-target="project"]').getAttribute('aria-pressed'), 'true');
   doc.querySelector('#target-seg [data-target="none"]').click();
   assert.equal(doc.getElementById('run-form').dataset.workMode, 'none');
-  const css = readStyleCss();   // jsdom here loads no stylesheet
+  const css = readStyleCss();
   assert.match(css, /#run-form\[data-work-mode="none"\] #start-more\{display:none!important;\}/);
   assert.equal(window.localStorage.getItem('worca-cc.runTarget'), 'none');
   assert.equal(doc.querySelector('#memory-scope-seg [data-scope="project"]').hidden, true, 'Memory defragment: global memory only (U13)');
@@ -112,7 +110,7 @@ test('the automatic No project default gives way to the first project; a stored 
   await ticks(window);
   assert.equal(pressed(window.document), 'none');
   projects.push(SVC);
-  window.location.hash = '#projects';            // the Projects page reloads the shared list (Add project lands there)
+  window.location.hash = '#projects';
   await ticks(window);
   assert.equal(pressed(window.document), 'project', 'the first project replaces the automatic default');
   assert.equal(window.localStorage.getItem('worca-cc.runTarget'), null, 'still not remembered');
@@ -198,7 +196,6 @@ test('#new/schedule opens the dialog on a project and leaves the form\'s No proj
   assert.equal(window.localStorage.getItem('worca-cc.runTarget'), 'none', 'the stored choice stays the user\'s');
   modal.querySelector('.sx-ns-cancel').click();
   await ticks(window);
-  // New run's own Schedule… (the when dialog) leaves No project as it is too.
   window.location.hash = '#new';
   await ticks(window);
   window.document.getElementById('start-menu-schedule').click();

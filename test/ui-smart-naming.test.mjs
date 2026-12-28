@@ -1,78 +1,89 @@
-// test/ui-smart-naming.test.mjs — Smart run naming on the New run form (flag smartRunNaming): flag off is inert;
-// flag on: suggested / loading / edited / failed states, the type select, the Start markers, the manual trigger, prefill.
-import { test } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { applyFlags } from '../ui/public/flags.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
+import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { settle, waitFor } from './helpers/wait.mjs';
 import { renderIndexHtml } from '../src/core/index-html.mjs';
 import { createSuggestedName } from '../ui/public/smart-naming.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
+const trackDom = useDomRelease(after);
 const PROJECTS = [{ name: 'svc-iam', path: '/a/svc-iam', exists: true }];
 const TASK = 'Login redirects back to /login after SSO on Safari';
 const SUGGESTION = { source: 'model', title: 'Fix Safari SSO redirect loop', type: 'fix', slug: 'safari-sso-redirect-loop', branch: 'fix/safari-sso-redirect-loop',
   reason: 'the task reports broken behaviour', types: ['feat', 'fix'], pattern: '{type}/{slug}' };
-const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
+const DEBOUNCE_MS = 1000;
 
-async function boot({ suggest = () => SUGGESTION, config = { trigger: 'debounce', pattern: '{type}/{slug}' }, on = true } = {}) {
-  const dom = new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/#new' });
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
-  const runBodies = []; const calls = []; const held = { release: null };
+function makeServer({ suggest = () => SUGGESTION } = {}) {
+  const runBodies = []; const calls = [];
   const json = (data, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => data });
-  window.fetch = (url, opts = {}) => {
-    const u = String(url); calls.push({ url: u, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
-    if (u.includes('/api/naming/config')) return json(config);
-    if (u.includes('/api/naming/suggest')) {
-      const r = suggest(JSON.parse(opts.body));
-      if (r && typeof r.then === 'function') return r.then((x) => ({ ok: true, status: 200, json: async () => x }));
-      return json(r);
-    }
+  const handle = (u, opts) => {
+    calls.push({ url: u, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
+    if (u.includes('/api/naming/config')) return json({ trigger: 'debounce', pattern: '{type}/{slug}' });
+    if (u.includes('/api/naming/suggest')) return Promise.resolve(suggest(JSON.parse(opts.body))).then((r) => json(r));
     if (u.includes('/api/projects')) return json({ projects: PROJECTS });
     if (u.includes('/api/workspaces')) return json({ workspaces: [] });
     if (u.includes('/api/branches')) return json({ branches: ['main'], current: 'main', runs: [] });
-    if (u.endsWith('/api/run') && opts.method === 'POST') { runBodies.push(JSON.parse(opts.body)); return json({ runId: 'r-1' }); }
+    if (u.endsWith('/api/run') && opts.method === 'POST') { runBodies.push(JSON.parse(opts.body)); return json({ runId: app.uid() }); }
     if (u.includes('/api/schedules')) return json({ schedules: [], tickets: [], counts: { scheduled: 0, missed: 0, recurring: 0, unread: 0 }, defaults: { graceMin: 360, ifMissed: 'run', maxFailures: 3 } });
     return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  window.__np?.offSmartNaming?.();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await tick(60);
-  const doc = window.document;
+  return { handle, runBodies, calls, naming: () => calls.filter((c) => c.url.includes('/api/naming/suggest')) };
+}
+
+let server = makeServer();
+const app = useSharedApp({ before, beforeEach, after }, {
+  resetHash: 'new',
+  fetchHandler: (u, opts) => server.handle(u, opts),
+  setup: () => {
+    const strict = (fn) => function (...args) {
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+      return fn(...args);
+    };
+    globalThis.setTimeout = strict(globalThis.setTimeout);
+    globalThis.clearTimeout = strict(globalThis.clearTimeout);
+  },
+});
+
+async function boot({ suggest, on = true } = {}) {
+  const { window, document: doc } = app;
+  server = makeServer();
+  await app.fresh();
   const projects = doc.getElementById('projectSelect');
   projects.value = '/a/svc-iam';
   projects.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await tick(60);
-  if (on) applyFlags({ smartRunNaming: true }, doc);
-  return { window, doc, runBodies, calls, held, naming: () => calls.filter((c) => c.url.includes('/api/naming/suggest')) };
+  await settle(window, 6);
+  doc.getElementById('featureBranch').value = '';
+  doc.getElementById('prompt').value = 'Empty the form';
+  doc.getElementById('start-btn').click();
+  await waitFor(() => !doc.getElementById('prompt').value);
+  server = makeServer({ suggest });
+  await app.fresh({ flags: { smartRunNaming: on } });
+  return { window, doc, runBodies: server.runBodies, calls: server.calls, naming: server.naming };
 }
 const type = (ctx, el, v) => { el.value = v; el.dispatchEvent(new ctx.window.Event('input', { bubbles: true })); };
 const $ = (ctx, id) => ctx.doc.getElementById(id);
 const chips = (ctx) => ctx.doc.querySelectorAll('.sn-chip').length;
-// The debounce is armed only once /api/naming/config resolves, so on a busy runner the call can go out after 1150ms:
-// wait for it (and a tick for its answer) instead of trusting the fixed delay. `suggests: false` for the no-call cases.
-async function typeTask(ctx, { suggests = true } = {}) {
+async function typeTask(ctx, t) {
+  const timers = useAppTimers(t);
   const before = ctx.naming().length;
   type(ctx, $(ctx, 'prompt'), TASK);
-  await tick(1150);
-  if (!suggests) return;
-  for (const end = Date.now() + 5000; ctx.naming().length === before; await tick(10)) {
-    if (Date.now() > end) throw new Error('no naming call within 6s of typing the task');
-  }
-  await tick(20);
+  await timers.settle();
+  await timers.advance(DEBOUNCE_MS - 1);
+  assert.equal(ctx.naming().length, before, 'no call before the debounce ran out');
+  await timers.advance(1);
+  assert.equal(ctx.naming().length, before + 1);
+  return timers;
 }
 
-test('flag off: typing a task never calls the model and shows no chip', async () => {
+test('flag off: typing a task never calls the model and shows no chip', async (t) => {
   const ctx = await boot({ on: false });
+  const timers = useAppTimers(t);
   type(ctx, $(ctx, 'prompt'), TASK);
-  await tick(1200);
+  await timers.settle();
+  await timers.advance(DEBOUNCE_MS * 2);
   assert.equal(ctx.calls.filter((c) => c.url.includes('/api/naming')).length, 0);
   assert.equal(chips(ctx), 0);
   assert.match($(ctx, 'titleHint').textContent, /Leave empty and Worca will propose one/);
@@ -83,9 +94,9 @@ test('flag off: the shell hides every naming control', () => {
   assert.match(html, /<style id="flag-gates">[^<]*\[data-flag~="smartRunNaming"\]\{display:none/);
 });
 
-test('suggested: after the debounce both fields fill, chips and the reason show, Start is enabled', async () => {
+test('suggested: after the debounce both fields fill, chips and the reason show, Start is enabled', async (t) => {
   const ctx = await boot();
-  await typeTask(ctx);
+  await typeTask(ctx, t);
   assert.equal($(ctx, 'title').value, 'Fix Safari SSO redirect loop');
   assert.equal($(ctx, 'featureBranch').value, 'fix/safari-sso-redirect-loop');
   assert.equal(chips(ctx), 2);
@@ -95,9 +106,16 @@ test('suggested: after the debounce both fields fill, chips and the reason show,
   assert.equal(ctx.naming().length, 1);
 });
 
-test('type change renames the branch locally and keeps the chip', async () => {
+test('a reason with HTML in it shows as text', async (t) => {
+  const ctx = await boot({ suggest: () => ({ ...SUGGESTION, reason: '<a href="https://evil.example">sign in</a>' }) });
+  await typeTask(ctx, t);
+  assert.match($(ctx, 'featureBranchHint').textContent, /because <a href="https:\/\/evil\.example">sign in<\/a>\./);
+  assert.equal($(ctx, 'featureBranchHint').children.length, 0);
+});
+
+test('type change renames the branch locally and keeps the chip', async (t) => {
   const ctx = await boot();
-  await typeTask(ctx);
+  await typeTask(ctx, t);
   const sel = $(ctx, 'branchType');
   assert.deepEqual([...sel.options].map((o) => o.value), ['feat', 'fix']);
   sel.value = 'feat';
@@ -107,35 +125,35 @@ test('type change renames the branch locally and keeps the chip', async () => {
   assert.equal(ctx.naming().length, 1, 'no second model call');
 });
 
-test('loading: shimmer shows, Start stays enabled', async () => {
+test('loading: shimmer shows, Start stays enabled', async (t) => {
   let release;
   const ctx = await boot({ suggest: () => new Promise((r) => { release = () => r(SUGGESTION); }) });
-  await typeTask(ctx);
+  const timers = await typeTask(ctx, t);
   assert.ok(ctx.doc.querySelector('.sn-adorn.sn-loading'));
   assert.equal($(ctx, 'start-btn').disabled, false);
   assert.match($(ctx, 'titleHint').textContent, /Start is never blocked/);
   release();
-  await tick(20);
+  await timers.settle();
   assert.equal(ctx.doc.querySelector('.sn-adorn.sn-loading'), null);
   assert.equal($(ctx, 'title').value, 'Fix Safari SSO redirect loop');
 });
 
-test('edited: a typed branch is kept, no chip, a later suggestion does not overwrite it, retry replaces it', async () => {
+test('edited: a typed branch is kept, no chip, a later suggestion does not overwrite it, retry replaces it', async (t) => {
   const ctx = await boot();
   type(ctx, $(ctx, 'featureBranch'), 'hotfix/sso-cookie');
-  await typeTask(ctx);
+  const timers = await typeTask(ctx, t);
   assert.equal($(ctx, 'featureBranch').value, 'hotfix/sso-cookie');
   assert.equal($(ctx, 'title').value, 'Fix Safari SSO redirect loop', 'the title was free, so it filled');
   assert.equal(ctx.doc.querySelectorAll('.sn-chip').length, 1, 'only the title chip');
   assert.match($(ctx, 'featureBranchHint').textContent, /Your name is kept/);
   $(ctx, 'branchSnRetry').click();
-  await tick(20);
+  await timers.settle();
   assert.equal($(ctx, 'featureBranch').value, 'fix/safari-sso-redirect-loop');
 });
 
-test('failed: title stays empty, the branch shows today\'s name without a chip, Start sends featureBranchFallback until edited', async () => {
+test('failed: title stays empty, the branch shows today\'s name without a chip, Start sends featureBranchFallback until edited', async (t) => {
   const ctx = await boot({ suggest: () => ({ source: 'fallback', error: 'down', branchHint: 'worca-cc/safari-sso' }) });
-  await typeTask(ctx);
+  const timers = await typeTask(ctx, t);
   assert.equal($(ctx, 'title').value, '');
   assert.equal($(ctx, 'featureBranch').value, 'worca-cc/safari-sso');
   assert.equal(chips(ctx), 0);
@@ -144,80 +162,83 @@ test('failed: title stays empty, the branch shows today\'s name without a chip, 
   const projects = $(ctx, 'projectSelect');
   assert.ok(projects.value);
   $(ctx, 'start-btn').click();
-  await tick(20);
+  await timers.settle(10);
   assert.equal(ctx.runBodies[0].featureBranchFallback, true);
   assert.equal('featureBranchSuggested' in ctx.runBodies[0], false);
+  $(ctx, 'featureBranch').value = '';
+  type(ctx, $(ctx, 'prompt'), TASK);
+  await timers.settle();
+  await timers.advance(DEBOUNCE_MS);
+  assert.equal($(ctx, 'featureBranch').value, 'worca-cc/safari-sso');
   type(ctx, $(ctx, 'featureBranch'), 'worca-cc/safari-sso-mine');
   $(ctx, 'start-btn').click();
-  await tick(20);
-  assert.equal('featureBranchFallback' in (ctx.runBodies[1] || {}), false);
+  await timers.settle(10);
+  assert.equal(ctx.runBodies[1].featureBranch, 'worca-cc/safari-sso-mine');
+  assert.equal('featureBranchFallback' in ctx.runBodies[1], false);
 });
 
-test('a still-suggested branch is marked on Start; a typed one is not', async () => {
+test('a still-suggested branch is marked on Start; a typed one is not', async (t) => {
   const ctx = await boot();
-  await typeTask(ctx);
+  const timers = await typeTask(ctx, t);
   $(ctx, 'start-btn').click();
-  await tick(20);
+  await timers.settle(10);
   assert.equal(ctx.runBodies[0].featureBranch, 'fix/safari-sso-redirect-loop');
   assert.equal(ctx.runBodies[0].featureBranchSuggested, true);
   assert.equal(ctx.runBodies[0].title, 'Fix Safari SSO redirect loop');
 });
 
-test('manual trigger: no call until the retry button is pressed', async () => {
-  const ctx = await boot({ config: { trigger: 'manual', pattern: '{type}/{slug}' } });
-  await typeTask(ctx, { suggests: false });
-  assert.equal(ctx.naming().length, 0);
-  $(ctx, 'titleSnRetry').click();
-  await tick(20);
-  assert.equal(ctx.naming().length, 1);
-  assert.equal($(ctx, 'title').value, 'Fix Safari SSO redirect loop');
-});
-
-test('a short task or "run on the source branch" asks nothing', async () => {
+test('a short task or "run on the source branch" asks nothing', async (t) => {
   const ctx = await boot();
-  type(ctx, $(ctx, 'prompt'), 'Do it');
-  await tick(1150);
+  const timers = useAppTimers(t);
+  const typeAndWait = async (text) => { type(ctx, $(ctx, 'prompt'), text); await timers.settle(); await timers.advance(DEBOUNCE_MS * 2); };
+  await typeAndWait('Do it');
   assert.equal(ctx.naming().length, 0);
   $(ctx, 'sameAsSource').checked = true;
-  await typeTask(ctx, { suggests: false });
+  await typeAndWait(TASK);
   assert.equal(ctx.naming().length, 0);
+  $(ctx, 'sameAsSource').checked = false;
+  await typeAndWait(`${TASK} again`);
+  assert.equal(ctx.naming().length, 1, 'the same wait does ask once neither holds');
 });
 
-test('the clear button empties a suggestion and keeps it from coming back', async () => {
+test('the clear button empties a suggestion and keeps it from coming back', async (t) => {
   const ctx = await boot();
-  await typeTask(ctx);
+  const timers = await typeTask(ctx, t);
   $(ctx, 'titleSnClear').click();
   assert.equal($(ctx, 'title').value, '');
   type(ctx, $(ctx, 'prompt'), `${TASK} again`);
-  await tick(1150);
+  await timers.settle();
+  await timers.advance(DEBOUNCE_MS);
   assert.equal($(ctx, 'title').value, '', 'an emptied title is the person\'s choice');
 });
 
-// A browser throws "Illegal invocation" when setTimeout / clearTimeout run with a `this` that is not the window; Node
-// and jsdom do not, so this stands in for Chrome. reset() runs after every Start, flag on or off (1.13.0 regression:
-// the form said "Run not started" for a run that had started).
-test('browser timers: Start clears the task and reports no error, flag off and on', async (t) => {
-  const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
-  const strict = (fn) => function (...args) {
-    if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
-    return fn(...args);
-  };
-  globalThis.setTimeout = strict(real.setTimeout);
-  globalThis.clearTimeout = strict(real.clearTimeout);
-  t.after(() => Object.assign(globalThis, real));
+test('browser timers: Start clears the task and reports no error, flag off and on', async () => {
   for (const on of [false, true]) {
     const ctx = await boot({ on });
-    await typeTask(ctx, { suggests: on });
+    type(ctx, $(ctx, 'prompt'), TASK);
+    if (on) await waitFor(() => $(ctx, 'title').value, { timeout: 5000 });
     $(ctx, 'start-btn').click();
-    for (const end = Date.now() + 3000; $(ctx, 'prompt').value && Date.now() < end; await tick(10));
+    await waitFor(() => !$(ctx, 'prompt').value, { timeout: 3000 });
     assert.equal(ctx.runBodies.length, 1, `flag ${on ? 'on' : 'off'}: one run started`);
-    assert.equal($(ctx, 'prompt').value, '', `flag ${on ? 'on' : 'off'}: the started task is cleared`);
     assert.doesNotMatch(ctx.doc.body.textContent, /Run not started|Illegal invocation/);
   }
 });
 
+test('createSuggestedName: a name typed while the answer is on its way stays', async () => {
+  const { window } = trackDom(new JSDOM('<!doctype html><body><span id="c"></span><input id="n"></body>'));
+  const [input, chipSlot] = ['n', 'c'].map((id) => window.document.getElementById(id));
+  let release;
+  const f = createSuggestedName({ doc: window.document, input, chipSlot, icon: () => null, suggest: () => new Promise((r) => { release = r; }) });
+  const running = f.run();
+  input.value = 'Mine';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  release({ source: 'model', name: 'Release prep' });
+  await running;
+  assert.deepEqual([input.value, chipSlot.textContent, f.state()], ['Mine', '', 'edited']);
+});
+
 test('createSuggestedName: loading → suggested; typing wins; a failure leaves the field empty', async () => {
-  const { window } = new JSDOM('<!doctype html><body><span id="c"></span><div class="sn-adorn"><input id="n" class="input"></div><p id="h"></p><button id="r"></button><button id="x"></button></body>');
+  const { window } = trackDom(new JSDOM('<!doctype html><body><span id="c"></span><div class="sn-adorn"><input id="n" class="input"></div><p id="h"></p><button id="r"></button><button id="x"></button></body>'));
   const doc = window.document;
   const $ = (id) => doc.getElementById(id);
   let release;

@@ -1,12 +1,8 @@
-// test/subagent-backstop.test.mjs — execution-boundary force-close of still-running subs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// The graph engine's ledger row is keyed by executionId: attr.stepKey IS the
-// executionId (orchestrator.mjs `_execCtx`), and `_execStep(ctx, mark)` is the
-// v1 `_nodeStep(node, stepIndex, cycle, mark)` re-keyed onto executions.
 const execCtx = (nodeId, ordinal = 1, key = 'planner') => ({
   executionId: `x:${nodeId}:${ordinal}`, nodeId, ordinal, uiPhase: 'plan', node: { id: nodeId, key },
 });
@@ -20,10 +16,10 @@ const spawnEvt = (id) => ({
 
 function withSpawn(status) {
   const orch = createOrchestrator({ projectDir: '/tmp/proj' });
-  const stepKey = NODE.executionId; // "x:n1:1"
+  const stepKey = NODE.executionId;
   orch._onAgentEvent('planner', spawnEvt('toolu_A'),
     { nodeId: 'n1', stepIndex: null, cycle: 1, stepKey });
-  if (status) orch.state.status = status; // simulate a stopped/errored run
+  if (status) orch.state.status = status;
   return orch;
 }
 
@@ -51,15 +47,13 @@ test("a node's 'done' marker force-closes its still-running subs to finished (st
 
 test('the backstop only touches THIS step’s subs and never re-closes a terminal one', () => {
   const orch = createOrchestrator({ projectDir: '/tmp/proj' });
-  // Two subs on two different steps; close only step 0:n1.
   orch._onAgentEvent('planner', spawnEvt('toolu_A'), { nodeId: 'n1', stepIndex: null, cycle: 1, stepKey: 'x:n1:1' });
   orch._onAgentEvent('planner', spawnEvt('toolu_B'), { nodeId: 'n2', stepIndex: null, cycle: 1, stepKey: 'x:n2:1' });
   const evts = [];
   orch.on('subagent', (m) => evts.push(m));
-  orch._execStep(NODE, 'done'); // executionId "x:n1:1"
+  orch._execStep(NODE, 'done');
   assert.equal(orch.state.subAgents.find((s) => s.id === 'toolu_A').status, 'finished');
   assert.equal(orch.state.subAgents.find((s) => s.id === 'toolu_B').status, 'running', 'other step untouched');
-  // 'start' must never close anything.
   orch._execStep(execCtx('n2', 1, 'x'), 'start');
   assert.equal(orch.state.subAgents.find((s) => s.id === 'toolu_B').status, 'running');
   assert.equal(evts.filter((m) => m.transition === 'finish').length, 1, 'exactly one forced finish');

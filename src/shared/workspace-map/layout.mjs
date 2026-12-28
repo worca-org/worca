@@ -1,9 +1,3 @@
-// src/shared/workspace-map/layout.mjs
-// Layered layout for the workspace Map tab (spec D17): one column group per change-order layer
-// (providers left, consumers right), rows sorted by key, a cycle's members share a layer. A layer
-// with more than MAX_ROWS members wraps into adjacent sub-columns (a full column gap apart when the
-// layer holds a cycle, whose loops bulge right). Pure and deterministic: the same members + pairs
-// in any input order give the same coordinates.
 import { changeOrder } from './order.mjs';
 import { KINDS, confidenceRank } from './schema.mjs';
 
@@ -17,7 +11,6 @@ const byStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const kindIndex = (k) => { const i = KINDS.indexOf(k); return i === -1 ? KINDS.length : i; };
 const r1 = (v) => Math.round(v * 10) / 10;
 
-/** An axis-aligned polyline with rounded corners (radius ≤ r, never more than half a segment). */
 function roundedPath(pts, r) {
   let d = `M${r1(pts[0][0])} ${r1(pts[0][1])}`;
   for (let i = 1; i < pts.length - 1; i += 1) {
@@ -32,12 +25,6 @@ function roundedPath(pts, r) {
   return `${d} L${r1(lx)} ${r1(ly)}`;
 }
 
-/** Effective edges (GET /map `edges`) → one pair per ordered (from, to). Rejected, missing and
- *  stale edges are excluded; self edges and edges without both ends are dropped. kinds: most edges
- *  first, ties in KINDS order (unknown kinds count as 'other'); confidence: the strongest one
- *  among its non-manual edges (null when none names one: a manual edge has no confidence, whatever
- *  P1 stamped on it); state: 'confirmed' when any edge is confirmed, 'manual' when every edge is
- *  manual, else 'auto'. Sorted by from, then to. */
 export function pairsOf(edges) {
   const acc = new Map();
   for (const e of Array.isArray(edges) ? edges : []) {
@@ -54,7 +41,7 @@ export function pairsOf(edges) {
     p.byKind.set(kind, (p.byKind.get(kind) || 0) + 1);
     p.count += 1;
     p.states.add(state);
-    const c = state === 'manual' ? '' : str(e.confidence);   // a manual edge has no confidence (P1 v1 stamped 'verified')
+    const c = state === 'manual' ? '' : str(e.confidence);
     if (c && confidenceRank(c) < 99 && (p.confidence === null || confidenceRank(c) < confidenceRank(p.confidence))) p.confidence = c;
   }
   return [...acc.values()]
@@ -69,7 +56,6 @@ export function pairsOf(edges) {
     .sort((a, b) => byStr(a.from, b.from) || byStr(a.to, b.to));
 }
 
-/** `order` when it names every key exactly once (layers sorted inside); else null. */
 function givenLayers(order, keys) {
   if (!Array.isArray(order) || !order.length) return null;
   const want = new Set(keys);
@@ -88,10 +74,6 @@ function givenLayers(order, keys) {
   return got.size === want.size ? out : null;
 }
 
-/** The layers to draw: the map's `order` when every drawn pair runs from a later layer to an
- *  earlier one (or stays inside one cycle), else changeOrder over the drawn pairs — so a manual
- *  edge or a rejection never draws a provider right of its consumer. Keys a buggy order misses
- *  land in one extra last layer. */
 function pickLayers(keys, pairs, order) {
   const fresh = changeOrder(keys, pairs.map((p) => ({ from: p.from, to: p.to })));
   const given = givenLayers(order, keys);
@@ -114,11 +96,6 @@ function pickLayers(keys, pairs, order) {
   return rest.length ? [...layers.filter((l) => l.length), rest] : layers.filter((l) => l.length);
 }
 
-/** Layered layout (index contract, P6). members: map.members ([{key, name, coverage}]); pairs:
- *  pairsOf(edges); order: map.order (optional). → { width, height,
- *  nodes: [{key, name, x, y, w, h, level, layer}], edges: [{from, to, d, kinds, confidence, state, count}] }
- *  level = the member's coverage level ('rich'|'partial'|'none', 'none' when absent);
- *  layer = the change-order layer index (0 = providers). Edge paths run consumer → provider. */
 export function layoutMap({ members, pairs, order = null } = {}) {
   const L = MAP_LAYOUT;
   const seen = new Set();
@@ -137,7 +114,6 @@ export function layoutMap({ members, pairs, order = null } = {}) {
     .sort((a, b) => byStr(a.from, b.from) || byStr(a.to, b.to));
   const layers = pickLayers(keys, drawn, order);
 
-  // Columns: each layer splits into sub-columns of at most MAX_ROWS rows.
   const cols = [];
   layers.forEach((layer, li) => {
     for (let i = 0; i < layer.length; i += L.MAX_ROWS) cols.push({ layer: li, keys: layer.slice(i, i + L.MAX_ROWS) });
@@ -146,14 +122,10 @@ export function layoutMap({ members, pairs, order = null } = {}) {
   const innerH = rows * L.NODE_H + (rows - 1) * L.ROW_GAP;
   const colOf = new Map();
   cols.forEach((c, ci) => c.keys.forEach((k) => colOf.set(k, ci)));
-  // A pair that skips a column (leftwards between layers, or either way inside a wrapped cycle)
-  // never crosses a node: it runs up the gap beside its consumer, along a lane in a band above
-  // every node, and down the gap beside its provider.
   const longCount = drawn.filter((p) => Math.abs(colOf.get(p.from) - colOf.get(p.to)) > 1).length;
   const band = longCount ? L.LANE_GAP * (Math.min(longCount, L.MAX_LANES) + 1) : 0;
   const byKey = new Map(list.map((n) => [n.key, n]));
   const nodeOf = new Map();
-  // A layer holding a cycle keeps full column gaps between its sub-columns: its loops bulge right.
   const layerOfKey = new Map(cols.flatMap((c) => c.keys.map((k) => [k, c.layer])));
   const cyclic = new Set(drawn.filter((p) => layerOfKey.get(p.from) === layerOfKey.get(p.to)).map((p) => layerOfKey.get(p.from)));
   let x = L.PAD;
@@ -169,9 +141,6 @@ export function layoutMap({ members, pairs, order = null } = {}) {
     x += L.NODE_W;
   });
 
-  // Geometry per pair: 'left' (provider in an earlier column: consumer's left side → provider's
-  // right side), 'same' (one column: both right sides, bulging right), 'right' (a cycle wrapped
-  // into sub-columns: consumer's right side → provider's left side).
   let lane = 0;
   const geo = drawn.map((p) => {
     const a = nodeOf.get(p.from);
@@ -181,11 +150,9 @@ export function layoutMap({ members, pairs, order = null } = {}) {
     if (Math.abs(a.col - b.col) > 1) { g.lane = lane % L.MAX_LANES; lane += 1; }
     return g;
   });
-  // The free gap left of column ci (to the previous column, or the padding) and right of it.
   const gapLeft = (ci) => (ci > 0 ? cols[ci].x - (cols[ci - 1].x + L.NODE_W) : L.PAD);
   const gapRight = (ci) => cols[ci + 1].x - (cols[ci].x + L.NODE_W);
   const inGap = (mid, width, k) => mid + (((k % 5) - 2) * Math.min(6, Math.max(0, width / 2 - 4) / 2));
-  // Ports: every node side spreads its attachments over its height, ordered by the other end's y.
   const slots = new Map();
   const slot = (key, side) => { const id = `${key}|${side}`; if (!slots.has(id)) slots.set(id, []); return slots.get(id); };
   geo.forEach((g, i) => {
@@ -205,8 +172,6 @@ export function layoutMap({ members, pairs, order = null } = {}) {
     const ey = portY.get(`${i}|end`);
     let d;
     if (g.lane >= 0) {
-      // 'left': up the gap left of the consumer, down the gap right of the provider; 'right' (a
-      // wrapped cycle): up the gap right of the consumer, down the gap left of the provider.
       const up = g.dir === 'left' ? inGap(g.a.x - gapLeft(g.a.col) / 2, gapLeft(g.a.col), g.lane)
         : inGap(g.a.x + g.a.w + gapRight(g.a.col) / 2, gapRight(g.a.col), g.lane);
       const down = g.dir === 'left' ? inGap(g.b.x + g.b.w + gapRight(g.b.col) / 2, gapRight(g.b.col), g.lane + 2)

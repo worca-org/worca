@@ -1,6 +1,3 @@
-// The developer rate (money-saved design §8): setting → team-policy default → 35.
-// settings.json lives under HOME (settings.mjs:66-68), so HOME is sandboxed and the modules are
-// imported AFTER the env is set — the pattern of test/team-metrics-api.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

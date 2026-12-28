@@ -1,9 +1,3 @@
-// test/workspace-map-overrides.test.mjs
-// Edge overrides on a stored workspace map (src/core/workspaces.mjs): confirm / reject / clear,
-// manual add / delete, the D8 re-render rule (only a 'generated' description with a map is
-// re-rendered; a hand edit is never overwritten), validation, overrides whose edge a re-scan
-// dropped, and the read-modify-write that runs inside ONE transaction so concurrent changes never
-// lose one another — in this process or from another one.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -30,7 +24,6 @@ function freshRepo() {
   return dir;
 }
 let seq = 0;
-/** A 2-member workspace whose scan result (sample map) is stored: description 'generated'. */
 async function scanned() {
   const a = await freshRepo();
   const b = await freshRepo();
@@ -40,9 +33,6 @@ async function scanned() {
   return { ws, ...sample, from: ws.projectKeys[0], to: ws.projectKeys[1] };
 }
 const desc = async (id) => (await readWorkspace(id)).description;
-/** A second process: takes the write lock, says so, holds it for `holdMs`, then saves its own
- *  overrides doc (another window's click served by a second process). node:sqlite on the DB file
- *  directly — never db.mjs, so it migrates nothing. */
 const OTHER_OVERRIDE = `
 import { DatabaseSync } from 'node:sqlite';
 import { writeSync } from 'node:fs';
@@ -91,7 +81,6 @@ test('a hand-edited description is never overwritten by an override; Regenerate 
 test('a workspace with no map keeps its prose: adding a manual edge is refused, removing one or clearing a state never re-renders', async () => {
   const a = await freshRepo();
   const b = await freshRepo();
-  // Scanned before the map existed (origin NULL): there is no Map tab to show a manual edge on.
   const legacy = await createWorkspace({ name: 'Legacy prose', projectPaths: [a, b], description: '# Workspace: Legacy\nprose' });
   await assert.rejects(
     addWorkspaceManualEdge(legacy.id, { from: legacy.projectKeys[0], to: legacy.projectKeys[1], kind: 'http', display: 'GET /legacy' }),
@@ -99,8 +88,6 @@ test('a workspace with no map keeps its prose: adding a manual edge is refused, 
   assert.equal(await desc(legacy.id), '# Workspace: Legacy\nprose');
   assert.deepEqual((await readWorkspaceMap(legacy.id)).overrides, { version: 1, edges: {}, manual: [] }, 'nothing was written');
 
-  // A mapped workspace whose re-scan wrote no map: 'generated' prose with no map behind it. Its
-  // overrides stay removable and the prose is never re-rendered from nothing.
   const { ws, ids } = await scanned();
   const manual = await addWorkspaceManualEdge(ws.id, { from: ws.projectKeys[0], to: ws.projectKeys[1], kind: 'http', display: 'GET /legacy' });
   await setWorkspaceEdgeState(ws.id, ids.pkg, 'confirmed');
@@ -207,7 +194,6 @@ test('an override another process saves while ours waits for the lock is kept (t
     child.on('error', rej);
     child.on('exit', (code) => rej(new Error(`the other process ended before taking the lock (exit ${code})`)));
   });
-  // Ours starts while the other process holds the lock uncommitted; its write waits for it.
   await setWorkspaceEdgeState(ws.id, ids.http, 'rejected');
   assert.equal(await exited, 0);
   const { overrides } = await readWorkspaceMap(ws.id);

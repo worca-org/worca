@@ -1,4 +1,3 @@
-// test/ntlm.test.mjs — MD4 (RFC 1320 A.5) and NTLMv2 (MS-NLMP §4.2.4) vectors, and the Type 1/2/3 layout.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -21,8 +20,6 @@ test('md4: RFC 1320 A.5 test suite', () => {
   for (const [msg, want] of Object.entries(v)) assert.equal(hex(md4(Buffer.from(msg, 'latin1'))), want, JSON.stringify(msg));
 });
 
-// MS-NLMP §4.2.4: User "User", UserDom "Domain", Passwd "Password", Time 0, ClientChallenge aa*8,
-// ServerChallenge 0123456789abcdef, target info = MsvAvNbDomainName "Domain", MsvAvNbComputerName "Server", EOL.
 const SERVER_CHALLENGE = H('0123456789abcdef');
 const CLIENT_CHALLENGE = Buffer.alloc(8, 0xaa);
 const TIME = Buffer.alloc(8);
@@ -46,7 +43,7 @@ function vectorType2(flags = 0xe28a8233) {
   const b = Buffer.alloc(48 + TARGET_INFO.length);
   Buffer.from('NTLMSSP\0', 'latin1').copy(b, 0);
   b.writeUInt32LE(2, 8);
-  b.writeUInt32LE(48, 16);                 // empty TargetName at 48
+  b.writeUInt32LE(48, 16);
   b.writeUInt32LE(flags >>> 0, 20);
   SERVER_CHALLENGE.copy(b, 24);
   b.writeUInt16LE(TARGET_INFO.length, 40); b.writeUInt16LE(TARGET_INFO.length, 42); b.writeUInt32LE(48, 44);

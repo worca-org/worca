@@ -1,8 +1,3 @@
-// plugins/pr-review/ci/review-task.mjs — write the review automation's task text for a pull
-// request event, so CI and the automation rule give the reviewers the same words. Reads Worca's
-// code (buildTask), changes none. Usage: --worca-app <dir> --event <file> --out <file> [--evidence-dir <dir>].
-// --evidence-dir adds one last line naming the folder the gate reads the browser evidence from
-// (scripts/pr-review-gate.mjs resolveEvidenceDir): the gate's `evidenceDir` param, given by the job that starts the run.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -10,7 +5,6 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 const SHA = /^[0-9a-f]{40}$/i;
 const SAFE_REF = /^[A-Za-z0-9._/-]{1,200}$/;
 
-/** The event fields the task text needs, or why the payload is refused. Pure. */
 export function prEventOf(payload) {
   const pr = payload?.pull_request;
   if (!pr || !Number.isInteger(pr.number) || !SHA.test(String(pr.head?.sha || ''))) {
@@ -34,7 +28,6 @@ function arg(argv, name) {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
-/** Returns the exit code: 0, or 2 with `pr-review: <error>` on stderr and no file written. */
 export async function main(argv) {
   const app = arg(argv, '--worca-app');
   const eventFile = arg(argv, '--event');
