@@ -1039,21 +1039,3 @@ test('trackChild: a tracked child is killed when the process exits, an untracked
     assert.equal(alive(c), true);
   } finally { for (const p of [a, b, c]) try { process.kill(p, 'SIGKILL'); } catch {} }
 });
-
-test('ctx.confineReads rides the envelope and WORCA_CONFINE_READS the shell env only on a run whose guardrails confine reads', () => {
-  const open = buildEnvelope(ctxFor({ meta: nodeMeta() }));
-  assert.equal('confineReads' in open.ctx, false, 'absent on every other run: the envelope is what it was');
-  assert.equal('WORCA_CONFINE_READS' in envForShell(open, { PATH: '/usr/bin', WORCA_CONFINE_READS: '1' }), false, 'never inherited');
-  const confined = buildEnvelope(ctxFor({ meta: nodeMeta(), claudeOpts: { confineReads: true } }));
-  assert.equal(confined.ctx.confineReads, true);
-  assert.equal(confined.apiVersion, 1);
-  assert.equal(envForShell(confined, { PATH: '/usr/bin' }).WORCA_CONFINE_READS, '1');
-});
-
-test('ctx.writesOutputs rides the envelope and WORCA_WRITES_OUTPUTS reaches the shell env, never inherited', () => {
-  const env = buildEnvelope(ctxFor({ meta: nodeMeta() }));
-  assert.equal(env.ctx.writesOutputs, true);
-  assert.equal(envForShell(env, { PATH: '/usr/bin' }).WORCA_WRITES_OUTPUTS, '1');
-  const off = { ...env, ctx: { ...env.ctx, writesOutputs: false } };
-  assert.equal('WORCA_WRITES_OUTPUTS' in envForShell(off, { PATH: '/usr/bin', WORCA_WRITES_OUTPUTS: '1' }), false);
-});

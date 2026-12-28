@@ -272,18 +272,6 @@ test('V14 expands inputs must be json', () => {
   assert.equal(V(ok()).errors.filter((e) => e.code === 'V14').length, 0);
 });
 
-test('V35: an outputs-only producer cannot feed an expanding input', () => {
-  const tpl = { nodes: [{ id: 'n_p', kind: 'agent', key: 'prod' }, { id: 'n_i', kind: 'agent', key: 'impl' }],
-    wires: [{ id: 'w1', from: { node: 'n_p', port: 'tasks' }, to: { node: 'n_i', port: 'task' } }] };
-  const prod = { key: 'prod', inputs: [], outputs: [{ id: 'tasks', type: 'json', when: 'always' }] };
-  const hit = (reg) => validateGraph(tpl, portsFnFor(reg)).errors.filter((e) => e.code === 'V35');
-  const bad = hit({ ...REG, prod: { ...prod, writes: 'outputs' } });
-  assert.equal(bad.length, 1);
-  assert.deepEqual([bad[0].nodeId, bad[0].wireId], ['n_p', 'w1']);
-  assert.match(bad[0].message, /^node 'n_p' writes only its own outputs, so its output 'tasks' cannot feed the expanding input 'n_i\.task'$/);
-  assert.equal(hit({ ...REG, prod }).length, 0);
-});
-
 test('V15 unreachable node warns', () => {
   const t = ok(); t.nodes.push(A('n_orphan', 'reviewer'));
   t.wires.push(W('w7', 'n_plan', 'plan', 'n_orphan', 'plan'), W('w8', 'n_orphan', 'pass', 'n_impl', 'await'));

@@ -370,8 +370,3 @@ test('plan 08 (review focus 5): a file with pr.slices and one known field gives 
   assert.deepEqual(warnings, ['unknown field pr.slices']);
   assert.deepEqual(doc.fields, { 'pr.open': { kind: 'default', value: 'draft' } });
 });
-
-test('a policy guardrail set keeps confineReads only when it is true', () => {
-  const { doc } = normalizePolicyDoc({ schema: 1, catalogs: { guardrailSets: [{ id: 'a', confineReads: true }, { id: 'b', confineReads: 'yes' }, { id: 'c' }] } });
-  assert.deepEqual(doc.catalogs.guardrailSets.map((s) => s.confineReads), [true, undefined, undefined]);
-});

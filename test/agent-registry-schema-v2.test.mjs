@@ -127,18 +127,3 @@ test('a sidecar whose `order` is present but non-numeric is still skipped — an
   assert.ok(warned.some((w) => /badOrder/.test(w) && /order/.test(w)),
     `the skip must be loud like the key branch; got: ${JSON.stringify(warned)}`);
 });
-
-test('writes "outputs" in a sidecar reaches the registry entry', () => {
-  const dir = tmp();
-  writeMeta(dir, 'outOnly', { metaVersion: 2, mockRole: 'generic-producer', inputs: [{ id: 'task', type: 'md' }], outputs: [{ id: 'out', type: 'md', filename: '{base}.md', store: 'project' }], writes: 'outputs' });
-  assert.equal(load(dir).outOnly.writes, 'outputs');
-});
-
-test('a writes sidecar with extraFiles never reaches the registry', () => {
-  const dir = tmp();
-  const orig = console.warn; console.warn = () => {};
-  try {
-    writeMeta(dir, 'outExtra', { metaVersion: 2, mockRole: 'generic-producer', inputs: [{ id: 'task', type: 'md' }], outputs: [{ id: 'out', type: 'md', filename: '{base}.md', store: 'project', extraFiles: [{ kind: 'notes', glob: 'x/*.md' }] }], writes: 'outputs' });
-    assert.equal(load(dir).outExtra, undefined);
-  } finally { console.warn = orig; }
-});

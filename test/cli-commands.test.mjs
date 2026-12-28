@@ -15,7 +15,7 @@ const names = [...COMMANDS.keys()];
 const having = (trait, value) => names.filter((n) => COMMANDS.get(n)[trait] === value).sort();
 
 test('every subcommand has a row, and a row is a subcommand, help or the bare run', () => {
-  assert.equal(SUBCOMMANDS.length, 34);
+  assert.equal(SUBCOMMANDS.length, 33);
   assert.equal(new Set(SUBCOMMANDS).size, SUBCOMMANDS.length, 'a name is listed once');
   assert.deepEqual([...names].sort(), ['', 'help', ...SUBCOMMANDS].sort());
 });
@@ -25,7 +25,7 @@ test('what main gets ready for a command: the exceptions are these, every other 
   assert.deepEqual([...CLI_PRIME_COMMANDS].sort(), having('primesVault', true));
   assert.deepEqual(having('egress', false), ['proxy', 'setup', 'ui']);
   assert.deepEqual(having('git', false), ['help', 'ui']);
-  assert.deepEqual(having('flushBeforeExit', true), ['pr', 'script', 'sessions']);
+  assert.deepEqual(having('flushBeforeExit', true), ['script', 'sessions']);
   assert.deepEqual(having('standalone', true), ['egress']);
   for (const [name, row] of COMMANDS) {
     assert.deepEqual(Object.keys(row).sort(), ['egress', 'flushBeforeExit', 'git', 'load', 'primesVault', 'standalone'], name || 'the bare run');

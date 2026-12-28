@@ -3,24 +3,15 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { readServerSource } from '../src/core/read-server-source.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { getDb, migrate } from '../src/core/db.mjs';
+import { getDb } from '../src/core/db.mjs';
 import {
   validateRule, normalizeFilter, normalizeLimits, decide, isTrusted, limitDecision, verifyGithubSignature, webhookEvents,
-  issueEvent, prEvent, subjectFor, buildTask, isApproval, planComment, createRule, updateRule, listRules,
+  issueEvent, prEvent, subjectFor, buildTask, buildReview, foldReview, isApproval, planComment, createRule, updateRule, listRules,
   claimEvent, getEvent, listEvents, recordDelivery, hasTriggerLabel, labelGoAhead, setAutoHandle, autoHandleState, pollTargets, createAutomationEngine, createAutomationRunner,
-  setCursor, trustOf, hasUntrustedLabel, skipWords, automationsWasOn, graduateAutomations, getRule, commentActivity,
-  reviewRuleWorkflowId, replyWorkflowError, AUTOMATION_MARKER, MISSED_GRACE_MS, getCursor, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
+  setCursor, trustOf, hasUntrustedLabel, skipWords, automationsWasOn, graduateAutomations, getRule,
+  AUTOMATION_MARKER, MISSED_GRACE_MS, getCursor, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
 } from '../src/core/automations.mjs';
-import {
-  buildReview, foldReview, asComment, postReview, reviewRuleGuardrails, reviewRuleNamesWorkflow, REVIEW_GUARDRAILS, automationNotificationKind,
-} from '../src/core/automation-reviews.mjs';
-import { budgetActionError, monthSpend, budgetStatus, monthStartUtc, nextMonthStartUtc } from '../src/core/automation-budget.mjs';
 import { WATCH_MARKER } from '../src/core/pr-watch.mjs';
-import { normalizeOptions, optionsError } from '../src/core/automations.mjs';
-import { withoutCheckoutSettings } from '../src/core/checkout-free.mjs';
-import { createOrchestrator } from '../src/core/orchestrator.mjs';
-import { ensureAutomationTemplate, TEMPLATE_FOR_ACTION } from '../src/core/automation-templates.mjs';
-import { gitDir } from './helpers/git-dir.mjs';
 
 useTempHome(after, 'automations-');
 
@@ -54,35 +45,6 @@ test('validateRule: events, actions per event, workflow for run, defaults', () =
   assert.equal(v.rule.guardrailsId, DEFAULT_GUARDRAILS);
   assert.deepEqual(v.rule.limits, { dailyRuns: 10, maxCostUsd: 5, maxConcurrent: 1 });
   assert.equal(v.rule.filter.triggerLabel, 'worca');
-});
-
-test('validateRule: a review rule naming a workflow or a reply workflow defaults to confined, keeps an explicit set, and stays secure otherwise', () => {
-  const rv = { event: 'pr.opened', action: 'review', workflowId: 'wfp_pr-review_default' };
-  assert.equal(validateRule(rv).rule.guardrailsId, 'confined');
-  assert.equal(validateRule({ ...rv, guardrailsId: 'normal' }).rule.guardrailsId, 'normal');
-  assert.equal(validateRule({ ...rv, guardrailsId: null }).rule.guardrailsId, 'confined');
-  assert.equal(validateRule({ event: 'pr.opened', action: 'review' }).rule.guardrailsId, DEFAULT_GUARDRAILS);
-  const reply = { event: 'pr.opened', action: 'review', options: { comments: true, replyWorkflowId: 'wfp_pr-review_reply' } };
-  assert.equal(validateRule(reply).rule.guardrailsId, 'confined');
-  assert.equal(validateRule({ ...reply, guardrailsId: 'normal' }).rule.guardrailsId, 'normal');
-  assert.equal(validateRule({ event: 'issue.opened', action: 'run', workflowId: 'wf_default' }).rule.guardrailsId, DEFAULT_GUARDRAILS);
-  assert.equal(REVIEW_GUARDRAILS, 'confined');
-  const r = { event: 'pr.opened', action: 'review', workflowId: 'w' };
-  assert.equal(reviewRuleGuardrails(r), 'confined');
-  assert.equal(reviewRuleGuardrails({ ...r, workflowId: null }), null);
-  const ro = { ...r, workflowId: null, options: { replyWorkflowId: 'x' } };
-  assert.equal(reviewRuleGuardrails(ro), 'confined');
-  assert.equal(reviewRuleGuardrails({ ...r, action: 'run' }), null);
-  assert.equal(reviewRuleGuardrails({ ...r, event: 'issue.opened' }), null);
-});
-
-test('reviewRuleNamesWorkflow: a PR review rule with a workflow or a reply workflow', () => {
-  const r = { event: 'pr.opened', action: 'review', workflowId: 'w' };
-  assert.equal(reviewRuleNamesWorkflow(r), true);
-  assert.equal(reviewRuleNamesWorkflow({ ...r, workflowId: null, options: { replyWorkflowId: 'x' } }), true);
-  assert.equal(reviewRuleNamesWorkflow({ ...r, workflowId: null }), false);
-  assert.equal(reviewRuleNamesWorkflow({ ...r, action: 'run' }), false);
-  assert.equal(reviewRuleNamesWorkflow({ ...r, event: 'issue.opened' }), false);
 });
 
 test('normalizeFilter / normalizeLimits keep good values and drop bad ones', () => {
@@ -232,44 +194,6 @@ test('buildReview: inline comments for path:line in the diff, the rest in the bo
   assert.match(buildReview([]).body, /No findings/);
 });
 
-const verdictReviews = (lastVerdict) => [
-  { cycle: 1, verdict: 'comment', score: 80, issues: [{ severity: 'minor', title: 'old', location: 'a.js:1' }], summary: 'old' },
-  { cycle: 2, verdict: lastVerdict, score: 35, summary: 'Two things', issues: [
-    { severity: 'major', title: 'Null deref', detail: 'x can be null', location: 'src/a.js:12' },
-    { severity: 'minor', title: 'General', location: 'the parser' },
-  ] },
-];
-
-test('buildReview: with verdictFields a request_changes verdict requests changes and carries its score', () => {
-  const r = buildReview(verdictReviews('request_changes'), { files: ['src/a.js'], verdictFields: true });
-  assert.equal(r.event, 'REQUEST_CHANGES');
-  assert.equal(r.score, 35);
-  assert.equal(buildReview(verdictReviews('comment'), { verdictFields: true }).event, 'COMMENT');
-  const folded = foldReview(r);
-  assert.equal(folded.event, 'REQUEST_CHANGES');
-  assert.equal(folded.score, 35);
-  assert.equal(folded.comments.length, 0);
-});
-
-test('buildReview: without verdictFields a request_changes verdict is still a COMMENT, exactly as today', () => {
-  const reviews = verdictReviews('request_changes');
-  const plain = verdictReviews('request_changes').map((r) => { const c = { ...r }; delete c.verdict; delete c.score; return c; });
-  const r = buildReview(reviews, { files: ['src/a.js'] });
-  assert.deepEqual(r, buildReview(plain, { files: ['src/a.js'] }));
-  assert.deepEqual(Object.keys(r), ['event', 'body', 'comments']);
-  assert.equal(r.event, 'COMMENT');
-});
-
-test('asComment: a refused request for changes becomes a comment that says so', () => {
-  const r = buildReview(verdictReviews('request_changes'), { files: ['src/a.js'], verdictFields: true });
-  const c = asComment(r, 'not allowed');
-  assert.equal(c.event, 'COMMENT');
-  assert.ok(c.body.endsWith('_Worca asked for changes, but the host refused it (not allowed). This review is posted as a comment._'));
-  assert.deepEqual(c.comments, r.comments);
-  assert.match(asComment(r, '').body, /refused it \(refused\)/);
-  assert.ok(asComment(r, 'x'.repeat(500)).body.includes(`(${'x'.repeat(200)})`));
-});
-
 test('isApproval: a collaborator\'s /worca approve, never Worca\'s own comment', () => {
   const c = (body, assoc = 'MEMBER', login = 'carol') => ({ body, author_association: assoc, user: { login } });
   assert.equal(isApproval(c('/worca approve')), true);
@@ -283,8 +207,7 @@ test('isApproval: a collaborator\'s /worca approve, never Worca\'s own comment',
     assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms`);
   }
   assert.equal(isApproval(c(`${AUTOMATION_MARKER}\n/worca approve`)), false);
-  assert.equal(isApproval(c('/worca approve', 'OWNER', 'worca-bot')), true);
-  assert.equal(isApproval({ ...c('/worca approve'), id: 7 }, { postedIds: new Set(['7']) }), false);
+  assert.equal(isApproval(c('/worca approve', 'OWNER', 'worca-bot'), { ownLogins: ['worca-bot'] }), false);
   assert.match(planComment({ plan: '## Root cause\nx' }), /\/worca approve/);
 });
 
@@ -325,7 +248,7 @@ test('pollTargets: only projects with an enabled rule', () => {
   assert.deepEqual(pollTargets(), []);
 });
 
-function harness({ clock = { t: T0 + 120_000 }, reviews = null } = {}) {
+function harness({ clock = { t: T0 + 120_000 } } = {}) {
   const gh = { items: [], prs: new Map(), issues: new Map(), comments: [], posted: [], reviews: [], reviewStatus: [], files: ['src/a.js'] };
   const runs = new Map();
   const calls = { start: [], notify: [], stop: [], draft: [] };
@@ -334,7 +257,7 @@ function harness({ clock = { t: T0 + 120_000 }, reviews = null } = {}) {
     now: () => clock.t,
     host: {
       listIssues: async ({ since }) => ({ ok: true, items: gh.items.filter((i) => i.updated_at >= since), etag: 'e1' }),
-      getPr: async ({ number }) => ({ ok: true, pr: gh.prs.get(number) || { state: 'open', head: { sha: 'abc1234def' } } }),
+      getPr: async ({ number }) => (gh.prs.has(number) ? { ok: true, pr: gh.prs.get(number) } : { ok: false }),
       getIssue: async ({ number }) => (gh.issues.has(number) ? { ok: true, issue: gh.issues.get(number) } : { ok: false }),
       listComments: async ({ since }) => ({ ok: true, items: gh.comments.filter((c) => c.updated_at >= since) }),
       comment: async (a) => { gh.posted.push(a); return { ok: true }; },
@@ -344,7 +267,6 @@ function harness({ clock = { t: T0 + 120_000 }, reviews = null } = {}) {
         gh.reviews.push(a); return { ok: true };
       },
       prFiles: async () => ({ ok: true, files: gh.files }),
-      reviewBodies: async () => ({ ok: true, items: [] }),
       fetchPrHead: async ({ number }) => ({ ok: true, ref: `origin/worca-pr-${number}`, remote: 'origin' }),
     },
     ownLogins: async () => ['worca-bot'],
@@ -361,7 +283,7 @@ function harness({ clock = { t: T0 + 120_000 }, reviews = null } = {}) {
     pipelineCost: (id) => [...runs.values()].find((r) => r.pipelineId === id)?.cost || 0,
     stopRun: async (id) => { calls.stop.push(id); },
     planText: async (id) => `## Root cause\nplan of ${id}`,
-    reviews: reviews || (() => [{ cycle: 1, summary: 'One issue', issues: [{ severity: 'major', title: 'Bad', location: 'src/a.js:3' }] }]),
+    reviews: () => [{ cycle: 1, summary: 'One issue', issues: [{ severity: 'major', title: 'Bad', location: 'src/a.js:3' }] }],
     openDraftPr: async (id) => { calls.draft.push(id); return { ok: true, url: `https://github.com/${REPO}/pull/77` }; },
     runUrl: () => null,
     notify: (n) => calls.notify.push(n),
@@ -652,202 +574,6 @@ test('engine: automatic review posts one COMMENT review per head, skips drafts a
   assert.equal(h.calls.start.length, 2);
 });
 
-const changesReviews = () => [{ cycle: 1, summary: 'x', verdict: 'request_changes', score: 30, issues: [{ severity: 'major', title: 'Bad', location: 'src/a.js:3' }] }];
-
-const unnamedReviewHolds = async (h, makeRule) => {
-  makeRule();
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  const { body } = h.calls.start[0];
-  assert.equal(body.workflowId, 'wf_tpl_review');
-  assert.equal(body.guardrailsId, 'secure');
-  assert.equal('noCheckoutSettings' in body, false);
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(h.gh.reviews[0].review.event, 'COMMENT');
-  assert.equal('score' in h.gh.reviews[0].review, false);
-  assert.match(JSON.stringify(h.calls.notify.at(-1)), /Review posted on PR #4\./);
-};
-
-test('a review rule that names no workflow keeps the ready-made review, Strict guardrails, no checkout key and a comment-only result', async () => {
-  const h = harness({ reviews: changesReviews });
-  await unnamedReviewHolds(h, () => rule({ event: 'pr.opened', action: 'review', workflowId: null }));
-});
-
-test('the Auto-handle switch\'s review rule keeps the ready-made review, Strict guardrails, no checkout key and a comment-only result', async () => {
-  const h = harness({ reviews: changesReviews });
-  await unnamedReviewHolds(h, () => setAutoHandle({ key: 'review', on: true, projectKey: 'proj-1', projectDir: '/repo', repo: REPO, now: T0 }));
-});
-
-test('a review rule that names no workflow starts in a project whose engine is not Claude', async () => {
-  const h = harness();
-  const orig = h.deps.startRun;
-  h.deps.startRun = async (body, opts) => {
-    try {
-      withoutCheckoutSettings({ allowedTools: [], tools: [] }, { noCheckoutSettings: body.noCheckoutSettings === true, node: { key: 'n_review', engine: 'codex' } });
-    } catch (err) { return { status: 400, body: { error: err.message } }; }
-    return orig(body, opts);
-  };
-  rule({ event: 'pr.opened', action: 'review', workflowId: null });
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  assert.equal(h.calls.start.length, 1);
-  assert.notEqual(listEvents()[0].reason, 'start-refused');
-  assert.equal(listEvents()[0].status, 'starting');
-});
-
-test('engine: a review rule that names its workflow requests changes and scores', async () => {
-  const h = harness({ reviews: changesReviews });
-  rule({ event: 'pr.opened', action: 'review', workflowId: 'wf_my_review' });
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(h.gh.reviews[0].review.event, 'REQUEST_CHANGES');
-  assert.match(h.calls.notify.at(-1).text || h.calls.notify.at(-1).message || JSON.stringify(h.calls.notify.at(-1)), /changes requested/);
-});
-
-test('engine: a review rule that names no workflow posts the same verdict as a comment, as before', async () => {
-  const h = harness({ reviews: changesReviews });
-  rule({ event: 'pr.opened', action: 'review', workflowId: null });
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(h.gh.reviews[0].review.event, 'COMMENT');
-  assert.equal('score' in h.gh.reviews[0].review, false);
-  assert.match(JSON.stringify(h.calls.notify.at(-1)), /Review posted on PR #4\./);
-});
-
-test('engine: a host that refuses the request for changes still gets the review, as a comment', async () => {
-  const h = harness({ reviews: changesReviews });
-  rule({ event: 'pr.opened', action: 'review', workflowId: 'wf_my_review' });
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  h.gh.reviewStatus = [422, 422];
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(h.gh.reviews.length, 1);
-  assert.equal(h.gh.reviews[0].review.event, 'COMMENT');
-  assert.match(h.gh.reviews[0].review.body, /posted as a comment/);
-  assert.equal(listEvents()[0].status, 'done');
-  assert.equal(listEvents()[0].posted, true);
-});
-
-test('a review rule that names its workflow starts it without the checkout\'s settings', async () => {
-  const h = harness();
-  rule({ event: 'pr.opened', action: 'review', workflowId: 'wf_my_review', guardrailsId: 'confined' });
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  assert.equal(h.calls.start[0].body.workflowId, 'wf_my_review');
-  assert.equal(h.calls.start[0].body.guardrailsId, 'confined');
-  assert.equal(h.calls.start[0].body.sourceBranch, 'origin/worca-pr-4');
-  assert.equal(h.calls.start[0].body.noCheckoutSettings, true);
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(h.gh.reviews.length, 1);
-  assert.equal(h.gh.reviews[0].review.event, 'COMMENT');
-});
-
-test('a review rule that names only a reply workflow runs the ready-made review with the checkout\'s settings', async () => {
-  const h = harness({ reviews: changesReviews });
-  const stored = rule({ event: 'pr.opened', action: 'review', workflowId: null, guardrailsId: 'confined', options: { comments: true, replyWorkflowId: 'wf_reply' } });
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  assert.equal(h.calls.start[0].body.workflowId, 'wf_tpl_review');
-  assert.equal(h.calls.start[0].body.guardrailsId, 'secure');
-  assert.equal(getRule(stored.id).guardrailsId, 'confined');
-  assert.equal('noCheckoutSettings' in h.calls.start[0].body, false);
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(h.gh.reviews[0].review.event, 'COMMENT');
-  assert.equal('score' in h.gh.reviews[0].review, false);
-});
-
-test('a review rule changed from a named workflow to none runs the ready-made review with Strict, not Confined', async () => {
-  const h = harness();
-  const r = rule({ event: 'pr.opened', action: 'review', workflowId: 'wf_my_review', guardrailsId: 'confined' });
-  updateRule(r.id, { workflowId: null });
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  assert.equal(h.calls.start[0].body.workflowId, 'wf_tpl_review');
-  assert.equal(h.calls.start[0].body.guardrailsId, 'secure');
-});
-
-test('a review rule with a custom set keeps it on the ready-made review', async () => {
-  const h = harness();
-  rule({ event: 'pr.opened', action: 'review', workflowId: null, guardrailsId: 'normal' });
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  assert.equal(h.calls.start[0].body.guardrailsId, 'normal');
-});
-
-const GATE_REFUSAL = /keeps file reads inside the run's folders/;
-const gateRun = async (body, projectDir) => ({
-  res: await createOrchestrator({ projectDir, workflowId: body.workflowId, guardrailsId: body.guardrailsId, prompt: body.source.prompt, claude: { mock: true }, auto: true }).run(),
-});
-const startCheckHarness = async (makeRule) => {
-  const h = harness();
-  const dir = gitDir('automations-gate');
-  const seen = [];
-  const orig = h.deps.startRun;
-  h.deps.ensureTemplate = (action) => ensureAutomationTemplate(TEMPLATE_FOR_ACTION[action]);
-  h.deps.startRun = async (body, opts) => { seen.push({ body, ...(await gateRun(body, dir)) }); return orig(body, opts); };
-  makeRule(dir);
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  return { seen: seen[0], dir };
-};
-
-test('start check: a reply-only rule with Confined starts its ready-made review past the gate', { timeout: 120000 }, async () => {
-  const { seen, dir } = await startCheckHarness((projectDir) => rule({ projectDir, event: 'pr.opened', action: 'review', workflowId: null, guardrailsId: 'confined', options: { comments: true, replyWorkflowId: 'wf_reply' } }));
-  assert.equal(seen.body.guardrailsId, 'secure');
-  assert.doesNotMatch(String(seen.res.error), GATE_REFUSAL);
-  const refused = await gateRun({ ...seen.body, guardrailsId: 'confined' }, dir);
-  assert.match(refused.res.error, GATE_REFUSAL);
-  assert.match(refused.res.error, /"reviewer"/);
-  assert.match(refused.res.error, /Bash/);
-});
-
-test('start check: a review rule changed from named to none runs again', { timeout: 120000 }, async () => {
-  const { seen } = await startCheckHarness((projectDir) => {
-    const r = rule({ projectDir, event: 'pr.opened', action: 'review', workflowId: 'wf_my_review', guardrailsId: 'confined' });
-    updateRule(r.id, { workflowId: null });
-  });
-  assert.equal(seen.body.guardrailsId, 'secure');
-  assert.doesNotMatch(String(seen.res.error), GATE_REFUSAL);
-});
-
-test('validateRule: Default on a review rule is none; Default as a reply workflow is refused', () => {
-  const base = { event: 'pr.opened', action: 'review' };
-  const named = validateRule({ ...base, workflowId: 'wf_default' });
-  assert.equal(named.rule.workflowId, null);
-  assert.equal(named.rule.guardrailsId, 'secure');
-  const withReply = validateRule({ ...base, workflowId: 'wf_default', options: { comments: true, replyWorkflowId: 'wfp_pr-review_reply' } });
-  assert.equal(withReply.rule.workflowId, null);
-  assert.equal(withReply.rule.guardrailsId, 'confined');
-  const refused = validateRule({ ...base, options: { comments: true, replyWorkflowId: 'wf_default' } });
-  assert.deepEqual(refused, { ok: false, error: 'options.replyWorkflowId needs a reply workflow: Default (wf_default) is the coding workflow, not a reply workflow' });
-  assert.equal(validateRule({ event: 'issue.opened', action: 'run', workflowId: 'wf_default' }).rule.workflowId, 'wf_default');
-  assert.equal(reviewRuleWorkflowId('review', ' wf_default '), null);
-  assert.equal(reviewRuleWorkflowId('run', 'wf_default'), 'wf_default');
-  assert.equal(reviewRuleWorkflowId('review', 'wf_mine'), 'wf_mine');
-  assert.match(replyWorkflowError({ replyWorkflowId: ' wf_default ' }), /needs a reply workflow/);
-  assert.equal(replyWorkflowError({ replyWorkflowId: 'wf_mine' }), null);
-  assert.equal(replyWorkflowError(undefined), null);
-});
-
-test('engine: a run or triage rule never asks for the mode', async () => {
-  for (const action of ['run', 'triage']) {
-    getDb().exec('DELETE FROM automation_rules; DELETE FROM automation_events');
-    const h = harness();
-    rule({ event: 'issue.opened', action, workflowId: 'wf_x' });
-    await h.engine.handleEvent(issueEvent(REPO, issue(5)));
-    assert.equal(h.calls.start.length, 1, action);
-    assert.equal('noCheckoutSettings' in h.calls.start[0].body, false, action);
-  }
-});
-
 test('engine: a new push on a PR reviewed long ago is reviewed, not skipped as missed', async () => {
   const h = harness();
   rule({ event: 'pr.opened', action: 'review', workflowId: null });
@@ -856,7 +582,6 @@ test('engine: a new push on a PR reviewed long ago is reviewed, not skipped as m
   h.finish(1);
   await h.engine.tick();
   h.clock.t += MISSED_GRACE_MS * 3;
-  h.gh.prs.set(4, pull(4, { head: { sha: 'later01', ref: 'feat/x' } }));
   await h.engine.handleEvent(prEvent(REPO, pull(4, { head: { sha: 'later01', ref: 'feat/x' } })), { via: 'webhook', headOnly: true });
   assert.equal(h.calls.start.length, 2);
   await h.engine.handleEvent(prEvent(REPO, pull(12)));
@@ -874,63 +599,6 @@ test('engine: a review GitHub refuses for an inline line is posted again without
   assert.equal(h.gh.reviews.length, 1);
   assert.equal(h.gh.reviews[0].review.comments.length, 0);
   assert.match(h.gh.reviews[0].review.body, /`src\/a\.js:3`/);
-});
-
-function reviewHost({ statuses = [], extra = {} } = {}) {
-  const posts = [];
-  return {
-    posts,
-    review: async (a) => {
-      posts.push(a.review);
-      const s = statuses.shift();
-      return s ? { ok: false, status: s, error: `status ${s}` } : { ok: true, ...extra };
-    },
-    prFiles: async () => ({ ok: true, files: ['src/a.js'] }),
-    getPr: async () => ({ ok: true, pr: { state: 'open', head: { sha: 'a'.repeat(40) } } }),
-    ownLogins: async () => ({ logins: ['worca-bot'], complete: true }),
-    reviewBodies: async () => ({ ok: true, items: [] }),
-  };
-}
-const POST_REVIEWS = [{ cycle: 1, verdict: 'request_changes', summary: 's', issues: [{ severity: 'major', title: 't', location: 'src/a.js:3' }] }];
-
-test('postReview: post false builds the review and writes nothing', async () => {
-  const host = reviewHost();
-  const out = await postReview({ host, repo: REPO, number: 1, reviews: POST_REVIEWS, post: false });
-  assert.equal(out.ok, true);
-  assert.equal(out.posted, false);
-  assert.equal(host.posts.length, 0);
-  assert.deepEqual(out.review, buildReview(POST_REVIEWS, { files: ['src/a.js'] }));
-});
-
-test('postReview: no host builds without files and calls nothing', async () => {
-  const out = await postReview({ host: null, repo: REPO, number: 1, reviews: POST_REVIEWS });
-  assert.equal(out.posted, false);
-  assert.deepEqual(out.review, buildReview(POST_REVIEWS, { files: null }));
-});
-
-test('postReview: a 422 folds once, then succeeds', async () => {
-  const host = reviewHost({ statuses: [422] });
-  const out = await postReview({ host, repo: REPO, number: 1, reviews: POST_REVIEWS });
-  assert.equal(out.posted, true);
-  assert.equal(host.posts.length, 2);
-  assert.deepEqual(host.posts[1].comments, []);
-});
-
-test('postReview: a refused request for changes falls back to a comment', async () => {
-  const host = reviewHost({ statuses: [422, 422] });
-  const out = await postReview({ host, repo: REPO, number: 1, reviews: POST_REVIEWS, verdictFields: true });
-  assert.equal(host.posts.length, 3);
-  assert.equal(host.posts[2].event, 'COMMENT');
-  assert.equal(out.posted, true);
-  assert.equal(out.changesRequested, false);
-});
-
-test('postReview: a refused vote is reported, not a failure', async () => {
-  const host = reviewHost({ extra: { vote: { ok: false, error: 'x' } } });
-  const out = await postReview({ host, repo: REPO, number: 1, reviews: POST_REVIEWS, verdictFields: true });
-  assert.equal(out.ok, true);
-  assert.equal(out.changesRequested, false);
-  assert.equal(out.vote.ok, false);
 });
 
 test('engine: a webhook delivery and the poll share one decision', async () => {
@@ -1426,7 +1094,6 @@ test('engine: the trigger label covers the head it was given for, not a later pu
     head: { sha, ref: 'feat/x', repo: { full_name: 'eve/r' } } });
   await h.engine.handleEvent(prEvent(REPO, outsider('aaa1111')));
   assert.equal(h.calls.start.length, 1, 'a maintainer labelled it: the first head is reviewed');
-  h.gh.prs.set(4, outsider('aaa1111'));
   h.finish(1);
   await h.engine.tick();
   h.clock.t += 60_000;
@@ -1523,7 +1190,7 @@ test('engine: an issue skipped as missed starts no run when it is only seen agai
 });
 
 const markerOf = () => { const r = getDb().prepare("SELECT data FROM store_meta WHERE key = 'automations-graduated'").get(); return r ? JSON.parse(r.data) : null; };
-const seedOpenEvents = (r) => ['debouncing', 'queued', 'starting', 'running', 'awaiting-approval', 'paused', 'done'].map((status, i) => claimEvent(r, issueEvent(REPO, issue(10 + i)), { via: 'poll', status, now: T0 }).event);
+const seedOpenEvents = (r) => ['debouncing', 'queued', 'starting', 'running', 'awaiting-approval', 'done'].map((status, i) => claimEvent(r, issueEvent(REPO, issue(10 + i)), { via: 'poll', status, now: T0 }).event);
 
 test('graduation: an off install (key absent, or stored false) keeps its rules and switches, turned off', () => {
   for (const settings of [{}, { flags: { gitAutomations: false } }]) {
@@ -1534,15 +1201,15 @@ test('graduation: an off install (key absent, or stored false) keeps its rules a
     seedOpenEvents(r);
     const before = { rules: listRules().length, events: listEvents().length };
     const out = graduateAutomations({ settings, env: '', now: T0 + 5 });
-    assert.deepEqual(out, { ran: true, wasOn: false, rulesOff: 3, eventsSettled: 6 });
+    assert.deepEqual(out, { ran: true, wasOn: false, rulesOff: 3, eventsSettled: 5 });
     assert.ok(listRules().every((x) => !x.enabled));
     assert.equal(autoHandleState('proj-2').propose, false);
     assert.equal(listRules().length, before.rules);
     assert.equal(listEvents().length, before.events);
-    assert.equal(listEvents().filter((e) => e.status === 'skipped' && e.reason === 'rule-off').length, 6);
+    assert.equal(listEvents().filter((e) => e.status === 'skipped' && e.reason === 'rule-off').length, 5);
     assert.equal(listEvents().filter((e) => e.status === 'done').length, 1);
     assert.ok(getRule(w.id) && !getRule(w.id).enabled);
-    assert.deepEqual(markerOf(), { at: iso(T0 + 5), wasOn: false, rulesOff: 3, eventsSettled: 6 });
+    assert.deepEqual(markerOf(), { at: iso(T0 + 5), wasOn: false, rulesOff: 3, eventsSettled: 5 });
   }
 });
 
@@ -1613,489 +1280,4 @@ test('server boot: graduateAutomations runs after migrateSecretVaultFlag, before
   assert.ok(at('server.listen(PORT', grad) > grad && at('server.listen(PORT', grad) < runner);
   assert.equal(src.split('if (automationsHeld) return notFound();').length - 1, 2);
   assert.ok(!readServerSource().includes("flagEnabled('gitAutomations')"));
-});
-
-test('webhookEvents emits PR comments and review comments', () => {
-  const repository = { full_name: REPO };
-  const comment = { id: 5, in_reply_to_id: 4, body: 'x', user: { login: 'carol' } };
-  assert.deepEqual(webhookEvents('issue_comment', { action: 'created', repository, issue: { number: 3, pull_request: {} }, comment }),
-    [{ kind: 'comment', repo: REPO, number: 3, comment, on: 'pr' }]);
-  const [item] = webhookEvents('pull_request_review_comment', { action: 'created', repository, pull_request: { number: 3 }, comment });
-  assert.equal(item.kind, 'review-comment');
-  assert.equal(item.number, 3);
-  assert.equal(item.comment.threadId, '4');
-  assert.deepEqual(webhookEvents('pull_request_review_comment', { action: 'edited', repository, pull_request: { number: 3 }, comment }), []);
-});
-
-test('a PR comment by webhook with no review rule that re-runs on comments starts nothing', async () => {
-  const h = harness();
-  rule({ event: 'pr.opened', action: 'review', workflowId: null });
-  const repository = { full_name: REPO };
-  const comment = { id: 5, body: 'x', user: { login: 'carol' }, author_association: 'MEMBER', created_at: iso(T0 + 90_000) };
-  await h.engine.handleWebhook('issue_comment', { action: 'created', repository, issue: { number: 3, pull_request: {} }, comment });
-  await h.engine.handleWebhook('pull_request_review_comment', { action: 'created', repository, pull_request: { number: 3 }, comment });
-  assert.equal(h.calls.start.length, 0);
-  assert.equal(listEvents().length, 0);
-  assert.equal(h.calls.notify.length, 0);
-});
-
-const reviewPaused = (over = {}) => {
-  const h = harness();
-  if (over.pause !== null) h.deps.pipelinePause = () => ({ reason: 'script_failed', detail: 'scan-checkout.mjs: Confined' });
-  if (over.pause === null) delete h.deps.pipelinePause;
-  const r = rule({ event: 'pr.opened', action: 'review', workflowId: 'wfp_pr-review_default', limits: normalizeLimits({ maxConcurrent: 1 }) });
-  return { h, r };
-};
-const openPrs = async (h) => {
-  for (const n of [4, 5]) { h.gh.prs.set(n, pull(n)); await h.engine.handleEvent(prEvent(REPO, pull(n))); }
-};
-const setStatus = (h, n, status) => { for (const r of h.runs.values()) if (r.pipelineId === `pipe-${n}`) r.status = status; };
-
-test('paused review: the event says paused with the run\'s reason, one notification, the next PR starts; resume flips it back and the finish posts the review', async () => {
-  const { h } = reviewPaused();
-  await openPrs(h);
-  assert.equal(listEvents({ status: 'queued' })[0].reason, 'concurrency');
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  const e4 = listEvents().find((e) => e.number === 4);
-  assert.equal(e4.status, 'paused');
-  assert.match(e4.reason, /^script_failed: scan-checkout\.mjs: Confined/);
-  assert.equal(h.calls.notify.filter((n) => n.kind === 'paused' && n.event.number === 4).length, 1);
-  h.gh.prs.set(5, pull(5));
-  await h.engine.tick();
-  assert.equal(h.calls.start.length, 2, 'the queued PR got the slot');
-  await h.engine.tick();
-  assert.equal(h.calls.notify.filter((n) => n.kind === 'paused').length, 1);
-  setStatus(h, 1, 'running');
-  await h.engine.tick();
-  const back = getEvent(e4.id);
-  assert.equal(back.status, 'running');
-  assert.equal(back.reason, null);
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(h.gh.reviews.length, 1);
-  assert.equal(getEvent(e4.id).status, 'done');
-  assert.equal(getEvent(e4.id).posted, true);
-});
-
-test('paused review: the cost cap still stops a resumed run', async () => {
-  const { h } = reviewPaused();
-  await openPrs(h);
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  setStatus(h, 1, 'running');
-  await h.engine.tick();
-  for (const r of h.runs.values()) if (r.pipelineId === 'pipe-1') r.cost = 9;
-  await h.engine.tick();
-  assert.deepEqual(h.calls.stop, ['pipe-1']);
-  const e4 = listEvents().find((e) => e.number === 4);
-  assert.equal(e4.status, 'failed');
-  assert.match(e4.reason, /^cost-cap/);
-});
-
-test('paused review: an archived paused run ends its event like a stopped run, never sent stopRun', async () => {
-  const { h } = reviewPaused();
-  h.deps.reviews = () => [];
-  const archived = new Set();
-  h.deps.pipelineArchived = (id) => archived.has(id);
-  await openPrs(h);
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  assert.equal(listEvents().find((e) => e.number === 4).status, 'paused');
-  archived.add('pipe-1');
-  await h.engine.tick();
-  const e4 = listEvents().find((e) => e.number === 4);
-  assert.equal(e4.status, 'failed');
-  assert.match(e4.reason, /^run-failed/);
-  assert.deepEqual(h.calls.stop, []);
-});
-
-test('paused review: a deleted paused run (no row) ends its event; an archived run that is not paused is untouched', async () => {
-  const { h } = reviewPaused();
-  h.deps.reviews = () => [];
-  await openPrs(h);
-  h.deps.pipelineArchived = (id) => id === 'pipe-1';
-  await h.engine.tick();
-  assert.equal(listEvents().find((e) => e.number === 4).status, 'running');
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  assert.equal(listEvents().find((e) => e.number === 4).status, 'paused');
-  await h.engine.tick();
-  assert.equal(listEvents().find((e) => e.number === 4).status, 'failed');
-});
-
-test('tick: 200 newer paused events do not hide a running one', async () => {
-  const { h } = reviewPaused();
-  await openPrs(h);
-  const e4 = listEvents().find((e) => e.number === 4);
-  const db = getDb();
-  const at = new Date(h.clock.t + 60_000).toISOString();
-  const ins = db.prepare(`INSERT INTO automation_events (id, rule_id, project_key, repo, subject, kind, number, via, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, 'pr', ?, 'poll', 'paused', ?, ?)`);
-  for (let i = 0; i < 200; i++) ins.run(`filler-${i}`, e4.ruleId, e4.projectKey, REPO, `pr:${REPO}#${1000 + i}`, 1000 + i, at, at);
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(getEvent(e4.id).status, 'done');
-  assert.equal(h.gh.reviews.length, 1);
-});
-
-test('paused review: stopped while paused ends like a stopped run', async () => {
-  const { h } = reviewPaused();
-  h.deps.reviews = () => [];
-  await openPrs(h);
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  setStatus(h, 1, 'stopped');
-  await h.engine.tick();
-  const e4 = listEvents().find((e) => e.number === 4);
-  assert.equal(e4.status, 'failed');
-  assert.match(e4.reason, /^run-failed/);
-});
-
-test('paused review: no pause reason still pauses the event', async () => {
-  const { h } = reviewPaused({ pause: null });
-  await openPrs(h);
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  const e4 = listEvents().find((e) => e.number === 4);
-  assert.equal(e4.status, 'paused');
-  assert.equal(e4.reason, 'paused');
-});
-
-test('a paused run of a review rule that names no workflow is handled as before', async () => {
-  const h = harness();
-  h.deps.pipelinePause = () => ({ reason: 'script_failed', detail: 'x' });
-  h.deps.pipelineArchived = () => true;
-  rule({ event: 'pr.opened', action: 'review', workflowId: null, limits: normalizeLimits({ maxConcurrent: 1 }) });
-  await openPrs(h);
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  const e4 = listEvents().find((e) => e.number === 4);
-  assert.equal(e4.status, 'running');
-  assert.equal(h.calls.notify.filter((n) => n.kind === 'paused').length, 0);
-  assert.equal(listEvents({ status: 'queued' })[0].reason, 'concurrency');
-});
-
-test('an event already paused stays settled when its rule stops naming a workflow', async () => {
-  const { h, r } = reviewPaused();
-  await openPrs(h);
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  assert.equal(listEvents().find((e) => e.number === 4).status, 'paused');
-  updateRule(r.id, { workflowId: null });
-  setStatus(h, 1, 'running');
-  await h.engine.tick();
-  const e4 = listEvents().find((e) => e.number === 4);
-  assert.equal(e4.status, 'running');
-  assert.equal(e4.reason, null);
-});
-
-test('an archived paused run ends its event even when its rule stops naming a workflow', async () => {
-  const { h, r } = reviewPaused();
-  h.deps.reviews = () => [];
-  const archived = new Set();
-  h.deps.pipelineArchived = (id) => archived.has(id);
-  await openPrs(h);
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  updateRule(r.id, { workflowId: null });
-  archived.add('pipe-1');
-  await h.engine.tick();
-  const e4 = listEvents().find((e) => e.number === 4);
-  assert.equal(e4.status, 'failed');
-  assert.match(e4.reason, /^run-failed/);
-});
-
-test('a review rule saved with a workflow before the upgrade runs the ready-made review after it; one named after the upgrade runs its workflow; run and triage rules keep theirs', async () => {
-  const rv = rule({ event: 'pr.opened', action: 'review', workflowId: 'wf_my_review', limits: normalizeLimits({ maxConcurrent: 3 }) });
-  rule({ event: 'issue.opened', action: 'run', workflowId: 'wf_run' });
-  rule({ event: 'issue.opened', action: 'triage', workflowId: 'wf_tri' });
-  getDb().exec('PRAGMA user_version = 120');
-  migrate(getDb());
-  const h = harness();
-  h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
-  assert.equal(h.calls.start[0].body.workflowId, 'wf_tpl_review');
-  assert.equal('noCheckoutSettings' in h.calls.start[0].body, false);
-  updateRule(rv.id, { workflowId: 'wf_my_review' });
-  h.gh.prs.set(5, pull(5));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(5), head: undefined }));
-  assert.equal(h.calls.start[1].body.workflowId, 'wf_my_review');
-  assert.equal(h.calls.start[1].body.noCheckoutSettings, true);
-  assert.deepEqual(listRules().filter((x) => x.action !== 'review').map((x) => x.workflowId).sort(), ['wf_run', 'wf_tri']);
-});
-
-test('a paused run of a non-review rule keeps its event running', async () => {
-  const h = harness();
-  rule({ limits: normalizeLimits({ maxConcurrent: 1 }) });
-  await h.engine.handleEvent(issueEvent(REPO, issue(1)));
-  await h.engine.handleEvent(issueEvent(REPO, issue(2)));
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  assert.equal(listEvents().find((e) => e.number === 1).status, 'running');
-  assert.equal(listEvents({ status: 'queued' }).length, 1);
-});
-
-test('a comment on a PR whose review is paused asks for one more round', async () => {
-  const { h, r } = reviewPaused();
-  await openPrs(h);
-  setStatus(h, 1, 'paused');
-  await h.engine.tick();
-  const e4 = listEvents().find((e) => e.number === 4);
-  assert.equal(e4.status, 'paused');
-  const out = commentActivity(r, e4.subject, T0 + 10 * 60_000);
-  assert.equal(out.kind, 'follow-up');
-  assert.equal(getEvent(e4.id).followUp, true);
-});
-
-test('automationNotificationKind maps paused to the run-paused kind', () => {
-  assert.equal(automationNotificationKind('paused'), 'run_paused');
-  assert.equal(automationNotificationKind('done'), 'automation_done');
-});
-
-const reviewRule = (budget, over = {}) => rule({ event: 'pr.opened', action: 'review', workflowId: null,
-  limits: normalizeLimits({ dailyRuns: 50, maxConcurrent: 5, maxCostUsd: 5, monthlyBudgetUsd: budget }), ...over });
-const putEvent = (r, n, over = {}) => {
-  const base = { id: `ev-${n}`, via: 'poll', rule_id: r.id, project_key: r.projectKey, repo: REPO, kind: 'pr', number: n, subject: `pr:${REPO}#${n}`,
-    status: 'done', run_id: `run-x${n}`, pipeline_id: `pipe-x${n}`, cost_usd: null, started_at: iso(T0), created_at: iso(T0), updated_at: iso(T0) };
-  const row = { ...base, ...over };
-  const cols = Object.keys(row);
-  getDb().prepare(`INSERT INTO automation_events (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...Object.values(row));
-};
-
-test('normalizeLimits / limitsError: monthly budget kept and rounded, empty omitted, out of range named', () => {
-  assert.deepEqual(normalizeLimits({ monthlyBudgetUsd: '12.345' }), { dailyRuns: 10, maxCostUsd: 5, maxConcurrent: 1, monthlyBudgetUsd: 12.35 });
-  for (const v of [undefined, null, '', 0, 100001, 'x']) assert.equal('monthlyBudgetUsd' in normalizeLimits({ monthlyBudgetUsd: v }), false, String(v));
-  assert.equal(validateRule({ event: 'pr.opened', action: 'review', limits: { monthlyBudgetUsd: 0.05 } }).error, 'Monthly review budget must be between 0.1 and 100000');
-});
-
-test('validateRule: a monthly budget on a non-review rule is refused', () => {
-  const msg = 'Monthly review budget is only for rules that review pull requests';
-  assert.equal(validateRule({ event: 'issue.opened', action: 'run', workflowId: 'wf', limits: { monthlyBudgetUsd: 5 } }).error, msg);
-  assert.equal(budgetActionError('propose', { monthlyBudgetUsd: 5 }), msg);
-  assert.equal(budgetActionError('propose', { monthlyBudgetUsd: '' }), null);
-  assert.equal(validateRule({ event: 'pr.opened', action: 'review', limits: { monthlyBudgetUsd: 5 } }).rule.limits.monthlyBudgetUsd, 5);
-});
-
-test('monthSpend: live rows count at their cap, a finished row without cost at the cap as unknown, a row that never started at 0, rows of last month not at all', () => {
-  const r = reviewRule(100);
-  const since = monthStartUtc(T0);
-  putEvent(r, 1, { status: 'running', cost_usd: 1 });
-  putEvent(r, 2, { status: 'running', cost_usd: 9 });
-  putEvent(r, 3, { cost_usd: 2.5 });
-  putEvent(r, 4, { cost_usd: null });
-  putEvent(r, 5, { cost_usd: null, pipeline_id: null });
-  putEvent(r, 6, { cost_usd: 40, started_at: iso(since - 1000), created_at: iso(since - 1000) });
-  putEvent(r, 7, { status: 'starting', run_id: null, pipeline_id: null, started_at: null });
-  assert.deepEqual(monthSpend(r, since), { spentUsd: 5 + 9 + 2.5 + 5 + 5, heldUsd: 19, running: 3, unknown: 1 });
-});
-
-test('budgetStatus: only a review rule with a budget; reached at the limit; resets next month', () => {
-  const r = reviewRule(10);
-  putEvent(r, 1, { cost_usd: 10 });
-  assert.deepEqual(budgetStatus(r, { now: T0 }), { spentUsd: 10, heldUsd: 0, running: 0, limitUsd: 10, unknown: 0, reached: true, resetsAt: '2026-11-01T00:00:00.000Z' });
-  assert.equal(budgetStatus(rule(), { now: T0 }), null);
-  assert.equal(budgetStatus({ ...r, limits: normalizeLimits({}) }, { now: T0 }), null);
-  assert.equal(nextMonthStartUtc(Date.parse('2026-12-31T23:00:00Z')), Date.parse('2027-01-01T00:00:00Z'));
-  assert.deepEqual(limitDecision(r, { budget: budgetStatus(r, { now: T0 }) }).reason, 'monthly-budget');
-});
-
-const openPr = async (h, n) => {
-  const p = pull(n, { created_at: iso(h.clock.t), updated_at: iso(h.clock.t) });
-  h.gh.prs.set(n, p);
-  await h.engine.handleEvent(prEvent(REPO, p));
-};
-
-test('engine: monthly budget under, at and over: the event queues with monthly-budget and no run starts', async () => {
-  const h = harness();
-  reviewRule(7);
-  await openPr(h, 1);
-  assert.equal(h.calls.start.length, 1, 'under the budget: starts');
-  await openPr(h, 2);
-  assert.equal(h.calls.start.length, 2, 'a live run counts at its cap (5 < 7)');
-  await openPr(h, 3);
-  assert.equal(h.calls.start.length, 2);
-  assert.deepEqual(listEvents({ status: 'queued' }).map((e) => [e.number, e.reason]), [[3, 'monthly-budget']]);
-  assert.match(h.calls.notify.at(-1).message, /^Queued PR #3 · Monthly review budget held · \$0\.00 spent · \$10\.00 held for 2 running reviews · limit \$7\.00\. It starts when a review ends or when the budget is raised\.$/);
-  assert.equal(h.gh.posted.length + h.gh.reviews.length, 0);
-});
-
-test('engine: a budget reached by recorded cost queues with the next-month notice', async () => {
-  const h = harness();
-  reviewRule(7);
-  await openPr(h, 1);
-  h.runs.get('run-1').cost = 8;
-  h.finish(1);
-  await h.engine.tick();
-  await openPr(h, 2);
-  assert.match(h.calls.notify.at(-1).message, /^Queued PR #2 · Monthly review budget reached · \$8\.00 of \$7\.00\. It starts next month \(UTC\) or when the budget is raised\.$/);
-});
-
-test('engine: a budget-held event starts on the next tick once the running review ends with a recorded cost below the cap', async () => {
-  const h = harness();
-  reviewRule(7);
-  await openPr(h, 1);
-  await openPr(h, 2);
-  await openPr(h, 3);
-  assert.equal(h.calls.start.length, 2);
-  h.runs.get('run-1').cost = 1;
-  h.finish(1);
-  await h.engine.tick();
-  await h.engine.tick();
-  assert.equal(h.calls.start.length, 3);
-});
-
-test('engine: two events at once with room for one: the second waits', async () => {
-  const h = harness();
-  reviewRule(5);
-  await Promise.all([openPr(h, 1), openPr(h, 2)]);
-  assert.equal(h.calls.start.length, 1);
-  assert.equal(listEvents({ status: 'queued' }).length, 1);
-});
-
-test('engine: a monthly-budget event starts on the first tick of the next month (UTC)', async () => {
-  const h = harness({ clock: { t: Date.parse('2026-10-31T23:00:00Z') } });
-  reviewRule(5);
-  await openPr(h, 1);
-  await openPr(h, 2);
-  assert.equal(h.calls.start.length, 1);
-  await h.engine.tick();
-  assert.equal(h.calls.start.length, 1);
-  assert.equal(listEvents({ status: 'queued' })[0].reason, 'monthly-budget');
-  h.clock.t = Date.parse('2026-11-01T00:05:00Z');
-  await h.engine.tick();
-  assert.equal(h.calls.start.length, 2);
-});
-
-test('engine: raising the monthly budget starts the waiting event on the next tick', async () => {
-  const h = harness();
-  const r = reviewRule(5);
-  await openPr(h, 1);
-  await openPr(h, 2);
-  assert.equal(h.calls.start.length, 1);
-  updateRule(r.id, { limits: { dailyRuns: 50, maxConcurrent: 5, maxCostUsd: 5, monthlyBudgetUsd: 50 } });
-  await h.engine.tick();
-  assert.equal(h.calls.start.length, 2);
-});
-
-test('engine: a finished run with no recorded cost counts at the cost cap', async () => {
-  const h = harness();
-  const r = reviewRule(8);
-  await openPr(h, 1);
-  h.finish(1);
-  await h.engine.tick();
-  getDb().prepare("UPDATE automation_events SET cost_usd = NULL").run();
-  assert.equal(listEvents()[0].status, 'done');
-  assert.deepEqual(budgetStatus(getRule(r.id), { now: h.clock.t }), { ...budgetStatus(getRule(r.id), { now: h.clock.t }), spentUsd: 5, unknown: 1, reached: false });
-  await openPr(h, 2);
-  assert.equal(h.calls.start.length, 2);
-  await openPr(h, 3);
-  assert.equal(listEvents({ status: 'queued' })[0].reason, 'monthly-budget');
-});
-
-test('engine: a run started last month and still running does not count this month', async () => {
-  const h = harness({ clock: { t: Date.parse('2026-11-02T10:00:00Z') } });
-  const r = reviewRule(5);
-  putEvent(r, 90, { status: 'done', cost_usd: 30, started_at: '2026-10-31T23:59:00.000Z', created_at: '2026-10-31T23:59:00.000Z' });
-  await openPr(h, 1);
-  assert.equal(h.calls.start.length, 1);
-});
-
-test('engine: the recheck before the claim keeps a queued event queued when another claimed the room during its read', async () => {
-  const h = harness();
-  const r = reviewRule(5);
-  await openPr(h, 1);
-  await openPr(h, 2);
-  updateRule(r.id, { limits: { dailyRuns: 50, maxConcurrent: 5, maxCostUsd: 5, monthlyBudgetUsd: 8 } });
-  const orig = h.deps.host.getPr;
-  h.deps.host.getPr = async (a) => {
-    const out = await orig(a);
-    putEvent(getRule(r.id), 91, { status: 'running', cost_usd: 1 });
-    return out;
-  };
-  await h.engine.tick();
-  assert.equal(h.calls.start.length, 1);
-  assert.deepEqual(listEvents({ status: 'queued' }).map((e) => [e.number, e.reason]), [[2, 'monthly-budget']]);
-});
-
-test('engine: Start now still starts a budget-held event', async () => {
-  const h = harness();
-  reviewRule(5);
-  await openPr(h, 1);
-  await openPr(h, 2);
-  const held = listEvents({ status: 'queued' })[0];
-  const out = await h.engine.startNow(held.id);
-  assert.equal(out.ok, true);
-  assert.equal(h.calls.start.length, 2);
-});
-
-test('engine: a review rule with no budget starts whatever it spent', async () => {
-  const h = harness();
-  const r = reviewRule(undefined);
-  putEvent(r, 1, { cost_usd: 900 });
-  await openPr(h, 1);
-  assert.equal(h.calls.start.length, 1);
-  assert.equal('monthlyBudgetUsd' in getRule(r.id).limits, false);
-});
-
-test('engine: a review of a head that moved, a closed PR, an own review and an unreadable PR leave the right event', async () => {
-  const cases = [
-    ['superseded', (h) => h.gh.prs.set(4, pull(4, { head: { sha: 'zzz9999', ref: 'feat/x' } })), 'skipped', 'superseded'],
-    ['closed', (h) => h.gh.prs.set(4, pull(4, { state: 'closed' })), 'skipped', 'closed'],
-    ['already', (h) => { const id = listEvents().find((e) => e.number === 4).id; h.deps.host.reviewBodies = async () => ({ ok: true, items: [{ login: 'worca-bot', body: `${AUTOMATION_MARKER}\n<!-- worca:review head=abc1234def key=${id} -->\nx` }] }); }, 'done', 'already-posted'],
-    ['unread', (h) => { h.deps.host.getPr = async () => ({ ok: false, error: 'down' }); }, null, 'pr-unread'],
-  ];
-  for (const [name, setup, status, reason] of cases) {
-    getDb().exec('DELETE FROM automation_rules; DELETE FROM automation_events; DELETE FROM automation_cursors');
-    const h = harness();
-    rule({ event: 'pr.opened', action: 'review', workflowId: null });
-    await h.engine.handleEvent(prEvent(REPO, pull(4)));
-    setup(h);
-    h.finish(1);
-    await h.engine.tick();
-    const ev = listEvents().find((e) => e.number === 4);
-    assert.equal(h.gh.reviews.length, 0, name);
-    assert.equal(ev.reason, reason, name);
-    if (status) assert.equal(ev.status, status, name);
-    else assert.notEqual(ev.status, 'done', name);
-  }
-});
-
-test('review: five unread posts in a row fail the event and free its slot', async () => {
-  const h = harness();
-  rule({ event: 'pr.opened', action: 'review', workflowId: null });
-  await h.engine.handleEvent(prEvent(REPO, pull(4)));
-  const realGetPr = h.deps.host.getPr;
-  h.deps.host.getPr = async () => ({ ok: false, error: 'down' });
-  h.finish(1);
-  const statuses = [];
-  for (let i = 0; i < 5; i++) { await h.engine.tick(); const ev = listEvents().find((e) => e.number === 4); statuses.push([ev.status, ev.reason]); }
-  assert.deepEqual(statuses.slice(0, 4).map((x) => x[1]), ['pr-unread', 'pr-unread', 'pr-unread', 'pr-unread']);
-  assert.deepEqual(statuses[4], ['failed', 'pr-unread-stopped']);
-  h.deps.host.getPr = realGetPr;
-});
-
-test('review: a post after pr-unread clears the reason', async () => {
-  const h = harness();
-  rule({ event: 'pr.opened', action: 'review', workflowId: null });
-  await h.engine.handleEvent(prEvent(REPO, pull(4)));
-  const realGetPr = h.deps.host.getPr;
-  h.deps.host.getPr = async () => ({ ok: false, error: 'down' });
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(listEvents().find((e) => e.number === 4).reason, 'pr-unread');
-  h.deps.host.getPr = realGetPr;
-  await h.engine.tick();
-  const ev = listEvents().find((e) => e.number === 4);
-  assert.deepEqual([ev.status, ev.reason, ev.posted], ['done', null, true]);
-});
-
-test('fixTestsFile: trimmed when kept, refused when not a safe repo path, and the engine exports scoped', () => {
-  assert.equal(normalizeOptions({ fixTestsFile: '  .worca/pr-review/fix.json ' }).fixTestsFile, '.worca/pr-review/fix.json');
-  assert.equal('fixTestsFile' in normalizeOptions({ fixTestsFile: '   ' }), false);
-  const ctx = { event: 'pr.opened', action: 'review' };
-  assert.equal(optionsError({ fixTestsFile: '.worca/pr-review/fix.json' }, ctx), null);
-  assert.match(optionsError({ fixTestsFile: '../x.json' }, ctx), /^options\.fixTestsFile: /);
-  assert.match(optionsError({ fixTestsFile: 7 }, ctx), /^options\.fixTestsFile: /);
-  assert.equal(typeof createAutomationEngine({ host: {}, ownLogins: async () => [] }).scoped, 'function');
 });

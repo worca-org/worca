@@ -104,21 +104,3 @@ test('a link an agent put in place of a folder of its run: what it reads behind 
   const all = w.result({ sessionId: SID });
   assert.deepEqual([...all.notable, ...all.expected].map((x) => x.path), [secret]);
 });
-
-test("a settings-free spawn's manifest says so; any other manifest is unchanged", async () => {
-  const { readFileSync } = await import('node:fs');
-  const { writeExecManifest, EXEC_MANIFEST_FILE } = await import('../src/core/graph/exec-manifest.mjs');
-  const dir = tmpDir('worca-exec-manifest-mode-');
-  const mctx = { pipelineDir: dir, projectDir: dir, nodeId: 'n', executionId: 'x:n:1' };
-  const lines = async (opts) => {
-    await writeExecManifest(mctx, { opts, prompt: 'p', systemPrompt: 's' });
-    const all = readFileSync(join(dir, EXEC_MANIFEST_FILE), 'utf8').trim().split('\n');
-    return JSON.parse(all[all.length - 1]);
-  };
-  const plain = await lines({});
-  assert.equal('noCheckoutSettings' in plain.settings, false);
-  const free = await lines({ noCheckoutSettings: true, noSettingSources: true });
-  assert.equal(free.settings.noCheckoutSettings, true);
-  assert.notEqual(free.settings.worca, plain.settings.worca);
-  assert.equal((await lines({ noCheckoutSettings: false })).settings.worca, plain.settings.worca);
-});

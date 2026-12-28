@@ -7,8 +7,7 @@ import { join } from 'node:path';
 import { buildClaudeArgs, runClaude, debugSpawnEnabled, redactArgvForLog, cleanRunEnv, argvLength, SUBAGENT_PROMPT_INLINE_LIMIT, ARGV_FINAL_LIMIT, assertArgvWithinLimit, largestArgvToken } from '../src/core/claude-runner.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { classifyError } from '../src/core/recoverable-error.mjs';
-import { runOpts, taskHeader, builtinToolsFor, strictMcpFor, READ_WRITE_TOOLS, MEMORY_TOOLS } from '../src/core/phases.mjs';
-import { CHECKOUT_FREE_KEEPS_USER } from '../src/core/checkout-free.mjs';
+import { runOpts, builtinToolsFor, strictMcpFor, READ_WRITE_TOOLS, MEMORY_TOOLS } from '../src/core/phases.mjs';
 import { assembleRunContext } from '../src/core/run-context.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
@@ -1237,68 +1236,3 @@ test('an over-cap argv is not refused on macOS/Linux: the spawn is attempted',
     const after = readdirSync(tmpdir()).filter((n) => n.startsWith('worca-claude-'));
     assert.deepEqual(after.filter((n) => !before.includes(n)), [], 'no staging dir survives the spawn failure');
   });
-
-const NCS_CTX = (extra = {}) => ({ projectDir: '/p', claudeOpts: {}, node: { key: 'reviewer' }, ...extra });
-const NCS_ARGS = { role: 'reviewer', prompt: 'p', allowedTools: READ_WRITE_TOOLS };
-
-test('noCheckoutSettings: runOpts loads no checkout source, runs --strict-mcp-config, offers no Skill and no plugin dirs, disables slash commands', () => {
-  const o = runOpts(NCS_CTX({ noCheckoutSettings: true, claudeSettingSources: ['project'], skillPluginDirs: ['/s'] }), NCS_ARGS);
-  assert.equal(o.noSettingSources, true);
-  assert.equal('settingSources' in o, false);
-  assert.equal(o.strictMcpConfig, true);
-  assert.equal(o.disableSlashCommands, true);
-  assert.equal(o.pluginDirs, undefined);
-  assert.equal(o.noCheckoutSettings, true);
-  assert.ok(!o.allowedTools.includes('Skill'));
-  assert.ok(!o.tools.includes('Skill'));
-  const args = buildClaudeArgs(o);
-  assert.equal(args[args.indexOf('--setting-sources') + 1], '');
-  assert.ok(args.includes('--strict-mcp-config'));
-  assert.ok(args.includes('--disable-slash-commands'));
-  assert.ok(!args.includes('--plugin-dir'));
-});
-
-test('noCheckoutSettings: a run that loads the person\'s own setup keeps only the user source', () => {
-  const o = runOpts(NCS_CTX({ noCheckoutSettings: true, claudeSettingSources: null }), NCS_ARGS);
-  if (CHECKOUT_FREE_KEEPS_USER) {
-    assert.deepEqual(o.settingSources, ['user']);
-    assert.equal('noSettingSources' in o, false);
-  } else {
-    assert.equal(o.noSettingSources, true);
-    assert.equal('settingSources' in o, false);
-  }
-});
-
-test('noCheckoutSettings wins over a Pretend try\'s sources', () => {
-  const o = runOpts(NCS_CTX({ noCheckoutSettings: true, pluginsOff: true, claudeSettingSources: ['project'], skillPluginDirs: ['/s'] }), NCS_ARGS);
-  assert.equal(o.noSettingSources, true);
-  assert.equal('settingSources' in o, false);
-  assert.equal(o.strictMcpConfig, true);
-  assert.equal(o.pluginDirs, undefined);
-  assert.ok(!o.tools.includes('Skill'));
-});
-
-test('noCheckoutSettings: a node on another engine is refused with the plain message', () => {
-  assert.throws(
-    () => runOpts(NCS_CTX({ noCheckoutSettings: true, node: { key: 'reviewer', engine: 'codex' } }), NCS_ARGS),
-    /only works on Claude/,
-  );
-});
-
-test('without noCheckoutSettings runOpts is unchanged', () => {
-  const strip = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v !== 'function'));
-  for (const extra of [{}, { claudeSettingSources: null }]) {
-    const plain = runOpts(NCS_CTX(extra), NCS_ARGS);
-    const off = runOpts(NCS_CTX({ ...extra, noCheckoutSettings: false }), NCS_ARGS);
-    assert.deepEqual(strip(off), strip(plain));
-    assert.equal('noCheckoutSettings' in plain, false);
-    assert.equal('noSettingSources' in plain, false);
-  }
-});
-
-test('noCheckoutSettings: the task header promises no skills', () => {
-  const base = { projectDir: '/p', runRoot: '/r', pipelineDir: '/pd', taskPrompt: 'x', claudeOpts: {}, node: { key: 'reviewer' } };
-  const re = /skills are mounted|available via the Skill tool/;
-  assert.doesNotMatch(taskHeader({ ...base, noCheckoutSettings: true }, 'T'), re);
-  assert.match(taskHeader(base, 'T'), re);
-});

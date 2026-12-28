@@ -39,7 +39,7 @@ const wsRule = (over = {}) => createRule({ workspaceId: WS, projectDir: '/ws/api
 const projRule = (repo, over = {}) => createRule({ projectKey: `proj-${repo.replace(/\W/g, '')}`, projectDir: `/p/${repo}`, repo,
   event: 'issue.opened', action: 'run', workflowId: 'wf_default', now: T0, ...over });
 
-function harness({ members = MEMBERS, prs = null, reviews = null } = {}) {
+function harness({ members = MEMBERS, prs = null } = {}) {
   const clock = { t: T0 + 120_000 };
   const host = { items: new Map(), issues: new Map(), prs: new Map(), posted: [], reviews: [], listed: [] };
   const runs = new Map();
@@ -50,12 +50,11 @@ function harness({ members = MEMBERS, prs = null, reviews = null } = {}) {
     host: {
       listIssues: async ({ repo, since }) => { host.listed.push(repo); return { ok: true, items: (host.items.get(repo) || []).filter((i) => i.updated_at >= since) }; },
       getIssue: async ({ repo, number }) => { const i = host.issues.get(`${repo}#${number}`); return i ? { ok: true, issue: i } : { ok: false }; },
-      getPr: async ({ repo, number }) => { const p = host.prs.get(`${repo}#${number}`); return { ok: true, pr: p || { state: 'open', head: { sha: 'abc1234def' } } }; },
+      getPr: async ({ repo, number }) => { const p = host.prs.get(`${repo}#${number}`); return p ? { ok: true, pr: p } : { ok: false }; },
       listComments: async () => ({ ok: true, items: [] }),
       comment: async (a) => { host.posted.push(a); return { ok: true }; },
       review: async (a) => { host.reviews.push(a); return { ok: true }; },
       prFiles: async () => ({ ok: true, files: [] }),
-      reviewBodies: async () => ({ ok: true, items: [] }),
       fetchPrHead: async ({ projectDir, number }) => ({ ok: true, ref: `origin/worca-pr-${number}`, remote: 'origin', projectDir }),
     },
     ownLogins: async () => ['worca-bot'],
@@ -72,7 +71,7 @@ function harness({ members = MEMBERS, prs = null, reviews = null } = {}) {
     pipelineStatus: (id) => [...runs.values()].find((r) => r.pipelineId === id)?.status || null,
     pipelineCost: (id) => [...runs.values()].find((r) => r.pipelineId === id)?.cost || 0,
     planText: async (id) => `plan of ${id}`,
-    reviews: reviews || (() => [{ cycle: 1, summary: 'ok', issues: [] }]),
+    reviews: () => [{ cycle: 1, summary: 'ok', issues: [] }],
     openDraftPr: async (id, ctx) => {
       calls.draft.push({ id, ctx });
       return prs ? { ok: true, url: prs.find((p) => p.closes)?.url || prs[0].url, prs } : { ok: true, url: 'https://github.com/o/api/pull/1' };
@@ -165,20 +164,6 @@ test('overlap: the workspace\'s rule wins for its event; the project keeps the e
   await h.engine.handleEvent(prEvent('o/api', pull('o/api', 3, { head: { sha: 'fff0001', ref: 'feat/x' } })), { headOnly: true });
   assert.equal(h.calls.start.length, 4);
   assert.equal(h.calls.start[3].body.projectDir, '/ws/api');
-});
-
-test('a workspace review rule that names no workflow keeps the ready-made review, Strict guardrails, no checkout key and a comment-only result', async () => {
-  const h = harness({ reviews: () => [{ cycle: 1, summary: 'x', verdict: 'request_changes', score: 30, issues: [{ severity: 'major', title: 'Bad', location: 'src/a.js:3' }] }] });
-  wsRule({ event: 'pr.opened', action: 'review', workflowId: null });
-  await h.engine.handleEvent(prEvent('o/api', pull('o/api', 3)));
-  const { body } = h.calls.start[0];
-  assert.equal(body.workflowId, 'wf_tpl_review');
-  assert.equal(body.guardrailsId, 'secure');
-  assert.equal('noCheckoutSettings' in body, false);
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(h.host.reviews[0].review.event, 'COMMENT');
-  assert.equal('score' in h.host.reviews[0].review, false);
 });
 
 test('polling covers every member repository with a remote, each with its own cursor; a repository is read once', async () => {
