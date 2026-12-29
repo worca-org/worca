@@ -10,9 +10,10 @@ joins only when the files changed since the earlier review call for it.
 
 ## What it is
 
-The plugin brings a ready-made review workflow, five GitHub workflow files and a setup check. It runs in your repository's
+The plugin holds four Worca workflows (PR review, PR recheck, PR reply and Conflict fix); GitHub Actions starts them, so you
+never run them by hand. It also brings five GitHub workflow files that go into your repository, and a setup check. It runs in your repository's
 GitHub Actions, with your own model key. Nothing runs on a machine of ours. For how the parts work inside, see
-[Inside the plugin](../../docs/pr-review.md#inside-the-plugin).
+[Inside the plugin](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#inside-the-plugin).
 
 What it does not do: it works with GitHub only, no other vendor. It never merges a pull request and never signs one off.
 
@@ -47,8 +48,10 @@ What it reads, runs and writes:
 
 ## Install
 
-1. Install the plugin: `worca plugin install pr-review`. You should see it in `worca plugin list`.
-2. In the top folder of your repository, look at what it would write: `worca plugin files pr-review`. You should see seven
+1. Install the plugin: `worca plugin install pr-review`. You should see it in `worca plugin list`. Or install it on the Marketplace page of the app (Interface mode Advanced). The page only installs the
+   plugin: the files for your repository still come from `worca plugin files` (steps 2 and 3), and the settings are made on
+   GitHub (step 5).
+2. In the root folder of your repository, look at what it would write: `worca plugin files pr-review`. You should see seven
    rows marked `new` (five workflow files and two starter rule files), and the setup notes.
 3. Write them: `worca plugin files pr-review --write`. You should see the same seven rows as written. Nothing is committed. A
    starter file you already edited is never touched.
@@ -56,7 +59,7 @@ What it reads, runs and writes:
    (`pr-review-reply-signal.yml`) on every base branch you want answers on. A pull request that is already open gets
    replies only after its next push, or after you close and reopen it.
 5. Set the settings in the repository settings under Secrets and variables, Actions. The required ones are
-   `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and `PR_REVIEW_ANTHROPIC_API_KEY`. Under Settings you can see where each value
+   `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and `PR_REVIEW_ANTHROPIC_API_KEY`. The section Settings below says where each value
    comes from. You should see the three names in the lists of variables and secrets. The place we recommend for the two keys is
    an environment: see Keep the keys in an environment (recommended).
 6. Create the trigger label. The plugin never creates a label: `gh label create worca-review`. For state labels (see Project
@@ -201,13 +204,13 @@ Without a file the plugin's own default applies. Every file below is optional.
 - `reply.md`: the template of a reply in a thread. Example: the one line `{{disposition}} {{reply}}`. Without it, the plugin's default.
 - `voice.json`: the signature, the tone, the light line (`humour`), the wording (`simple` or `technical`) and whether small ideas are shown (`ideas`). Example: `{ "version": 1, "signature": "Reviewer", "tone": "plain", "humour": false, "wording": "technical", "ideas": false }`. Without it, the signature is `Worca Reviewer`, the tone `warm`, `humour` and `ideas` are `true` and the wording `simple`.
 - `labels.json`: state labels. Example: `{ "version": 1, "sets": [ { "id": "all", "others": true, "from": "opened", "labels": { "waiting": "needs-review", "changes": "needs-changes", "ready": "merge-ready", "done": "reviewed" } } ] }`. Without it, no label is set.
-- `evidence.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. Without it, no browser job runs. See [Browser evidence](../../docs/pr-review.md#browser-evidence-ci).
+- `evidence.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. Without it, no browser job runs. See [Browser evidence](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#browser-evidence-ci).
 - `fix.json`: the tests the conflict fix runs. Example: `{ "version": 1, "setup": "npm ci", "test": "npm test", "timeoutMs": 1800000 }`. Without it, the conflict fix does nothing.
 
 `gate.json` and `voice.json` are written as starters. They hold the plugin's own defaults, so they change nothing. Edit them as
 you like. Delete the starter `gate.json` to follow the plugin's own defaults again. The examples for `labels.json` and
 `evidence.json` are not starters, because any valid file of those turns something on. See
-[State labels](../../docs/pr-review.md#state-labels).
+[State labels](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#state-labels).
 
 ## Use
 
@@ -215,13 +218,13 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
   draft starts nothing. With `PR_REVIEW_START` set to `all`, an
   opened pull request starts a review too.
 - New commits start a recheck as long as the pull request carries the label (or `PR_REVIEW_START` is `all`).
-  See [Rechecks](../../docs/pr-review.md#rechecks-after-new-commits).
+  See [Rechecks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#rechecks-after-new-commits).
 - A person who answers a review thread gets an answer in the thread. `PR_REVIEW_REPLIES` set to `false` turns that off. A pull
   request that is already open gets answers only after its next push, or after a close and reopen.
 - To fix merge conflicts, set `PR_REVIEW_FIX_CONFLICTS` to `true`, write a `fix.json` file and comment `/worca fix conflicts`. The new commit starts no
   other workflow until a person with write access clicks "Approve and run".
 - To make the check required, add `PR review` to the branch protection. See
-  [Making the check required](../../docs/pr-review.md#making-the-check-required).
+  [Making the check required](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#making-the-check-required).
 - The state labels (`labels.json`) say whose move it is. The plugin never creates a label: create each one first.
 
 ## Costs
@@ -232,7 +235,7 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
 - `PR_REVIEW_COST_LIMIT_USD` limits one review. `PR_REVIEW_MONTHLY_BUDGET_USD` limits all reviews of a month. A budget
   turned on in the middle of a month counts the earlier reviews of that month at the cost limit.
 - When the budget is reached, raise it and add the label again. The review does not restart on its own.
-- Details: [Cost](../../docs/pr-review.md#cost).
+- Details: [Cost](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#cost).
 
 ## Turn off, update, uninstall
 
@@ -241,8 +244,12 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
 - Update: change `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together. Bring your own copy to the same commit:
   `worca plugin remove pr-review`, then `worca plugin install pr-review --ref SHA`. Run `worca plugin files pr-review` to see whether the workflow files changed. A file you changed is shown as `different` and
   kept unless you pass `--replace`.
-- Uninstall: delete the workflow files and the rule files from your repository, then `worca plugin remove pr-review`
-  (`worca plugin purge pr-review` also deletes its data).
+- Turn off the conflict fix: switching `PR_REVIEW_FIX_CONFLICTS` off stops new fixes; to stop one that is running, cancel its run in the Actions tab.
+- Uninstall: `worca plugin remove pr-review` (`worca plugin purge pr-review` also deletes its data). It does not remove the files
+  you committed to a repository. Delete these there:
+  - the five files `.github/workflows/pr-review.yml`, `pr-review-labels.yml`, `pr-review-reply-signal.yml`, `pr-review-reply.yml` and `pr-review-fix.yml`;
+  - the folder `.worca/pr-review/`: the starters `gate.json` and `voice.json`, and any rule file you wrote.
+  The repository variables, secrets and labels stay until you delete them in the repository settings.
 
 ## How a review runs
 
@@ -252,14 +259,14 @@ Evidence job, only with an `evidence.json` file, builds the pull request's code 
 Review job has the model key and the code, and writes the result. The Post job has the write token, no model key and no code: it posts the
 review and the check, answers the earlier points, and sets the state labels. The reply files answer a person's reply in a
 thread. The fix file pushes the conflict fix, in its own Push job. See
-[Jobs](../../docs/pr-review.md#jobs).
+[Jobs](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#jobs).
 
 ## When something goes wrong
 
 Each line is a message or a check title you can see, what causes it and what to do.
 
 - The check `PR review` is neutral: the review did not run or did not finish. Open the check, its summary says why. See
-  [How the run ends](../../docs/pr-review.md#how-the-run-ends).
+  [How the run ends](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#how-the-run-ends).
 - "Review not available": the review run left no result or did not finish. Open the run's log, then add the label again.
 - "Not reviewed: pull requests from forks are not reviewed": the pull request comes from a fork. Nothing to do.
 - "Review stopped: the cost limit or an error paused it": the run was paused before it finished. Raise `PR_REVIEW_COST_LIMIT_USD` or read the log, then add the label again.

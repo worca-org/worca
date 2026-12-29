@@ -420,7 +420,6 @@ jobs:
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
       PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-      PR_REVIEW_FIX_CONFLICTS: ${{ vars.PR_REVIEW_FIX_CONFLICTS }}
     steps:
       - name: Check the pins and settings
         run: |
@@ -435,9 +434,6 @@ jobs:
             echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
           fi
           exit $bad
-
-      - name: Check that fixing conflicts is still on
-        run: test "$PR_REVIEW_FIX_CONFLICTS" = "true"
 
       - name: Check the reviewer app settings
         id: app

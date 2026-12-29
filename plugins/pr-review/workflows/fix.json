@@ -1,36 +1,36 @@
 {
-  "name": "PR review: fix conflicts",
+  "name": "Conflict fix",
   "version": 2,
   "domain": "coding",
   "nodes": [
     {
       "id": "n_task",
       "kind": "task",
-      "x": 40,
-      "y": 200,
+      "x": 60,
+      "y": 55,
       "config": {}
     },
     {
       "id": "n_impl",
       "kind": "agent",
       "key": "prReviewFixResolve",
-      "x": 320,
-      "y": 200,
+      "x": 380,
+      "y": 55,
       "config": {}
     },
     {
       "id": "n_review",
       "kind": "agent",
       "key": "prReviewFixReview",
-      "x": 600,
-      "y": 200,
+      "x": 700,
+      "y": 55,
       "config": {}
     },
     {
       "id": "n_end",
       "kind": "end",
-      "x": 880,
-      "y": 200,
+      "x": 1020,
+      "y": 55,
       "config": {}
     }
   ],

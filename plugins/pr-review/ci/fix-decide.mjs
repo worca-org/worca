@@ -48,6 +48,11 @@ export async function permissionOf({ fetch, base, token, repo, login }) {
 }
 
 const DECIDE_JOB = 'Decide';
+const updatedAt = (run) => Date.parse(run?.updated_at) || 0;
+const keepNewer = (byId, run) => {
+  const held = byId.get(run.id);
+  if (!held || updatedAt(run) > updatedAt(held)) byId.set(run.id, run);
+};
 const FIX_TITLE = /^Fix conflicts of PR #\d+$/;
 
 export async function countAttempts({ api, repo, workflowFile, number, nowMs, runId, runAttempt = 1, permission }) {
@@ -58,8 +63,10 @@ export async function countAttempts({ api, repo, workflowFile, number, nowMs, ru
   for (const status of RUN_STATUSES) {
     const listed = await api.listAll(`/repos/${repo}/actions/workflows/${workflowFile}/runs?event=issue_comment&status=${status}&created=${encodeURIComponent(`>=${since}`)}&per_page=100`, 'workflow_runs');
     if ((listed.total ?? 0) > MAX_RUNS) throw new BudgetReadError(`more than ${MAX_RUNS} workflow runs`, { kind: 'listing workflow runs' });
-    for (const run of listed.items) if (!byId.has(run.id)) byId.set(run.id, run);
+    for (const run of listed.items) keepNewer(byId, run);
   }
+  const newest = await api.listAll(`/repos/${repo}/actions/workflows/${workflowFile}/runs?event=issue_comment&created=${encodeURIComponent(`>=${since}`)}&per_page=100`, 'workflow_runs', { onePage: true });
+  for (const run of newest.items) if (run.conclusion !== 'skipped') keepNewer(byId, run);
   const thisIsReRun = runAttempt > 1;
   const allowed = new Map();
   const canWrite = async (login) => {

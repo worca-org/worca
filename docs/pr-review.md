@@ -514,7 +514,8 @@ them. The gate decides this in code and writes each decision, with a reason, int
 - A reviewer that is not needed at all (nothing new to read, or turned off by the project) never joins.
 
 A specialist that does not join starts no model: a script step before it hands the challenge a short "Not needed" review.
-The challenge starts only when some review holds a new issue; otherwise assemble gets an empty challenge result. Areas that
+The challenge is left out only when every review says "No issues in this lens." or is a "Not needed" or "Joined" text, with no
+issue line; anything else, an empty or missing review too, starts it. Then assemble gets an empty challenge result. Areas that
 no reviewer looked at are not named as checked, except those of an earlier point.
 
 With `recheck.mode` set to `full` in `gate.json` on the base branch, every reviewer that a full review needs joins. The
@@ -742,7 +743,7 @@ The workflow `.github/workflows/pr-review-fix.yml` fixes the merge conflicts of 
 own branch, or posts one comment that says why it did not. It never merges the pull request, and no other Worca install runs.
 
 **Turn it on.** Set the repository variable `PR_REVIEW_FIX_CONFLICTS` to `true`, next to the review's own settings:
-`PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and the model key secret. Without all of them nothing starts.
+`PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and the model key secret. Without all of them nothing starts. Switching `PR_REVIEW_FIX_CONFLICTS` off stops new fixes; to stop one that is running, cancel its run in the Actions tab.
 
 **Who may ask.** A person with write, maintain or admin access, in a new comment that has not been edited and whose first
 line is the command. Bots, edited comments and other comments get no answer. The permission is read first: without it nothing is counted and nothing is posted. Pull requests from forks are refused.

@@ -2,7 +2,7 @@
   "key": "prReviewChallengeGate",
   "metaVersion": 2,
   "displayName": "PR review challenge gate",
-  "description": "In a recheck, starts the challenge only when a review holds a new issue. With a new issue it passes the scan on, and the core review joined with the update review (the challenge has no port left for a fifth review). Otherwise it hands assemble an empty challenge result.",
+  "description": "In a recheck, starts the challenge unless every review says it found no issue. With a new issue it passes the scan on, and the core review joined with the update review (the challenge has no port left for a fifth review). Otherwise it hands assemble an empty challenge result.",
   "runtime": "node",
   "file": "pr-review-challenge-gate.mjs",
   "timeoutMs": 60000,
