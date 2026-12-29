@@ -113,7 +113,9 @@ export const entryId = (p) => { try { const st = lstatSync(p, { bigint: true });
 
 export const toPosixRel = (p) => String(p).replace(/\\/g, '/');
 
-const INJECTED = { '.claude/rules/worca': 'memory', '.cursor/cli.json': 'engineConfig', '.cursor/mcp.json': 'engineConfig', '.agents/mcp_config.json': 'engineConfig' };
+export const MEMORY_RULES_REL = '.claude/rules/worca';
+
+const INJECTED = { [MEMORY_RULES_REL]: 'memory', '.cursor/cli.json': 'engineConfig', '.cursor/mcp.json': 'engineConfig', '.agents/mcp_config.json': 'engineConfig' };
 
 function isInjectedRecord(e) {
   if (typeof e?.path !== 'string' || e.path.includes('\0')) return false;
@@ -132,4 +134,13 @@ export function injectedRecordsOf(manifest) {
   const posix = (e) => (typeof e?.path === 'string' ? { ...e, path: toPosixRel(e.path) } : e);
   return Object.fromEntries(Object.entries(all).filter(([scope, list]) => Array.isArray(list) && isFolderName(scope))
     .map(([scope, list]) => [scope, list.map(posix).filter(isInjectedRecord)]));
+}
+
+export function withOldRules(injectedPaths, manifest) {
+  const all = { ...injectedPaths };
+  for (const [scope, list] of Object.entries(injectedRecordsOf(manifest))) {
+    const old = list.filter((e) => e.path === MEMORY_RULES_REL);
+    if (old.length) all[scope] = [...(all[scope] ?? []), ...old];
+  }
+  return all;
 }

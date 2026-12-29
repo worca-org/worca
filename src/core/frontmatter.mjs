@@ -30,12 +30,6 @@ export function parseFrontmatter(text) {
   return { name: fields.name || '', description: fields.description || '', tools, model: fields.model || '', fields };
 }
 
-export function stripFrontmatter(text) {
-  const s = typeof text === 'string' ? text : '';
-  const m = FRONTMATTER_RE.exec(s);
-  return m ? s.slice(m[0].length) : s;
-}
-
 export function readFrontmatterSync(path, maxBytes = FRONTMATTER_HEAD_BYTES) {
   let fd = null;
   try {

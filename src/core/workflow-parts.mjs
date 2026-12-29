@@ -8,7 +8,7 @@ import { withCommentRule } from './comment-rule.mjs';
 
 export const AGENT_HASH_FIELDS = Object.freeze(['key', 'origin', 'runnerType', 'scope', 'fanOut', 'asksQuestions', 'questionsLocked',
   'questionsDefault', 'promptHints', 'requiresSkills', 'requiresAssets', 'inputs', 'outputs', 'verdict', 'ask', 'sideEffect',
-  'wantsRequest', 'needsRepo', 'workspaceFanOut', 'workspaceStrategy', 'workspaceVariantOf', 'mockRole', 'writesProject']);
+  'wantsRequest', 'needsRepo', 'workspaceFanOut', 'workspaceStrategy', 'workspaceVariantOf', 'mockRole', 'writesProject', 'writes']);
 export const SCRIPT_HASH_FIELDS = Object.freeze(['key', 'origin', 'runtime', 'file', 'command', 'timeoutMs', 'params', 'ports',
   'defaultPorts', 'inputs', 'outputs', 'verdict', 'mock']);
 export const AGENT_HASH_EXCLUDED = Object.freeze({
@@ -32,6 +32,7 @@ export const AGENT_HASH_EXCLUDED = Object.freeze({
 export const SCRIPT_HASH_EXCLUDED = Object.freeze({
   displayName: 'display only',
   description: 'display only',
+  byHand: 'the step in words for the skill export, not run behaviour',
   color: 'display only',
   icon: 'display only',
   order: 'palette order, display only',

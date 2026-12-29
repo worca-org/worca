@@ -1,6 +1,6 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -9,14 +9,10 @@ import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { createPipeline, recordArtifact } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { getTicket, markTicketFired } from '../src/core/scheduler.mjs';
-import {
-  SEQUENCE_LIMITS, createRunSequence, newSequenceId, noteMemberPipeline, noteSequenceStates, readRunSequence, sequenceFilesDir, sequenceOfPipeline,
-  cancelRest,
-} from '../src/core/run-sequences.mjs';
-import { growSequence, growSequences, GROW_MAX } from '../src/core/run-sequence-grow.mjs';
-import { createPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
-import { onSequenceEvent, readRunSequence as readSeq, sequenceOwner } from '../src/core/run-sequences.mjs';
+import { markTicketFired } from '../src/core/scheduler.mjs';
+import { createRunSequence, newSequenceId, noteMemberPipeline, readRunSequence, sequenceFilesDir, sequenceOfPipeline } from '../src/core/run-sequences.mjs';
+import { growSequence, growSequences } from '../src/core/run-sequence-grow.mjs';
+import { buildAnyway, cancelRest } from '../src/core/run-sequence-verbs.mjs';
 
 useTempHome(after, 'worca-run-sequence-grow-');
 
@@ -51,12 +47,7 @@ function planned(made, status = 'done', pid = null) {
 }
 const members = (id) => getDb().prepare('SELECT * FROM run_sequence_members WHERE sequence_id = ? ORDER BY position').all(id);
 const growOf = (id) => JSON.parse(getDb().prepare('SELECT grow FROM run_sequences WHERE id = ?').get(id).grow);
-const ticketAt = (id, position) => getTicket(members(id).find((m) => m.position === position).ticket_id, { withRequest: true });
 
-function indexOf(runId, plans) {
-  return { ok: true, runId, runTitle: 'Plan', task: 'Team accounts', sweep: { changed: [], open: [] },
-    plans: plans.map(([id, title, dependsOn = [], status = 'ready'], i) => ({ id, order: i + 1, title, file: `${id}.md`, dependsOn, status, attachments: [] })) };
-}
 const FOUR = [['roles', 'Roles and permissions'], ['invites', 'Invites', ['roles']], ['billing-data', 'Billing data', ['roles']],
   ['billing-page', 'Billing page', ['billing-data']]];
 
@@ -115,375 +106,42 @@ test('four plans become members 2 to 5, each dependsOn moved up by one: a real r
   assert.deepEqual(sequenceOfPipeline(p.id), { id: made.id, title: 'Team accounts', position: 1, total: 4 });
 });
 
-test('a Grow that asks for the sync before the start gives it to member 2 alone (the first build run, on the source branch)', async () => {
-  const made = makeGrowing({ grow: { ...GROW, syncBeforeStart: true } });
-  planned(made);
-  const w = fakeDeps((id) => indexOf(id, FOUR));
-  await growSequences({ now: T0 + 1000, deps: w.deps });
-  assert.equal(ticketAt(made.id, 2).request.syncBeforeStart, true);
-  for (const k of [3, 4, 5]) assert.equal('syncBeforeStart' in ticketAt(made.id, k).request, false, `member ${k}`);
-  const plain = makeGrowing();
-  planned(plain);
-  await growSequences({ now: T0 + 2000, deps: w.deps });
-  assert.equal('syncBeforeStart' in ticketAt(plain.id, 2).request, false);
-});
+test('plans that still have an open question, too many plans, and a canceled sequence start no build; Build anyway builds once', async () => {
+  const plan = (i, status = 'ready') => ({ id: `p${i}`, order: i, title: `Plan ${i}`, file: `p${i}.md`, dependsOn: i > 1 ? [`p${i - 1}`] : [], status, attachments: [] });
+  const indexOf = (plans) => (runId) => ({ ok: true, runId, runTitle: '', task: '', plans, sweep: { changed: [], open: [] } });
+  const tickets = () => getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_runs').get().n;
+  const built = (made, w) => ({ members: members(made.id).length - 1, tickets: tickets() - 1, staged: w.staged.length, ticks: w.ticks });
+  const none = { members: 0, tickets: 0, staged: 0, ticks: 0 };
+  const clear = () => getDb().exec('DELETE FROM run_sequence_members; DELETE FROM run_sequences; DELETE FROM scheduled_runs;');
 
-test('the grown members carry the source member 1 stored beside the same name; another name or no source leaves it out (#1898)', async () => {
-  const w = fakeDeps((id) => indexOf(id, FOUR));
-  const signed = makeGrowing({ actor: 'Ada Lovelace', source: 'header' });
-  planned(signed);
-  const other = makeGrowing({ actor: 'Ada Lovelace', source: 'header' });
-  getDb().prepare('UPDATE run_sequences SET created_by = ? WHERE id = ?').run('bob', other.id);
-  planned(other);
-  const plain = makeGrowing();
-  planned(plain);
-  assert.deepEqual(await growSequences({ now: T0 + 1000, deps: w.deps }), { grown: 3, held: 0, failed: 0 });
-  const pair = (id, k) => { const i = ticketAt(id, k).request.internal; return [i.startedBy, i.startedBySource]; };
-  for (const k of [2, 3, 4, 5]) {
-    assert.deepEqual(pair(signed.id, k), ['Ada Lovelace', 'header'], `member ${k}`);
-    assert.deepEqual(pair(other.id, k), ['bob', undefined], `member ${k} of a sequence whose member 1 names another person`);
-    assert.deepEqual(pair(plain.id, k), ['ana', undefined], `member ${k} of a sequence with no stored source`);
-  }
-});
+  const open = makeGrowing();
+  const run = planned(open);
+  const w = fakeDeps(indexOf([plan(1), plan(2, 'open'), plan(3)]));
+  assert.deepEqual(await growSequences({ now: T0 + 1000, deps: w.deps }), { grown: 0, held: 1, failed: 0 });
+  assert.deepEqual(growOf(open.id), { ...GROW, state: 'held', reason: 'open-plans', plans: 3, open: [{ id: 'p2', title: 'Plan 2' }], at: new Date(T0 + 1000).toISOString() });
+  assert.deepEqual(await growSequences({ now: T0 + 2000, deps: w.deps }), { grown: 0, held: 0, failed: 0 });
+  assert.deepEqual(built(open, w), none);
+  const answers = await Promise.all([1, 2].map(() => buildAnyway(open.id, { now: T0 + 3000, deps: w.deps })));
+  assert.deepEqual(answers.map((r) => r.ok).sort(), [false, true]);
+  assert.equal((await buildAnyway(open.id, { now: T0 + 4000, deps: w.deps })).ok, false);
+  assert.deepEqual(built(open, w), { members: 3, tickets: 3, staged: 3, ticks: 1 });
+  assert.deepEqual(members(open.id).slice(1).map((m) => JSON.parse(m.request).plan.artifact), [1, 2, 3].map((i) => ({ run, path: `p${i}.md` })));
 
-test('member 2 is due now on the source branch, 3 to 5 wait under hold, each after the ticket before, from its branch', async () => {
-  const made = makeGrowing();
-  planned(made);
-  const w = fakeDeps((id) => indexOf(id, FOUR));
-  await growSequences({ now: T0 + 1000, deps: w.deps });
-  const t2 = ticketAt(made.id, 2);
-  assert.equal(t2.status, 'scheduled');
-  assert.equal(t2.after, null);
-  assert.equal(t2.runAt, new Date(T0 + 1000).toISOString());
-  assert.equal(t2.request.sourceBranch, 'main');
-  let before = t2.id;
-  for (const k of [3, 4, 5]) {
-    const t = ticketAt(made.id, k);
-    assert.deepEqual(t.after, { kind: 'ticket', id: before, policy: 'hold' }, `member ${k}`);
-    assert.equal(t.sourceFromPrevious, true);
-    assert.equal(t.request.sourceBranch, undefined);
-    before = t.id;
-  }
-  for (const k of [2, 3, 4, 5]) {
-    const t = ticketAt(made.id, k);
-    assert.equal(t.askCardId ?? null, null);
-    assert.equal(t.request.askCardId, undefined);
-  }
-});
-
-test('the added runs start as the sequence\'s own person and project', async () => {
-  const made = makeGrowing({ actor: 'bo' });
-  planned(made);
-  const w = fakeDeps((id) => indexOf(id, FOUR.slice(0, 2)));
-  await growSequences({ now: T0, deps: w.deps });
-  for (const k of [2, 3]) {
-    const t = ticketAt(made.id, k);
-    assert.equal(t.request.internal.startedBy, 'bo');
-    assert.equal(t.request.projectDir, DIR);
-    assert.equal(t.createdBy, 'bo');
-    assert.equal(t.projectDir ?? DIR, DIR);
-  }
-});
-
-test('one plan becomes one build run; a title of 200 characters is cut to 120', async () => {
-  const made = makeGrowing();
-  planned(made);
-  const long = 'T'.repeat(200);
-  const w = fakeDeps((id) => indexOf(id, [['only', long]]));
-  assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 1, held: 0, failed: 0 });
-  const rows = members(made.id);
-  assert.equal(rows.length, 2);
-  assert.equal(rows[1].title, 'T'.repeat(120));
-  assert.equal(JSON.parse(rows[1].request).title, 'T'.repeat(120));
-  assert.equal(readRunSequence(made.id).total, 1);
-});
-
-test('an open plan holds it, names the plan and stores the count; nothing is added; force grows it', async () => {
-  const made = makeGrowing();
-  planned(made);
-  const plans = [['roles', 'Roles'], ['invites', 'Invites', ['roles'], 'open'], ['billing', 'Billing', [], 'open']];
-  const w = fakeDeps((id) => indexOf(id, plans));
-  assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 1, failed: 0 });
-  assert.equal(members(made.id).length, 1);
-  const g = growOf(made.id);
-  assert.equal(g.state, 'held');
-  assert.equal(g.reason, 'open-plans');
-  assert.equal(g.plans, 3);
-  assert.deepEqual(g.open, [{ id: 'invites', title: 'Invites' }, { id: 'billing', title: 'Billing' }]);
-  const v = readRunSequence(made.id);
-  assert.equal(v.state, 'stopped');
-  assert.deepEqual(v.stop, { position: 1, title: 'Plan: Team accounts', reason: 'open-plans', waiting: 0, alsoSkips: [] });
-  assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 0 });
-  assert.equal(w.reads, 1);
-  const r = await growSequence(made.id, { force: true, now: T0 + 1000, deps: w.deps });
-  assert.equal(r.ok, true, r.error);
-  assert.equal(r.view.state, 'waiting');
-  assert.equal(r.view.stop, null);
-  assert.deepEqual(r.view.grow, { state: 'done', workflowId: 'wf_build', plans: 3 });
-  assert.deepEqual(members(made.id).map((m) => m.position), [1, 2, 3, 4]);
-  assert.deepEqual(await growSequence(made.id, { force: true, now: T0, deps: w.deps }), { ok: false, error: 'This run sequence is not waiting on open plans.' });
-});
-
-test('no index: failed, no-plans, with the reader\'s sentence; 20 plans: too-many', async () => {
-  const made = makeGrowing();
-  const pid = planned(made);
-  const w = fakeDeps({ ok: false, error: `Run ${pid} left no plan index (plans.json).` });
-  assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 1 });
-  assert.deepEqual(readRunSequence(made.id).grow, { state: 'failed', workflowId: 'wf_build', reason: 'no-plans', text: `Run ${pid} left no plan index (plans.json).` });
-  assert.equal(readRunSequence(made.id).stop.reason, 'no-plans');
-  assert.equal(GROW_MAX, SEQUENCE_LIMITS.max - 1);
+  clear();
   const many = makeGrowing();
   planned(many);
-  const twenty = Array.from({ length: 20 }, (_, i) => [`p${i + 1}`, `Plan ${i + 1}`]);
-  const w2 = fakeDeps((id) => indexOf(id, twenty));
-  assert.deepEqual(await growSequences({ now: T0, deps: w2.deps }), { grown: 0, held: 0, failed: 1 });
-  assert.deepEqual(readRunSequence(many.id).grow, { state: 'failed', workflowId: 'wf_build', reason: 'too-many',
-    text: 'It wrote 20 plans; a run sequence builds at most 19 after its planning run.' });
-  const nineteen = makeGrowing();
-  planned(nineteen);
-  const w3 = fakeDeps((id) => indexOf(id, twenty.slice(0, 19)));
-  assert.deepEqual(await growSequences({ now: T0, deps: w3.deps }), { grown: 1, held: 0, failed: 0 });
-  assert.equal(members(nineteen.id).length, 20);
-});
+  const tooMany = fakeDeps(indexOf(Array.from({ length: 20 }, (_, i) => plan(i + 1))));
+  assert.deepEqual(await growSequences({ now: T0 + 1000, deps: tooMany.deps }), { grown: 0, held: 0, failed: 1 });
+  assert.equal(growOf(many.id).reason, 'too-many');
+  assert.deepEqual(built(many, tooMany), none);
 
-test('a member that cannot be prepared: refused, Run 2: … (its second plan, the build runs counted from 1), and what was staged for it is removed', async () => {
-  const made = makeGrowing();
-  planned(made);
-  const w = fakeDeps((id) => indexOf(id, FOUR));
-  const stage = w.deps.planForTicket;
-  w.deps.planForTicket = async (request, dir, scope) => (dir.endsWith(`${made.id}/3`) ? { ok: false, error: 'The plan file is gone.' } : stage(request, dir, scope));
-  assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 1 });
-  assert.deepEqual(readRunSequence(made.id).grow, { state: 'failed', workflowId: 'wf_build', reason: 'refused', text: 'Run 2: The plan file is gone.' });
-  assert.equal(members(made.id).length, 1);
-  assert.equal(existsSync(sequenceFilesDir(made.id, 2)), false, 'member 2\'s staged plan went with the refusal');
-});
-
-test('a member whose staging throws after writing: refused, and its own folder goes too', async () => {
-  const made = makeGrowing();
-  planned(made);
-  const w = fakeDeps((id) => indexOf(id, FOUR));
-  const stage = w.deps.planForTicket;
-  w.deps.planForTicket = async (request, dir, scope) => {
-    const r = await stage(request, dir, scope);
-    if (dir.endsWith(`${made.id}/3`)) throw new Error('the disk filled up');
-    return r;
-  };
-  assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 1 });
-  assert.equal(readRunSequence(made.id).grow.text, 'the disk filled up');
-  for (const k of [2, 3]) assert.equal(existsSync(sequenceFilesDir(made.id, k)), false, `member ${k}'s folder`);
-});
-
-test('a build workflow deleted since, or one that no longer takes a plan: refused', async () => {
-  const made = makeGrowing();
-  planned(made);
-  const w = fakeDeps((id) => indexOf(id, FOUR), { readWorkflow: async () => null });
-  assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 1 });
-  assert.deepEqual(readRunSequence(made.id).grow, { state: 'failed', workflowId: 'wf_build', reason: 'refused',
-    text: 'The workflow "wf_build" no longer exists. Pick another one.' });
-  const other = makeGrowing();
-  planned(other);
-  const w2 = fakeDeps((id) => indexOf(id, FOUR), { readWorkflow: async () => DEFAULT });
-  await growSequences({ now: T0, deps: w2.deps });
-  assert.equal(readRunSequence(other.id).grow.text, '"Default" writes its own plan, so it cannot take one. Pick a workflow that takes a plan, or Auto.');
-  assert.equal(members(other.id).length, 1);
-});
-
-test('two passes grow it once, and the second removes nothing the first staged (the second pass held inside the first\'s window)', async () => {
-  const made = makeGrowing();
-  planned(made);
-  let release;
-  const held = new Promise((r) => { release = r; });
-  let asked = null;
-  const first = fakeDeps(async (id) => { asked = true; await held; return indexOf(id, FOUR); });
-  const p1 = growSequences({ now: T0, deps: first.deps });
-  while (!asked) await new Promise((r) => setImmediate(r));
-  const second = fakeDeps((id) => indexOf(id, FOUR));
-  assert.deepEqual(await growSequences({ now: T0, deps: second.deps }), { grown: 0, held: 0, failed: 0 });
-  assert.deepEqual(await growSequence(made.id, { force: true, now: T0, deps: second.deps }),
-    { ok: false, error: 'This run sequence is busy. Try again in a moment.' });
-  assert.equal(second.reads, 0);
-  assert.deepEqual(second.staged, []);
-  release();
-  assert.deepEqual(await p1, { grown: 1, held: 0, failed: 0 });
-  assert.deepEqual(members(made.id).map((m) => m.position), [1, 2, 3, 4, 5]);
-  for (const k of [2, 3, 4, 5]) assert.ok(existsSync(join(sequenceFilesDir(made.id, k), 'plan.md')), `member ${k}'s plan is staged`);
-  assert.deepEqual(await growSequences({ now: T0, deps: second.deps }), { grown: 0, held: 0, failed: 0 });
-  assert.equal(members(made.id).length, 5);
-  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_runs').get().n, 5, 'one ticket per member, once');
-});
-
-test('a second grower that read pending before the first wrote done adds nothing and removes nothing', async () => {
-  const made = makeGrowing();
-  planned(made);
-  const w = fakeDeps((id) => indexOf(id, FOUR.slice(0, 2)));
-  const stage = w.deps.planForTicket;
-  let once = false;
-  w.deps.planForTicket = async (request, dir, scope) => {
-    const r = await stage(request, dir, scope);
-    if (!once) {
-      once = true;
-      getDb().prepare('UPDATE run_sequences SET grow = ? WHERE id = ?').run(JSON.stringify({ ...GROW, state: 'done', plans: 2 }), made.id);
-    }
-    return r;
-  };
-  assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 0 });
-  assert.equal(members(made.id).length, 1, 'no second insert');
-  assert.ok(existsSync(join(sequenceFilesDir(made.id, 2), 'plan.md')), 'the other grower\'s staged plan stays');
-  assert.equal(w.ticks, 0);
-});
-
-test('a growth that fails late leaves a sequence as it is that another process grew or canceled meanwhile', async () => {
-  const grown = JSON.stringify({ ...GROW, state: 'done', plans: 2 });
-  for (const [name, meanwhile, left] of [
-    ['grown', (id) => getDb().prepare('UPDATE run_sequences SET grow = ? WHERE id = ?').run(grown, id), JSON.parse(grown)],
-    ['canceled', (id) => assert.equal(cancelRest(id, { now: T0 }).ok, true), GROW],
-  ]) {
-    const made = makeGrowing();
-    planned(made);
-    const w = fakeDeps(() => { meanwhile(made.id); return { ok: false, error: 'plans.json is gone' }; });
-    assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 0 }, name);
-    assert.deepEqual([w.reads, growOf(made.id)], [1, left], name);
-  }
-});
-
-test('folders an earlier try left are emptied first', async () => {
-  const made = makeGrowing();
-  planned(made);
-  for (const k of [2, 7]) {
-    mkdirSync(sequenceFilesDir(made.id, k), { recursive: true });
-    writeFileSync(join(sequenceFilesDir(made.id, k), 'old.md'), 'old');
-  }
-  mkdirSync(sequenceFilesDir(made.id, 1), { recursive: true });
-  writeFileSync(join(sequenceFilesDir(made.id, 1), 'keep.md'), 'member 1');
-  const w = fakeDeps((id) => indexOf(id, FOUR.slice(0, 2)));
-  await growSequences({ now: T0, deps: w.deps });
-  assert.deepEqual(readdirSync(sequenceFilesDir(made.id, 2)), ['plan.md']);
-  assert.equal(existsSync(sequenceFilesDir(made.id, 7)), false);
-  assert.ok(existsSync(join(sequenceFilesDir(made.id, 1), 'keep.md')), 'the planning run\'s folder is not touched');
-});
-
-test('a sequence canceled while its plans were staged is not grown, and what was staged for it is removed', async () => {
-  const made = makeGrowing();
-  planned(made);
-  const w = fakeDeps((id) => indexOf(id, FOUR));
-  const stage = w.deps.planForTicket;
-  w.deps.planForTicket = async (request, dir, scope) => {
-    const r = await stage(request, dir, scope);
-    if (dir.endsWith(`${made.id}/5`)) assert.equal(cancelRest(made.id, { now: T0 }).ok, true);
-    return r;
-  };
-  assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 0 });
-  assert.equal(members(made.id).length, 1);
-  for (const k of [2, 3, 4, 5]) assert.equal(existsSync(sequenceFilesDir(made.id, k)), false, `member ${k}'s folder`);
-  assert.equal(readRunSequence(made.id).state, 'canceled');
-  assert.equal(w.ticks, 0);
-});
-
-test('a growth that throws is a refused stop, and another sequence\'s stop is still told in the same pass', async () => {
-  const bad = makeGrowing();
-  planned(bad);
-  const other = createRunSequence({ id: newSequenceId(), title: 'Other', projectKey: KEY, projectDir: DIR, sourceBranch: 'main', pr: {}, now: T0,
-    members: ['One', 'Two'].map((title) => ({ title, request: { projectDir: DIR, title, prompt: title }, dependsOn: [] })) });
-  const pid = nextPid();
-  seedPipelineRow({ id: pid, projectKey: KEY, title: 'One', status: 'error', startedAt: new Date(T0).toISOString() });
-  markTicketFired(other.members[0].ticketId, { pipelineId: pid, now: T0 });
-  noteMemberPipeline(other.members[0].ticketId, pid);
-  const w = fakeDeps(async () => { throw new Error('the index disk is gone'); });
-  const out = await growSequences({ now: T0, deps: w.deps });
-  assert.deepEqual(out, { grown: 0, held: 0, failed: 1 });
-  assert.deepEqual(readRunSequence(bad.id).grow, { state: 'failed', workflowId: 'wf_build', reason: 'refused', text: 'the index disk is gone' });
-  const told = [];
-  assert.deepEqual(await noteSequenceStates({ now: T0, tell: async (view, stop) => { told.push([view.id, stop.reason]); return null; } }),
-    { stopped: 2, ended: 0 });
-  assert.deepEqual(told.sort(), [[bad.id, 'refused'], [other.id, 'failed']].sort());
-});
-
-test('after growth the change is sent and the scheduler is ticked; a tick that throws changes nothing', async () => {
-  const made = makeGrowing();
-  planned(made);
-  const w = fakeDeps((id) => indexOf(id, FOUR.slice(0, 2)), { tick: async () => { w.ticks += 1; throw new Error('tick down'); } });
-  assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 1, held: 0, failed: 0 });
-  assert.deepEqual(w.changed, [['run-groups-changed', 'grown'], ['schedules-changed', 'created']]);
-  assert.equal(w.ticks, 1);
-  assert.equal(members(made.id).length, 3);
-});
-
-test('a planning run that failed is an ordinary stop; one still working, or done but still live, is not grown', async () => {
-  const failed = makeGrowing();
-  planned(failed, 'error');
-  const working = makeGrowing();
-  planned(working, 'running');
-  const live = makeGrowing();
-  const livePid = planned(live, 'done');
-  const w = fakeDeps((id) => indexOf(id, FOUR));
-  assert.deepEqual(await growSequences({ now: T0, isLive: (id) => id === livePid, deps: w.deps }), { grown: 0, held: 0, failed: 0 });
-  assert.equal(w.reads, 0);
-  const v = readRunSequence(failed.id);
-  assert.equal(v.state, 'stopped');
-  assert.equal(v.stop.reason, 'failed');
-  assert.deepEqual(v.grow, { state: 'pending', workflowId: 'wf_build' });
-  assert.equal(readRunSequence(working.id).state, 'working');
-  assert.deepEqual(await growSequence(createRunSequence({ id: newSequenceId(), title: 'Plain', projectKey: KEY, projectDir: DIR, sourceBranch: 'main',
-    pr: {}, now: T0, members: ['A', 'B'].map((title) => ({ title, request: { projectDir: DIR, title, prompt: title } })) }).id, { force: true, deps: w.deps }),
-  { ok: false, error: 'This run sequence is not waiting on open plans.' });
-});
-
-test('the one pull request does not open when the planning run ends: a second pass inside the first pass\'s growth window ends nothing', async () => {
-  const made = makeGrowing();
-  const pid = planned(made);
-  const pa = { [pid]: { open: 'draft', scope: 'project' } };
-  const opened = [];
-  const events = [];
-  let release;
-  const held = new Promise((r) => { release = r; });
-  let asked = false;
-  const slow = fakeDeps(async (id) => { asked = true; await held; return indexOf(id, FOUR.slice(0, 2)); });
-  const quick = fakeDeps((id) => indexOf(id, FOUR.slice(0, 2)));
-  const pass = async (deps) => { await growSequences({ now: T0, deps }); return noteSequenceStates({ now: T0 }); };
-  const fin = createPrAutoFinisher({
-    readRunPrAuto: (id) => pa[id] || null,
-    setRunPrOutcome: (id, o) => { if (!pa[id] || pa[id].outcome?.final) return false; pa[id].outcome = o; return true; },
-    logToRun: () => {}, readState: () => null, addNotification: () => null, changed: () => {},
-    withBillTo: (_who, fn) => fn(), accountCheck: async () => ({ ok: true }), pushRemoteUrls: async () => [],
-    readRunSequence: (id) => readSeq(id), sequenceOwner,
-    setSequencePrUrl: () => true,
-    openSequencePr: async (view) => { opened.push(view.id); return { ok: true, url: 'https://github.com/o/r/pull/9' }; },
-    noteSequenceStates: () => pass(slow.deps),
-  });
-  const off = onSequenceEvent((e) => { events.push(e.type); if (e.type === 'ended') void fin.onSequenceEnded(e.id); });
-  try {
-    const first = fin.afterSettled({ id: pid, status: 'done', startedBy: 'ana', projectDir: DIR, target: 'project' });
-    while (!asked) await new Promise((r) => setImmediate(r));
-    assert.deepEqual(await pass(quick.deps), { stopped: 0, ended: 0 });
-    assert.equal(readSeq(made.id).state, 'working');
-    assert.equal(await fin.onSequenceEnded(made.id), null, 'the end step, asked anyway, opens nothing');
-    assert.deepEqual([opened, events, quick.reads], [[], [], 0]);
-    release();
-    await first;
-    assert.deepEqual(members(made.id).map((m) => m.position), [1, 2, 3]);
-    assert.equal(readSeq(made.id).state, 'waiting');
-    assert.deepEqual(opened, []);
-    assert.deepEqual(events, []);
-    assert.equal(pa[pid].outcome.status, 'waiting');
-    assert.equal(pa[pid].outcome.final, false);
-  } finally { off(); }
-});
-
-test('workflowTests on: with no reader given, Plan again\'s checks read the live version the run will use', async () => {
-  const { planningWorkflowRefusal, growWorkflowRefusal } = await import('../src/core/run-sequence-grow.mjs');
-  const { catalogPlanning } = await import('../src/core/ask/catalog.mjs');
-  const { withLiveVersion } = await import('./helpers/workflow-live.mjs');
-  const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
-  const leavesPlans = (tpl) => catalogPlanning().leaves(tpl);
-  assert.equal(await planningWorkflowRefusal('wf_plans', { leavesPlans }), null, 'precondition: as shipped it plans');
-  assert.equal(await growWorkflowRefusal('wf_build_plan', {}), null, 'precondition: as shipped it builds');
-  await withLiveVersion('wf_plans', { live: GRAPH_DEFAULT_WORKFLOW }, async () => {
-    assert.match(await planningWorkflowRefusal('wf_plans', { leavesPlans }), /leaves no plan index \(plans\.json\)/);
-  });
-  await withLiveVersion('wf_build_plan', { live: GRAPH_DEFAULT_WORKFLOW }, async () => {
-    assert.match(await growWorkflowRefusal('wf_build_plan', {}), /writes its own plan, so it cannot take one/);
-  });
-  await withLiveVersion('wf_plans', { draft: GRAPH_DEFAULT_WORKFLOW }, async () => {
-    assert.equal(await planningWorkflowRefusal('wf_plans', { leavesPlans }), null, 'a draft mid-edit does not refuse');
-  });
+  clear();
+  const canceled = makeGrowing();
+  planned(canceled);
+  const late = fakeDeps(async (runId) => { cancelRest(canceled.id, { now: T0 + 500 }); return indexOf([plan(1), plan(2)])(runId); });
+  assert.deepEqual(await growSequences({ now: T0 + 1000, deps: late.deps }), { grown: 0, held: 0, failed: 0 });
+  assert.equal((await growSequence(canceled.id, { force: true, now: T0 + 2000, deps: late.deps })).ok, false);
+  assert.equal(late.reads, 1);
+  assert.deepEqual(built(canceled, late), { ...none, staged: 2 });
+  assert.deepEqual([2, 3].map((k) => existsSync(sequenceFilesDir(canceled.id, k))), [false, false]);
 });

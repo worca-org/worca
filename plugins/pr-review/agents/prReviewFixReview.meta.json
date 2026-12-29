@@ -1,0 +1,43 @@
+{
+  "key": "prReviewFixReview",
+  "metaVersion": 2,
+  "displayName": "PR review: check the resolution",
+  "description": "Reads the resolved files and says whether both sides' changes survive and no marker is left.",
+  "domain": "coding",
+  "agentFile": "prReviewFixReview.md",
+  "runnerType": "verifier",
+  "mockRole": "reviewer",
+  "needsRepo": true,
+  "wantsRequest": true,
+  "progressStage": "review",
+  "promptHints": "Check that every conflicted file keeps both sides' changes, has no conflict marker left, and that the summary lists each file.",
+  "verdict": {
+    "filename": "impl-review-cycle{cycle}.json"
+  },
+  "inputs": [
+    {
+      "id": "plan",
+      "type": "md"
+    },
+    {
+      "id": "done",
+      "type": "void",
+      "required": false,
+      "as": "worktree"
+    }
+  ],
+  "outputs": [
+    {
+      "id": "review",
+      "type": "md",
+      "when": "blocking",
+      "filename": "{base}-impl-review.md",
+      "store": "project"
+    },
+    {
+      "id": "pass",
+      "type": "void",
+      "when": "clean"
+    }
+  ]
+}

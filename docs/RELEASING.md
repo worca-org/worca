@@ -271,11 +271,11 @@ tag. `docs:publish` warns when the newest stable tag has no changelog entry.
 - **The tag publishes on dev CI's verdict.** The workflow's first job,
   `ci-verdict` (`tools/release-ci-verdict.mjs`), checks that the tagged commit
   changes only the version (`package.json` and `npm-shrinkwrap.json`) and that
-  ci.yml's push run on its parent passed. Then the release skips its own test
-  shards and publishes in a few minutes. A parent whose CI is still running is
+  ci.yml's push run on its parent passed. Then the release skips its own tests
+  and publishes in a few minutes. A parent whose CI is still running is
   waited for, up to 45 minutes. A parent whose CI **failed** stops the release:
   fix dev and tag a new version. Anything else (more than the version changed,
-  no dev run on the parent) runs the release's own 8 test shards, as before.
+  no dev run on the parent) runs the release's own tests.
   So tag the version bump on top of a dev commit, not a commit with other changes.
 - **Push the tag explicitly, and make it annotated.** `git push` alone pushes
   no tags, and `--follow-tags` pushes *only annotated* ones, so `git tag <name>`
@@ -297,7 +297,7 @@ tag. `docs:publish` warns when the newest stable tag has no changelog entry.
 
 - **npm package.** `prepack` (`node tools/build-extension.mjs --pack`) builds the three production extension
   builds into `extension/dist/{chrome,edge,firefox}/`, and `files` ships exactly those. The extension source,
-  `e2e/`, `*-test` builds and zips are never packed (`test/extension-packaging.test.mjs`). `--pack` refuses to
+  `e2e/`, `*-test` builds and zips are never packed. `--pack` refuses to
   run while `WORCA_EXT_PORT` or `WORCA_EXT_BASE_URL` is set, so a packed build always tries the default address.
   The publish job builds and checks the list (`tools/check-pack.mjs --require-extension`) before `npm publish`.
   `npm ci` must keep installing devDependencies there (esbuild).
@@ -383,7 +383,7 @@ previously working pipeline breaks.
 | **Moving the job into a GitHub Environment** | Add the environment name to the trusted publisher config; leaving it blank while the job declares one fails the OIDC exchange. |
 | **Adding another package** | A full pass of §3; new tag prefix, new workflow, new bootstrap, new trusted publisher registration. Nothing is inherited from a sibling package. |
 | **Publishing a package in a subdirectory** | Set `repository.directory`, and give the workflow steps a `working-directory`. |
-| **npm/Node upgrade in CI** | Trusted Publishing needs npm >= 11.5.1 (bundled with Node >= 24.5). The workflow asserts this explicitly rather than failing obscurely at publish time. Only `build-and-publish` runs on Node 24 for this; the release's tests and zips run on Node 22, the `engines` floor dev CI proves, and dev CI also runs the fast tests on Node 24. Raising the floor means moving all of them together. |
+| **npm/Node upgrade in CI** | Trusted Publishing needs npm >= 11.5.1 (bundled with Node >= 24.5). The workflow asserts this explicitly rather than failing obscurely at publish time. Each release job that sets up Node reads `.nvmrc` (24). `ci.yml` runs `npm test` on Node 24 for a pull request, and on 22.19.0 (the `engines` floor), 24 and 26 for a push to `dev`. Raising the floor means changing `engines`, `MIN_NODE` in `src/core/preflight-node.mjs` and that version in `ci.yml` together. |
 | **Adding a maintainer** | npmjs.com → org → members, then grant the team write access to the package. Not needed for CI publishing, which authenticates as the repo, not as a person. |
 | **A release that must go out with the pipeline broken** | Mint a short-lived granular token scoped to the single package, publish locally with `--access public`, revoke it immediately. Do not add a long-lived `NPM_TOKEN` secret to the repo. |
 | **Deprecating a bad version** | `npm deprecate @worca/app@<version> "<reason>"`. Prefer this to unpublishing; it warns installers without breaking anyone already pinned. |

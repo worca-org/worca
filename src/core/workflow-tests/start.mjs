@@ -6,8 +6,12 @@ import { sweepCopiesBeforeAnyStart } from './project-copy.mjs';
 import { recoverRounds } from './criteria-store.mjs';
 import { sweepBeforeRuns } from './before-run.mjs';
 import { SETUP_TIMEOUT_MS } from './shell-step.mjs';
+import { HINDSIGHT_NAME } from '../../shared/hindsight.mjs';
+import { capabilitiesOf } from '../../shared/workflow-capabilities.mjs';
 
 export { TRY_NEVER_SHIPS_TEXT, TRY_NEEDS_GIT_TEXT, TEST_TRY_PAUSE_TEXT, TEST_TRY_RESUME_TEXT } from '../../shared/workflow-tests/project-text.mjs';
+
+export const SCAN_HAS_NO_TESTS_TEXT = `${HINDSIGHT_NAME} cannot have tests: it scans finished runs of a project`;
 
 export function workflowTestOf(req) {
   return req._workflowTest && typeof req._workflowTest === 'object' ? req._workflowTest : null;
@@ -17,6 +21,7 @@ const tryProjectOf = (workflowTest) => (workflowTest && workflowTest.project && 
 
 export function tryStartRefusal(workflowTest, body) {
   if (!workflowTest) return null;
+  if (capabilitiesOf(body.workflowId).scansRuns) return SCAN_HAS_NO_TESTS_TEXT;
   const tryProject = tryProjectOf(workflowTest);
   if (!(body.noProject === true
     || (tryProject && typeof tryProject.key === 'string' && PROJECT_KEY_RE.test(tryProject.key)

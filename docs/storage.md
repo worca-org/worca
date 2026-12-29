@@ -82,6 +82,8 @@ project's working tree, so nothing is ever committed to your repo.
                                         started_by: access, header, operator or local; NULL = unknown).
                                         v119: old conflict-resolve runs are backfilled as by: 'resolve' rounds
                                         of the run they fix (branch.roundOf).
+                                        v122: Worca's old memory goes, and the workflow Memory defragment with it
+                                        (see "The old memory (v122)" below).
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends
@@ -106,6 +108,10 @@ project's working tree, so nothing is ever committed to your repo.
                          and the attachments a task source shared;
                          a run given a plan keeps its copy here too, worca-plan-<first 8 of sha256>.md
                          (indexed as kind `plan`, not `extra`; never under a folder named plans/)
+      memory-lines.md    which lines of Worca's memory each agent of the run got
+      memory-fix/        one JSON file per step in which an agent corrected a line
+      finished-runs.md, hindsight-answer.json, hindsight-report.md
+                         a Hindsight scan: what it read, its answer, its report
                          Internal, line-anchored review comments on that diff are DB
                          rows (diff_comments), never files; ask_card_comments carries
                          a proposal's comment ids from propose_run through to launch.
@@ -209,24 +215,12 @@ project's working tree, so nothing is ever committed to your repo.
   policy/
     repos/<owner~repo>/                  git worktree of the project repo, detached at origin/worca-policy
     locks/<owner~repo>.lock              cross-process lock for enable / follow / publish
-  memory/                               agent memory notes: global/ and projects/<projectKey>/
-    .history/<scope>/<snapshot>/        the Memory page's History: the last 20 snapshots of a scope (`global` or
-                                        `projects/<projectKey>`), each a copy of every note it had just before a change
-  team-memory/                          team memory (phases 1a and 1b; projects/ only for projects with memory.team on)
-    projects/<projectKey>/
-      team.json                         last fetched snapshot of origin/worca-memory (what runs and chats load)
-      sync.json  outbox/  inflight/     fetch/push record; queued intents (never note text); intents being pushed
-      status/<name>.json                per-note verdict: pending | deleting | blocked (rule + line, never the value) | shared | kept | held
-      seed.json                         the last seeding (phase 1b): decided notes and their texts before it, for Undo
-      worktree/                         git worktree of the project repo, detached at origin/worca-memory
-    locks/<projectKey>.lock             cross-process lock for flush / refresh / switch-off
-    offers/<projectKey>.json            the one-time "share existing notes" offer: done | dismissed (kept by a switch-off)
-    available/<projectKey>.json         whether origin had worca-memory when the project was added, and the Overview
-                                        line's answer: pending | dismissed | accepted (kept by a switch-off and an unregister)
-  memory-usage/                         memory note usage counts (collect-only; local, never shared): hit / read / edit per
-    projects/<projectKey>.json          note and day (90 days), last 5 repo-relative trigger paths; global.json for global
-    global.json                         notes. Written once per sync-back; a run's hook files sit in
-                                        <pipeline>/memory-loads/<execution>.jsonl until then
+  memory/                               Worca's memory (docs/memory.md): two kinds of lists, folder 0700, files 0600
+    everywhere.md                       the lines for every project, one `- ` line each, at most 40
+    <projectKey>.md                     the lines of one project
+    everywhere.json  <projectKey>.json  beside each list: earlier texts with reason and agent, the runs behind a line,
+                                        which lines no agent may touch, and the last 200 lines taken out
+    .lock                               the cross-process lock for a change
   mcp/                                  the MCP registry: servers for worca only, never written to
                                         ~/.claude.json or .mcp.json; every file mode 0600, written
                                         atomically under mcp/.lock; a file with schema > 1 stops the
@@ -281,7 +275,7 @@ project's working tree, so nothing is ever committed to your repo.
                                         secret vault on, the NT hash is a worca:vault:v1:… reference, and
                                         logout removes its vault entry
   chat-marks.key                        the secret behind the tags Chat's masked text carries (`***#1f3a9c20`; 0600), made on
-                                        first use. Deleting it is safe: a chat then has to read a note or a script again
+                                        first use. Deleting it is safe: a chat then has to read a script again
                                         before it can save it back
   worca-vault.enc                       the encrypted secret vault (AES-256-GCM, 0600; docs/secrets.md); its key is
                                         in the OS key store
@@ -382,7 +376,7 @@ a deleted workflow keeps its examples, and they come back with a workflow saved 
   - auto-resume, and resuming it by hand (409);
   - the Versions page's run counts, the onboarding ticks and Ask's people.
 
-  Its spend stays in `cost_ledger`, so it counts toward the spending limit. A try never mounts memory.
+  Its spend stays in `cost_ledger`, so it counts toward the spending limit. The agents of a try get no lines of Worca's [memory](memory.md).
 - A pretend try (connectors `pretend`) writes, in its pipeline folder:
   - `connectors/<nn>-<server>.json`: the tools each stand-in offers, from the connector's last passing Test;
   - `connector-calls.ndjson`: one line per call a stand-in answered (`{ ts, server, tool, arguments, readOnly }`), what
@@ -540,6 +534,36 @@ Each member's ticket is an ordinary `scheduled_runs` row; member 2 and on carry 
 state (waiting, working, needs you, stopped, done, canceled) is read from these rows and its runs, never stored. Its files live in
 `sequences/<id>/` (above).
 
+### The old memory (v122)
+
+The first start of this version deletes Worca's old memory for good, without a copy. No table and no column is added.
+`store_meta` holds one row about it, `memory-fresh-start`:
+
+- `state` is `pending` until the old files were removed once, then `removed`, and `done` when a server has looked a second
+  time.
+- `left` lists each path that could not be removed, with the reason. Every start of the server and `worca doctor` try those
+  again.
+
+What goes, always by these names and never by "everything in the folder":
+
+| Path | What it was |
+|---|---|
+| `memory/global/`, `memory/projects/`, `memory/.state/`, `memory/.history/`, `memory/.proposals/` | the notes, their history, and notes that waited for approval |
+| `team-memory/`, `memory-usage/`, `ask/memory/` | the local copy of a team's notes, the counts of loaded notes, the chat's copies |
+| `memory/`, `memory-loaded/`, `memory-loads/` and `memory.json` in the folder of each old run | that run's copies |
+| `.claude/rules/worca/` in checkouts of runs that still exist | the notes placed there; a folder of that name that belongs to your repository stays |
+| `store/<projectKey>/house-brief.json` | a cache for reviews; Worca builds it again |
+| `scheduled/<id>/` of the schedules and planned runs of Memory defragment | their stored files |
+
+Everything else stays, and so does the branch `worca-memory` in your repositories. A database from a backup made before this
+version runs all of it again. That does no harm to the new lists, which use other names.
+
+### Hindsight's row
+
+`store_meta` holds one row per project for [Hindsight](memory.md#hindsight), `hindsight:<projectKey>`: which finished runs were
+read or count as read (`seen`), when the last scan was and what it did (`last`), and the weekly schedule Worca made
+(`weekly`). When the schedule was deleted, this row keeps Worca from making it again.
+
 ## Resolution rules
 
 - **`<worcaHome>`** = `<base>/.worca-cc`, where `<base>` is `WORCA_HOME` if
@@ -570,6 +594,42 @@ sidebar (and `GET /api/history`) lists live, scheduled and finished runs across
 every project on the machine, backed by indexed SQL queries.
 
 ![Runs page: runs from nimbus-crm, lumen-docs and nimbus-web grouped by project, one scheduled and one stopped, with the finished run Paginate the search endpoint open: Ready to ship, 17m 2s, $3.65, +29 −2 across 4 files](screenshots/history.png)
+
+### Which copies of Worca may open your data
+
+Your real data is `~/.worca-cc` in the home folder of your system user, plus `<root>/.worca-cc` when the `settings.json` there
+names a Worca root folder. Another `HOME` does not change that. Worca works out once per process what kind of copy it is
+(`codeCopy()` in `src/core/home.mjs`). The first line that fits counts:
+
+| Where the code lies | Kind | Opens your real data |
+|---|---|---|
+| In your data folder, but not in its `projects/`, or in a `.worca-cc/worktrees/` | a run's folder | no |
+| In a temp folder | a copied checkout | no |
+| `.git` is a file | a linked worktree | no |
+| `.git` is a folder, and `origin` is a local folder | a copied checkout | no |
+| `.git` is a folder | a clone | yes |
+| No `.git`, but a `test/` folder | a copied checkout | no |
+| Anything else: npm, npx, Docker | an installed Worca | yes |
+
+A copy that may not open your real data says so in one sentence and ends with exit code 1 (`REAL_DATA_REFUSED`). It also
+leaves the real `settings.json` as it is: it may read it, but not write it or change its permissions. Give it a throwaway
+home, or start the UI with `npm start --scratch`:
+
+```bash
+HOME=/tmp/worca-try WORCA_HOME=/tmp/worca-try WORCA_SETTINGS_FILE=/tmp/worca-try/.worca-cc/settings.json PORT=4400 npm start
+```
+
+A throwaway home may lie inside `~/.worca-cc`: only the data folder itself is refused. A throwaway home is refused too when a
+file or folder in it is a link to one in your real data, for example a linked `worca-cc.db`. The sentence names the link: remove
+it, or take another folder. No variable and no flag switches this off.
+
+Known limits:
+
+- A second ordinary clone from GitHub counts as a clone, so it opens your real data.
+- A home you moved for good with `WORCA_HOME`, `HOME` or `WORCA_SETTINGS_FILE` looks like a throwaway one, so it is not protected.
+- Links deeper inside a throwaway home are not looked at, for example one in its `store/`.
+- Refused, although they may be meant well: a tool that unpacks a package into the temp folder to run it (`bunx`), a downloaded
+  source archive, a clone of a local mirror, a git submodule, and a checkout made with `--separate-git-dir`.
 
 ## First-launch migration
 

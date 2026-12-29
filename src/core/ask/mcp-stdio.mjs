@@ -8,7 +8,6 @@ import { defaultToolDeps } from './tool-deps.mjs';
 import { defaultRunInspectDeps } from './run-inspect-deps.mjs';
 import { defaultWorktreeDeps } from './worktree-deps.mjs';
 import { defaultShowFilesDeps } from './show-files-deps.mjs';
-import { defaultMemoryDeps } from './memory-deps.mjs';
 import { defaultScriptDeps } from './script-deps.mjs';
 import { defaultCommentDeps } from './comment-deps.mjs';
 import { defaultWorkflowDeps } from './workflow-deps.mjs';
@@ -34,6 +33,9 @@ import { defaultBranchDeps } from './branch-deps.mjs';
 import { SURFACES } from './surfaces.mjs';
 import { defaultChatActionDeps } from './chat-action-deps.mjs';
 import { gitAvailable, gitState } from '../git-available.mjs';
+import { getDb } from '../db.mjs';
+import { worcaHome } from '../home.mjs';
+import { leaveFilesToOthers } from '../memory/fresh-start.mjs';
 import { defaultRunChangesDeps } from './run-changes-deps.mjs';
 import { defaultWidgetDeps } from './widget-deps.mjs';
 import { runEventToolDeps } from './run-events.mjs';
@@ -54,7 +56,7 @@ export function turnOriginOf(v) {
   return v === 'person' || v === 'event' || v === 'run-event' ? v : 'event';
 }
 
-export function createAskToolServer({ threadId, reader = null, signal, write, log, env = process.env, extraDeps = {}, turnOrigin = null }) {
+export function createAskToolServer({ threadId, reader = null, signal, write, log, env = process.env, extraDeps = {}, turnOrigin = null, answered = null }) {
   const bundles = [
     {
       gitAvailable,
@@ -63,7 +65,6 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
     defaultRunInspectDeps(),
     defaultWorktreeDeps({ threadId }),
     defaultShowFilesDeps({ threadId }),
-    defaultMemoryDeps({ threadId }),
     defaultScriptDeps({ threadId, signal }),
     defaultCommentDeps(),
     defaultWorkflowDeps({ threadId, signal, env }),
@@ -95,6 +96,7 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
   const deps = Object.assign({}, ...bundles);
   deps.toolFamilies = allToolFamilies(bundles.flatMap((b) => (b && Array.isArray(b.toolFamilies) ? b.toolFamilies : [])));
   deps.turnOrigin = turnOriginOf(turnOrigin ?? env.WORCA_ASK_TURN);
+  deps.answered = answered ?? env.WORCA_ASK_ANSWERED === '1';
   Object.assign(deps, runEventToolDeps());
   return createRpcServer({
     tools: createAskTools(deps),
@@ -139,6 +141,9 @@ export async function main({ argv = process.argv.slice(2), env = process.env, st
     return relayMain({ url: relay, token: String(env.WORCA_ASK_RELAY_TOKEN || ''), stdin, stdout });
   }
   if (home) env.WORCA_HOME = home;
+  try { worcaHome(); } catch (err) { if (err?.code === 'REAL_DATA_REFUSED') throw err; }
+  leaveFilesToOthers();
+  try { getDb(); } catch {}
   const threadId = thread || env.WORCA_ASK_THREAD_ID || null;
   await resolveChildGit(env);
   const life = new AbortController();
@@ -157,6 +162,9 @@ export async function main({ argv = process.argv.slice(2), env = process.env, st
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().then(
     () => process.exit(0),
-    (err) => { process.stderr.write(`[ask-mcp] fatal: ${err && err.stack ? err.stack : err}\n`); process.exit(1); },
+    (err) => {
+      process.stderr.write(err?.code === 'REAL_DATA_REFUSED' ? `${err.message}\n` : `[ask-mcp] fatal: ${err && err.stack ? err.stack : err}\n`);
+      process.exit(1);
+    },
   );
 }

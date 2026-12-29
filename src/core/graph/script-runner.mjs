@@ -103,8 +103,7 @@ export function buildEnvelope(ctx) {
     if (!p) continue;
     outs[p.id] = { type: p.type, path: p.type === 'void' ? null : (outputs[p.id]?.path ?? null) };
   }
-  const detached = Boolean(ctx.runRoot) && Boolean(ctx.workspace);
-  const repos = detached && Array.isArray(ctx.repos) && ctx.repos.length
+  const repos = ctx.workspace && Array.isArray(ctx.repos) && ctx.repos.length
     ? ctx.repos.map((r) => ({ key: r.projectKey, dir: r.dir, ...(r.checkpointRef ? { checkpointRef: r.checkpointRef } : {}),
       ...(r.workMode === 'folder' ? { workMode: 'folder', changesPatch: r.changesPatch ?? null } : {}) }))
     : null;
@@ -132,6 +131,8 @@ export function buildEnvelope(ctx) {
       execEnv: ctx.execEnv?.remote ? ctx.execEnv.kind : null,
       mock: Boolean(mockEnabled(ctx.claudeOpts)),
       bench: Boolean(ctx.bench),
+      writesOutputs: true,
+      ...(ctx.claudeOpts?.confineReads === true ? { confineReads: true } : {}),
       ...(ctx.testConnectors === 'pretend' || ctx.testConnectors === 'real'
         ? { test: { connectors: ctx.testConnectors, ...(ctx.tryGuard ? { guard: ctx.tryGuard } : {}) } }
         : ctx.bench && ctx.tryGuard ? { test: { guard: ctx.tryGuard } } : {}),
@@ -162,6 +163,8 @@ export function envForShell(envelope, baseEnv = process.env) {
   env.WORCA_GIT = gitAvailable() ? '1' : '0';
   if (c.workMode === 'none' && c.cwd) env.GIT_CEILING_DIRECTORIES = [dirname(c.cwd), env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter);
   if (c.bench) env.WORCA_BENCH = '1'; else delete env.WORCA_BENCH;
+  if (c.confineReads === true) env.WORCA_CONFINE_READS = '1'; else delete env.WORCA_CONFINE_READS;
+  if (c.writesOutputs === true) env.WORCA_WRITES_OUTPUTS = '1'; else delete env.WORCA_WRITES_OUTPUTS;
   if (c.test && (c.test.connectors === 'pretend' || c.test.connectors === 'real')) {
     env.WORCA_TEST = '1';
     env.WORCA_TEST_CONNECTORS = c.test.connectors;

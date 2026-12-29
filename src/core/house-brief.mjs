@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { writeJsonAtomic } from './json-atomic.mjs';
 import { projectStorePath } from './store.mjs';
 import { readRegularTextSync } from './regular-file.mjs';
-import { listMemory, readMemory, memoryRoot, projectScope } from './memory-store.mjs';
+import { readList } from './memory/list.mjs';
+import { isNoProjectKey } from '../shared/no-project.mjs';
 import { listMemberFiles, readText, isTestPath } from './workspace-map/files.mjs';
 import { proseWords } from '../shared/human-estimate.mjs';
 import { parseJsonOr } from './json-file.mjs';
@@ -20,7 +21,6 @@ const SOURCE_MAX_BYTES = 4 * 1024 * 1024;
 
 export const SECTIONS = Object.freeze([
   { kind: 'pinned', title: 'Pinned', trim: false },
-  { kind: 'known-bugs', title: 'Known bugs (memory traps)', trim: true },
   { kind: 'claude-md', title: 'Project instructions (CLAUDE.md)', trim: true },
   { kind: 'memory', title: 'Memory', trim: true },
   { kind: 'plans', title: 'Open specs (plans/)', trim: true },
@@ -44,12 +44,9 @@ export function flat(s, max = LINE_MAX_CHARS) {
 }
 const firstSentence = (s) => { const t = flat(s); const m = /^(.+?[.;])(\s|$)/.exec(t); return m ? m[1] : t; };
 
-const BUG_KINDS = new Set(['trap', 'defect-class']);
-const BUG_NAME_RE = /(^|[-_.])(traps?|defects?|defect-class(es)?)($|[-_.])/i;
-const BUG_TEXT_RE = /\b(traps?|defect class(es)?)\b/i;
-export function isKnownBugMemory({ name = '', description = '', extra = {} } = {}) {
-  if (BUG_KINDS.has(String(extra?.kind || '').toLowerCase())) return true;
-  return BUG_NAME_RE.test(name) || BUG_TEXT_RE.test(description || '');
+function memoryLines(where) {
+  if (!where || isNoProjectKey(where)) return [];
+  try { return readList(where).lines.map(({ text }) => flat(text)); } catch { return []; }
 }
 
 const WORCA_BLOCK_RE = /<!-- worca-cc:context:begin[^>]*-->[\s\S]*?<!-- worca-cc:context:end -->/g;
@@ -166,19 +163,16 @@ export function planLine(rel, text) {
   return flat(one ? `${flat(title, 120)} — ${one} (${rel})` : `${flat(title, 120)} (${rel})`);
 }
 
-export async function collectHouseBriefSources({ projectKey, projectDir, root = memoryRoot() }) {
+export async function collectHouseBriefSources({ projectKey, projectDir, memory = true }) {
   const lines = Object.fromEntries(SECTIONS.map((s) => [s.kind, []]));
   const groups = new Map();
   const note = (kind, path, hash) => { if (!groups.has(kind)) groups.set(kind, []); groups.get(kind).push(`${path}\t${hash}`); };
 
-  if (projectKey) {
-    const scope = projectScope(projectKey);
-    for (const entry of await listMemory(root, scope, { forAgents: true })) {
-      const file = await readMemory(root, scope, entry.name);
-      const line = flat(entry.description ? `${entry.name} — ${entry.description}` : entry.name);
-      lines[isKnownBugMemory({ ...entry, extra: file?.meta?.extra }) ? 'known-bugs' : 'memory'].push(line);
-      note('memory', `memory/${entry.name}.md`, entry.hash);
-    }
+  for (const where of memory ? [projectKey, 'everywhere'] : []) {
+    const kept = memoryLines(where);
+    if (!kept.length) continue;
+    lines.memory.push(...kept);
+    note('memory', `memory/${where}.md`, sha1(kept.join('\n')));
   }
 
   const dir = typeof projectDir === 'string' && projectDir && existsSync(projectDir) ? projectDir : null;
@@ -286,17 +280,17 @@ export function writeHouseBriefPins(projectKey, input) {
 }
 export function readHouseBrief(projectKey) { return readJson(briefPath(projectKey)); }
 
-export async function ensureHouseBrief({ projectKey, projectDir, force = false, now = () => new Date(), root = memoryRoot(), budget = HOUSE_BRIEF_WORD_BUDGET }) {
+export async function ensureHouseBrief({ projectKey, projectDir, memory = true, force = false, now = () => new Date(), budget = HOUSE_BRIEF_WORD_BUDGET }) {
   const pinned = readHouseBriefPins(projectKey);
   const pinsHash = sha1(pinned.join('\n'));
-  const { lines, groups, sourceHash } = await collectHouseBriefSources({ projectKey, projectDir, root });
-  const stored = readHouseBrief(projectKey);
+  const { lines, groups, sourceHash } = await collectHouseBriefSources({ projectKey, projectDir, memory });
+  const stored = memory ? readHouseBrief(projectKey) : null;
   if (!force && stored?.version === 1 && stored.sourceHash === sourceHash && stored.pinsHash === pinsHash && stored.budget === budget) {
     return { ...stored, pinned, rebuilt: false };
   }
   const readAt = now().toISOString();
   const { text, words, trimmed } = renderHouseBrief(lines, pinned, { budget });
   const record = { version: 1, builtAt: readAt, sourceHash, pinsHash, budget, brief: text, words, trimmed, sources: groups.map((g) => ({ ...g, readAt })) };
-  writeJsonAtomic(briefPath(projectKey), record);
+  if (memory) writeJsonAtomic(briefPath(projectKey), record);
   return { ...record, pinned, rebuilt: true };
 }

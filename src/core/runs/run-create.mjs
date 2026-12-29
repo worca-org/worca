@@ -222,7 +222,7 @@ export async function createPipeline(projectDir, opts = {}) {
   const {
     prompt, promptFile, extras = [], title, isTest = false,
     promptText: precomputed = null, sourceType = null, sourceMeta = null,
-    guardrailsId = null, startedBy = null, startedBySource = null, prWatchRunId = null, tags = [], labels = [], runSetup = null, prAuto = null, rerunOf = null, planRef = null,
+    guardrailsId = null, startedBy = null, startedBySource = null, prWatchRunId = null, tags = [], labels = [], runSetup = null, prAuto = null, rerunOf = null, planRef = null, extrasNames = null,
     workspaceKey = null, workspaceId = null, workspaceName = null,
     workspaceDescription = '', projects = null,
   } = opts;
@@ -297,7 +297,7 @@ export async function createPipeline(projectDir, opts = {}) {
   }
 
   // Why: The row must be there first: recordArtifact hides the database error, and the files are never listed.
-  await writeState(dir, state, { prWatchRunId, runSetup, prAuto, isTest, rerunOf, planRef, extrasNames: [...new Set(copiedExtras.map((rel) => basename(rel)))] });
+  await writeState(dir, state, { prWatchRunId, runSetup, prAuto, isTest, rerunOf, planRef, extrasNames: extrasNames ?? [...new Set(copiedExtras.map((rel) => basename(rel)))] });
   insertRunTags(id, tags);
   insertRunLabels(id, labels);
   recordArtifact(id, 'prompt', 'prompt.md');

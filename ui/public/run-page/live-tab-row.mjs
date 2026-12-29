@@ -2,7 +2,6 @@ import { openQuestion } from '../../../src/shared/run-status.mjs';
 import { sessionsTabVisible, sessionsBadge } from '../run-sessions-view.mjs';
 import { isGitRun, isFolderRun, isNoProjectRun, workModeOf } from '../run-kind.mjs';
 import { changesCounts } from '../folder-changes.mjs';
-import { memoryChanged } from '../results-view.mjs';
 import { gitOnlyResults } from '../history/diff-tab.mjs';
 import { RD_TERMINAL, isGraphRun, isLive, isTerminalStatus } from '../runs/step-model.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
@@ -25,7 +24,7 @@ export const RD_WORKFLOW_ICON = '<svg width="15" height="15" viewBox="0 0 24 24"
 
 export function createLiveTabRow({ deps }) {
   const {
-    buildRdWorkflow, buildRdQa, buildRdTask, buildRdOverview, rdMemoryRows, buildRdMemory, buildRdActions, buildRdDiff, buildRdChanges,
+    buildRdWorkflow, buildRdQa, buildRdTask, buildRdOverview, buildRdActions, buildRdDiff, buildRdChanges,
     rdFolderMembers, buildRdArtifacts, rdFolderChanges, initDetailTabs, detailTabsOf, destroyGraphMounts, trimLogDom, appendLogRec,
     schedulePinToBottom, buildLogFilterBar, stepModelByNode, stepModelPillHtml, hdCurrentRecord, focusLogExecution, runDecorFor,
     paintActionsHeaders, MAX_LOG_LINES, historyDetail, hdScreenHash, setHdMode, cloneLogViewSeg, applyRunLogFilter, rdScreenHash, setRdMode,
@@ -62,12 +61,6 @@ export function createLiveTabRow({ deps }) {
       },
       visible: () => true,
       build: (sec, ctx) => buildRdArtifacts(sec, ctx),
-    },
-    {
-      key: 'memory', label: 'Memory', menuIcon: 'brain', icon: HD_TAB_ICONS.memory, level: 'advanced',
-      badge: (ctx) => { const n = memoryChanged(rdMemoryRows(ctx.run)); return n ? String(n) : null; },
-      visible: (ctx) => memoryChanged(rdMemoryRows(ctx.run)) > 0,
-      build: (sec, ctx) => buildRdMemory(sec, ctx),
     },
     {
       key: 'actions', label: 'Actions', menuIcon: 'play', icon: HD_TAB_ICONS.actions, level: 'advanced', needsGit: true,
@@ -135,7 +128,7 @@ export function createLiveTabRow({ deps }) {
   function ensureRdTabs(screen, r) {
     if (!screen || !r) return;
     const mode = workModeOf(r);
-    const sig = `${mode}|${rdFolderMembers(r).map((m) => m.memberKey).join(',')}${sessionsTabVisible(r) ? '|sessions' : ''}${memoryChanged(rdMemoryRows(r)) > 0 ? '|memory' : ''}`;
+    const sig = `${mode}|${rdFolderMembers(r).map((m) => m.memberKey).join(',')}${sessionsTabVisible(r) ? '|sessions' : ''}`;
     const built = !!screen.querySelector('.rd-tab');
     if (built && screen.dataset.tabsMode === sig) return;
     let open = '';

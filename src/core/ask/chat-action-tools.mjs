@@ -17,7 +17,7 @@ export function chatActionToolFamily({ deps, SCHEMA, str, parseJson, UUID_RE, As
 
   const defs = [
     { name: 'list_settings',
-      description: 'Read the settings you can change, with their current values: scope "user" (this machine\'s Settings — General, Runs, Chat, Memory, and the engine and model slots) or "project" (one project\'s overrides: projectKey, or the pinned project). Each row: id, label, group, value (as the user reads it), stored (its stored form; null = the default, or inherited for a project), allowed. query keeps ids or labels containing it. Credentials, keys, tokens, folders, commands, Away mode settings, team policy and metrics, plugins and guardrail sets are never listed (`excluded` names them). Read-only.',
+      description: 'Read the settings you can change, with their current values: scope "user" (this machine\'s Settings — General, Runs, Chat, and the engine and model slots) or "project" (one project\'s overrides: projectKey, or the pinned project). Each row: id, label, group, value (as the user reads it), stored (its stored form; null = the default, or inherited for a project), allowed. query keeps ids or labels containing it. Credentials, keys, tokens, folders, commands, Away mode settings, team policy and metrics, plugins and guardrail sets are never listed (`excluded` names them). Read-only.',
       inputSchema: SCHEMA.obj({ scope: SCHEMA.s('user (default) | project'), projectKey: SCHEMA.s('project key for scope project (default: the pinned project)'),
         query: SCHEMA.s('keep ids or labels containing this text') }) },
     { name: 'change_setting',

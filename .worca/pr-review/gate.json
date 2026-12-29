@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "tests": {"ask":false},
+  "skip": {"docsOnly":true,"paths":[],"maxChangedLines":0},
+  "size": {
+    "ignore": ["test/**","docs/**","plans/**","**/*.md","**/*shrinkwrap*","**/*lock*.{json,yaml,yml}"],
+    "bands": [
+      {"name":"small","max":200},
+      {"name":"medium","max":600},
+      {"name":"large","max":1500},
+      {"name":"very large"}
+    ]
+  },
+  "liveCheck": {"paths":["ui/public/**","**/*.{css,scss,html,jsx,tsx,vue,svelte}","public/**","assets/**","static/**"],"ignore":[".github/**","docs/**","test/**","tests/**"]},
+  "reviewers": {
+    "security": {"always":true},
+    "core": {"always":true},
+    "tests": {"always":true},
+    "design": {"paths":["ui/public/**","extension/**","src/core/index-html.mjs"]}
+  },
+  "questions": [
+    {"id":"deps-without-lock","lens":"security","when":["**/package.json","**/requirements*.txt","**/pyproject.toml","**/go.mod","**/Cargo.toml","**/Gemfile"],"unless":["**/package-lock.json","**/npm-shrinkwrap.json","**/yarn.lock","**/pnpm-lock.yaml","**/Cargo.lock","**/go.sum","**/poetry.lock","**/Gemfile.lock","**/composer.lock"],"text":"A dependency manifest changed but no lockfile did. Is the new version range intended, and will installs stay reproducible?"},
+    {"id":"ci-changed","lens":"gates","when":[".github/**"],"unless":[],"text":"A CI definition changed. Check the permissions it grants and that every action is pinned by commit hash."},
+    {"id":"review-rules-changed","lens":"security","when":[".worca/pr-review/**"],"unless":[],"text":"This pull request changes the review rules. This review used the base branch copy. Does the new copy loosen a check, a skip rule, a weight or a command that CI runs?"},
+    {"id":"db-migration","lens":"core","when":["src/core/db.mjs"],"unless":[],"text":"src/core/db.mjs changed. If the schema changed: is SCHEMA_VERSION bumped, free of a collision with the base branch, and does an older database still open with its data?"},
+    {"id":"engine-resume","lens":"core","when":["src/core/{orchestrator,run-harness,run-context,failure-policy,drain,limit-resume,stop-paused}.mjs","src/core/graph/**"],"unless":[],"text":"Engine or graph code changed. Does a paused, stopped or twice-started run still resume once, and is a run with new behaviour off byte-identical?"},
+    {"id":"prompt-text","lens":"core","when":["agents/**/*.md","src/core/phases.mjs"],"unless":[],"text":"Prompt or phase text changed. Is opt-in text absent when the option is off?"},
+    {"id":"settings-keys","lens":"core","when":["src/core/{settings,settings-cascade,config}.mjs"],"unless":[],"text":"Is a new settings key validated, defaulted, in the cascade and documented?"},
+    {"id":"package-files","lens":"gates","when":["package.json"],"unless":[],"text":"package.json changed. If \"files\" or dependencies changed: does the tarball still ship what it needs (tools/check-pack.mjs)?"},
+    {"id":"third-party-notices","lens":"security","when":["npm-shrinkwrap.json"],"unless":["THIRD_PARTY_NOTICES.md"],"text":"The lockfile changed. Does a new or vendored dependency need a THIRD_PARTY_NOTICES.md entry?"},
+    {"id":"hosted-identity","lens":"security","when":["src/core/{cf-access,issuer-jwt,remote-access,trusted-proxies}.mjs","docker/**"],"unless":[],"text":"Hosted identity or tunnel setup changed. Are signature, audience, issuer and expiry still checked, and does failure still refuse?"},
+    {"id":"flag-registry","lens":"design","when":["src/shared/flags/registry.mjs"],"unless":[],"text":"The flag registry changed: owner, reviewBy at most 90 days after added, a row in docs/feature-flags.md. Is a flag needed at all?"},
+    {"id":"css-parts","lens":"design","when":["ui/public/**/*.css"],"unless":["ui/public/parts.json"],"text":"CSS changed and ui/public/parts.json did not. If a CSS file is new, style.css will not include it."},
+    {"id":"ui-levels","lens":"design","when":["ui/public/**/*.mjs"],"unless":["docs/ui-levels.md"],"text":"UI changed and docs/ui-levels.md did not. If something user-visible was added, it needs a level and a catalogue row."},
+    {"id":"app-wide-ui","lens":"design","when":["ui/public/shell/*.html","ui/public/shell/self-hosted.css","ui/public/design-system/**","ui/public/{feedback,switch,copy-button,icons,dialog-layout,status-dot,list-keys,list-dom,input-mode,tag-input,ui-level,flags,topnav,router,modal-guard,session-guard}.mjs","ui/public/workflows/menu.mjs","ui/public/question-delegate.mjs","ui/public/chat/question{,-card}.mjs","src/shared/answerer.mjs","src/core/index-html.mjs"],"unless":[],"text":"An app-wide control, token, shell or blocking prompt changed. Are there light and dark screenshots, 290/375 widths and a click-through?"},
+    {"id":"main-surfaces","lens":"design","when":["ui/public/{ask,chat,new-run,runs,getting-started,setup-assistant,ui-levels}/**","ui/public/{ask,chat,chats,run,runs}-*.mjs","ui/public/app.js"],"unless":[],"text":"A main screen changed. Are there screenshots in both themes and a phone width?"}
+  ]
+}

@@ -1,20 +1,16 @@
 import path from 'node:path';
-import process from 'node:process';
-import { createHash } from 'node:crypto';
 import { listRunArtifacts, resolveIndexedArtifactForRow } from '../../src/core/runs/artifact-index.mjs';
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
 import { readPipelineStateById } from '../../src/core/runs/run-lookup.mjs';
-import { readPipelineExtras, appendAuditById } from '../../src/core/runs/run-record.mjs';
+import { readReviewVerdict, appendAuditById } from '../../src/core/runs/run-record.mjs';
 import { getProjectByPath } from '../../src/core/projects.mjs';
 import { modelForJob } from '../../src/core/model-roles.mjs';
 import { auxTextCall } from '../../src/core/title.mjs';
 import { mockEnabled } from '../../src/core/claude-runner.mjs';
 import { budgetStatus, recordUtilityCost } from '../../src/core/cost-budget.mjs';
 import { namingRuns, resolveNamingModel } from '../../src/core/naming.mjs';
-import { asPersonMode, readGithubCredentials } from '../../src/core/github-credentials.mjs';
-import { loadAppConfig, appBotLogin } from '../../src/core/github-app.mjs';
-import { createOwnIdentityResolver } from '../../src/core/automation-identity.mjs';
-import { createGithubIssuePictures, githubLabelOps, newestItems } from '../../src/core/automation-github.mjs';
+import { createGithubOwnIdentity } from '../../src/core/automation-identity.mjs';
+import { createGithubIssuePictures, githubLabelOps, githubReviewOps, githubThreadOps, newestItems } from '../../src/core/automation-github.mjs';
 import { listModels, modelCostConfig } from '../../src/core/config.mjs';
 import { getDb } from '../../src/core/db.mjs';
 import { fetchPullHead } from '../../src/core/git-sync.mjs';
@@ -24,6 +20,8 @@ import { setWatch } from '../../src/core/pr-watch.mjs';
 import {
   createAutomationEngine, listRules as listAutomationRules, forgeOfRepo, TRIAGE_SYSTEM, triagePrompt, parseTriage, mockTriage, CONVERSATION_LIMITS,
 } from '../../src/core/automations.mjs';
+import { REPLY_VERDICT_KINDS, automationNotificationKind, replyFromVerdict } from '../../src/core/automation-reviews.mjs';
+import { runVerdicts } from '../../src/core/pr-post.mjs';
 import { ensureAutomationTemplate, TEMPLATE_FOR_ACTION } from '../../src/core/automation-templates.mjs';
 import { createAzureAutomationHost } from '../../src/core/automation-azure.mjs';
 import { workspaceMembers as prStateMembers, openWorkspaceRunPrs, createPrWithDraftRetry } from '../../src/core/workspace-prs.mjs';
@@ -33,16 +31,7 @@ import { chainBaseBranchesOf } from '../../src/core/scheduler.mjs';
 import { addNotification } from '../../src/core/notifications.mjs';
 
 export function createServerAutomations(ctx) {
-const automationOwnIdentity = createOwnIdentityResolver({
-  source: () => {
-    const c = readGithubCredentials(process.env);
-    const id = createHash('sha256').update([c.mode, c.read || '', c.write || '', process.env.WORCA_GH_APP_ID || '',
-      process.env.WORCA_GH_APP_INSTALLATION_ID || ''].join('|')).digest('hex').slice(0, 16);
-    return { mode: c.mode, asPerson: !!asPersonMode(process.env), id };
-  },
-  userLogin: async (role, repo) => { const r = await ghApi({ role, repo, path: 'user', asPerson: false }); return r.ok ? r.json?.login || null : null; },
-  appLogin: async () => { const cfg = loadAppConfig(process.env); return cfg ? appBotLogin(cfg) : null; },
-});
+const automationOwnIdentity = createGithubOwnIdentity({ ghApi });
 async function automationRemote(projectDir, repo) {
   const rl = await listRemotes(projectDir);
   const hit = rl.ok ? rl.remotes.find((r) => r.forge && String(r.slug || '').toLowerCase() === String(repo).toLowerCase()) : null;
@@ -113,7 +102,6 @@ const automationHost = {
     const r = await ghApi({ repo, path: `repos/${repo}/issues?${q}`, etag });
     return r.ok ? { ok: true, notModified: !!r.notModified, items: Array.isArray(r.json) ? r.json : [], etag: r.etag } : r;
   },
-  getPr: async ({ repo, number }) => { const r = await ghApi({ repo, path: `repos/${repo}/pulls/${Number(number)}` }); return r.ok ? { ok: true, pr: r.json } : r; },
   getIssue: async ({ repo, number }) => { const r = await ghApi({ repo, path: `repos/${repo}/issues/${Number(number)}` }); return r.ok ? { ok: true, issue: r.json } : r; },
   listComments: async ({ repo, since }) => {
     const q = new URLSearchParams({ sort: 'updated', direction: 'asc', since, per_page: '100' });
@@ -122,12 +110,7 @@ const automationHost = {
   },
   issueComments: ({ repo, number }) => newestItems(ghApi, { repo, path: `repos/${repo}/issues/${Number(number)}/comments`, want: CONVERSATION_LIMITS.comments }),
   comment: ({ repo, number, body }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/comments`, body: { body } }),
-  review: ({ repo, number, commitId, review }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/pulls/${Number(number)}/reviews`,
-    body: { ...(commitId ? { commit_id: commitId } : {}), event: 'COMMENT', body: review.body, comments: review.comments } }),
-  prFiles: async ({ repo, number }) => {
-    const r = await ghApi({ repo, path: `repos/${repo}/pulls/${Number(number)}/files?per_page=100` });
-    return r.ok ? { ok: true, files: (Array.isArray(r.json) ? r.json : []).map((f) => f.filename) } : r;
-  },
+  ...githubReviewOps(ghApi),
   fetchPrHead: async ({ projectDir, repo, number, headSha }) => {
     const remote = await automationRemote(projectDir, repo);
     const r = await fetchPullHead(projectDir, { remote, number });
@@ -138,6 +121,7 @@ const automationHost = {
   ownLogins: (repo) => automationOwnIdentity(repo),
   addLabels: ({ repo, number, labels }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/labels`, body: { labels } }),
   ...githubLabelOps(ghApi),
+  ...githubThreadOps(ghApi),
   // Why: GitHub lists label events oldest first, so the newest are on the last page.
   labeledAt: async ({ repo, number, label }) => {
     const path = `repos/${repo}/issues/${Number(number)}/events?per_page=100`;
@@ -176,11 +160,11 @@ const automationAzureHost = createAzureAutomationHost({
 const automationHostFor = (repo) => (forgeOfRepo(repo) === 'azure' ? automationAzureHost : automationHost);
 function automationNotify({ kind, event, rule, message }) {
   const quiet = kind === 'started' || kind === 'done' || kind === 'queued' || (kind === 'skipped' && event?.reason !== 'daily-cap');
-  addNotification({ kind: `automation_${kind}`, severity: quiet ? 'info' : 'problem', pipelineId: event?.pipelineId || null,
+  addNotification({ kind: automationNotificationKind(kind), severity: quiet ? 'info' : 'problem', pipelineId: event?.pipelineId || null,
     projectDir: rule?.projectDir || null, title: event ? `${event.repo}#${event.number}` : 'Automation', message });
   ctx.emitChanged('notifications-changed');
 }
-const automations = createAutomationEngine({
+const automationDeps = {
   hostFor: automationHostFor,
   ownLogins: (repo) => automationHostFor(repo).ownLogins(repo),
   isOwnPr: (url) => !!getDb().prepare('SELECT 1 FROM pipelines WHERE pr_url = ? UNION SELECT 1 FROM pipeline_member_prs WHERE pr_url = ? LIMIT 1').get(url, url),
@@ -210,6 +194,14 @@ const automations = createAutomationEngine({
     return findPipelineRowById(id)?.status || null;
   },
   pipelineCost: (id) => Number(findPipelineRowById(id)?.total_cost_usd) || 0,
+  pipelineArchived: (id) => {
+    try { const row = findPipelineRowById(id); return !row || !!row.archived_at; } catch { return false; }
+  },
+  pipelinePause: (id) => {
+    const live = ctx.liveRunEntry(id);
+    const { pauseReason, pauseDetail } = live?.pauseReason ? live : readPipelineStateById(id) || {};
+    return pauseReason ? { reason: pauseReason, detail: pauseDetail || null } : null;
+  },
   stopRun: async (pipelineId) => {
     const e = ctx.liveRunEntry(pipelineId);
     const runId = e ? [...ctx.runs.entries()].find(([, v]) => v === e)?.[0] : null;
@@ -217,7 +209,8 @@ const automations = createAutomationEngine({
   },
   planText: automationPlanText,
   issuePictures: (a) => (/^dev\.azure\.com\//i.test(String(a.repo || '')) ? null : automationIssuePictures(a)),
-  reviews: (pipelineId) => readPipelineExtras(pipelineId).reviews.filter((r) => r.kind === 'impl' || r.kind === 'impl-review' || !r.kind),
+  reviews: runVerdicts,
+  replyVerdict: (id) => replyFromVerdict(readReviewVerdict(id, [...REPLY_VERDICT_KINDS])),
   openDraftPr: (pipelineId) => automationDraftPr(pipelineId),
   workspaceMembers: (id) => automationWorkspaceMembers(id),
   runUrl: () => null,
@@ -226,7 +219,8 @@ const automations = createAutomationEngine({
   intervalMs: 60_000,
   pollEveryMs: () => (ctx.webhookSecret() || ctx.adoWebhookSecret() ? 300_000 : 60_000),
   log: (m) => console.warn(`[worca-ui] ${m}`),
-});
+};
+const automations = createAutomationEngine(automationDeps);
 const kickAutomations = () => { void automations.runner.kick(); };
 
 return { projectAutomationRepo, automationWorkspaceMembers, automationAzureRepos, automationDraftPr, automationHost, automations, kickAutomations };

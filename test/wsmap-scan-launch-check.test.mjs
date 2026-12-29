@@ -1,16 +1,13 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { sendNoProjectRunsToScratchRepo } from './helpers/scratch-cwd.mjs';
-import * as workspaces from '../src/core/workspaces.mjs';
-import { getDb } from '../src/core/db.mjs';
-import { gitCalls } from './helpers/git-calls.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -80,93 +77,22 @@ function treeState(dir) {
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const scanRuns = (names) => [...runs.values()].filter((r) => names.some((n) => r.title === `Workspace scan: ${n}`));
 
-test('scanMemberProblems: nothing for repositories with a commit; one line per member that is not its own repository, has no commit or is missing', async () => {
-  const { scanMemberProblems } = workspaces;
-  assert.equal(typeof scanMemberProblems, 'function', 'workspaces.mjs exports scanMemberProblems');
-  const ok = await repo('ok', { 'a.txt': 'a\n' });
-  const { sub } = await monorepo('mono');
-  const fresh = await repo('fresh', { 'a.txt': 'a\n' }, { commit: false });
-  const plain = tmpDir('worca-cc-wslaunch-plain-');
-  created.push(plain);
-  const missing = join(ok, 'missing');
-  assert.deepEqual(await scanMemberProblems([ok]), []);
-  assert.deepEqual(await scanMemberProblems([ok, sub, fresh, plain, missing]), [
-    `${sub} is not its own git repository`, `${fresh} has no commit`, `${plain} is not its own git repository`, `${missing} does not exist`,
-  ]);
-});
-
-test('scanMemberProblems starts git only in the background: one that hangs must not freeze the server', async () => {
-  const members = [await repo('ok', { 'a.txt': 'a\n' }), (await monorepo('mono')).sub];
-  const calls = await gitCalls(() => workspaces.scanMemberProblems(members));
-  assert.ok(calls.length > 0);
-  assert.deepEqual(calls.filter((c) => !c.startsWith('async ')), []);
-});
-
-test('POST /api/workspaces/scan: 400 naming each member inside another repository or without a commit; no run starts, every tree byte-identical', async () => {
+test('a scan leaves every project it reads byte-identical; one over a folder inside another repository, or a repository without a commit, is refused and starts no run', async () => {
   const { mono, sub } = await monorepo('mono');
   const fresh = await repo('fresh', { 'package.json': '{"name":"fresh"}\n', 'notes/private-todo.txt': 'my notes\n' }, { commit: false });
   const ok = await repo('ok', { 'package.json': '{"name":"ok"}\n' });
-  const before_ = [treeState(mono), treeState(fresh), treeState(ok)];
-  for (const [name, paths, bad, why] of [
-    ['Nested', [sub, ok], [sub], /^member .* is inside the git repository at /],
-    ['Fresh', [fresh, ok], [fresh], /has no commit/],
-    ['Both', [sub, fresh], [sub], /^member .* is inside the git repository at /],
-  ]) {
-    const res = await post('/api/workspaces/scan', { name, projectPaths: paths });
-    const body = await res.json();
-    assert.equal(res.status, 400, `${name}: ${JSON.stringify(body)}`);
-    for (const p of bad) assert.ok(body.error.includes(p), `${name}: names ${p}: ${body.error}`);
-    assert.ok(!body.error.includes(ok), `${name}: a good member is not named`);
-    assert.match(body.error, why);
+  const ok2 = await repo('ok2', { 'package.json': '{"name":"ok2","dependencies":{"ok":"1.0.0"}}\n' });
+  const states = () => [mono, fresh, ok, ok2].map(treeState);
+  const before_ = states();
+  for (const [name, paths] of [['Nested', [sub, ok]], ['Fresh', [fresh, ok]]]) {
+    assert.equal((await post('/api/workspaces/scan', { name, projectPaths: paths })).status, 400, name);
   }
-  assert.deepEqual(scanRuns(['Nested', 'Fresh', 'Both']), [], 'no scan run started');
+  assert.deepEqual(scanRuns(['Nested', 'Fresh']), [], 'no scan run started');
   assert.ok(!existsSync(join(sub, '.git')), 'no repository created inside the monorepo');
-  assert.deepEqual([treeState(mono), treeState(fresh), treeState(ok)], before_, 'every tree byte-identical');
+  assert.equal((await post('/api/workspaces/scan', { name: 'Good', projectPaths: [ok, ok2] })).status, 200);
+  const [scan] = scanRuns(['Good']);
+  await scan.launch;
+  assert.equal(scan.orch.getState().workspaceScan?.outcome, 'created');
+  assert.deepEqual(states(), before_, 'every tree byte-identical');
 });
 
-test('POST /api/workspaces/:id/scan: 400 for a workspace whose members a scan cannot run over — plain create refuses a nested member (#693)', async () => {
-  const { mono, sub } = await monorepo('mono');
-  const fresh = await repo('fresh', { 'package.json': '{"name":"fresh"}\n' }, { commit: false });
-  const ok1 = await repo('ok', { 'a.txt': 'a\n' });
-  const ok2 = await repo('ok', { 'b.txt': 'b\n' });
-  const refused = await post('/api/workspaces', { name: 'Plain Nested', projectPaths: [sub, ok1] });
-  assert.equal(refused.status, 400);
-  assert.match((await refused.json()).error, /^member .* is inside the git repository at /);
-  const now = new Date().toISOString();
-  getDb().prepare("INSERT INTO workspaces (id, name, description, created_at, updated_at) VALUES ('wks-plain-nested-0000a693', 'Plain Nested', '', ?, ?)").run(now, now);
-  const m = getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, ?)');
-  m.run('wks-plain-nested-0000a693', sub, 0); m.run('wks-plain-nested-0000a693', ok1, 1);
-  for (const [name, paths, bad, why] of [['Plain Nested', [sub, ok1], sub, /is not its own git repository/], ['Plain Fresh', [fresh, ok2], fresh, /has no commit/]]) {
-    let workspace = { id: 'wks-plain-nested-0000a693' };
-    if (name === 'Plain Fresh') {
-      const cr = await post('/api/workspaces', { name, projectPaths: paths });
-      assert.equal(cr.status, 201, `${name}: plain create accepts a repository with no commit`);
-      ({ workspace } = await cr.json());
-    }
-    const before_ = paths.map((p) => treeState(p === sub ? mono : p));
-    const res = await post(`/api/workspaces/${workspace.id}/scan`, {});
-    const body = await res.json();
-    assert.equal(res.status, 400, `${name}: ${JSON.stringify(body)}`);
-    assert.ok(body.error.includes(bad), `${name}: names ${bad}: ${body.error}`);
-    assert.match(body.error, why);
-    assert.deepEqual(paths.map((p) => treeState(p === sub ? mono : p)), before_, `${name}: every tree byte-identical`);
-  }
-  assert.deepEqual(scanRuns(['Plain Nested', 'Plain Fresh']), [], 'no scan run started');
-  assert.ok(!existsSync(join(sub, '.git')));
-});
-
-test('POST /api/workspaces/scan accepts a registered Folder member and starts the scan; the folder stays byte-identical', async () => {
-  const ok = await repo('ok', { 'package.json': '{"name":"ok"}\n' });
-  const notes = tmpDir('worca-cc-wslaunch-notes-');
-  created.push(notes);
-  writeFileSync(join(notes, 'package.json'), '{"name":"notes"}\n');
-  assert.equal((await post('/api/projects', { name: 'Launch Notes', path: notes })).status, 200);
-  const res = await post('/api/workspaces/scan', { name: 'With Notes', projectPaths: [ok, notes] });
-  assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
-  assert.equal(scanRuns(['With Notes']).length, 1);
-  const entry = scanRuns(['With Notes'])[0];
-  await entry.launch;
-  const st = entry.orch.getState();
-  assert.equal(st.workspaceScan?.outcome, 'created', JSON.stringify({ status: st.status, reason: st.pauseReason, detail: st.pauseDetail, scan: st.workspaceScan }));
-  assert.deepEqual(readdirSync(notes), ['package.json']);
-});

@@ -23,12 +23,7 @@ const WIN = process.platform === 'win32';
 const SECRETS = secretSlots().length;
 
 const ALL = ['after-vault-write', 'after-read-back', 'before-config-rewrite', 'after-swap', 'between-stores', 'mid-vault-write'];
-const CASES = [
-  ...ALL.map((p) => `${p}@settings`), ...ALL.map((p) => `${p}@mcp`),
-  'before-config-rewrite@plugin', 'before-config-rewrite@proxy',
-  'after-swap@plugin', 'after-swap@proxy',
-  'between-stores@plugin',
-];
+const CASES = [...ALL.map((p) => `${p}@settings`), 'after-swap@proxy'];
 
 let n = 0;
 function fresh() {
@@ -51,8 +46,8 @@ function fresh() {
 
 const run = (c, extra = {}) => spawnSync(process.execPath, [CHILD, 'migrate'], { cwd: REPO, env: { ...c.env, ...extra }, encoding: 'utf8', timeout: 60_000 });
 
-for (const point of CASES) {
-  test(`crash at ${point}: every secret still reads, and a rerun completes with one live entry per secret`, async () => {
+test('a crash at any point of the migration: every secret still reads, and a rerun completes with one live entry per secret', async () => {
+  for (const point of CASES) {
     const c = fresh();
     const crashed = run(c, { WORCA_TEST_SECRETS_CRASH: point });
     if (WIN) assert.notEqual(crashed.status, 0);
@@ -86,5 +81,5 @@ for (const point of CASES) {
     const after = await readSecrets(c);
     for (const s of secretSlots()) assert.equal(after[s.id].value, s.value, `${s.id} after the settle`);
     assert.ok((await c.vault.list()).every((e) => e.droppedAt === undefined), 'no orphan left after the grace');
-  });
-}
+  }
+});

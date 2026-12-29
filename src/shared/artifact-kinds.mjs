@@ -40,7 +40,7 @@ export const BINARY_EXTENSIONS = Object.freeze(Object.keys(BINARY_TYPES));
 export const BINARY_KINDS = Object.freeze(new Set(['image', 'pdf', 'binary', 'audio', 'video', 'office']));
 export const RAW_KINDS = Object.freeze(new Set(['image', 'pdf', 'html', 'binary', 'audio', 'video', 'office']));
 
-const NON_BROWSABLE_KINDS = Object.freeze(new Set(['pipeline', 'clarify', 'live-log', 'questions', 'deck-asset']));
+const NON_BROWSABLE_KINDS = Object.freeze(new Set(['pipeline', 'clarify', 'live-log', 'questions', 'deck-asset', 'memory-lines']));
 
 export const RUN_RECORD_KINDS = Object.freeze(new Set(['results', 'diff-patch', 'directions', 'retained-work-patch', 'changes',
   'changes-patch', 'folder-skipped']));

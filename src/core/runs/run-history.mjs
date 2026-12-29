@@ -65,7 +65,7 @@ async function workspaceMemberFacts(row, results, opts = {}) {
     if (opts.withPr) {
       const prior = known[m.memberKey] || null;
       const res = gh && m.projectDir && m.feature
-        ? await readPrStatusFor({ projectDir: m.projectDir, head: m.feature, prUrl: prior?.url || null, known: prior, runEndedAt: runEndedAtOf(row.status, Date.parse(row.updated_at)) })
+        ? await readPrStatusFor({ projectDir: m.projectDir, head: m.feature, base: m.source || null, prUrl: prior?.url || null, known: prior, runEndedAt: runEndedAtOf(row.status, Date.parse(row.updated_at)) })
         : { ok: true, pr: null };
       const last = res.ok ? null : lastPr(res.last);
       out.pr = res.ok ? withFixing(res.pr) : (last ? { ...last, stale: true } : null);
@@ -166,7 +166,7 @@ async function rowToHistoryEntry(row, repoDir = null, opts = {}) {
   } else if (opts.withPr && repoDir && feature) {
     const prior = row.pr_url ? readPrState(row.id) : null;
     const res = (await anyPrHost())
-      ? await readPrStatusFor({ projectDir: repoDir, head: feature, prUrl: row.pr_url || null, known: prior,
+      ? await readPrStatusFor({ projectDir: repoDir, head: feature, base: source, prUrl: row.pr_url || null, known: prior,
         runEndedAt: runEndedAtOf(row.status, Date.parse(row.updated_at)), withVerdict: true })
       : { ok: true, pr: null };
     const found = res.ok ? keepMerged(res.pr, row.pr_url ? readPrState(row.id) : null) : null;
@@ -336,13 +336,14 @@ export function prTargetsOfRun(pipelineId) {
     if (members.length) {
       const known = readMemberPrStates(row.id);
       return members.filter((m) => m.projectDir && m.feature)
-        .map((m) => ({ projectDir: m.projectDir, head: m.feature, prUrl: known[m.memberKey]?.url || null }));
+        .map((m) => ({ projectDir: m.projectDir, head: m.feature, base: m.source || null, prUrl: known[m.memberKey]?.url || null }));
     }
   }
   const branch = j(row.branch, null);
   const head = branch && typeof branch === 'object' ? liveFeature(branch) : (typeof branch === 'string' ? branch : null);
   const projectDir = isWs ? readStoreMeta(row.workspace_key)?.projectPaths?.[0] : projectDirOfRow(row);
-  return projectDir && head ? [{ projectDir, head, prUrl: row.pr_url || null }] : [];
+  const base = typeof branch?.source === 'string' && branch.source ? branch.source : null;
+  return projectDir && head ? [{ projectDir, head, base, prUrl: row.pr_url || null }] : [];
 }
 
 export async function enrichPipelinesPr(onBatch, { batchSize = 16 } = {}) {
@@ -360,7 +361,7 @@ export async function enrichPipelinesPr(onBatch, { batchSize = 16 } = {}) {
         const members = await Promise.all(r.members.map(async (m) => {
           const prior = known[m.memberKey] || null;
           const res = m.projectDir && m.branch
-            ? await readPrStatusFor({ projectDir: m.projectDir, head: m.branch, prUrl: prior?.url || null, known: prior,
+            ? await readPrStatusFor({ projectDir: m.projectDir, head: m.branch, base: m.sourceBranch || null, prUrl: prior?.url || null, known: prior,
               runEndedAt: runEndedAtOf(r.status, r.mtime), includeClosed: true })
             : { ok: true, pr: null };
           if (!res.ok) {
@@ -379,7 +380,7 @@ export async function enrichPipelinesPr(onBatch, { batchSize = 16 } = {}) {
       }
       const known = readPrState(r.id);
       const prUrl = known?.url || null;
-      const res = await readPrStatusFor({ projectDir: r.projectDir, head: r.branch, prUrl, known,
+      const res = await readPrStatusFor({ projectDir: r.projectDir, head: r.branch, base: r.sourceBranch || null, prUrl, known,
         runEndedAt: runEndedAtOf(r.status, r.mtime), withVerdict: true, includeClosed: true });
       if (!res.ok) {
         const last = readPrState(r.id) || lastPr(res.last);

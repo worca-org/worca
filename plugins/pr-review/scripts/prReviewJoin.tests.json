@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "joins",
+      "name": "A reviewer the gate lets in gets the diff, the scan and the evidence",
+      "params": { "lens": "core" },
+      "inputs": { "diff": { "text": "# Pull request diff\n" }, "scan": { "text": "{\"version\":1,\"recheck\":{\"join\":{\"mode\":\"light\",\"lenses\":{\"core\":{\"joins\":true,\"why\":\"src/a.py is in no area\"}}}}}" }, "evidence": { "text": "# Browser checks\n" } },
+      "cwd": { "kind": "scratch" },
+      "expect": { "verdict": "clean", "fired": ["diff", "scan", "evidence"] }
+    },
+    {
+      "id": "not-needed",
+      "name": "A reviewer the gate keeps out never starts and reads Not needed",
+      "params": { "lens": "design" },
+      "inputs": { "diff": { "text": "# Pull request diff\n" }, "scan": { "text": "{\"version\":1,\"recheck\":{\"join\":{\"mode\":\"light\",\"lenses\":{\"design\":{\"joins\":false,\"why\":\"not needed: no matching path changed\"}}}}}" } },
+      "cwd": { "kind": "scratch" },
+      "expect": { "verdict": "blocking", "fired": ["notNeeded"] }
+    },
+    {
+      "id": "no-decision-joins",
+      "name": "A scan with no decision lets the reviewer in",
+      "params": { "lens": "security" },
+      "inputs": { "diff": { "text": "# Pull request diff\n" }, "scan": { "text": "{\"version\":1}" } },
+      "cwd": { "kind": "scratch" },
+      "expect": { "verdict": "clean", "fired": ["diff", "scan", "evidence"] }
+    }
+  ]
+}

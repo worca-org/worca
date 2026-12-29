@@ -1,0 +1,22 @@
+The PR review plugin brings five workflow files for .github/workflows and two starter rule files for .worca/pr-review.
+The starters (gate.json and voice.json) are written only when the project does not have them; a file you edited is never touched.
+
+Set these in the repository settings under Secrets and variables, Actions:
+  PR_REVIEW_IMAGE (variable, required): the Worca image, pinned by digest.
+  PR_REVIEW_PLUGIN_REF (variable, required): the full commit SHA of the plugin.
+  PR_REVIEW_ANTHROPIC_API_KEY (secret, required): a model key with a spend limit.
+Every other setting is optional and has a default.
+Recommended: keep the two keys in a GitHub environment, as README.md says under "Keep the keys in an environment".
+
+Create the trigger label that starts a review: gh label create worca-review
+GitHub never gets a label from the plugin.
+
+Commit the workflow files to the default branch; the reply signal file
+(pr-review-reply-signal.yml) must also be on every base branch you want answers on.
+
+To check the setup, run this with the GitHub CLI signed in:
+  node ~/.worca-cc/plugins/pr-review/current/ci/setup-check.mjs --repo OWNER/NAME
+(If you keep Worca's data elsewhere, replace ~/.worca-cc with that folder.)
+
+Full steps and every setting: README.md in the plugin folder
+(~/.worca-cc/plugins/pr-review/current/README.md).

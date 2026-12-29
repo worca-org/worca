@@ -1,11 +1,10 @@
 import path from 'node:path';
-import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createOrchestratorFor } from '../../src/core/engine-select.mjs';
 import { selectRunEngine } from '../../src/core/engines/index.mjs';
 import { readPipelineForResume } from '../../src/core/runs/run-ownership.mjs';
 import { appendAuditById } from '../../src/core/runs/run-record.mjs';
-import { ResumeError, resumeTargetDirs } from '../../src/core/run-resume.mjs';
+import { ResumeError, goneTextOfPoint, missingCheckout, resumeTargetDirs } from '../../src/core/run-resume.mjs';
 import { workModeOfRow } from '../../src/core/project-kind.mjs';
 import { gitState, GIT_MISSING } from '../../src/core/git-available.mjs';
 import { teamRunDiscover } from '../../src/core/git-free/team-repo.mjs';
@@ -19,6 +18,7 @@ import { checkTeamPipelineGate } from '../../src/core/policy/gate.mjs';
 import { resolveIdentity, isSharedIdentity, byActor } from '../../src/core/identity.mjs';
 import { catalogHasModel, enginesOfModel, modelRunsOn } from '../../src/core/config.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
+import { SCAN_WORDS } from '../../src/shared/hindsight.mjs';
 import { V1_RUN_RETIRED } from '../../src/core/db.mjs';
 import { TEST_TRY_RESUME_TEXT } from '../../src/core/workflow-tests/start.mjs';
 import { isValidSourceRef } from '../../src/core/worktree.mjs';
@@ -27,6 +27,7 @@ import { effectiveSyncSettings } from '../../src/core/project-sync.mjs';
 import { mapWithCap, fanoutCap } from '../../src/core/fanout.mjs';
 import { prBaseBranch } from '../../src/core/git-info.mjs';
 import { capabilitiesOf } from '../../src/core/graph/builtin-workflows.mjs';
+import { resumeRefusal } from '../../src/core/memory/hindsight.mjs';
 import { readRunTags } from '../../src/core/run-tags-store.mjs';
 import { teamTotalGate } from './run-start-body.mjs';
 
@@ -90,6 +91,16 @@ function resumeEngineOpts(engine, allowUnguardedEngine) {
   try { return { engine: selectRunEngine(engine), ...opts }; } catch (err) { throw new ResumeError(400, { error: err.message }); }
 }
 
+async function endOvertaken(pipelineId, by) {
+  try {
+    await ctx.stopPausedPipeline(pipelineId, by);
+    return true;
+  } catch (err) {
+    console.error(`[worca-ui] overtaken scan ${pipelineId} could not be stopped: ${err?.message || err}`);
+    return false;
+  }
+}
+
 async function resumeRun(pipelineId, opts = {}) {
   const held = {};
   try { return await resumeParked(pipelineId, opts, held); } finally { held.release?.(); }
@@ -112,6 +123,8 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
   if (saved.resumePoint.version !== 2) {
     throw new ResumeError(409, { code: 'ENGINE_RETIRED', error: V1_RUN_RETIRED });
   }
+  const goneText = goneTextOfPoint(saved.resumePoint);
+  if (goneText) throw new ResumeError(400, { error: goneText });
 
   if (saved.row.archived_at) {
     throw new ResumeError(409, { error: 'pipeline is archived' });
@@ -138,15 +151,13 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
   };
   assertNotLive();
 
-  const branch = saved.row.branch ? JSON.parse(saved.row.branch) : null;
-  if (branch?.worktreeDir && !fs.existsSync(branch.worktreeDir)) {
-    throw new ResumeError(400, { error: `worktree missing: ${branch.worktreeDir}` });
-  }
-  if (branch?.workMode === 'folder' && branch.copyDir && !fs.existsSync(branch.copyDir)) throw new ResumeError(400, { error: `copy missing: ${branch.copyDir}` });
+  const missing = missingCheckout(saved.row);
+  if (missing) throw new ResumeError(400, { error: missing });
 
   const { projectDir, workspace } = await resumeTargetDirs(saved);
 
-  const skipBase = !!saved.resumePoint?.memoryScope || isWorkspaceScanResume(saved);
+  const scans = capabilitiesOf(saved.resumePoint.workflowId).scansRuns;
+  const skipBase = scans || isWorkspaceScanResume(saved);
   if (deferOverride && !skipBase) {
     const moved = await resumeBaseCheck(saved.row, { workspace, projectDir });
     const bad = moved.filter((m) => !m.exists || (m.movedBy || 0) > 0);
@@ -172,10 +183,15 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
 
   const effMock = mock || ctx.serverMockMode();
   const runId = randomUUID();
-  const rpScope = saved.resumePoint?.memoryScope || null;
-  if (rpScope && !workspace) {
-    Object.assign(held, ctx.holdDefragScope(ctx.memoryScopeKey(rpScope, projectDir), runId));
-    if (held.liveId) throw new ResumeError(409, { error: 'a defragment run for this memory scope is already live', runId: held.liveId });
+  if (scans) {
+    Object.assign(held, ctx.holdScan(saved.row.project_key, runId));
+    if (held.liveId) throw new ResumeError(409, { error: SCAN_WORDS.SCAN_RUNNING, code: 'SCAN_RUNNING', runId: held.liveId });
+    const refused = resumeRefusal(saved.row, saved.resumePoint.scan);
+    if (refused) {
+      const { say, ...rest } = refused;
+      const isEnded = rest.code === 'SCAN_OVERTAKEN' && saved.row.status === 'paused' && await endOvertaken(pipelineId, by);
+      throw new ResumeError(409, { error: isEnded ? SCAN_WORDS.SCAN_ENDED : say, ...rest });
+    }
   }
 
   const orch = await createOrchestratorFor({

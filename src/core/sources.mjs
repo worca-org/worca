@@ -278,6 +278,10 @@ function featureBranchOf(row) {
   try { return row.branch ? liveFeature(JSON.parse(row.branch)) : null; } catch { return null; }
 }
 
+function sourceBranchOf(row) {
+  try { return (row.branch && JSON.parse(row.branch)?.source) || null; } catch { return null; }
+}
+
 async function terminalBundle(row) {
   const dir = await runDirForRow(row);
   let results = null;
@@ -289,7 +293,7 @@ async function terminalBundle(row) {
       const meta = row.is_test ? null : readStoreMeta(row.project_key);
       if (meta?.path && (await anyPrHost())) {
         const persisted = row.pr_url || null;
-        prUrl = (await findPrForBranch({ projectDir: meta.path, head: branch, prUrl: persisted }))?.url || null;
+        prUrl = (await findPrForBranch({ projectDir: meta.path, head: branch, base: sourceBranchOf(row), prUrl: persisted }))?.url || null;
       }
     } catch { prUrl = null; }
   }

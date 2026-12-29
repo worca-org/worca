@@ -12,8 +12,9 @@ import { resolveRunEngine, resolveRunExecEnv } from '../core/settings-cascade.mj
 import { isNoProjectWorkDir, projectKey } from '../core/store.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
 import { normaliseTags } from '../shared/run-tags.mjs';
-import { AUTO_WORKFLOW_ID, DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../shared/workflow-capabilities.mjs';
+import { AUTO_WORKFLOW_ID, capabilitiesOf, goneWorkflowText } from '../shared/workflow-capabilities.mjs';
 import { HELP, SUBCOMMANDS } from './commands.mjs';
+import { openScanDoor, planWeeklyScan, scanInTerminal, scanRunsFrom } from './hindsight.mjs';
 import { planFromFlags } from './run-plan-flags.mjs';
 import { SCHEDULE_VALUE_FLAGS, wantsSchedule, readScheduleFlags, createFromFlags, waitAndRun, resolveAfterId, assertExtrasReadable } from './schedule.mjs';
 import { attachAndDrive, awaitBackgroundChecks, signalExitCode, budgetRefusalDetail, drainTeamPushes } from './shared.mjs';
@@ -46,8 +47,9 @@ function parseArgs(argv, fail) {
     sourceBranch: undefined,
     featureBranch: undefined,
     onSourceBranch: false,
-    memoryScope: undefined,
+    scanRuns: undefined,
     noMemory: false,
+    noCheckoutSettings: false,
 
     after: undefined,
     afterAny: false,
@@ -71,7 +73,7 @@ function parseArgs(argv, fail) {
     '--install',
     '--source-branch',
     '--branch',
-    '--memory-scope',
+    '--scan-runs',
     '--reason',
     '--plan',
     '--plan-run',
@@ -94,7 +96,7 @@ function parseArgs(argv, fail) {
     '--install': 'install',
     '--source-branch': 'sourceBranch',
     '--branch': 'featureBranch',
-    '--memory-scope': 'memoryScope',
+    '--scan-runs': 'scanRuns',
     '--reason': 'reason',
     '--plan': 'plan',
     '--plan-run': 'planRun',
@@ -142,6 +144,7 @@ function parseArgs(argv, fail) {
     if (arg === '--source-from-previous') { out.sourceFromPrevious = true; continue; }
     if (arg === '--on-source-branch') { out.onSourceBranch = true; continue; }
     if (arg === '--no-memory') { out.noMemory = true; continue; }
+    if (arg === '--no-checkout-settings') { out.noCheckoutSettings = true; continue; }
     if (arg === '--force') { out.force = true; continue; }
 
     let inlineValue;
@@ -150,6 +153,8 @@ function parseArgs(argv, fail) {
       inlineValue = arg.slice(eq + 1);
       arg = arg.slice(0, eq);
     }
+
+    if (arg === '--memory-scope') fail(goneWorkflowText('wf_memory_defrag'));
 
     if (takesValue.has(arg)) {
       const key = map[arg];
@@ -166,8 +171,6 @@ function parseArgs(argv, fail) {
         out.tags.push(String(value));
       } else if (key === 'permissionMode' && !PERMISSION_MODES.includes(String(value))) {
         fail(`--permission-mode must be one of ${PERMISSION_MODES.join(', ')}, got: ${value}`);
-      } else if (key === 'memoryScope' && !['global', 'project'].includes(String(value))) {
-        fail(`--memory-scope must be one of global, project, got: ${value}`);
       } else {
         out[key] = value;
       }
@@ -262,8 +265,10 @@ function mistypedCommand(tokens) {
     + `The ${first.replace(/s$/, '')} commands are top-level: worca ${verbs.join(' | ')} (to run a prompt, use --prompt "\u2026")`;
 }
 
-export async function bareRun(argv, { out, c, fail, warnCli }) {
+export async function bareRun(argv, { out, c, fail, warnCli, scanTalk = scanInTerminal({ out, c }) }) {
   const flags = parseArgs(argv, fail);
+  const goneText = flags.help ? null : goneWorkflowText(flags.workflow);
+  if (goneText) fail(goneText);
   const tagCheck = normaliseTags(flags.tags, { strict: true });
   if (tagCheck.errors.length) fail(`--tag: ${tagCheck.errors[0]}`);
   flags.tags = tagCheck.tags;
@@ -285,16 +290,15 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
     fail('--permission-mode dontAsk cannot be combined with --mock: the mock runner reserves it for the Chat assistant.');
   }
 
-  if (flags.memoryScope && !flags.prompt && !flags.file && !flags._.length) {
-    flags.prompt = flags.memoryScope === 'global' ? 'Defragment global memory.' : 'Defragment the memory of this project.';
-  }
+  const scans = capabilitiesOf(flags.workflow).scansRuns;
+  flags.scanRuns = scanRunsFrom(flags, fail);
   const givesPlan = flags.plan !== undefined || flags.planRun !== undefined;
   if (!flags.prompt && !flags.file) {
     if (flags._.length) {
       const mistyped = mistypedCommand(flags._);
       if (mistyped) fail(mistyped);
       flags.prompt = flags._.join(' ');
-    } else if (!givesPlan) {
+    } else if (!givesPlan && !scans) {
       fail('Provide a task with --prompt "<text>" or --file <markdown>. See --help.');
     }
   }
@@ -303,6 +307,10 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
   if (isNoProjectWorkDir(projectDir)) fail(NO_PROJECT_ERRORS.register);
   const cliMode = await cliWorkMode(projectDir, fail);
   if (cliMode.workMode === 'folder' && flags.sourceFromPrevious) fail("a Folder project run cannot start from the previous run's branch");
+  const planKey = cliMode.projectKey ?? projectKey(projectDir);
+  const scheduling = wantsSchedule(flags);
+  const scan = scans ? await openScanDoor(flags, { projectDir, projectKey: planKey, isPlanned: scheduling, scanTalk, fail }) : null;
+  if (scan?.refused) return scan.refused.exitCode;
   if (flags.file) {
     const { readPromptFile } = await import('../core/runs/run-create.mjs');
     try {
@@ -314,12 +322,10 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
 
   const planIn = planFromFlags(flags, { projectDir, cwd: process.cwd() });
   if (planIn.error) fail(planIn.error);
-  const planKey = cliMode.projectKey ?? projectKey(projectDir);
   const extras = (flags.extras || []).map((p) => resolve(process.cwd(), p));
   assertExtrasReadable(extras, fail);
 
   const { checkBudget, checkTeamTotal, checkGuardrailSet, checkStartTags } = await import('../core/run-start-checks.mjs');
-  const scheduling = wantsSchedule(flags);
   const { budget, atLimit, blocked } = checkBudget({ scheduling });
   if (!scheduling && flags.wait) fail('--wait needs --at "<when>"');
   if (!scheduling && (flags.sourceFromPrevious || flags.afterAny)) fail('--source-from-previous / --after-any need --after');
@@ -367,14 +373,8 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
   if (flags.guardrailsId) {
     if (!(await checkGuardrailSet(flags.guardrailsId)).ok) fail(`unknown guardrail set "${flags.guardrailsId}" (see the Guardrails view for the ids)`);
   }
-  {
-    const { validateMemoryScope } = await import('../core/memory-sync.mjs');
-    const reason = validateMemoryScope({ workflowId: flags.workflow || DEFAULT_WORKFLOW_ID, memoryScope: flags.memoryScope, isWorkspace: false });
-    if (reason) fail(reason);
-    if (flags.noMemory && flags.memoryScope) fail('--no-memory cannot be set on a Memory defragment run');
-  }
   const inherits = !!flags.after && !flags.tags.length;
-  const tagGate = await checkStartTags({ projectDir, tags: inherits ? undefined : flags.tags, after: inherits ? resolveAfterId(flags.after, fail) : null, person: null });
+  const tagGate = await checkStartTags({ projectDir, workflowId: flags.workflow, tags: inherits ? undefined : flags.tags, after: inherits ? resolveAfterId(flags.after, fail) : null, person: null });
   if (tagGate.error) fail(tagGate.error);
   if (tagGate.tags) flags.tags = tagGate.tags;
 
@@ -421,8 +421,9 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
     extras: plan ? plan.extras : extras,
     ...(plan ? { planRef: plan.ref, titleLocked: true } : {}),
     workflowId: flags.workflow || undefined,
-    memoryScope: flags.memoryScope || undefined,
+    ...scan?.runOptions(),
     ...(flags.noMemory ? { noMemory: true } : {}),
+    ...(flags.noCheckoutSettings ? { noCheckoutSettings: true } : {}),
     ...(flags.guardrailsId ? { guardrailsId: flags.guardrailsId } : {}),
     branch: { source: flags.sourceBranch, feature: flags.featureBranch, ...(flags.onSourceBranch ? { sameAsSource: true } : {}) },
     claude: {
@@ -440,9 +441,20 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
     ...(flags.tags.length ? { tags: flags.tags } : {}),
   });
 
+  const drive = async (orch) => {
+    const tellResult = scan?.watch();
+    out(c('bold', `orchestrator, project: ${projectDir}`));
+    if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
+    const exit = await attachAndDrive(orch, flags, () => orch.run(), { out, c, fail, ...(warnCli ? { warnCli } : {}) });
+    const interrupted = await awaitBackgroundChecks(orch);
+    planWeeklyScan(orch);
+    tellResult?.(orch.state);
+    return { exit, code: signalExitCode(interrupted, exit) };
+  };
+
   if (waitTicketId) {
     const code = await waitAndRun({
-      ticketId: waitTicketId, tz: spec.tz, out, c,
+      ticketId: waitTicketId, tz: spec.tz, out, c, ...(scan ? { refuse: scan.ask } : {}),
       retag: (tags) => { flags.tags = tags; },
       drive: async (onPipelineId) => {
         let plan = null;
@@ -461,12 +473,9 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
         }
         const o = await buildOrch(plan);
         o.on('state', (st) => { if (st && typeof st.id === 'string' && st.id) onPipelineId(st.id); });
-        out(c('bold', `orchestrator, project: ${projectDir}`));
-        if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
-        const exit = await attachAndDrive(o, flags, () => o.run(), { out, c, fail, ...(warnCli ? { warnCli } : {}) });
-        const interrupted = await awaitBackgroundChecks(o);
+        const { exit, code: exitCode } = await drive(o);
         const st = o.state || {};
-        return { code: signalExitCode(interrupted, exit), status: st.status || (exit === 0 ? 'done' : 'error'), pipelineId: st.id || null, reason: st.status === 'paused' ? (st.pauseReason || 'paused') : null, limitEngine: st.status === 'paused' ? (st.limitEngine || null) : null };
+        return { code: exitCode, status: st.status || (exit === 0 ? 'done' : 'error'), pipelineId: st.id || null, reason: st.status === 'paused' ? (st.pauseReason || 'paused') : null, limitEngine: st.status === 'paused' ? (st.limitEngine || null) : null };
       },
     });
     await drainTeamPushes();
@@ -474,13 +483,7 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
   }
   let code;
   try {
-    const orch = await buildOrch();
-
-    out(c('bold', `orchestrator, project: ${projectDir}`));
-    if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
-
-    code = await attachAndDrive(orch, flags, () => orch.run(), { out, c, fail, ...(warnCli ? { warnCli } : {}) });
-    code = signalExitCode(await awaitBackgroundChecks(orch), code);
+    ({ code } = await drive(await buildOrch()));
   } finally {
     if (planRun) await (await import('node:fs/promises')).rm(planRun.dir, { recursive: true, force: true }).catch(() => {});
   }

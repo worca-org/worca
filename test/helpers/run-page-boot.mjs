@@ -58,28 +58,6 @@ export async function bootApp({ fetchHandler, hooks = null, local = null } = {})
   return { window, dispatch, go, showRunning, settle, calls, wsBox };
 }
 
-export function helloRun(ctx, { runId, title = 'Demo run', ...extra } = {}) {
-  ctx.wsBox.ws.dispatch('open', {});
-  ctx.dispatch({
-    type: 'hello',
-    runs: [{ runId, title, projectDir: '/tmp/p', status: 'running', kind: 'run',
-      startedAt: '2026-01-01T00:00:00Z', ...extra }],
-  });
-}
-
-export const runCard = (ctx, runId) =>
-  ctx.window.document.querySelector(`#runs-list .runs-row[data-run-id="${runId}"]`);
-
-export const runPanel = (ctx) => ctx.window.document.querySelector('#run-detail .rd-questions .qpanel');
-
-export async function openRunPanel(ctx, { runId, question = null, run = {} }) {
-  helloRun(ctx, { runId, ...run });
-  if (question) ctx.dispatch({ type: 'question', runId, ...question });
-  ctx.go(`running/${runId}`);
-  await ctx.settle();
-  return runPanel(ctx);
-}
-
 export function runPageOn(app) {
   return async function openRunPage({ fetchHandler, hooks, local } = {}) {
     const options = Object.fromEntries(Object.entries({ fetchHandler, hooks, local }).filter(([, v]) => v !== undefined));

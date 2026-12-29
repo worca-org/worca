@@ -4,8 +4,8 @@ A run that stops half-way because a key is missing, a key lacks a permission, a 
 is not running wastes time and money. Two library cards check this before anything else:
 
 - **Prerequisites** (agent, `prerequisites`) works out what this run needs from the workflow's steps (it reads each
-  step's prompt or program), the request, the project's instructions (`CLAUDE.md`, `AGENTS.md`) and memory
-  (`.claude/rules/worca/`), and the answers of an earlier form when one is wired into its optional `answers` port. It
+  step's prompt or program), the request, the project's instructions (`CLAUDE.md`, `AGENTS.md`),
+  and the answers of an earlier form when one is wired into its optional `answers` port. It
   writes `prerequisites-needs.json`. It never reads a secret's value: it gets only Read, Write and Glob: no shell, no
   web, no search tool, no MCP server, no skills and no user settings, no Read of secret files (`.env*`, key files,
   `~/.ssh`, cloud and credential stores, the coding CLIs' sign-ins), and no write but its own output file (a write
@@ -103,6 +103,6 @@ wire `report` into the `await` of each of them. Move the other nodes' `x` right 
   definition). Agents whose hints do not name it are not affected. A generic `shell`, `js` or `py` step keeps its
   program in the node's own settings, not in a definition file, so the agent cannot see what it runs: name what such
   a step needs in the Prerequisites node's prompt hints.
-- **Auto runs do not place it.** An Auto shape holds agents only, and the agent is no use without its check script, so
-  Auto's classifier and Ask's `propose_workflow` ladder are never offered it. Add the pair to a workflow by hand, or
+- **Auto runs do not place it.** Auto's classifier chooses agents, never a script, and the agent is no use without its check
+  script, so the classifier and Ask's `propose_workflow` ladder are never offered it. Add the pair to a workflow by hand, or
   ask the Workflows chat.

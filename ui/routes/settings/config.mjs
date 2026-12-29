@@ -6,6 +6,7 @@ import { projectKey } from '../../../src/core/store.mjs';
 import { isSafeWorkflowId } from '../../../src/core/workflows.mjs';
 import { badRequest } from '../http.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
+import { goneWorkflowText } from '../../../src/shared/workflow-capabilities.mjs';
 
 export function register(app, ctx) {
 function premiumModels(models) {
@@ -58,6 +59,9 @@ app.patch('/api/config', async (req, res) => {
   const projectDir = ctx.resolveProjectDir(body.projectDir);
   if (!projectDir) return badRequest(res, 'projectDir is required');
   const workflowId = typeof body.workflowId === 'string' ? body.workflowId.trim() : '';
+  const activeWorkflowId = typeof body.activeWorkflowId === 'string' ? body.activeWorkflowId.trim() : '';
+  const gone = goneWorkflowText(activeWorkflowId) ?? goneWorkflowText(workflowId);
+  if (gone) return badRequest(res, gone);
   const workflowIdError = (what) => {
     if (!workflowId) return `workflowId is required to set ${what} config`;
     if (!isSafeWorkflowId(workflowId)) return 'invalid workflowId';
@@ -90,10 +94,9 @@ app.patch('/api/config', async (req, res) => {
         await setWireCycles(projectDir, workflowId, wireId, sel && sel.maxCycles);
       }
     }
-    if (typeof body.activeWorkflowId === 'string' && body.activeWorkflowId.trim()) {
-      const active = body.activeWorkflowId.trim();
-      if (!isSafeWorkflowId(active)) return badRequest(res, 'invalid workflowId');
-      await setActiveWorkflow(projectDir, active);
+    if (activeWorkflowId) {
+      if (!isSafeWorkflowId(activeWorkflowId)) return badRequest(res, 'invalid workflowId');
+      await setActiveWorkflow(projectDir, activeWorkflowId);
     }
     if (typeof body.humanInLoop === 'boolean') await setHumanInLoop(projectDir, body.humanInLoop);
     if (body.nightMode !== undefined) {

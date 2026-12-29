@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { readUiInstance, probeUi, dialHost, DEFAULT_UI_HOST, DEFAULT_UI_PORT, UI_TOKEN_HEADER } from '../core/ui-instance.mjs';
 import { projectKey } from '../core/store.mjs';
 import { presetRunBody } from '../shared/run-presets.mjs';
+import { capabilitiesOf } from '../shared/workflow-capabilities.mjs';
 import { planFromFlags } from './run-plan-flags.mjs';
 
 export const RUN_HELP = `worca run --preset NAME [--prompt "…"] [--plan PATH | --plan-run ID:PATH] [--title T] [--project DIR | --workspace ID]
@@ -10,7 +11,7 @@ export const RUN_HELP = `worca run --preset NAME [--prompt "…"] [--plan PATH |
 Start a run from one of your run presets, with just a prompt or a plan. The run goes through the
 running Worca server (start it with: worca ui), which checks the preset first.
   --preset NAME     a preset's name (any case); presets for any project, or pinned to this one
-  --prompt TEXT     what to do
+  --prompt TEXT     what to do; a preset with Hindsight needs none
   --plan PATH       build this file of the project as written (with --workflow auto, or a workflow that takes a plan)
   --plan-run ID:PATH  build this file of an ended run as written
   --title T         the run's title
@@ -37,7 +38,6 @@ function parseRunArgs(argv, fail) {
   }
   if (unknown.length) fail(`unknown option(s): ${unknown.join(' ')}; see: worca run help`);
   if (!flags.preset) fail('worca run needs --preset NAME (to start without a preset: worca --prompt "…")');
-  if (!flags.prompt && !flags.plan && !flags['plan-run']) fail('worca run needs --prompt "…", --plan PATH or --plan-run ID:PATH');
   if (flags.project && flags.workspace) fail('give --project or --workspace, not both');
   if (flags.plan && flags.workspace) fail(PLAN_FILE_WORKSPACE);
   return flags;
@@ -115,6 +115,9 @@ export async function cmdRun(argv, { out = console.log, err = (s) => process.std
     err(`Available: ${names.length ? names.join(', ') : 'none; save one in New run'}`);
     return 1;
   }
+
+  const hasTask = flags.prompt || flags.plan || flags['plan-run'];
+  if (!hasTask && !capabilitiesOf(preset.setup?.workflowId).scansRuns) fail('worca run needs --prompt "…", --plan PATH or --plan-run ID:PATH');
 
   const task = { ...(flags.workspace ? { workspaceId: flags.workspace } : { projectDir: resolve(cwd, flags.project || '.') }),
     ...(flags.prompt ? { prompt: flags.prompt } : {}), ...(planIn.plan ? { plan: planIn.plan } : {}), ...(flags.title ? { title: flags.title } : {}) };

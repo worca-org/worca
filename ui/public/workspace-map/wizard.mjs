@@ -5,7 +5,7 @@ import { WORKSPACE_MAX_PROJECTS, workspaceSizeLevel } from '../../../src/shared/
 import { gitOn } from '../git-gate.mjs';
 import { NO_ANSWER, postJson, postWithAsks } from '../runs/refusal-retry.mjs';
 import { paintScanEffort, paintScanModelPickers, readScanModelPickers, SCAN_PICKER_KEYS, scanModelsFrom, wireScanEngineChange } from './scan-models.mjs';
-import { basenameOf, teamMemoryMark } from '../projects/projects-page.mjs';
+import { basenameOf } from '../projects/projects-page.mjs';
 import { pickedPaths, pickFolder } from '../projects/add-dialogs.mjs';
 import { fetchTitleModelCatalog } from '../models/model-lists.mjs';
 import { LAST_PROJECT_KEY } from '../projects/folder-browser.mjs';
@@ -156,7 +156,6 @@ export function createWorkspaceWizard({ host: el, deps }) {
       badge.className = `badge ${tone}`;
       badge.textContent = label;
       row.append(cb, name, sub, badge);
-      if (r.status === 'registered' && state.projects.some((p) => p && p.path === r.path && p.teamMemoryOffer)) row.appendChild(teamMemoryMark());
       const why = r.status === 'problem' ? r.problem
         : r.liftedFrom.length ? `Repository top folder of ${r.liftedFrom.join(', ')}` : '';
       if (why) {

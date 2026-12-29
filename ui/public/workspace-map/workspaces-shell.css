@@ -19,4 +19,3 @@
 .pd-ov-missing{color:var(--red-ink);}
 button.pd-ov-card{display:flex;flex-direction:column;align-items:stretch;text-align:left;font:inherit;color:inherit;cursor:pointer;width:100%;}
 button.pd-ov-card:hover{border-color:var(--ink-3);}
-.pd-sec-memory .form-msg{margin:0 0 10px;}

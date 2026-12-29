@@ -8,7 +8,7 @@ export { ReferencedError };
 
 const EPOCH = '1970-01-01T00:00:00.000Z';
 
-const BUILTIN_META = Object.freeze({ permissive: 'Permissive', normal: 'Normal', secure: 'Strict' });
+const BUILTIN_META = Object.freeze({ permissive: 'Permissive', normal: 'Normal', secure: 'Strict', confined: 'Confined' });
 
 export const BUILTIN_GUARDRAIL_SET_IDS = Object.freeze(Object.keys(BUILTIN_META));
 
@@ -87,7 +87,7 @@ export async function writeGuardrailSet(set) {
   const now = new Date().toISOString();
   const name = (set && typeof set.name === 'string' && set.name.trim()) || 'Untitled';
   const id = (set && typeof set.id === 'string' && set.id.trim()) || `gr_${slugify(name)}`;
-  if (!isSafeSetId(id) || GUARDRAIL_LEVELS.includes(id)) return null;
+  if (!isSafeSetId(id) || GUARDRAIL_LEVELS.includes(id) || isBuiltinGuardrailSetId(id)) return null;
   const settings = sanitizeGuardrails(set?.settings);
 
   getDb();

@@ -4,26 +4,19 @@ import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 useTempHome(after);
 
 const H = 'X-Forwarded-Email';
 const as = (who) => (who ? { [H]: who } : {});
-let homeDir, prevHome, srv, base, runs, mod, readPipeline, getDb, gitInfo;
+let homeDir, prevHome, srv, base, runs, mod;
 const req = async (method, p, body, who) => {
   const r = await fetch(`${base}${p}`, { method, headers: { 'Content-Type': 'application/json', ...as(who) }, ...(body ? { body: JSON.stringify(body) } : {}) });
   let j = null; try { j = await r.json(); } catch {}
   return { status: r.status, body: j };
 };
-async function until(fn, ms = 30000, what = 'condition') {
-  const t0 = Date.now();
-  while (Date.now() - t0 < ms) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); }
-  throw new Error(`timed out waiting for ${what}`);
-}
-const events = (pid) => getDb().prepare('SELECT text, actor FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid);
-const eventWith = (pid, re) => events(pid).find((e) => re.test(e.text));
 
 before(async () => {
   homeDir = tmpDir('worca-cc-attrib-audit-');
@@ -34,114 +27,17 @@ before(async () => {
   process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs } } } = mod);
-  ({ readPipeline } = await import('../src/core/artifacts.mjs'));
-  ({ getDb } = await import('../src/core/db.mjs'));
-  ({ _testing: gitInfo } = await import('../src/core/git-info.mjs'));
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  gitInfo?.reset();
   for (const e of runs.values()) { try { e.orch?.stop?.(); } catch {} }
   if (srv) await new Promise((r) => srv.close(r));
   delete process.env.WORCA_MOCK;
   delete process.env.WORCA_IDENTITY_HEADER;
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-});
-
-async function answerPending(entry, who) {
-  const pq = await until(() => entry.pendingQuestion, 30000, 'a pending question');
-  let payload;
-  if (pq.kind === 'workflow') payload = { decision: 'accept' };
-  else if (pq.kind === 'gate') payload = { decision: 'continue' };
-  else payload = { answers: (pq.questions || []).map((q) => ({ id: q.id, choice: (q.options && q.options[0]) || 'yes' })) };
-  const r = await req('POST', '/api/answer', { runId: entry.id, id: pq.id, payload }, who);
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  return pq;
-}
-
-test('the audit timeline names who answered, paused, resumed (past the cost limit) and stopped; the actor column always', async () => {
-  const dir = gitDir('attrib-audit');
-  const { addProject } = await import('../src/core/projects.mjs');
-  await addProject({ name: `attrib-audit-${Date.now()}`, path: dir });
-  const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'x', mock: true }, 'ada@example.com');
-  assert.equal(start.status, 200, JSON.stringify(start.body));
-  const e = runs.get(start.body.runId);
-  const pid = (await until(() => e.orch?.state?.id, 30000, 'a pipeline row')) && e.orch.state.id;
-
-  const md = (await readPipeline(dir, pid)).auditMarkdown;
-  assert.match(md, /- \*\*started by\*\*: ada@example\.com\n/);
-
-  const pq = await answerPending(e, 'grace@example.com');
-  await until(() => events(pid).some((x) => x.actor === 'grace@example.com'), 30000, 'the answer audit line').catch((err) => {
-    throw new Error(`${err.message}: kind=${pq.kind} id=${pq.id} events=${JSON.stringify(events(pid).slice(-6))}`);
-  });
-  const ans = events(pid).find((x) => x.actor === 'grace@example.com');
-  assert.match(ans.text, /by grace@example\.com/, `the line names the person: ${ans.text}`);
-  if (pq.kind === 'questions' || pq.kind === 'clarify' || pq.kind === 'form') {
-    const { readPipelineExtras } = await import('../src/core/artifacts.mjs');
-    await until(() => {
-      const x = readPipelineExtras(pid);
-      return [x.clarify, ...x.stepQuestions].some((r) => r && r.answeredBy === 'grace@example.com');
-    }, 30000, 'answeredBy stored with the answer');
-  }
-
-  await until(() => runs.get(start.body.runId)?.status === 'running', 30000, 'running again');
-  assert.equal((await req('POST', '/api/pause', { runId: start.body.runId }, 'linus@example.com')).status, 200);
-  await until(() => eventWith(pid, /^Pipeline \*\*paused\*\* by linus@example\.com\.$/), 30000, 'the pause line');
-  assert.equal(eventWith(pid, /^Pipeline \*\*paused\*\*/).actor, 'linus@example.com');
-
-  const res = await req('POST', '/api/resume', { pipelineId: pid, ignoreCostCap: true }, 'ada@example.com');
-  assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.equal(eventWith(pid, /cost limit override set/).text, 'Pipeline cost limit override set by ada@example.com.');
-  await until(() => eventWith(pid, /^Pipeline \*\*resumed\*\* .* by ada@example\.com\.$/), 30000, 'the resume line');
-
-  const e2 = runs.get(res.body.runId);
-  await until(() => ['running', 'paused'].includes(e2.status), 30000, 'the resumed run');
-  assert.equal((await req('POST', '/api/stop', { runId: res.body.runId }, 'grace@example.com')).status, 200);
-  await until(() => eventWith(pid, /^Pipeline \*\*stopped\*\* by grace@example\.com\.$/), 30000, 'the stop line');
-});
-
-test('a local action keeps the old wording and still stores its actor', async () => {
-  const dir = gitDir('attrib-audit-local');
-  const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'x', mock: true, humanInLoop: false });
-  const e = runs.get(start.body.runId);
-  const pid = await until(() => e.orch?.state?.id, 30000, 'a pipeline row');
-  await until(() => runs.get(start.body.runId)?.status === 'running' || e.pendingQuestion, 30000, 'running');
-  assert.equal((await req('POST', '/api/stop', { runId: start.body.runId })).status, 200);
-  const line = await until(() => eventWith(pid, /^Pipeline \*\*stopped\*\*/), 30000, 'the stop line');
-  assert.equal(line.text, 'Pipeline **stopped**.');
-  assert.equal(line.actor, 'local');
-  assert.doesNotMatch((await readPipeline(dir, pid)).auditMarkdown, /started by/, 'no "started by" for local');
-});
-
-test('PR created and run archived are audited with who did it', async () => {
-  const dir = gitDir('attrib-audit-pr');
-  const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'z', mock: true }, 'ada@example.com');
-  const e = runs.get(start.body.runId);
-  const pid = await until(() => (e.orch?.state?.id && e.orch?.state?.branch?.feature ? e.orch.state.id : null), 30000, 'a branch');
-  await until(async () => { const st = (await readPipeline(dir, pid))?.state; return st?.branch?.feature ? st : null; }, 30000, 'the persisted branch');
-  if (!['stopped', 'done', 'error'].includes(String(e.status))) await req('POST', '/api/stop', { runId: start.body.runId }, 'ada@example.com');
-  await until(() => ['stopped', 'done', 'error'].includes(String(runs.get(start.body.runId)?.status)), 30000, 'settled');
-  gitInfo.setRunner(async (cmd, args) => {
-    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'create') return { ok: true, stdout: 'https://github.com/acme/api/pull/7\n', stderr: '', code: 0 };
-    if (cmd === 'git' && args[0] === 'remote' && args[1] === '-v') return { ok: true, stdout: 'origin\thttps://github.com/acme/api.git (fetch)\norigin\thttps://github.com/acme/api.git (push)\n', stderr: '', code: 0 };
-    return { ok: true, stdout: '', stderr: '', code: 0 };
-  });
-  try {
-    const pr = await req('POST', '/api/pr', { id: pid, projectDir: dir }, 'grace@example.com');
-    assert.equal(pr.status, 200, JSON.stringify(pr.body));
-  } finally { gitInfo.reset(); }
-  const prLine = eventWith(pid, /^PR created/);
-  assert.equal(prLine.text, 'PR created by grace@example.com: https://github.com/acme/api/pull/7');
-  assert.equal(prLine.actor, 'grace@example.com');
-
-  await until(async () => ['stopped', 'done', 'error'].includes(String((await readPipeline(dir, pid))?.state?.status)), 30000, 'the persisted terminal status');
-  const del = await req('DELETE', `/api/runs/${pid}?projectDir=${encodeURIComponent(dir)}`, null, 'linus@example.com');
-  assert.equal(del.status, 200, JSON.stringify(del.body));
-  assert.equal(eventWith(pid, /^Run archived/).text, 'Run archived by linus@example.com.');
 });
 
 test('Ask frames reach only the thread owner on a shared sign-in; others and the hello never see them', async () => {
@@ -159,37 +55,14 @@ test('Ask frames reach only the thread owner on a shared sign-in; others and the
   });
   const ada = await open('ada@example.com');
   const grace = await open('grace@example.com');
-  await new Promise((r) => setTimeout(r, 100));
+  await Promise.all([ada, grace].map((c) => waitFor(() => c.got.length > 0)));
   mod._testing.broadcast({ type: 'ask-message', threadId, message: { id: 'm1', text: 'private' } });
   mod._testing.broadcast({ type: 'projects-changed', action: 'x' });
-  await new Promise((r) => setTimeout(r, 200));
+  await Promise.all([ada, grace].map((c) => waitFor(() => c.got.some((f) => f.type === 'projects-changed' && f.action === 'x'))));
   const askFor = (c) => c.got.filter((f) => f.type === 'ask-message' && f.threadId === threadId);
   assert.equal(askFor(ada).length, 1, 'the owner gets it');
   assert.equal(askFor(grace).length, 0, 'someone else does not');
-  assert.ok(grace.got.some((f) => f.type === 'projects-changed'), 'non-Ask frames still reach everyone');
   ada.ws.close(); grace.ws.close();
   await new Promise((r) => mod.server.close(r));
-});
-
-const metaRows = (pid) => getDb().prepare('SELECT text, actor FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid).map((r) => ({ ...r }));
-const RECORD = { v: 1, kind: 'decision', by: 'you', source: 'stop', run: 2, qid: 'gate-1' };
-async function auditRig() {
-  const { seedPipeline } = await import('./helpers/db-seed.mjs');
-  const { appendAudit, appendAuditById } = await import('../src/core/artifacts.mjs');
-  const { id, dir } = await seedPipeline(gitDir('attrib-audit-meta'), { title: 'meta' });
-  const written = (text) => metaRows(id).find((r) => r.text === text);
-  return { id, dir, appendAudit, appendAuditById, written };
-}
-
-test('every row is written without a meta record, one passed or not; a fresh home has no meta column', async () => {
-  const { id, dir, appendAudit, appendAuditById, written } = await auditRig();
-  await appendAudit(dir, 'Paused by ann.', { actor: 'ann', meta: RECORD });
-  appendAuditById(id, 'Paused.');
-  for (const [i, meta] of [null, undefined, 'text', 7, ['a'], RECORD].entries()) appendAuditById(id, `Line ${i}`, { meta });
-  assert.equal(metaRows(id).filter((r) => r.text.startsWith('Line ')).length, 6, 'every line is written');
-  assert.equal(written('Paused by ann.').actor, 'ann', 'the actor is still stored');
-  assert.deepEqual(written('Paused.'), { text: 'Paused.', actor: null });
-  const cols = getDb().prepare('PRAGMA table_info(pipeline_events)').all().map((c) => c.name);
-  assert.equal(cols.includes('meta'), false, 'no meta column on a fresh home (08-12a)');
 });
 

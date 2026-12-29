@@ -435,7 +435,7 @@ export function createGuides({ host: el, deps }) {
         return [
           ...gsAddProjectHops(g, 'Projects live here: every run happens inside one of these folders.', 'Add one: the Add project dialog opens.'),
           { id: 'row', info: true, nextLabel: 'Done', target: '#projects-list .pl-item',
-            text: 'Your project. Open the row for its settings, memory and history.' },
+            text: 'Your project. Open the row for its settings, its history and the memory that agents get here.' },
         ];
       case 'run':
         return [...needProject('A run needs a project first.', 'Add one here: the Add project dialog opens.'), ...gsRunHops(g, true)];

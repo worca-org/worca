@@ -135,8 +135,8 @@ Worca took from each file and the text of small text files. Remove deletes the f
 Worca; it does not reach Claude Code's logs. Where the files are kept: [storage.md](storage.md).
 
 **Testing.** In mock mode (`WORCA_MOCK=1`) nothing is sent: a read writes a `[mock]` summary at once, or after
-`WORCA_MOCK_READ_MS` milliseconds when that is set (the browser proof uses it to see "Reading N files…").
-A mock download from a ticket waits `WORCA_MOCK_DOWNLOAD_MS` milliseconds when that is set (the proof sees "Downloading…").
+`WORCA_MOCK_READ_MS` milliseconds when that is set.
+A mock download from a ticket waits `WORCA_MOCK_DOWNLOAD_MS` milliseconds when that is set.
 
 **When a file changes the interview.** During the interview the next round uses a new or replaced file. After the
 interview finished, Worca asks about it in one short follow-up round; until that round has run, the feature shows

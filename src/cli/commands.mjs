@@ -3,10 +3,10 @@ import process from 'node:process';
 export const SUBCOMMANDS = Object.freeze([
   'add', 'list', 'remove', 'resume', 'run', 'runs', 'logs', 'stop', 'pause', 'doctor', 'plugin', 'marketplace',
   'config', 'flags', 'ui', 'workflow', 'metrics', 'script', 'policy', 'schedule', 'models', 'container', 'broker',
-  'egress', 'extension', 'proxy', 'secrets', 'memory', 'setup', 'sessions', 'readiness', 'e2b', 'exec-env',
+  'egress', 'extension', 'proxy', 'secrets', 'memory', 'hindsight', 'setup', 'sessions', 'pr', 'readiness', 'e2b', 'exec-env',
 ]);
 
-export const CLI_PRIME_COMMANDS = Object.freeze(['', 'resume', 'models', 'proxy', 'container']);
+export const CLI_PRIME_COMMANDS = Object.freeze(['', 'resume', 'hindsight', 'models', 'proxy', 'container']);
 
 export const HELP = `worca: node-graph multi-agent pipelines
 
@@ -35,11 +35,13 @@ Subcommands:
   logs <id> [-f]              Tail a run's live log (--tail N, --component, --level,
                               --json). -f follows; Ctrl-C detaches, the run continues. See: worca logs help
   sessions <id> [--json]      A run's sessions: host, turns, the cost split and its reconcile. See: worca sessions help
+  pr post --pr <url> --run <id>|--verdict <file>
+                              Post a review verdict on a pull request. See: worca pr help
   stop <id>                   Stop a live or paused run (any unique prefix). See: worca stop help
   pause <id>                  Gracefully pause a live run; resume with: worca resume <id>
   doctor                      Reconcile crashed runs, sweep leftover run roots, check node-pty's spawn-helper and the terminal shell.
   plugin <cmd> [...]          Manage plugins: add|install|list|update|remove|purge|enable|
-                              disable|doctor|link|reimport|init|validate|exec. See: worca plugin help
+                              disable|doctor|link|reimport|init|validate|exec|files. See: worca plugin help
   marketplace <cmd> [...]     Manage plugin marketplaces: add|list|refresh|remove. See: worca marketplace help
   readiness [--project <key|path>] [--engine <name>]... [--json] [--force]
                               Check how ready a repo is for the tools it uses. Exit 0 ready/partial, 2 not-ready, 1 error.
@@ -52,7 +54,10 @@ Subcommands:
   metrics push [--project <path>]   Push pending team-metrics run records (headless flush)
   metrics pr-workflow [--project <path>]   Add the GitHub Action that records PR merges for the Timeline
   policy <cmd> [...]          Team policy from the worca-policy branch: show|pull|init|setup. See: worca policy help
-  memory team <cmd> [...]    Team memory on the worca-memory branch: status|on|off|sync|rm. See: worca memory help
+  memory [forget|back <id>]   What every agent gets at its start: the lines of this project and of Everywhere
+                              (--project <dir>, --everywhere, --json). See: worca memory help
+  hindsight [--project <dir>] [--scan-runs 10|20|50|100] [--yes] [--json]
+                              Scan this project's finished runs and update its memory. See: worca hindsight help
   schedule <cmd> [...]        Manage scheduled runs: list|show|run-now|move|cancel|skip|pause|resume|log.
                               See: worca schedule help
   models <cmd> [...]          Model catalog + providers: list|providers|login|logout|import|test|set.
@@ -96,16 +101,18 @@ Options:
                            e2b (one E2B sandbox per run; docs/e2b.md) | docker (one local container per run;
                            docs/local-sandbox.md). List them: worca exec-env list
   --allow-unguarded-engine Run on an engine that cannot fully enforce the guardrail set's permission rules
-  --guardrails <id>        Guardrail set the run uses: permissive | normal | secure (Strict) | a saved set's id
+  --guardrails <id>        Guardrail set the run uses: permissive | normal | secure (Strict) | confined (Strict plus the
+                           read scope: file tools read only the run's folders) | a saved set's id
                            (default: the install's default set, Normal on a new install)
   --permission-mode <m>    Claude permission mode: default | acceptEdits | plan |
                            bypassPermissions (default acceptEdits)
   --workflow <id>          Saved pipeline template to run (default: wf_default, the built-in graph)
                            auto (= wf_auto) lets worca pick the workflow per task
   --no-human               Auto workflow only: no proposal, no clarify, no agent questions (loop-budget, recovery, cost and error pauses still apply)
-  --memory-scope <s>       Memory defragment workflow only: global | project: the scope the
-                           run restructures (--workflow wf_memory_defrag needs it; no --prompt needed)
-  --no-memory              Run without worca memory: no notes load and none are written (to measure what memory is worth)
+  --scan-runs <n>          Hindsight workflow only (--workflow wf_hindsight; no --prompt needed): how many finished
+                           runs to scan, 10, 20, 50 or 100 (default 50, at the first scan 100)
+  --no-memory              Run without worca memory: agents get no lines (to measure what memory is worth)
+  --no-checkout-settings   agents load none of the checkout's Claude Code settings, hooks, MCP servers, agents or commands
   --source-branch <name>   Branch to fork the per-run worktree from (default: current HEAD)
   --branch <name>          Feature branch name (default: claude proposes one)
   --on-source-branch       Commit onto the source branch itself: the run works on a hidden branch and
@@ -166,9 +173,11 @@ export const COMMANDS = new Map([
   row('extension', () => import('./extension.mjs').then((m) => m.cmdExtension)),
   row('proxy', () => import('./proxy.mjs').then((m) => m.cmdProxy), { egress: false }),
   row('secrets', () => import('./secrets.mjs').then((m) => m.cmdSecrets)),
-  row('memory', () => import('./memory.mjs').then((m) => m.cmdMemory)),
+  row('memory', () => import('./memory.mjs').then((m) => m.cmdMemory), { flushBeforeExit: true }),
+  row('hindsight', () => import('./hindsight.mjs').then((m) => m.cmdHindsight), { flushBeforeExit: true }),
   row('setup', () => import('./setup.mjs').then((m) => m.cmdSetup), { egress: false }),
   row('sessions', () => import('./sessions.mjs').then((m) => m.cmdSessions), { flushBeforeExit: true }),
+  row('pr', () => import('./pr.mjs').then((m) => m.cmdPr), { flushBeforeExit: true }),
   row('readiness', null),
   row('e2b', () => import('./e2b.mjs').then((m) => m.cmdE2b)),
   row('exec-env', () => import('./exec-env.mjs').then((m) => m.cmdExecEnv)),

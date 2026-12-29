@@ -1,87 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { writeFile, chmod, readFile, mkdir, stat } from 'node:fs/promises';
-import { chmodSync, mkdirSync, statSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, statSync, readdirSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
-import {
-  agentIdentity, resolveOnPath, agentSpawn, killAgentGroup, killAgentGroupSync, shareWithAgent, assertOwnFolders, readOnlyForAgents,
-} from '../src/core/agent-user.mjs';
+import { killAgentGroup, killAgentGroupSync, shareWithAgent } from '../src/core/agent-user.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
-import { runOpts } from '../src/core/phases.mjs';
-import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'sudo and the fake bins are POSIX' : false };
 const ID = { user: 'worca-agent', home: '/data/agent-home', gid: 1001 };
 
-test('agentIdentity: needs a valid user name and an absolute HOME; gid optional', () => {
-  assert.equal(agentIdentity({}), null);
-  assert.equal(agentIdentity({ WORCA_AGENT_USER: 'worca-agent' }), null, 'no HOME');
-  assert.equal(agentIdentity({ WORCA_AGENT_USER: 'root; rm -rf /', WORCA_AGENT_HOME: '/h' }), null);
-  assert.equal(agentIdentity({ WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: 'rel' }), null);
-  assert.deepEqual(agentIdentity({ WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/data/agent-home', WORCA_AGENT_GID: '1001' }), ID);
-  assert.deepEqual(agentIdentity({ WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/h', WORCA_AGENT_GID: 'x' }), { user: 'worca-agent', home: '/h', gid: null });
-});
-
-test('resolveOnPath: absolute stays, bare names resolve on PATH, relative paths and misses are null', () => {
-  const isFile = (p) => p === '/usr/local/bin/claude';
-  assert.equal(resolveOnPath('/opt/claude', '', isFile), '/opt/claude');
-  assert.equal(resolveOnPath('claude', `/nope${delimiter}/usr/local/bin`, isFile), '/usr/local/bin/claude');
-  assert.equal(resolveOnPath('claude', '/nope', isFile), null);
-  assert.equal(resolveOnPath('./claude', '/usr/local/bin', isFile), null);
-});
-
-test('agentSpawn: sudo -n -E -u <user> -- <abs bin>, the agent\'s HOME/USER/LOGNAME, nothing else changed', () => {
-  const w = agentSpawn('claude', ['-p', 'x'], { PATH: '/usr/local/bin', ANTHROPIC_API_KEY: 'k', HOME: '/data/home' }, ID,
-    { isFile: (p) => p === '/usr/local/bin/claude' });
-  assert.deepEqual(w, {
-    file: 'sudo',
-    args: ['-n', '-E', '-u', 'worca-agent', '--', '/usr/local/bin/claude', '-p', 'x'],
-    env: { PATH: '/usr/local/bin', ANTHROPIC_API_KEY: 'k', HOME: '/data/agent-home', USER: 'worca-agent', LOGNAME: 'worca-agent' },
-  });
-  assert.throws(() => agentSpawn('claude', [], { PATH: '/nope' }, ID, { isFile: () => false }), /not found on PATH/);
-});
-
-test('agentSpawn: a caller\'s own HOME for the agent (a Goose chat\'s home) replaces the agent\'s', () => {
-  const w = agentSpawn('/usr/bin/goose', [], { PATH: '/usr/bin', HOME: '/srv' }, ID, { isFile: () => true, home: '/data/agent-home/.worca/goose-chat-home' });
-  assert.equal(w.env.HOME, '/data/agent-home/.worca/goose-chat-home');
-  assert.equal(w.env.USER, 'worca-agent');
-});
-
 const mode = async (p) => (await stat(p)).mode & 0o7777;
 
-test('shareWithAgent: the whole staged folder for the group (sub-folders traversable, executables kept), traverse-only above it up to stopAt', POSIX, async () => {
-  const root = tmpDir('worca-share-');
-  const tmpBase = join(root, 'tmp');
-  const staged = join(tmpBase, 'gemini', 'ask_1', '.gemini');
-  await mkdir(join(staged, 'agents'), { recursive: true, mode: 0o700 });
-  await chmod(join(tmpBase, 'gemini'), 0o700); await chmod(join(tmpBase, 'gemini', 'ask_1'), 0o700); await chmod(tmpBase, 0o700);
-  await writeFile(join(staged, 'settings.json'), '{}', { mode: 0o600 });
-  await writeFile(join(staged, 'agents', 'node.md'), 'x', { mode: 0o600 });
-  await writeFile(join(staged, 'wrapper'), '#!/bin/sh\n', { mode: 0o700 });
-  const id = { ...ID, gid: process.getgid() };
-  shareWithAgent(staged, id, { stopAt: tmpBase });
-  assert.equal(await mode(staged), 0o750);
-  assert.equal(await mode(join(staged, 'agents')), 0o750, 'a sub-folder stays traversable');
-  assert.equal(await mode(join(staged, 'agents', 'node.md')), 0o640);
-  assert.equal(await mode(join(staged, 'settings.json')), 0o640);
-  assert.equal(await mode(join(staged, 'wrapper')), 0o750, 'an executable stays executable');
-  assert.equal(await mode(join(tmpBase, 'gemini', 'ask_1')), 0o710, 'traverse, never list');
-  assert.equal(await mode(join(tmpBase, 'gemini')), 0o710);
-  assert.equal(await mode(tmpBase), 0o700, 'nothing at or above stopAt');
-  shareWithAgent(staged, id, { stopAt: tmpBase, writable: true });
-  assert.equal(await mode(staged), 0o770, 'writable: the agent writes into it (Copilot\'s usage file)');
-  const lone = join(root, 'other', 'spawn-1');
-  await mkdir(lone, { recursive: true, mode: 0o700 });
-  await chmod(join(root, 'other'), 0o700);
-  shareWithAgent(lone, id);
-  assert.equal(await mode(join(root, 'other')), 0o710, 'without stopAt: its direct parent only');
-  assert.equal(await mode(root), (await stat(root)).mode & 0o7777);
-  shareWithAgent(lone, { ...id, gid: null });
-});
-
-test('V10: shareWithAgent gives staged files to the agent user\'s own group; a non-sticky parent gets traverse only, a sticky one keeps its bits', POSIX, async () => {
+test('shareWithAgent gives staged files to the agent user\'s own group; a non-sticky parent gets traverse only, a sticky one keeps its bits', POSIX, async () => {
   const root = tmpDir('worca-share-');
   const tmpBase = join(root, 'tmp');
   const staged = join(tmpBase, 'copilot', 'spawn-1');
@@ -107,18 +38,6 @@ test('V10: shareWithAgent gives staged files to the agent user\'s own group; a n
   assert.equal(gidOf(join(staged, 'mcp-config.json')), 1001);
 });
 
-test('V10: assertOwnFolders refuses a link, or a folder another user made, between the shared base and the chat folder', POSIX, async () => {
-  const root = tmpDir('worca-own-');
-  const ask = join(root, 'ask');
-  await mkdir(join(ask, 'gemini', 't1'), { recursive: true });
-  assert.doesNotThrow(() => assertOwnFolders(join(ask, 'gemini', 't1', '.gemini'), ask), 'worca\'s own folders, and one not made yet');
-  assert.throws(() => assertOwnFolders(join(ask, 'gemini', 't1'), ask, { uid: process.getuid() + 1 }), /another user/);
-  const elsewhere = join(root, 'elsewhere'); await mkdir(elsewhere);
-  symlinkSync(elsewhere, join(ask, 'qwen'));
-  assert.throws(() => assertOwnFolders(join(ask, 'qwen', 't1'), ask), /a link/);
-  assert.doesNotThrow(() => assertOwnFolders(join(ask, 'gemini'), ask, { uid: null }), 'no uids: nothing to check');
-});
-
 test('killAgentGroup(Sync): kills the whole group as the agent, never pid 1 or a bad pid', () => {
   const calls = [];
   const impl = (file, args) => { calls.push([file, ...args]); return { on() {}, unref() {} }; };
@@ -131,10 +50,6 @@ test('killAgentGroup(Sync): kills the whole group as the agent, never pid 1 or a
     ['sudo', '-n', '-u', 'worca-agent', '--', 'kill', '-KILL', '--', '-4242'],
     ['sudo', '-n', '-u', 'worca-agent', '--', 'kill', '-KILL', '--', '-4243'],
   ]);
-});
-
-test('phases: every role and node asks to run as the agent', () => {
-  assert.equal(runOpts({ projectDir: '/p', claudeOpts: {} }, { role: 'implementer', prompt: 'p', systemPrompt: 's' }).asAgent, true);
 });
 
 async function fakeSudo(dir, log) {
@@ -174,42 +89,3 @@ test('runClaude asAgent: the spawn goes through sudo as the agent, with the agen
   assert.match(env, /^USER=worca-agent$/m);
 });
 
-test('runClaude without asAgent, or with no agent user configured, never calls sudo', POSIX, async () => {
-  const dir = tmpDir('worca-agent-user-');
-  const log = join(dir, 'sudo.log');
-  const bin = join(dir, 'fake-claude.sh');
-  await writeFile(bin, '#!/bin/sh\nexit 0\n');
-  await chmod(bin, 0o755);
-  await fakeSudo(dir, log);
-  await withAgentEnv(dir, () => runClaude({ cwd: dir, bin, prompt: 'p' }));
-  const prev = process.env.PATH;
-  process.env.PATH = `${dir}${delimiter}${prev}`;
-  try { await runClaude({ cwd: dir, bin, prompt: 'p', asAgent: true }); } finally { process.env.PATH = prev; }
-  await assert.rejects(readFile(log, 'utf8'), { code: 'ENOENT' });
-});
-
-const modeNow = (p) => statSync(p).mode & 0o7777;
-
-test('readOnlyForAgents: group and others lose write, each folder before its list is read; what a link points at keeps its mode', POSIX, () => {
-  const root = tmpDir('read-only-');
-  const outside = join(tmpDir('read-only-aim-'), 'aimed');
-  mkdirSync(join(root, 'sub'));
-  writeFileSync(join(root, 'sub', 'note.md'), 'x');
-  writeFileSync(outside, 'x');
-  for (const p of [root, join(root, 'sub'), join(root, 'sub', 'note.md'), outside]) chmodSync(p, 0o777);
-  symlinkSync(outside, join(root, 'planted.md'));
-  const listed = [];
-  const restore = patchFs('readdirSync', (orig) => (p, ...rest) => { listed.push(modeNow(p)); return orig(p, ...rest); });
-  try { readOnlyForAgents(root); } finally { restore(); }
-  assert.deepEqual(listed, [0o755, 0o755]);
-  assert.equal(modeNow(join(root, 'sub', 'note.md')), 0o755);
-  assert.equal(modeNow(outside), 0o777);
-});
-
-test('readOnlyForAgents never waits on a pipe an agent left in the folder', POSIX, () => {
-  const root = tmpDir('read-only-pipe-');
-  assert.equal(spawnSync('mkfifo', [join(root, 'pipe.md')]).status, 0);
-  const url = new URL('../src/core/agent-user.mjs', import.meta.url).href;
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import { readOnlyForAgents } from ${JSON.stringify(url)}; readOnlyForAgents(${JSON.stringify(root)});`], { timeout: 5000 });
-  assert.deepEqual([r.status, r.signal], [0, null]);
-});

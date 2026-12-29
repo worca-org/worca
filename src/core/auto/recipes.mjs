@@ -1,3 +1,5 @@
+import { SHAPE_LIMITS, normalizeShape } from '../../shared/graph/assemble.mjs';
+
 export const RECIPE_GUIDE = [
   '## Recipes (starting points — adapt them to the task)',
   'Sizing: build the workflow UP from the implementer and add a stage only when a concrete signal in the task itself demands it — every extra stage must earn its cost in time and money; when unsure between two shapes, take the lighter one. Never inflate "size" or "signals" to justify a stage.',
@@ -47,6 +49,21 @@ const WEB_RE = /\b(web|ui|page|button|css|react|vue|svelte|browser|frontend|fron
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const byId = (id) => clone(RECIPE_SHAPES.find((r) => r.id === id).shape);
 
+const DISCARD_TESTS = 'discardTests';
+
+export function finishShape(raw, registry) {
+  const shape = normalizeShape(raw);
+  const units = shape.stages.flatMap((u) => [u, ...(u.parallel ?? [])]);
+  const metas = units.map((u) => registry[u.agent]).filter(Boolean);
+  const writesCode = metas.some((m) => m.sideEffect === 'code');
+  const canStart = metas.some((m) => (m.outputs || []).some((o) => o.type === 'void' && o.when !== 'blocking'));
+  const hasRoom = shape.stages.length < SHAPE_LIMITS.maxStages && !units.some((u) => u.id === DISCARD_TESTS);
+  if (shape.testsWanted || !writesCode || !canStart || !hasRoom) return shape;
+  return { ...shape, stages: [...shape.stages, { id: DISCARD_TESTS, script: DISCARD_TESTS }] };
+}
+
+export const fallbackShape = (registry, { humanInLoop }) => finishShape(byId(humanInLoop ? 'prompt' : 'plan-partial'), registry);
+
 export function givenPlanShape() {
   return { ...byId('plan-complete-detailed'), reasoning: 'The run was given a plan to build as written.' };
 }
@@ -66,3 +83,5 @@ export function mockShapeFor(taskText, { humanInLoop = true } = {}) {
   shape.signals = hasHeading ? ['plan', text.length >= 1200 ? 'large' : 'trivial'] : (text.length < 80 ? ['trivial'] : (web ? ['web UI'] : []));
   return shape;
 }
+
+export const mockShape = (taskText, registry, options) => finishShape(mockShapeFor(taskText, options), registry);

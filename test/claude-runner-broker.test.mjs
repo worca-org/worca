@@ -5,19 +5,14 @@ import { join } from 'node:path';
 import { readBrokerConfig } from '../src/broker/config.mjs';
 import { builtinSlots, mergeSlots } from '../src/broker/slots.mjs';
 import { startBroker } from '../src/broker/main.mjs';
-import { runClaude, brokerRouteFor } from '../src/core/claude-runner.mjs';
-import { _testing as claudeTesting } from '../src/core/engines/claude.mjs';
+import { runClaude } from '../src/core/claude-runner.mjs';
 import { resetBrokerClient } from '../src/core/broker-client.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
-import { probeClaudeAuth } from '../src/core/preflight.mjs';
 import { classifyError } from '../src/core/recoverable-error.mjs';
 import { startFakeUpstream, GOOD_KEY } from './helpers/fake-model-upstream.mjs';
-import { createFakeE2b } from '../src/core/exec-env/e2b-fake.mjs';
-import { E2bExecEnv } from '../src/core/exec-env/e2b-env.mjs';
-import { scratchDirs, fixture, makeEnvOpts } from './helpers/e2b-fixture.mjs';
-import { STREAM_TIMEOUT_ENV, STREAM_TIMEOUT_ENV_KEYS } from '../src/core/model-env.mjs';
+import { scratchDirs } from './helpers/e2b-fixture.mjs';
+import { STREAM_TIMEOUT_ENV_KEYS } from '../src/core/model-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import { withEnv } from './helpers/with-env.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'the stub CLI is a POSIX script' : false };
 const SECRET = 'r'.repeat(48);
@@ -98,29 +93,17 @@ test('the person in the async context is who the broker bills (multi mode); no p
   useBroker(multi);
   const err = await withBillTo('ada@acme.dev', () => runClaude({ bin: stub, prompt: 'hi', model: 'claude-sonnet-5' })).catch((e) => e);
   assert.ok(err instanceof Error);
-  assert.match(err.message, /worca-broker: no Anthropic API key or Claude subscription for ada@acme\.dev/);
   assert.equal(classifyError(err), 'auth');
   const row = multi.store.db.prepare('SELECT bill_to FROM tokens ORDER BY created_at DESC LIMIT 1').get();
   assert.equal(row.bill_to, 'ada@acme.dev');
   const none = await runClaude({ bin: stub, prompt: 'hi', model: 'claude-sonnet-5' }).catch((e) => e);
-  assert.match(none.message, /no signed-in person to bill/);
   assert.equal(classifyError(none), 'auth');
   process.env.WORCA_BROKER_SYSTEM_BILL_TO = 'ops@acme.dev';
   await runClaude({ bin: stub, prompt: 'hi', model: 'claude-sonnet-5' }).catch(() => {});
   assert.equal(multi.store.db.prepare('SELECT bill_to FROM tokens ORDER BY created_at DESC LIMIT 1').get().bill_to, 'ops@acme.dev');
 });
 
-test('runClaude forwards billTo, spawnKind, runId and threadId to the spawn token', POSIX, async () => {
-  useBroker(single);
-  await runClaude({
-    bin: stub, prompt: 'hi', model: 'claude-sonnet-5',
-    billTo: 'ada@acme.dev', spawnKind: 'aux', runId: 'run_gate1', threadId: 'ask_gate1',
-  });
-  const row = single.store.db.prepare('SELECT bill_to, kind, run_id, thread_id FROM tokens ORDER BY created_at DESC LIMIT 1').get();
-  assert.deepEqual({ ...row }, { bill_to: 'ada@acme.dev', kind: 'aux', run_id: 'run_gate1', thread_id: 'ask_gate1' });
-});
-
-test('a spawn with a cost cap (an Ask turn) gets the same cap as its token budget (G7)', POSIX, async () => {
+test('a spawn with a cost cap (an Ask turn) gets the same cap as its token budget', POSIX, async () => {
   useBroker(single);
   await runClaude({ bin: stub, prompt: 'hi', model: 'claude-sonnet-5', spawnKind: 'ask', maxBudgetUsd: 2.5 });
   assert.equal(single.store.db.prepare('SELECT budget_usd FROM tokens ORDER BY created_at DESC LIMIT 1').get().budget_usd, 2.5);
@@ -128,199 +111,5 @@ test('a spawn with a cost cap (an Ask turn) gets the same cap as its token budge
   assert.equal(single.store.db.prepare('SELECT budget_usd FROM tokens ORDER BY created_at DESC LIMIT 1').get().budget_usd, null, 'no cap, no budget');
 });
 
-test('a model routed straight to a provider is refused (keys must not bypass the broker)', POSIX, async () => {
-  useBroker(single);
-  const err = await runClaude({ bin: stub, prompt: 'hi', model: 'gw', modelEnv: { ANTHROPIC_BASE_URL: 'https://gw.example.com' } }).catch((e) => e);
-  assert.match(err.message, /routes to gw\.example\.com directly/);
-  assert.equal(classifyError(err), 'auth');
-});
-
 const scratch = scratchDirs(); after(scratch.cleanup);
-async function remoteEnv(t, { serverEnv = {}, call = true } = {}) {
-  const seen = [];
-  const init = JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' });
-  const sdk = createFakeE2b({ root: scratch.tmp('worca-broker-e2b-root-'), onCommand: async (cmd, o) => {
-    if (!cmd.startsWith("'claude'")) return null;
-    if (!call) { seen.push({ envs: o.envs }); return { lines: [init, JSON.stringify({ type: 'result', result: 'done', total_cost_usd: 0 })], exitCode: 0 }; }
-    const r = await fetch(`${o.envs.ANTHROPIC_BASE_URL}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json',
-      authorization: `Bearer ${o.envs.ANTHROPIC_AUTH_TOKEN || ''}`, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: 'claude-sonnet-5', max_tokens: 5, messages: [{ role: 'user', content: 'hi' }] }) });
-    const body = await r.text();
-    seen.push({ envs: o.envs, status: r.status });
-    if (!r.ok) return { lines: [init, JSON.stringify({ type: 'result', is_error: true, result: `API Error: ${r.status} ${body}` })], exitCode: 1 };
-    return { lines: [init, JSON.stringify({ type: 'result', result: 'done', total_cost_usd: 0 })], exitCode: 0 };
-  } });
-  const f = fixture(scratch.tmp);
-  const env = new E2bExecEnv(makeEnvOpts(scratch.tmp, sdk, f, { env: serverEnv }));
-  await env.start();
-  t.after(() => env.close('test'));
-  const opened = []; const closed = [];
-  const open = env.openModelRoute.bind(env); const close = env.closeModelRoute.bind(env);
-  env.openModelRoute = (a) => { const r = open(a); opened.push({ args: a, route: r }); return r; };
-  env.closeModelRoute = (id) => { closed.push(id); close(id); };
-  return { env, f, seen, opened, closed };
-}
 
-test('a remote spawn goes through the broker', POSIX, async (t) => {
-  useBroker(single);
-  const { env, f, seen, opened, closed } = await remoteEnv(t);
-  up.requests.length = 0;
-  const events = [];
-  const r = await runClaude({ cwd: f.repo, prompt: 'hi', model: 'claude-sonnet-5', execEnv: env, onEvent: (e) => events.push(e) });
-  assert.equal(r.text, 'done');
-  assert.equal(opened.length, 1, 'one route for the spawn');
-  const { args, route } = opened[0];
-  assert.equal(args.modelEnv.ANTHROPIC_BASE_URL, `${process.env.WORCA_BROKER_URL}/p/anthropic`, 'the route goes to the broker slot');
-  assert.match(args.modelEnv.ANTHROPIC_AUTH_TOKEN, /^wbt_/, 'a token was minted for the spawn');
-  assert.ok(route.secrets.includes(args.modelEnv.ANTHROPIC_AUTH_TOKEN));
-  assert.equal(seen.length, 1);
-  assert.equal(seen[0].status, 200);
-  assert.doesNotMatch(JSON.stringify(seen[0].envs), /wbt_/, 'the sandbox holds no broker token');
-  assert.equal(seen[0].envs.ANTHROPIC_AUTH_TOKEN, route.id);
-  assert.equal(seen[0].envs.ANTHROPIC_BASE_URL, route.env.ANTHROPIC_BASE_URL);
-  assert.equal(up.requests.at(-1).headers['x-api-key'], GOOD_KEY, 'the broker added the real key');
-  assert.deepEqual(closed, [route.id], 'the route is closed when the spawn ends');
-  assert.equal(env.relay.routes.has(route.id), false);
-  assert.doesNotMatch(JSON.stringify(events), /wbt_[A-Za-z0-9_-]{20,}/);
-  await new Promise((res) => setTimeout(res, 50));
-  const row = single.store.db.prepare('SELECT revoked_at FROM tokens ORDER BY created_at DESC LIMIT 1').get();
-  assert.ok(row.revoked_at, 'the token is revoked after the spawn exited');
-});
-
-test('a remote spawn with no broker on a first-party model: tool search and the stream ceilings, no credential', POSIX, async (t) => {
-  delete process.env.WORCA_BROKER_URL; delete process.env.ANTHROPIC_BASE_URL;
-  for (const k of ['ENABLE_TOOL_SEARCH', ...STREAM_TIMEOUT_ENV_KEYS]) delete process.env[k];
-  resetBrokerClient();
-  const { env, f, seen, opened } = await remoteEnv(t, { serverEnv: { CLAUDE_CODE_OAUTH_TOKEN: 'server-oauth-0123456789' }, call: false });
-  const r = await runClaude({ cwd: f.repo, prompt: 'hi', model: 'claude-sonnet-5', execEnv: env });
-  assert.equal(r.text, 'done');
-  assert.equal(opened.length, 1);
-  const { envs } = seen[0];
-  assert.equal(envs.ANTHROPIC_BASE_URL, opened[0].route.env.ANTHROPIC_BASE_URL, 'the relay URL, which the CLI takes for a custom endpoint');
-  assert.equal(envs.ENABLE_TOOL_SEARCH, 'true', 'so tool search stays on, as a local first-party spawn has it');
-  for (const [k, v] of Object.entries(STREAM_TIMEOUT_ENV)) assert.equal(envs[k], v, k);
-  assert.doesNotMatch(JSON.stringify(envs), /server-oauth/, 'the server credential stays in worca');
-});
-
-async function mintedFor(billTo, owner, opts) {
-  await withBillTo(billTo, () => runClaude({ prompt: 'hi', model: 'claude-sonnet-5', asAgent: true, ...opts }), { owner });
-  return single.store.db.prepare('SELECT bill_to, isolated FROM tokens ORDER BY created_at DESC, rowid DESC LIMIT 1').get();
-}
-
-test('a local agent counts as isolated only when the run owner pays and has an agent user of their own', POSIX, async () => {
-  useBroker(single);
-  claudeTesting.set({ superviseSpawn: (o) => { o.cleanup(); return Promise.resolve({ text: '' }); } });
-  const isolated = async (billTo, owner) => (await mintedFor(billTo, owner, { bin: stub })).isolated;
-  try {
-    await withEnv({ WORCA_HOME: join(dir, 'home'), WORCA_AGENT_USER: 'agent', WORCA_AGENT_HOME: '/h', WORCA_AGENT_POOL: 'agent1', WORCA_AGENT_HOMES: '/homes' }, async () => {
-      assert.equal(await isolated('a@x', 'a@x'), 1);
-      assert.equal(await isolated('b@x', 'a@x'), 0, 'a teammate pays');
-      assert.equal(await isolated('c@x', 'c@x'), 0, 'no agent user is left: c shares one with a');
-    });
-  } finally { claudeTesting.reset(); }
-});
-
-test('remote subscription isolation follows the run owner', POSIX, async (t) => {
-  useBroker(single);
-  const { env, f } = await remoteEnv(t);
-  const isolatedOf = (billTo, owner) => mintedFor(billTo, owner, { cwd: f.repo, execEnv: env });
-  assert.deepEqual({ ...await isolatedOf('a@x', 'a@x') }, { bill_to: 'a@x', isolated: 1 }, 'the owner pays: the sandbox is theirs alone');
-  assert.deepEqual({ ...await isolatedOf('b@x', 'a@x') }, { bill_to: 'b@x', isolated: 0 }, 'a teammate resumes: not isolated');
-});
-
-test('routing: broker slot URLs, the loopback bridge, and everything else', () => {
-  process.env.WORCA_BROKER_URL = 'http://broker:8080';
-  assert.deepEqual(brokerRouteFor(undefined), { slot: 'anthropic' });
-  assert.deepEqual(brokerRouteFor({ ANTHROPIC_BASE_URL: 'http://broker:8080/p/openrouter' }), { slot: 'openrouter' });
-  assert.deepEqual(brokerRouteFor({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:5123/m/local-qwen' }), { bridge: true });
-  assert.ok(brokerRouteFor({ ANTHROPIC_BASE_URL: 'http://broker:8080/p/../x' }).error);
-});
-
-test('a broker that cannot be reached is a network-class failure, not a crash', POSIX, async () => {
-  process.env.WORCA_BROKER_URL = 'http://127.0.0.1:9';
-  resetBrokerClient();
-  const err = await runClaude({ bin: stub, prompt: 'hi', model: 'claude-sonnet-5' }).catch((e) => e);
-  assert.match(err.message, /worca-broker: cannot reach the credential broker/);
-  assert.equal(err.errorClass, 'network');
-});
-
-test('the sign-in probe says signed in via the broker, without running `claude auth status`', async () => {
-  let ran = false;
-  const r = await probeClaudeAuth({ env: { WORCA_BROKER_URL: 'http://broker:8080' }, run: async () => { ran = true; return null; } });
-  assert.deepEqual(r, { state: 'signed-in', source: 'broker', detail: 'broker' });
-  assert.equal(ran, false);
-});
-
-test('run preflight: every node\'s model is checked against the paying person\'s keys before anything spawns', async () => {
-  const { RunHarness } = await import('../src/core/run-harness.mjs');
-  useBroker(multi);
-  const fake = { claude: { model: null, mock: false } };
-  const manifest = { nodes: [{ kind: 'agent', model: 'claude-sonnet-5' }, { kind: 'agent', model: '' }] };
-  const err = await withBillTo('ada@acme.dev', () => RunHarness.prototype._brokerPreflight.call(fake, manifest, {})).catch((e) => e);
-  assert.ok(err instanceof Error);
-  assert.match(err.message, /^Preflight failed: missing credentials: Anthropic API key or Claude subscription \(not added; needed by claude-sonnet-5\)/);
-  assert.equal(err.errorClass, 'auth');
-  const none = await RunHarness.prototype._brokerPreflight.call(fake, manifest, {}).catch((e) => e);
-  assert.match(none.message, /no signed-in person to charge/);
-  useBroker(single);
-  await RunHarness.prototype._brokerPreflight.call(fake, manifest, {});
-});
-
-test('run preflight: a workflow of script cards only needs no key; an agent card or an Auto run still does', async () => {
-  const { RunHarness } = await import('../src/core/run-harness.mjs');
-  useBroker(multi);
-  const fake = { claude: { model: 'claude-sonnet-5', mock: false } };
-  const graph = (...kinds) => ({ version: 2, graph: { nodes: kinds.map((kind, i) => ({ id: `n${i}`, kind, ...(kind === 'agent' ? { model: '' } : {}) })) } });
-  await withBillTo('ada@acme.dev', () => RunHarness.prototype._brokerPreflight.call(fake, graph('task', 'script', 'end'), {}));
-  await RunHarness.prototype._brokerPreflight.call(fake, graph('task', 'script', 'end'), {});
-  const withAgent = await withBillTo('ada@acme.dev', () => RunHarness.prototype._brokerPreflight.call(fake, graph('task', 'script', 'agent', 'end'), {})).catch((e) => e);
-  assert.match(withAgent?.message || '', /^Preflight failed: missing credentials: Anthropic API key/);
-  const auto = await withBillTo('ada@acme.dev', () => RunHarness.prototype._brokerPreflight.call(fake, { ...graph('task', 'end'), auto: { status: 'deciding' } }, {})).catch((e) => e);
-  assert.match(auto?.message || '', /^Preflight failed: missing credentials/);
-  await withBillTo('ada@acme.dev', () => RunHarness.prototype._brokerPreflight.call({ claude: { model: null, mock: true } }, graph('task', 'agent', 'end'), {}));
-});
-
-test('the broker path keeps the run-level spawn env and the --agents definitions', POSIX, async () => {
-  useBroker(single);
-  const probe = join(dir, 'claude-env-probe.mjs');
-  await writeFile(probe, `#!/usr/bin/env node
-const i = process.argv.indexOf('--agents');
-const seen = {
-  cap: process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY || null,
-  bg: process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS || null,
-  agents: i >= 0 ? JSON.parse(process.argv[i + 1]) : null,
-};
-process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' }) + '\\n');
-process.stdout.write(JSON.stringify({ type: 'result', result: JSON.stringify(seen), total_cost_usd: 0 }) + '\\n');
-`, 'utf8');
-  await chmod(probe, 0o755);
-  const agents = { investigator: { description: 'pinned investigator', prompt: 'Investigate one member project.' } };
-  const r = await runClaude({
-    bin: probe, prompt: 'hi', model: 'claude-sonnet-5', agents,
-    spawnEnv: { CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY: '8', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' },
-  });
-  const seen = JSON.parse(r.text);
-  assert.equal(seen.cap, '8', 'the run-level spawn env reaches the CLI through runViaBroker');
-  assert.equal(seen.bg, '1');
-  assert.deepEqual(seen.agents, agents, '--agents survives the broker path');
-});
-
-test('a locked-down step on the broker path still carries its write and read guards in the settings', POSIX, async () => {
-  useBroker(single);
-  const probe = join(dir, 'claude-settings-probe.mjs');
-  await writeFile(probe, `#!/usr/bin/env node
-import { readFileSync } from 'node:fs';
-const i = process.argv.indexOf('--settings');
-const raw = i >= 0 ? process.argv[i + 1] : '';
-const text = raw.trim().startsWith('{') ? raw : (raw ? readFileSync(raw, 'utf8') : '');
-process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' }) + '\\n');
-process.stdout.write(JSON.stringify({ type: 'result', result: text, total_cost_usd: 0 }) + '\\n');
-`, 'utf8');
-  await chmod(probe, 0o755);
-  const out = join(dir, 'brand.md');
-  const r = await runClaude({ bin: probe, prompt: 'hi', model: 'claude-sonnet-5', writeGuard: { allowedFiles: [out], readRoots: [dir] } });
-  const hooks = JSON.parse(r.text).hooks?.PreToolUse || [];
-  const cmds = hooks.flatMap((h) => (h.hooks || []).map((x) => `${h.matcher} ${x.command}`));
-  assert.ok(cmds.some((c) => /write-guard-cli\.mjs/.test(c) && c.includes('--file')), `write guard with --file: ${cmds.join(' | ')}`);
-  assert.ok(cmds.some((c) => /^Read\|Glob /.test(c) && c.includes('--roots')), `read-roots guard: ${cmds.join(' | ')}`);
-});

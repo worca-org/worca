@@ -1,7 +1,5 @@
-import { after } from 'node:test';
-import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpDir } from './tmp.mjs';
 
 export function hostileMarkup(fire) {
   let n = 0;
@@ -65,13 +63,4 @@ export function writeDesignWork(work, { hostile = false, fine = false } = {}) {
   writeFileSync(join(work, 'sections', 'hero', 'index.html'), `<section data-section="hero"><h1>Ship</h1>${extra}</section>`);
   writeFileSync(join(work, 'sections', 'hero', 'style.css'), '[data-section="hero"] h1{font-size:48px}');
   return plan;
-}
-
-export function tmpDesign({ hostile = false, fine = false, noPlan = false } = {}) {
-  const root = tmpDir('dprev-');
-  after(() => rmSync(root, { recursive: true, force: true }));
-  const work = join(root, 'work');
-  writeDesignWork(work, { hostile, fine });
-  if (noPlan) unlinkSync(join(work, 'plan.json'));
-  return { root, work };
 }

@@ -216,7 +216,6 @@ export function ownsProjectFolder(project) {
 async function unregisterProject(name, { pruneWaitMs }) {
   const key = (typeof name === 'string' ? name : '').trim();
   let removed = null;
-  let teamKey = null;
   if (key) {
     tx(() => {
       const row = prepare('SELECT key, name, path, vcs FROM projects WHERE name = ? COLLATE NOCASE').get(key);
@@ -233,14 +232,6 @@ async function unregisterProject(name, { pruneWaitMs }) {
         if (acks && typeof acks === 'object') extra.teamPolicy = { acks }; else delete extra.teamPolicy;
         dirty = true;
       }
-      const mem = extra && typeof extra === 'object' && extra.settings && typeof extra.settings === 'object' ? extra.settings.memory : null;
-      if (mem && typeof mem === 'object' && Object.hasOwn(mem, 'team')) {
-        delete mem.team;
-        if (!Object.keys(mem).length) delete extra.settings.memory;
-        if (!Object.keys(extra.settings).length) delete extra.settings;
-        teamKey = row.key;
-        dirty = true;
-      }
       if (dirty) prepare('UPDATE project_config SET extra = ? WHERE project_key = ?').run(JSON.stringify(extra), row.key);
     });
   }
@@ -249,13 +240,6 @@ async function unregisterProject(name, { pruneWaitMs }) {
       const { pruneMetricsWorktreesFor } = await import('./metrics/sync.mjs');
       const prune = pruneMetricsWorktreesFor(removed.path).catch(() => []);
       await Promise.race([prune, new Promise((r) => setTimeout(r, pruneWaitMs).unref?.())]);
-    } catch {}
-  }
-  if (teamKey) {
-    try {
-      const { discardTeamState } = await import('./memory-team.mjs');
-      const drop = discardTeamState(teamKey, { projectDir: removed?.path ?? null }).catch(() => false);
-      await Promise.race([drop, new Promise((r) => setTimeout(r, pruneWaitMs).unref?.())]);
     } catch {}
   }
   return { removed, projects: await listProjects() };

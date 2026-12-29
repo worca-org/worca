@@ -1,0 +1,19 @@
+# Only wakes the PR review reply workflow when a review comment is created. Its content is never trusted:
+# a pull request can change this file, so nothing here reads, holds or decides anything.
+# A comment by a bot skips the job, because the reply workflow answers only people.
+name: PR review reply signal
+
+on:
+  pull_request_review_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  signal:
+    name: Signal
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    if: ${{ github.event.comment.user.type != 'Bot' }}
+    steps:
+      - run: exit 0

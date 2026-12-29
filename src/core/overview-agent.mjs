@@ -15,6 +15,7 @@ import { runEngineOfRow } from './runs/run-state.mjs';
 import { RESULTS_FILE, DIFF_PATCH_FILE, OVERVIEW_FILE } from './results.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
 import { readRegularText } from './regular-file.mjs';
+import { plainMentions } from './file-read-guard.mjs';
 
 const PATCH_CAP = 60_000;
 
@@ -106,7 +107,7 @@ export async function generateOverview(key, id, { model, signal, force = false, 
     systemPrompt: OVERVIEW_SYSTEM_PROMPT,
     prompt,
     allowedTools: [],
-    ...(onClaude ? { tools: [], strictMcpConfig: true } : {}),
+    ...(onClaude ? { tools: [], strictMcpConfig: true, mentionsAsText: true } : {}),
     model: runModel,
     effort: pick.effort ?? AUX_EFFORT,
     modelEnv: onClaude ? resolveModelEnv(runModel, { tag: bridgeTag }) : undefined,
@@ -120,7 +121,7 @@ export async function generateOverview(key, id, { model, signal, force = false, 
     }),
   }).catch((err) => { forgetBridgeTag(bridgeTag); throw err; });
 
-  const overview = normalizeOverview(safeParseJson(text));
+  const overview = normalizeOverview(safeParseJson(plainMentions(text)));
   await writeFileAtomic(join(dir, OVERVIEW_FILE), JSON.stringify(overview, null, 2));
 
   costUsd = helperCost({ model: runModel, costUsd, usage, bridgeTag });

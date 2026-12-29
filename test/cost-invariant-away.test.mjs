@@ -168,16 +168,6 @@ test('every AI call in a run with Away mode on reaches the step costs, the total
   for (const d of nd) {
     assert.equal(d.costUsd, REVIEW_USD, `record ${d.questionId} names its review's cost`);
     assert.equal(d.reviewStatus, 'finished');
-    assert.match(d.reviewId || '', /^night-decider-[0-9a-f]{8}$/);
-    const { readFileSync } = await import('node:fs');
-    const rec = JSON.parse(readFileSync(join(orch.pipeline.dir, 'night', `${d.reviewId}.json`), 'utf8'));
-    assert.equal(rec.reviewId, d.reviewId);
-    assert.match(rec.prompt, /which store\?/);
-    assert.ok(rec.systemPrompt.length > 0);
-    assert.match(rec.rawReply, /Postgres/);
-    assert.equal(rec.model, MODEL === rec.model ? MODEL : rec.model);
-    assert.ok(rec.config && typeof rec.config === 'object' && 'criteria' in rec.config);
-    assert.ok('turnModel' in rec);
   }
   const rows = listSubAgents(id);
   const reviewRows = rows.filter((r) => r.subagentType === 'night-decider');

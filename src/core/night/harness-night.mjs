@@ -5,7 +5,6 @@ import { appendAudit } from '../runs/run-record.mjs';
 import { newestPlanPath } from '../runs/artifact-index.mjs';
 import { writeFileAtomic } from '../fs-atomic.mjs';
 import { inRealFolder } from '../real-folder.mjs';
-import { projectKey } from '../store.mjs';
 import {
   nightModeToggleFor, nightModeHereSinceFor, awayPerPerson, personAwayStatus, awayPersonKey,
 } from '../settings.mjs';
@@ -336,13 +335,18 @@ export function createNightDesk(host) {
     into.model = pair.model; into.effort = pair.effort;
     const tokensOf = (u) => (Number(u?.input_tokens) || 0) + (Number(u?.output_tokens) || 0);
     let res;
+    const cwd = host.runCwd || host.workDir || host.projectDir;
+    const planPaths = await host._nightPlanPaths();
     try {
       res = await runNightAnalysis({
-        questions, cwd: host.runCwd || host.workDir || host.projectDir,
-        task: host.pipeline?.promptText ?? host.opts.prompt ?? '', planPaths: await host._nightPlanPaths(),
-        memory: await readMemoryText(projectKey(host.projectDir)), criteria: config.criteria,
+        questions, cwd,
+        task: host.pipeline?.promptText ?? host.opts.prompt ?? '', planPaths,
+        memory: host.memoryOff ? '' : await readMemoryText(host.members.map((m) => m.projectKey), (key) => host.memberByKey.get(key)?.projectName),
+        criteria: config.criteria,
         context: q.kind === 'questions' ? `Asked by ${q.agent || 'an agent'} mid-step.` : '', model: pair.model, effort: pair.effort,
         ...host._helperSpawn(), mock: !!host.claude.mock, envScrub: host.guardrails?.envScrub, signal: host._nightSignal(),
+        ...(host.guardrails?.confineReads === true ? { readDirs: [cwd, ...planPaths] } : {}),
+        ...(host.noCheckoutSettings ? { noSettingSources: true } : {}),
         run: host.opts.nightRunClaude,
         bridgeTag: id,
       });

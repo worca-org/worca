@@ -1,12 +1,16 @@
 import { getThread } from './store.mjs';
 import {
-  listSchedules, listTickets, getSchedule, getTicket, pauseSchedule, resumeSchedule, skipNext, scheduleCounts, afterRefOf,
+  listSchedules, listTickets, getSchedule, getTicket, pauseSchedule, resumeSchedule, skipNext, scheduleCounts, afterRefOf, scheduleHoldsGoneStep,
 } from '../scheduler.mjs';
 import { listNotifications, markRead, markAllRead, unreadCount } from '../notifications.mjs';
 import { sequenceOfTicket } from '../run-sequences.mjs';
 import { scheduleDefaults } from '../settings.mjs';
 import { createScheduleChangeValidator, resolveScheduleSpec, effectiveTimeZone, whenText } from './schedule-spec.mjs';
 import { previewOccurrences } from '../../shared/schedule/recurrence.mjs';
+import { GONE_STEP_TEXT, capabilitiesOf } from '../../shared/workflow-capabilities.mjs';
+import { SCAN_DEFAULT, isScanSize } from '../../shared/hindsight.mjs';
+import { startedWorkflowId } from '../memory/gone-step.mjs';
+import { getDb } from '../db.mjs';
 
 export function getScheduleItem(id) {
   if (typeof id !== 'string' || !id) return null;
@@ -15,7 +19,20 @@ export function getScheduleItem(id) {
   return t ? { kind: 'once', item: t } : null;
 }
 
-export const validateScheduleChange = createScheduleChangeValidator({ getItem: getScheduleItem, afterRef: afterRefOf, sequenceOf: sequenceOfTicket });
+function scanRunsOf(scheduleId) {
+  const schedule = getSchedule(scheduleId, { withRequest: true });
+  if (!schedule || !capabilitiesOf(startedWorkflowId(getDb(), schedule)).scansRuns) return null;
+  return isScanSize(schedule.request?.scanRuns) ? schedule.request.scanRuns : SCAN_DEFAULT;
+}
+
+const validateChange = createScheduleChangeValidator({ getItem: getScheduleItem, afterRef: afterRefOf, sequenceOf: sequenceOfTicket, scanRunsOf });
+
+export async function validateScheduleChange(input, opts) {
+  const checked = await validateChange(input, opts);
+  const card = checked.ok ? checked.card : null;
+  if (card?.action === 'run_now' && card.scheduleId && scheduleHoldsGoneStep(card.scheduleId)) return { ok: false, errors: [GONE_STEP_TEXT] };
+  return checked;
+}
 
 export function threadTimeZone(threadId) {
   let tz = null;

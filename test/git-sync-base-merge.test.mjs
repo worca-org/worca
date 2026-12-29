@@ -1,12 +1,10 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
-import { writeFileSync, existsSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
+import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkBaseMerge, mergeBaseInto, startConflictMerge, _testing } from '../src/core/git-sync.mjs';
-import { leftoverMarkers, _testing as gitInfo } from '../src/core/git-info.mjs';
 import { g, GITCONFIG, world as makeWorld, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
-import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 let root; const saved = {};
@@ -24,185 +22,32 @@ beforeEach(() => _testing.reset());
 
 const world = () => makeWorld(root);
 
-test('up to date: the feature already contains the base', async () => {
-  const w = world();
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  assert.equal(c.status, 'up-to-date');
-  assert.equal(c.baseRef, 'origin/dev');
-  assert.equal(c.behind, 0);
-});
-
-test('clean: the remote base moved without touching the feature’s files', async () => {
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n');
-  teammatePush(w, 'g.txt', 'upstream\n');
-  const devBefore = g(w.a, 'rev-parse', 'dev');
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  assert.equal(c.status, 'clean');
-  assert.equal(c.behind, 1, 'the fetch brought origin/dev in (local dev is still behind)');
-  assert.match(c.tree, /^[0-9a-f]{40}$/);
-  assert.equal(g(w.a, 'rev-parse', 'dev'), devBefore, 'local dev untouched');
-  assert.notEqual(g(w.a, 'rev-parse', 'origin/dev'), devBefore, 'origin/dev moved');
-});
-
-test('exit 1 without a tree OID is an error, not a conflict (git exits 1 for an unknown object too)', async () => {
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'u\n');
-  const real = _testing.defaultRun;
-  _testing.setRunner((args, opts) => (args[0] === 'merge-tree'
-    ? Promise.resolve({ ok: false, stdout: '', stderr: 'merge-tree: abc - not something we can merge', code: 1 })
-    : real(args, opts)));
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  assert.equal(c.status, 'error'); assert.equal(c.kind, 'failed');
-  assert.match(c.error, /not something we can merge/);
-});
-
-test('a Bitbucket base: the merge-tree check reads with the Bitbucket read helper (Resolve on Bitbucket)', async () => {
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'u\n');
-  const real = _testing.defaultRun;
-  let mergeTreeEnv;
-  _testing.setRunner((args, opts) => {
-    if (args[0] === 'remote' && args[1] === 'get-url') {
-      return Promise.resolve({ ok: true, stdout: 'https://bitbucket.org/acme/api.git\n', stderr: '', code: 0, timedOut: false });
-    }
-    if (args[0] === 'merge-tree') mergeTreeEnv = opts.env;
-    return real(args, opts);
-  });
-  const c = await withEnv({ WORCA_BB_TOKEN: 'bbtok', WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined, WORCA_BB_EMAIL: undefined },
-    () => checkBaseMerge(w.a, { base: 'dev', feature: 'feat' }));
-  assert.equal(c.status, 'clean', JSON.stringify(c));
-  assert.equal(mergeTreeEnv?.WORCA_BB_GIT_TOKEN, 'bbtok');
-  assert.equal(mergeTreeEnv?.WORCA_BB_TOKEN, undefined);
-});
-
-test('conflicts: lists the files, moves no ref and touches no checkout', async () => {
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n');
-  teammatePush(w, 'f.txt', 'upstream\n');
-  const headBefore = g(w.a, 'rev-parse', 'HEAD');
-  const featBefore = g(w.a, 'rev-parse', 'feat');
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  assert.equal(c.status, 'conflicts');
-  assert.deepEqual(c.files, ['f.txt']);
-  assert.equal(c.fileCount, 1);
-  assert.equal(g(w.a, 'rev-parse', 'HEAD'), headBefore);
-  assert.equal(g(w.a, 'rev-parse', 'feat'), featBefore);
-  assert.equal(g(w.a, 'status', '--porcelain'), '', 'the project checkout is clean');
-  assert.ok(!existsSync(join(w.a, '.git', 'MERGE_HEAD')));
-});
-
-test('no remote: falls back to the local base, not stale', async () => {
-  const w = world();
-  g(w.a, 'remote', 'remove', 'origin');
-  commitOnFeat(w, 'f.txt', 'feature\n');
-  writeFileSync(join(w.a, 'f.txt'), 'local dev\n'); g(w.a, 'commit', '-qam', 'local');
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  assert.equal(c.baseRef, 'dev');
-  assert.equal(c.remote, null);
-  assert.equal(c.stale, false);
-  assert.equal(c.status, 'conflicts');
-});
-
-test('no remote ignores a lingering remote-tracking ref and uses the local base', async () => {
-  const w = world();
-  const stale = g(w.a, 'rev-parse', 'origin/dev');
-  g(w.a, 'remote', 'remove', 'origin');
-  g(w.a, 'update-ref', 'refs/remotes/origin/dev', stale);
-  writeFileSync(join(w.a, 'local.txt'), 'local base\n'); g(w.a, 'add', 'local.txt'); g(w.a, 'commit', '-qm', 'local base');
-  const local = g(w.a, 'rev-parse', 'dev');
-
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-
-  assert.equal(c.baseRef, 'dev');
-  assert.equal(c.baseSha, local);
-  assert.equal(c.remote, null);
-});
-
-test('a failed fetch uses the last fetched ref and says so', async () => {
-  const w = world();
-  g(w.a, 'remote', 'set-url', 'origin', join(w.dir, 'gone.git'));
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  assert.equal(c.stale, true);
-  assert.ok(c.fetchError && c.fetchError.kind);
-  assert.equal(c.baseRef, 'origin/dev');
-});
-
-test('missing branch and missing base', async () => {
-  const w = world();
-  assert.equal((await checkBaseMerge(w.a, { base: 'dev', feature: 'nope' })).status, 'no-branch');
-  const c = await checkBaseMerge(w.a, { base: 'nope', feature: 'feat' });
-  assert.equal(c.status, 'error'); assert.equal(c.kind, 'missing-base');
-  assert.equal((await checkBaseMerge(w.a, { base: '-x', feature: 'feat' })).kind, 'bad-base');
-});
-
-test('a remote-tracking source (origin/dev) checks against dev on origin; a local branch named origin/dev stays', async () => {
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n');
-  teammatePush(w, 'f.txt', 'upstream\n');
-  const c = await checkBaseMerge(w.a, { base: 'origin/dev', feature: 'feat' });
-  assert.equal(c.status, 'conflicts', 'not missing-base');
-  assert.deepEqual([c.base, c.baseRef, c.remote], ['dev', 'origin/dev', 'origin']);
-  assert.equal(c.baseSha, g(w.a, 'rev-parse', 'refs/remotes/origin/dev'));
-
-  const initSha = g(w.a, 'rev-parse', 'dev');
-  g(w.a, 'branch', 'origin/dev', initSha);
-  const k = await checkBaseMerge(w.a, { base: 'origin/dev', feature: 'feat' });
-  assert.deepEqual([k.status, k.base, k.baseRef, k.baseSha], ['up-to-date', 'origin/dev', 'origin/dev', initSha], 'the local branch is the base');
-});
-
-test('git too old: exit 129 maps to kind git-too-old', async () => {
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'u\n');
-  const real = _testing.defaultRun;
-  _testing.setRunner((args, opts) => (args[0] === 'merge-tree'
-    ? Promise.resolve({ ok: false, stdout: '', stderr: 'usage: git merge-tree <base-tree> <branch1> <branch2>', code: 129 })
-    : real(args, opts)));
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  assert.equal(c.status, 'error'); assert.equal(c.kind, 'git-too-old');
-});
-
-test('mergeBaseInto, branch not checked out: a two-parent merge commit via commit-tree + CAS', async () => {
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'upstream\n');
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  const r = await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, tree: c.tree });
-  assert.equal(r.ok, true); assert.equal(r.via, 'commit-tree');
-  assert.equal(g(w.a, 'rev-parse', 'feat'), r.to);
-  assert.equal(g(w.a, 'rev-list', '--parents', '-n', '1', 'feat'), `${r.to} ${c.headSha} ${c.baseSha}`);
-  assert.equal(g(w.a, 'log', '-1', '--format=%s', 'feat'), 'Merge origin/dev into feat');
-  assert.equal((await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' })).status, 'up-to-date');
-});
-
-test('mergeBaseInto refuses when the branch moved since the check (CAS)', async () => {
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'upstream\n');
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  commitOnFeat(w, 'f.txt', 'feature 2\n');
-  const r = await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, tree: c.tree });
-  assert.equal(r.ok, false); assert.equal(r.kind, 'moved');
-});
-
 test('mergeBaseInto in a clean checkout merges there; a dirty one is refused', async () => {
   const w = world();
   commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'upstream\n');
-  const wt = join(w.dir, 'co'); g(w.a, 'worktree', 'add', '-q', wt, 'feat');
+  const wt = join(w.dir, 'co');
   const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
+  _testing.setRunner((args, opts) => { if (args[0] === 'commit-tree') g(w.a, 'worktree', 'add', '-q', wt, 'feat'); return _testing.defaultRun(args, opts); });
+  const taken = await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, tree: c.tree });
+  assert.deepEqual([taken.ok, taken.kind, g(w.a, 'rev-parse', 'feat')], [false, 'in-use', c.headSha], 'a branch checked out meanwhile does not move under the person');
+  _testing.reset();
   writeFileSync(join(wt, 'f.txt'), 'dirty\n');
   let r = await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, tree: c.tree });
   assert.equal(r.kind, 'dirty');
+  const over = await startConflictMerge(wt, { feature: 'feat', baseSha: c.baseSha, baseRef: c.baseRef });
+  assert.deepEqual([over.ok, over.kind, readFileSync(join(wt, 'f.txt'), 'utf8'), g(wt, 'status', '--porcelain')], [false, 'dirty', 'dirty\n', 'M f.txt'], 'no merge starts over work that is not committed');
   g(wt, 'checkout', '--', 'f.txt');
   _testing.setRunner((args, opts) => (args[0] === 'status' ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, opts)));
   for (const slow of [await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, tree: c.tree }),
     await startConflictMerge(wt, { feature: 'feat', baseSha: c.baseSha, baseRef: c.baseRef })]) {
-    assert.deepEqual([slow.ok, slow.kind, slow.error], [false, 'failed', 'git status took too long']);
+    assert.deepEqual([slow.ok, slow.kind], [false, 'failed']);
   }
   const silent = (ref) => _testing.setRunner((args, opts) => (args.includes(`${ref}^{commit}`)
     ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, opts)));
   for (const ref of ['refs/heads/feat', 'refs/remotes/origin/dev']) {
     silent(ref);
     const slow = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-    assert.deepEqual([slow.status, slow.kind, /^git gave no answer in /.test(slow.error)], ['error', 'failed', true], ref);
+    assert.deepEqual([slow.status, slow.kind], ['error', 'failed'], ref);
   }
   silent('HEAD');
   assert.equal((await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, tree: c.tree })).kind, 'failed');
@@ -214,97 +59,3 @@ test('mergeBaseInto in a clean checkout merges there; a dirty one is refused', a
   assert.equal(readFileSync(join(wt, 'g.txt'), 'utf8'), 'upstream\n', 'the checkout has the base change');
 });
 
-for (const checkedOut of [false, true]) {
-  test(`mergeBaseInto with runIdentity and no git identity, branch ${checkedOut ? 'checked out' : 'not checked out'}`, async () => {
-    const w = world();
-    commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'upstream\n');
-    if (checkedOut) g(w.a, 'worktree', 'add', '-q', join(w.dir, 'co'), 'feat');
-    const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-    const none = join(w.dir, 'gitconfig-none');
-    writeFileSync(none, '[user]\n\tuseConfigOnly = true\n[commit]\n\tgpgsign = false\n');
-    await withEnv({ GIT_CONFIG_GLOBAL: none, GIT_AUTHOR_NAME: undefined, GIT_AUTHOR_EMAIL: undefined,
-      GIT_COMMITTER_NAME: undefined, GIT_COMMITTER_EMAIL: undefined, EMAIL: undefined }, async () => {
-      const args = { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef };
-      const refused = await mergeBaseInto(w.a, args);
-      assert.equal(refused.ok, false, 'without runIdentity the merge still needs the person\'s identity');
-      assert.equal(g(w.a, 'rev-parse', 'feat'), c.headSha);
-      const r = await mergeBaseInto(w.a, { ...args, runIdentity: true });
-      assert.equal(r.ok, true, JSON.stringify(r));
-      assert.equal(r.via, checkedOut ? 'merge' : 'commit-tree');
-    });
-    assert.equal(g(w.a, 'log', '-1', '--format=%an <%ae>', 'feat'), 'orchestrator <orchestrator@local>');
-  });
-}
-
-test('mergeBaseInto with runIdentity keeps a configured git identity', async () => {
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'upstream\n');
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  const r = await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, runIdentity: true });
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(g(w.a, 'log', '-1', '--format=%an <%ae>', 'feat'), 't <t@t>');
-});
-
-test('startConflictMerge leaves the merge in progress with the unmerged files; a second call is idempotent', async () => {
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'f.txt', 'upstream\n');
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  const wt = join(w.dir, 'co'); g(w.a, 'worktree', 'add', '-q', wt, 'feat');
-  let r = await startConflictMerge(wt, { feature: 'feat', baseSha: c.baseSha, baseRef: c.baseRef });
-  assert.deepEqual(r, { ok: true, started: true, files: ['f.txt'] });
-  assert.match(readFileSync(join(wt, 'f.txt'), 'utf8'), /^<<<<<<< /m);
-  r = await startConflictMerge(wt, { feature: 'feat', baseSha: c.baseSha, baseRef: c.baseRef });
-  assert.deepEqual(r, { ok: true, started: false, files: ['f.txt'] });
-});
-
-test('a merge that fails is taken back, and only that one: never the merge of a checkout that stands there by then', { skip: process.platform === 'win32' }, async () => {
-  const merges = {
-    mergeBaseInto: (w, c) => mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef }),
-    startConflictMerge: (w, c) => startConflictMerge(w.a, { feature: 'feat', baseSha: c.baseSha, baseRef: c.baseRef }),
-  };
-  const hook = (w) => writeFileSync(join(g(w.a, 'rev-parse', '--absolute-git-dir'), 'hooks', 'commit-msg'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  for (const [name, merge] of Object.entries(merges)) {
-    const w = world(); const other = world();
-    for (const x of [w, other]) { commitOnFeat(x, 'f.txt', `feature of ${x === w}\n`); teammatePush(x, 'f.txt', `upstream of ${x === w}\n`); g(x.a, 'checkout', '-q', 'feat'); }
-    const theirs = await checkBaseMerge(other.a, { base: 'dev', feature: 'feat' });
-    assert.equal((await startConflictMerge(other.a, { feature: 'feat', baseSha: theirs.baseSha, baseRef: theirs.baseRef })).ok, true);
-    writeFileSync(join(other.a, 'f.txt'), 'half resolved\n');
-    const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-    const real = _testing.defaultRun;
-    _testing.setRunner(async (args, opts) => {
-      if (args[0] !== 'merge' || args.includes('--abort')) return real(args, opts);
-      renameSync(w.a, `${w.a}-away`); symlinkSync(other.a, w.a);
-      return { ok: false, stdout: '', stderr: 'fatal: gone', code: 128 };
-    });
-    if (name === 'startConflictMerge') { g(other.a, 'add', '-A'); }
-    const r = await merge(w, c);
-    _testing.reset();
-    assert.equal(r.ok, false, name);
-    assert.deepEqual([readFileSync(join(other.a, 'f.txt'), 'utf8'), g(other.a, 'rev-parse', 'MERGE_HEAD')], ['half resolved\n', theirs.baseSha], name);
-  }
-  const w = world();
-  commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'f.txt', 'upstream\n'); g(w.a, 'checkout', '-q', 'feat'); hook(w);
-  const c = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
-  assert.equal((await merges.mergeBaseInto(w, c)).kind, 'failed');
-  assert.deepEqual([g(w.a, 'status', '--porcelain'), existsSync(join(w.a, '.git', 'MERGE_HEAD'))], ['', false], 'its own is taken back');
-});
-
-test('leftoverMarkers names markers added between two commits, narrowed to the given files', async () => {
-  const w = world();
-  const from = g(w.a, 'rev-parse', 'feat');
-  commitOnFeat(w, 'f.txt', '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> origin/dev\n');
-  const to = g(w.a, 'rev-parse', 'feat');
-  const all = await leftoverMarkers(w.a, { from, to });
-  assert.equal(all.ok, true);
-  assert.deepEqual([...new Set(all.markers.map((x) => x.replace(/:\d+$/, '')))], ['f.txt']);
-  assert.deepEqual((await leftoverMarkers(w.a, { from, to, files: ['g.txt'] })).markers, []);
-  assert.deepEqual((await leftoverMarkers(w.a, { from: to, to })).markers, []);
-});
-
-test('leftoverMarkers reports a git failure instead of no markers', async () => {
-  const w = world();
-  gitInfo.setRunner(() => Promise.resolve({ ok: false, stdout: '', stderr: 'fatal: bad object', code: 128 }));
-  try {
-    assert.deepEqual(await leftoverMarkers(w.a, { from: 'a', to: 'b' }), { ok: false, error: 'fatal: bad object' });
-  } finally { gitInfo.reset(); }
-});

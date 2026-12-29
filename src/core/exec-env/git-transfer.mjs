@@ -160,7 +160,7 @@ export async function applyPatch({ worktreeDir, patchFile, paths, links = [] }) 
 }
 
 const oneCase = (s) => s.normalize('NFD').toLowerCase().toUpperCase().toLowerCase().normalize('NFC');
-const fold = (s) => oneCase(oneCase(String(s)).replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '')).replace(/^\.\//, '');
+export const fold = (s) => oneCase(oneCase(String(s)).replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '')).replace(/^\.\//, '');
 const isIn = (p, dir) => dir === '' || p === dir || p.startsWith(`${dir}/`);
 const HOOK_DIRS = new Set(['.husky', '.githooks', '.git-hooks', 'githooks', '.hooks', '.lefthook']);
 const HOOK_ROOT_FILES = /^(?:\.?lefthook(?:-local)?\.(?:ya?ml|toml|json)|\.pre-commit-(?:config|hooks)\.ya?ml|\.huskyrc(?:\.(?:json|c?js|ya?ml))?|husky\.config\.c?js|\.?simple-git-hooks\.(?:json|c?js))$/;

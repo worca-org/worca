@@ -213,16 +213,25 @@ export function normalizeReview(data) {
     else issues.push(issue);
   }
   const word = asString(data.verdict).trim().toLowerCase().replace(/[\s-]+/g, '_');
-  if (REJECT_VERDICTS.has(word) && !issues.some((i) => BLOCKING.has(i.severity))) {
+  const openBefore = Number.isInteger(data.openBefore) && data.openBefore >= 0 ? data.openBefore : null;
+  const backed = word === 'request_changes' && openBefore !== null && openBefore >= 1;
+  if (REJECT_VERDICTS.has(word) && !backed && !issues.some((i) => BLOCKING.has(i.severity))) {
     issues.push({ severity: 'major', title: `Verdict "${asString(data.verdict).trim()}" with no blocking issue listed`,
       detail: asString(data.summary).trim(), location: '' });
   }
   const fixed = normalizeIssueList(data.fixed);
   const checklist = normalizeReviewChecklist(data.checklist);
   const stopped = stoppedOf(data.stopped);
+
+  const verdictWord = word === 'comment' ? 'comment' : (word === 'request_changes' || word === 'changes_requested' ? 'request_changes' : '');
+  const score = typeof data.score === 'number' && Number.isFinite(data.score) && data.score >= 0 && data.score <= 100
+    ? Math.round(data.score) : null;
   return { issues, summary: asString(data.summary).trim(),
     ...(stopped ? { stopped } : {}),
-    ...(fixed.length ? { fixed } : {}), ...(checklist ? { checklist } : {}), ...(closed.length ? { closed } : {}) };
+    ...(fixed.length ? { fixed } : {}), ...(checklist ? { checklist } : {}), ...(closed.length ? { closed } : {}),
+    ...(verdictWord ? { verdict: verdictWord } : {}), ...(score !== null ? { score } : {}),
+    ...(openBefore !== null ? { openBefore } : {}),
+    ...(data.ownText === true ? { ownText: true } : {}) };
 }
 
 function normalizeIssueList(list, withStatus = false) {
@@ -236,6 +245,7 @@ function normalizeIssueList(list, withStatus = false) {
       location: asString(it.location).trim(),
     };
     const status = asString(it.status).trim().toLowerCase();
+    if (typeof it.comment === 'string' && it.comment.trim()) issue.comment = it.comment;
     out.push(withStatus && CLOSED_STATUSES.has(status) ? { ...issue, status } : issue);
   }
   return out;

@@ -1,4 +1,5 @@
 import { cardTarget, namedOf, workflowIdOf } from '../../shared/run-card-body.mjs';
+import { capabilitiesOf } from '../../shared/workflow-capabilities.mjs';
 import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
 import { sequenceStopAlso, sequenceStopHead, sequenceStopLine, sequenceVerbWord } from '../../shared/run-sequence-words.mjs';
 import { reviewReasonLine } from '../../shared/reviewer-stop-words.mjs';
@@ -70,7 +71,8 @@ function runCardText(block) {
       : p.from === 'file' ? ', in the project' : null;
     lines.push(from === null ? `Plan: ${clip(p.first || p.name || 'plan', 200)}` : `Plan: ${clip(p.name, 120)}${from}`);
   }
-  if (c.brief) lines.push(`> ${clip(c.brief, 600).replace(/\n/g, '\n> ')}`);
+  if (capabilitiesOf(workflowIdOf(c)).scansRuns) lines.push(`Runs to scan: ${c.scanRuns}`);
+  else if (c.brief) lines.push(`> ${clip(c.brief, 600).replace(/\n/g, '\n> ')}`);
   const s = c.source && typeof c.source === 'object' ? c.source : null;
   if (s) {
     const url = typeof s.url === 'string' && /^https?:\/\/\S+$/.test(s.url) && s.url.length <= 500 ? ` · <${s.url}>` : '';
@@ -158,6 +160,14 @@ export function renderCardPost(block, { issue, links }) {
     const lines = [head, sequenceStopLine(c.waiting),
       sequenceStopAlso((Array.isArray(c.alsoSkips) ? c.alsoSkips : []).map((t) => clip(t, 120))), 'Choose in worca: Retry, Skip or Cancel the rest.'];
     return { state, text: lines.filter(Boolean).join('\n'), controls: open };
+  }
+  if (c.type === 'memory') {
+    const choices = Array.isArray(c.choices) ? c.choices : [];
+    const offered = (Array.isArray(c.offer) ? c.offer : []).map(({ text }) => `- ${plainMd(text)}`);
+    const lines = [`**${plainMd(c.title)}**`, plainMd(c.text), c.quiet ? `_${plainMd(c.quiet)}_` : '', ...offered, plainMd(c.problem)];
+    return { state, text: lines.filter(Boolean).join('\n'), controls: [
+      ...(choices.length ? [{ kind: 'select', ref: issue('choice', block.id, state), placeholder: 'Pick one', options: choices.map(({ value, label }) => ({ value, label: clip(label, 100) })) }] : []),
+      ...open] };
   }
   if (c.type === 'progress') {
     return { state, text: `**Run** ${clip(c.title || c.label || c.runId || '', 120)}, ${c.status || 'tracking'}`,

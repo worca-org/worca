@@ -3,6 +3,99 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## A new memory: two short lists, and Hindsight
+
+**The first start of this version deletes Worca's old memory for good. There is no copy.**
+
+The old memory was a set of note files: global notes, project notes and notes shared with a team. If one of them holds
+something you still need, copy it out of `~/.worca-cc/memory` before you update. Everything else stays: your projects, runs,
+chats, settings and files. A folder that could not be removed is named by `worca doctor`, which also tries again.
+
+In its place come two short lists, **This project** and **Everywhere**, with at most 40 lines of 160 characters each. Every
+agent and every chat gets both, so what stands there is always read. You see all of it on one page: a project's **Memory** tab
+and **Settings › Memory**, at every level. Click **Add memory**, or tell the chat "remember that…". An agent that finds a line
+wrong corrects it. The page shows the old text and the reason, and **Change back** brings it back and keeps agents away from it.
+A run's page says how many lines its agents got.
+
+**Hindsight** is a new workflow that looks back over a project's finished runs, 10, 20, 50 or 100 of them. It corrects lines
+that are wrong and adds at most three, each for a serious problem that came back in at least three runs. Start it with **Scan
+runs and update memory**, in the chat, or with `worca hindsight`. A project with three finished runs gets a schedule for it: every
+Monday at 09:00. In a week without a finished run nothing starts and nothing is spent. Change or delete that schedule like
+any other.
+
+The workflow **Memory defragment** is gone, and so are its schedules, planned runs, automations and presets. If one of its
+schedules was active or paused, the Schedules page says so once, and the project gets Hindsight's weekly scan. A run that waited for a
+defragment starts at the time the defragment was planned for. A workflow of your own that holds the step is not changed, but it does not
+start until you take the step out, and its schedules are paused with that reason. `--memory-scope` is gone too.
+
+Sharing notes with a team is gone. Put what a team must know into the repository's `AGENTS.md`, where every person and every
+agent reads it. The branch `worca-memory` on GitHub is not touched. When nobody uses it any more, remove it with
+`git push origin --delete worca-memory`.
+
+If you work on Worca itself: a copy of its code in a linked worktree, in a run's folder or in a temp folder now refuses to
+open your real `~/.worca-cc`, and so does a clone of a local folder. It says so in one sentence and ends. Give it a throwaway home
+or start it with `npm start --scratch`. A second ordinary clone from GitHub still opens your real data.
+
+Chips: Memory · Hindsight · Schedules · Chat · Command line
+
+Read it: [Memory](../memory.md) · [Hindsight](../memory.md#hindsight) · [What the first start
+deleted](../memory.md#what-the-first-start-deleted) · [Which copies of Worca may open your
+data](../storage.md#which-copies-of-worca-may-open-your-data)
+
+Pull requests (add each number when it opens):
+
+- A new memory: two short lists, and Hindsight
+
+## The tests of a run go when it is done
+
+**Worca's agents still work test-first, but the workflows that come with Worca no longer leave the new ones
+in your project.**
+
+The workflows that write code have a new last card, **Discard tests**: Default, Lean, Build a plan, the fix runs of Watch
+PR and of the Git automations, and the ones Auto makes. It removes the test files the run created, and only those. Tests
+your project already had stay, a new file stays when in doubt, and a run that changed nothing but tests keeps them all. The
+removed files are saved in the run's folder as `discarded/discarded-tests.patch`, and the card's report has the
+`git apply` command that brings them back. A run that stops or fails before the card still has its tests.
+
+A test you ask for together with other work goes too. To keep it, open the workflow with **Use as template**, delete the
+card, wire the step before it to End and save. Auto leaves the card out when your task asks for a test. To discard tests in
+a workflow of your own, put the card before End. Which files count as tests is a setting on the card. A workflow with the
+card can still be exported as a Claude Code skill: a script can say in its sidecar, under `byHand`, how to do its step
+without Worca.
+
+The update adds the card to workflows that came with Worca or that Auto or the chat made, if nobody changed them since.
+Workflows you built or changed in the editor stay as they are, also when you only picked another model.
+
+A review no longer asks for tests, unless you, the task or the plan did, and it leaves the new ones alone. It runs the
+change instead and tries to break it. An old test that was weakened or deleted without a good reason is still a finding.
+Plans say how to see that the change works, and name tests only when your task is about tests.
+
+A new workflow, **Tests from past runs**, looks back over the finished runs of a project. It adds a test only for a
+serious mistake that keeps coming back or got past the review, three at most. Often it adds none.
+
+Chips: Agents · Workflows · Scripts
+
+Read it: [Tests of a run](../runs.md#tests-of-a-run) · [Tests from past
+runs](../workflows.md#tests-from-past-runs) · [Scripts](../scripts.md)
+
+Pull requests (add each number when it opens):
+
+- The tests of a run go when it is done
+
+## Plugin installs no longer undo each other
+
+**Installing, updating and removing plugins now run one after another, and each changes only its own plugin.**
+
+A second install, a switch turned on or off, or a change made from the command line while a plugin is installing is now kept.
+Removing a plugin no longer deletes the shared download of a plugin that is still being installed from the same repository.
+An install or update whose download or setup never ends now stops after a time limit, says so where it was started, and lets the next one run.
+
+Chips: Marketplace · Plugins
+
+Pull requests (add each number when it opens):
+
+- Plugin installs no longer undo each other
+
 ## Worca says when Windows and WSL are mixed
 
 **Worca now says when it runs in WSL and a project sits on the Windows drive, or the other way round, because the project then opens slower.**
@@ -162,9 +255,7 @@ The network sidecar keeps its proxy and its saved login when its settings file i
 file, it uses the proxy from `.env`, or refuses every connection and says why. Before, it forgot the proxy set in
 Worca, and with none in `.env` it connected past the proxy.
 
-A project's memory note that a run could not read is no longer taken as deleted.
-
-Chips: Settings · Memory · Network
+Chips: Settings · Network
 
 Read it: [A JSON file with a typing error](../storage.md#a-json-file-with-a-typing-error)
 
@@ -184,7 +275,7 @@ that makes git write another text than the one checked. Now such a change stops 
 of that step is applied. A link that a project already has keeps working, and so do links to pages and code.
 
 A remote such as `https://<token>@host/shop.git` reached the browser with its token, in the pull request dialogs and
-in the error texts of team metrics, team policy and team memory. It no longer does. `GET /api/pr/remotes` has no
+in the error texts of team metrics and team policy. It no longer does. `GET /api/pr/remotes` has no
 `fetchUrl` and `pushUrl` any more.
 
 Chips: Sandboxes · Security
@@ -256,12 +347,12 @@ Pull requests (add each number when it opens):
 to lose.**
 
 Save or delete one agent, open another and start typing: the answer to the first one used to wipe the second. This is
-fixed for agents, scripts and their test cases, workflow test examples, memory files, team policy and MCP servers, and
+fixed for agents, scripts and their test cases, workflow test examples, team policy and MCP servers, and
 for a provider's key on the Models page.
 
 When you went from one script to another and pressed Save before the second one had loaded, the first one's program
-was written over the second one. Save, Delete and Publish now act on the script, memory file or team policy that you
-see. An agent, workflow, script, memory file or team policy that you open again while its Save is still running shows
+was written over the second one. Save, Delete and Publish now act on the script or team policy that you
+see. An agent, workflow, script or team policy that you open again while its Save is still running shows
 what you saved. Before, it could show the old text, and in a script the next Save wrote that back. In Workflows, the
 workflow that you opened last stays on the canvas.
 
@@ -428,9 +519,9 @@ Pull requests (add each number when it opens):
 
 **A chat can no longer save `***` over your password, and a link planted among a finished run's files is not followed.**
 
-Chat sees stored text with its credentials masked. When it saved that text back (an action, a note, a script, an MCP
+Chat sees stored text with its credentials masked. When it saved that text back (an action, a script, an MCP
 server, a schedule), the mask could replace the credential. A value sent back unchanged now keeps what is stored. In a
-note, a script and an MCP server each mask carries a short tag (`***#1f3a9c20`), so every credential goes back where Chat
+script and an MCP server each mask carries a short tag (`***#1f3a9c20`), so every credential goes back where Chat
 put its line, also when Chat moves, renames or splits things, and two lines that look the same never swap their logins.
 A mask Worca cannot match to what is stored is refused, and Chat says why. So is a mask in a copy: a workflow, an agent
 or a script built from text Chat only saw masked. A long text is masked before it is cut, so a cut never leaves half a
@@ -454,7 +545,7 @@ without following a link. A link among a run's kept files stays a link. There, a
 import a file from outside the project, and approving a project's MCP server or installing Worca's agents and skill into
 a project no longer writes through a link that leaves its folder. When a project's own `.claude` is a link, the end of a
 run removes only the files Worca put behind it. A `.claude` that a branch commits as a link into your own project folder
-gets no skills and no notes from Worca, and the run says so.
+gets no skills from Worca, and the run says so.
 
 Saving an agent now replaces its file in one step, so a reader never sees half of it. If you linked an agent file to a
 copy elsewhere, saving in Worca puts a plain file in the link's place.
@@ -549,23 +640,6 @@ Pull requests (add each number when it opens):
 
 - Tool tabs in workspace chats
 
-## Schedule a memory defragment
-
-**A memory defragment can now run on a schedule, once or on repeat.**
-
-The **▾** beside **Defragment** on Settings › Memory and on a project's Memory tab offers **Schedule…**. It opens
-the New schedule dialog set to Memory defragment and that scope, weekly on Monday at 09:00 to start with. The dialog
-also lists Memory defragment among its workflows at Advanced and up: it then asks for the memory scope, Global or This
-project, in place of the task, and a global one runs on the picked project. A defragment can be scheduled while another
-one on the same scope runs. On the Schedules page such a row says which memory it defragments, and its Details name
-the scope.
-
-Chips: Memory · Schedules
-
-Pull requests (add each number when it opens):
-
-- Schedule a memory defragment
-
 ## The tool panel lines up with the page
 
 **The tool panel beside a page now draws its lines on the same rows as the page.**
@@ -573,9 +647,7 @@ Pull requests (add each number when it opens):
 The panel's tab strip is as tall as the top bar, so its line meets the top bar's line on every page, in the narrow
 full-screen sheet too. The **+**, **Maximize** and **Hide** buttons sit on the tabs' middle. Beside a chat, the first
 bar of each tool (Terminal, Browser, Files, Design) is as tall as the chat's header, so the second line continues
-across as well. A new browser check, `npm run verify:tool-panel-head`, measures both lines and the buttons beside a
-chat at 1440px in light and dark, beside the project page, beside a live run page (where the tools' first bars keep
-their own height) and in the 800px sheet.
+across as well.
 
 Chips: Chat · Tools
 
@@ -712,7 +784,9 @@ The header row now reads the tools first: **Terminal**, **Browser** and **Files*
 
 A finished run's buttons now sit in the header row too, between Stop and ⋯, on every tab: **Try it** (and its next step, Setting up… then Start and Open), then the pull request button, **Create PR**, **Push** or **View PR ▾** (a workspace's **View PRs ▾**, with its Create PR while one is due), and a failed run's **Report**. Try it stays while the pull request is open, as it does once a run is ready. The branch's own buttons (How to merge, Link remote, Publish or Push changes, Update, Re-check, Fix in terminal, Discard or Apply to folder) stay at the end of the route's current row in Where the work is. A failed run with no route, which had Report as that card's only button, no longer shows the card.
 
-The fogged picture of the workflow is gone from the Overview, on a live and on a finished run, at every width: the **Workflow** tab is where a run's graph is. A new browser check, `npm run verify:run-page`, now opens a run on the full page at six widths, in light and dark, while it waits for an answer and once it is done, and checks the header, the tabs and the Overview's cards on each.
+The fogged picture of the workflow is gone from the Overview, on a live and on a finished run, at every width: the **Workflow** tab is where a run's graph is.
+
+While a live run's questions wait, the Q&A tab counts them in amber.
 
 Chips: Runs
 
@@ -728,22 +802,6 @@ Pull requests (add each number when it opens):
 - Run page restyle 09 of 13: the header row
 - Run page restyle 10 of 13: the finished run's buttons in the header
 - Run page restyle 12 of 13: the proof of the whole page
-
-## A run's memory changes, in their own tab
-
-**A run that changed Worca's memory now has a Memory tab, with a count, after Artifacts.**
-
-The tab shows as soon as a live run stores its first note, and stays on the finished run. It holds one card, "Memory changes", with a row for each note the run wrote, removed or left waiting for approval (a run in a sandbox), per step, with the agent that wrote it, in two columns on a wide page. A row opens the note in its Memory view (the row of a removed note or of a failed write opens nothing). A write the store refused, or one that failed, is listed too, its "refused" or "failed" in red with the reason on hover, but alone it makes no tab. The tab is at Advanced; the Memory changes block it replaces sat under the saved run's Overview card at Expert.
-
-While a live run's questions wait, the Q&A tab counts them in amber.
-
-Chips: Runs · Memory
-
-Read it: [Runs › A run's record](../runs.md#a-runs-record), [Memory › What runs write](../memory.md#what-runs-write)
-
-Pull requests (add each number when it opens):
-
-- Run page restyle 11 of 13: the Memory tab
 
 ## Workspace scans run on any engine
 
@@ -829,24 +887,6 @@ Read it: [Chat basics](../chat-basics.md#move-through-a-long-chat)
 Pull requests (add each number when it opens):
 
 - Chat moments (#1736)
-
-## A run's agents write memory themselves
-
-**A run's agents now write memory themselves: no approval.**
-
-After each step of a run on this machine, the notes its agents added, changed or emptied go straight into memory, stamped with the run. The run's log names each one. With team memory on, a project note is shared and an emptied shared note leaves the team, with no click. The secret check still stops a push.
-
-A run in a sandbox (Docker or E2B) still proposes its notes. They wait under **Waiting for approval** on the Memory page, with the proposals older runs left, and you approve or reject each one as before.
-
-History keeps the last 20 snapshots of each scope, and each step of a run that changes a note takes one first. **Restore** puts the whole scope back as it was at a snapshot, so it also removes the notes written since. A full scope refuses new notes until a defragment, and a repeating schedule can run the defragment with no one there.
-
-Chips: Memory · Runs · Team memory
-
-Read it: [Memory](../memory.md#what-runs-write)
-
-Pull requests (add each number when it opens):
-
-- A run's agents write memory themselves
 
 ## Several designs in one chat
 
@@ -1463,7 +1503,7 @@ Pull requests (add each number when it opens):
 
 **The built-in workflows run on a Copilot-only install that is not signed in to Claude Code.**
 
-The built-in workflows no longer pin first-party Claude models. Each model they used is now a factory default on the Models page: a new **Second-opinion reviewer** helper job for a role review's second opinion (Opus 5.5 · medium) and Memory defragment (Sonnet 5) show theirs as "(default)", and the Plan Review step row names its own in the hint (Sonnet 5.5 · medium, role reviews only). When Claude Code is signed out, a factory default that needs the sign-in is dropped: the step uses your role, the run's model or Claude's default, and the run log says so once per setting. When the second opinion has no other model, it runs at another effort. A model you set is never replaced: if it needs the sign-in while signed out, the start is refused, naming the setting and the model.
+The built-in workflows no longer pin first-party Claude models. Each model they used is now a factory default on the Models page: a new **Second-opinion reviewer** helper job for a role review's second opinion (Opus 5.5 · medium) shows its own as "(default)", and the Plan Review step row names its own in the hint (Sonnet 5.5 · medium, role reviews only). When Claude Code is signed out, a factory default that needs the sign-in is dropped: the step uses your role, the run's model or Claude's default, and the run log says so once per setting. When the second opinion has no other model, it runs at another effort. A model you set is never replaced: if it needs the sign-in while signed out, the start is refused, naming the setting and the model.
 
 Chips: Models page · factory defaults · Second-opinion reviewer · signed out · one warning per setting · refused, never replaced
 
@@ -1763,7 +1803,7 @@ Pull requests (add each number when it opens):
 
 **The Chat home now has four feature tabs, Build, Review, Design and Automate, with a card for each thing you can start, and the top bar has one Activity panel.**
 
-A card sets up the composer and nothing more: New run, Build workflow and Schedule arm their chip, Fix an issue, Research and the review cards leave a starter prompt, and a Design card adds a removable format chip so your send starts a design. **More actions** holds Add project, Readiness check, Tidy memory and your pinned workflows. The old quick-action row, the run and chat tabs and the promos are gone from the home, and the home sits a little above the middle of the page.
+A card sets up the composer and nothing more: New run, Build workflow and Schedule arm their chip, Fix an issue, Research and the review cards leave a starter prompt, and a Design card adds a removable format chip so your send starts a design. **More actions** holds Add project, Readiness check and your pinned workflows. The old quick-action row, the run and chat tabs and the promos are gone from the home, and the home sits a little above the middle of the page.
 
 **Activity** shows Needs you first, then Recent, then **See all activity**, with one badge: the amber Needs you count, else a neutral count of what is new since you last opened it. The Scheduled tab moved out; Schedules stay in the sidebar.
 
@@ -1806,3 +1846,19 @@ Chips: Antigravity · Guardrails · Logs
 Pull requests (add each number when it opens):
 
 - Antigravity runs on managed machines
+
+## A run's PR follows its branch's upstream
+
+**A run whose branch was pushed under another name now shows its pull request.**
+
+Worca looked for a run's PR by the run's branch name, so a branch pushed with `git push origin HEAD:feat/x` and then
+set to track `origin/feat/x` showed no PR. It now follows the branch's upstream: the PR from `feat/x` on that remote's
+repository, not one from a same-named branch on someone else's fork. An upstream on a local branch, the remote's default
+branch, `dev`, `main`, `master` or the run's base is not trusted, so `git branch -u origin/dev` attaches no unrelated PRs.
+A branch that is itself on a remote under its own name is looked up by that name, not by its upstream.
+
+Chips: Runs · Pull requests
+
+Pull requests (add each number when it opens):
+
+- A run's PR follows its branch's upstream (#1962)

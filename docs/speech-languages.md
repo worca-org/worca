@@ -43,7 +43,7 @@ Four independent pieces; each can ship alone. The order below is the suggested o
   `maxChars` boundary instead of emitting one character (fixes the current bug for
   space-less scripts on its own).
 - The abbreviation list (`ABBREV_RE`) is English; keep it, it is harmless elsewhere.
-- Tests: `test/speech-text.test.mjs` with Chinese, Japanese, Hindi and Cyrillic samples.
+- Try it with Chinese, Japanese, Hindi and Cyrillic samples.
 
 ### 2. A better listening model (optional size setting)
 

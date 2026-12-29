@@ -545,19 +545,21 @@ once.
 
 ## Memory
 
-Say "remember …" or state a lasting preference, and Ask saves it to Worca's memory. Global memory is for how you
-work. Project memory is for facts about one repository. Pipeline agents load the same memory. You can view, edit or
-delete a note, and restore an earlier snapshot of the notes, on Settings › **Memory** and on a project's **Memory**
-tab. More in [Memory](memory.md).
+Worca's memory is two short lists: **This project** and **Everywhere**. The chat gets both with every message, and so do
+the agents of a run. Say "remember that…" and the chat writes one line. Say "forget that…" and it takes one out. It does
+so only when you ask for it. More in [Memory](memory.md).
 
-- A run loads memory as it was when the run started, and a resume loads that same set. Each step records which set
-  it loaded (a sha256 in the step record; the files are in the run's `memory.json`).
-- A pipeline agent writes its notes into memory itself, after each step of the run. A run in a sandbox (Docker or
-  E2B) proposes them instead: they wait under **Waiting for approval** on the Memory page (or
-  `worca memory proposals`) until you approve or reject them.
-- A note with `roles: reviewer` (agent keys, comma-separated; `ask` is the chat) loads only into those agents.
+- **The card.** After each change the chat shows a small card, for example "Remembered for shop", with **Undo**. **Everywhere
+  instead** moves the line to the other list. In a chat about a workspace it first asks which project you mean.
+- **A full list.** A list holds 40 lines. When it is full, the card asks which one goes and names two. **None, leave it**
+  changes nothing.
+- **A wrong line.** When the chat's own work shows that a line is wrong, it corrects the line and says why. The card has
+  **Change back**, or **Bring back** for a line it took out. After that no agent may touch the line.
+- **"Scan my runs"** gives a card for [Hindsight](memory.md#hindsight) with the number of runs to scan. It starts by itself
+  only when you said the number. Ask for a repeating scan and you get a card for a schedule.
+- After a change to a list, the next message of an open chat costs more, once.
 - **Run without memory** on the New run page (`--no-memory`, or `noMemory: true` in `POST /api/run`) starts a run
-  that loads none and writes none, to compare runs with and without it.
+  whose agents get no lines and correct none, to compare runs with and without it.
 - Pipeline agents on Claude load only the project's own Claude Code settings, not your `~/.claude` hooks, plugins or
   skills. The project setting **Runs load my Claude Code setup** brings them back.
 

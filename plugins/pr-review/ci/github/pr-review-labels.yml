@@ -1,0 +1,53 @@
+# Sets one state label on a pull request (waiting, changes, ready, done) as .worca/pr-review/labels.json on the base branch says.
+#
+# Why pull_request_target: the labels need a write token on a pull request from the same repository. No pull request code is
+# checked out, and the scripts come from the pinned plugin ref. Without the file nothing is labelled.
+name: PR review labels
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize, labeled, closed]
+
+permissions: {}
+
+jobs:
+  labels:
+    name: State labels
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pr-review-labels-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    timeout-minutes: 10
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'labeled' || github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) }}
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+    steps:
+      - name: Check the pin
+        run: |
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
+          fi
+
+      - name: Check out the plugin CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          sparse-checkout: |
+            plugins/pr-review
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Set the state label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
+        run: node plugins/pr-review/ci/labels.mjs event

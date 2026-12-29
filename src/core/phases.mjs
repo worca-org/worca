@@ -5,6 +5,7 @@ import { runAnswersPromptBlock } from './run-answers.mjs';
 import { PASS_COMMENT_RULE_ON } from './comment-rule.mjs';
 import { basename, dirname, join } from 'node:path';
 import { runScratchDir, playwrightSocketsDir } from './run-manifest.mjs';
+import { confinedReadGuard, heldTools, loadsUserSettings, withoutCheckoutSettings } from './checkout-free.mjs';
 import { LIMITS } from '../shared/workspace-map/limits.mjs';
 import { QUOTED_TEXT_NOTE, ROLE_QUOTE_LABELS } from '../shared/workspace-map/render.mjs';
 
@@ -15,8 +16,7 @@ export function directionsPromptBlock(ctx) {
 
 export const READ_WRITE_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'Skill'];
 export const IMPLEMENTER_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'Bash', 'Grep', 'Glob', 'Skill'];
-export const MEMORY_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep'];
-
+export const INVESTIGATOR_TOOLS = Object.freeze(['Read', 'Grep', 'Glob', 'Bash', 'Skill']);
 export function effectiveAllowedTools(base, declared, fanOut = false) {
   const out = Array.isArray(base) ? [...base] : [];
   const seen = new Set(out);
@@ -98,7 +98,7 @@ export function investigatorAgents(ctx) {
     [INVESTIGATOR_AGENT]: {
       description: 'Read-only investigator for one project or area; reports its findings to the agent that dispatched it.',
       prompt: 'You are a read-only investigator dispatched by a worca pipeline agent. Investigate exactly what you were asked, in the directories you were given. Never edit, write, commit, branch or spawn sub-agents. Report concrete findings with file paths, then stop.',
-      tools: ['Read', 'Grep', 'Glob', 'Bash', 'Skill'],
+      tools: [...INVESTIGATOR_TOOLS],
       ...(SUBAGENT_MODELS.includes(pin) && !ctxEndpointRouted(ctx) ? { model: pin } : {}),
       effort,
     },
@@ -276,7 +276,7 @@ export function codexFanOutDirective() {
     'area (e.g. UI vs. server vs. store vs. tests) — let them explore concurrently, then synthesize their ' +
     'reports yourself. Do NOT investigate every area serially when the work splits into independent areas.\n\n' +
     'Spawn EVERY sub-agent with `agent_type: "worca_investigator"` and WITHOUT forking your history — the operator ' +
-    'defined it for this run (read-only instructions, its model, and this run\'s memory pointers). Give each one a ' +
+    'defined it for this run (read-only instructions and its model). Give each one a ' +
     'self-contained task: the area, the question, and the directories to look in.\n\n' +
     'Skills are available too: the skills listed for you (this run\'s `.agents/skills`) — read a skill\'s ' +
     '`SKILL.md` and use any that fit (e.g. design, framework-pattern, knowledge-graph) instead of guessing conventions.\n\n' +
@@ -305,11 +305,11 @@ function taskToolFanOutDirective(field, defines) {
 }
 
 export function opencodeFanOutDirective() {
-  return taskToolFanOutDirective('subagent_type', "read-only instructions and this run's memory pointers");
+  return taskToolFanOutDirective('subagent_type', 'read-only instructions');
 }
 
 export function copilotFanOutDirective() {
-  return taskToolFanOutDirective('agent_type', "read-only instructions and tools, and this run's memory pointers");
+  return taskToolFanOutDirective('agent_type', 'read-only instructions and tools');
 }
 
 export function workspaceContextBlock(ws) {
@@ -329,9 +329,9 @@ const FOLDER_FANOUT_RULE = 'A Folder member (`Folder, no git` under `## Workspac
   'never run git there, and never let a sub-agent run it there — read that member\'s files and its changes file (named ' +
   'on its line; missing or empty means no changes yet). Pass this rule on to every sub-agent you dispatch for a Folder member.\n\n';
 
-function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = false, serial = false, code = false } = {}) {
+function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = false, serial = false, code = false, noShell = false } = {}) {
   if (!ws) return '';
-  if (serial) return workspaceSerialDirective(strategy, relative);
+  if (serial) return workspaceSerialDirective(strategy, relative, noShell);
   const ANTI_RECURSION =
     'Sub-agents are strictly single-level: a sub-agent MUST NOT re-fan-out ' +
     '(it must never spawn its own Task/Agent sub-agents). YOU synthesize every ' +
@@ -344,8 +344,8 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
         : 'Dispatch ONE read-only Explore sub-agent per member project (cap 8) to survey ') +
       (relative
         ? 'its checkout at `./repos/<projectKey>` inside the shared cwd (modules, public ' +
-          'API, deps) — read files there directly and use `git -C repos/<projectKey> …` ' +
-          'for history — and return a brief. '
+          'API, deps) — read files there directly' + (noShell ? ' ' : ' and use `git -C repos/<projectKey> …` ') +
+          (noShell ? '' : 'for history ') + '— and return a brief. '
         : 'its worktree (modules, public API, deps) and return a brief. ') +
       'Then write the ' +
       'SINGLE unified plan yourself, with findings under per-project headings and ' +
@@ -361,8 +361,8 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
       '(cap 8, `subagent_type:"general-purpose"`), each editing ONLY the worktree(s) ' +
       (relative
         ? 'of the project(s) named in that task\'s `Projects:` tag — operate in ' +
-          '`./repos/<projectKey>` (edit files there and run git as ' +
-          '`git -C repos/<projectKey> …`; NEVER chdir out of the run root). '
+          '`./repos/<projectKey>` (edit files there' + (noShell ? '' : ' and run git as ') +
+          (noShell ? '' : '`git -C repos/<projectKey> …`') + '; NEVER chdir out of the run root). '
         : 'of the project(s) named in that task\'s `Projects:` tag (cwd into the named ' +
           'worktree). ') +
       'Do NOT edit any project not named by a task, except in fix mode: a member a review issue names is in scope, ' +
@@ -378,7 +378,7 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
       'TOUCHED member project, plus every member that consumes what a changed member provides. Each touched ' +
       'member\'s sub-agent reviews its ' +
       (relative
-        ? 'project\'s diff with `git -C repos/<projectKey> diff <checkpointRef>` (the ' +
+        ? 'project\'s diff' + (noShell ? ', reading `repos/<projectKey>` directly' : ' with `git -C repos/<projectKey> diff <checkpointRef>`') + ' (the ' +
           'refs are listed in `## Workspace projects` above) against the request\'s goal and ' +
           'the plan, with the Reach check, and reports issues. '
         : 'project\'s `checkpointRef...feature` diff against the request\'s goal and the plan, ' +
@@ -392,15 +392,14 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
   return '';
 }
 
-function workspaceSerialDirective(strategy, relative) {
+function workspaceSerialDirective(strategy, relative, noShell) {
   if (strategy === 'explore') {
     return (
       '## Workspace survey — explore across member projects\n\n' +
       'Survey each member project yourself, one at a time in sorted `projectKey` order: ' +
       (relative
         ? 'its checkout at `./repos/<projectKey>` inside the shared cwd (modules, public ' +
-          'API, deps) — read files there directly and use `git -C repos/<projectKey> …` ' +
-          'for history. '
+          'API, deps) — read files there directly' + (noShell ? '' : ' and use `git -C repos/<projectKey> …` for history') + '. '
         : 'its worktree (modules, public API, deps). ') +
       'Then write the SINGLE unified plan, with findings under per-project headings and ' +
       'every plan TASK tagged `Projects: <projectKey>[, ...]` for the project(s) it ' +
@@ -414,8 +413,8 @@ function workspaceSerialDirective(strategy, relative) {
       'order, each editing ONLY the worktree(s) ' +
       (relative
         ? 'of the project(s) named in that task\'s `Projects:` tag — operate in ' +
-          '`./repos/<projectKey>` (edit files there and run git as ' +
-          '`git -C repos/<projectKey> …`; NEVER chdir out of the run root). '
+          '`./repos/<projectKey>` (edit files there' + (noShell ? '' : ' and run git as ') +
+          (noShell ? '' : '`git -C repos/<projectKey> …`') + '; NEVER chdir out of the run root). '
         : 'of the project(s) named in that task\'s `Projects:` tag. ') +
       'Do NOT edit any project not named by a task, except in fix mode: a member a review issue names is in scope, ' +
       'fixed in its own worktree.\n\n'
@@ -427,7 +426,7 @@ function workspaceSerialDirective(strategy, relative) {
       'Review each member the goal reaches yourself in sorted `projectKey` order. For each TOUCHED ' +
       'member project, read ' +
       (relative
-        ? 'its diff with `git -C repos/<projectKey> diff <checkpointRef>` (the refs are ' +
+        ? 'its diff' + (noShell ? ', reading `repos/<projectKey>` directly' : ' with `git -C repos/<projectKey> diff <checkpointRef>`') + ' (the refs are ' +
           'listed in `## Workspace projects` above) '
         : 'its `checkpointRef...feature` diff ') +
       'against the request\'s goal and the plan, with the Reach check. A member that consumes what a ' +
@@ -602,8 +601,7 @@ function pluginsOffSources(ctx) {
   const out = PLUGINS_OFF_SOURCES.filter((s) => run.includes(s));
   return out.length ? out : ['project'];
 }
-const runLoadsUserSettings = (ctx) => ctx.claudeSettingSources === null
-  || (Array.isArray(ctx.claudeSettingSources) && ctx.claudeSettingSources.includes('user'));
+const runLoadsUserSettings = (ctx) => loadsUserSettings(ctx.claudeSettingSources);
 
 export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
   const c = ctx.claudeOpts || {};
@@ -612,21 +610,20 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
   const ceilEnv = ctx.workMode === 'none' && ctx.projectDir ? { GIT_CEILING_DIRECTORIES: dirname(ctx.projectDir) } : null;
   const scratch = runScratchDir(ctx.runRoot);
   const scratchEnv = scratch ? { TMPDIR: scratch, CLAUDE_CODE_TMPDIR: scratch, PWTEST_SOCKETS_DIR: playwrightSocketsDir() } : null;
-  const addDirs = [ctx.memoryMount, scratch].filter((d) => typeof d === 'string' && d);
   const excluded = bridgedModelInfo(c.model)?.excludeTools;
-  const allowed = effectiveAllowedTools(allowedTools, ctx.node?.tools, ctxFanOut(ctx));
-  return {
+  const allowed = heldTools(c, effectiveAllowedTools(allowedTools, ctx.node?.tools, ctxFanOut(ctx)));
+  return withoutCheckoutSettings({
     cwd: ctx.projectDir,
     systemPrompt,
     prompt: promptHeaderFor(ctx) + prompt + runAnswersPromptBlock(ctx) + questionsPromptBlock(ctx) + formRepairBlock(ctx) + directionsPromptBlock(ctx),
     resumeSessionId: ctx.resumeSessionId,
     allowedTools: allowed,
-    tools: builtinToolsFor(allowed),
+    tools: heldTools(c, builtinToolsFor(allowed)),
     ...(strictMcpFor(ctx) ? { strictMcpConfig: true } : {}),
     extraSettings: { autoMemoryEnabled: false },
     ...(ctx.claudeSettingSources === null ? {} : { settingSources: Array.isArray(ctx.claudeSettingSources) ? ctx.claudeSettingSources : ['project'] }),
     mcpConfigPath: ctx.mcpConfigPath,
-    mcpServerGrants: ctx.mcpServerGrants,
+    mcpServerGrants: c.confineReads === true ? [] : ctx.mcpServerGrants,
     ...(ctx.mcpStrict === true ? { strictMcpConfig: true } : {}),
     ...(ctx.tryGuard ? { tryGuard: ctx.tryGuard } : {}),
     ...(ctx.thinkingDisplay ? { thinkingDisplay: ctx.thinkingDisplay } : {}),
@@ -636,8 +633,8 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
     ...(ctx.workMode && ctx.workMode !== 'git' ? { noGit: true } : {}),
     workspaceWriteTargets: workspaceWriteTargetsFor(ctx),
     permissionMode: c.permissionMode || 'acceptEdits',
-    addDirs: addDirs.length ? addDirs : undefined,
-    writableDirs: nodeWritableDirs(ctx),
+    addDirs: scratch ? [scratch] : undefined,
+    writableDirs: nodeWritableDirs(ctx), ...confinedReadGuard(ctx, [...(scratch ? [scratch] : []), ...nodeWritableDirs(ctx)]),
     model: c.model,
     ...(c.cliDefault === true ? { cliDefault: true } : {}),
     effort: c.effort,
@@ -646,10 +643,9 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
     redactValues: ctx.mcpRedact?.length ? ctx.mcpRedact : undefined,
     disallowedTools: ctx.mcpStrict === true ? [...(excluded || []), ...(ctx.mcpDisallowed || []), CLAUDE_AI_TOOLS]
       : ctx.mcpDisallowed?.length ? [...(excluded || []), ...ctx.mcpDisallowed] : excluded,
-    appendSubagentSystemPrompt: typeof ctx.memoryBlock === 'string' && ctx.memoryBlock.trim() ? ctx.memoryBlock : undefined,
+    appendSubagentSystemPrompt: ctx.helperMemoryBlock || undefined,
     agents: investigatorAgents(ctx),
     pluginDirs: ctx.skillPluginDirs?.length ? ctx.skillPluginDirs : undefined,
-    memoryLoadLog: typeof ctx.memoryLoadLog === 'string' && ctx.memoryLoadLog ? ctx.memoryLoadLog : undefined,
     permissionRules: c.permissionRules,
     envScrub: c.envScrub,
     envAllowlist: c.envAllowlist,
@@ -662,7 +658,7 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
     onEvent: (e) => {
       if (typeof ctx.onEvent === 'function') ctx.onEvent({ ...e, role });
     },
-  };
+  }, ctx);
 }
 
 export const _runOptsForTests = runOpts;
@@ -710,12 +706,12 @@ export function taskHeader(ctx, title) {
       `and ALL code work happens inside the listed member worktrees.\n`
     : `Project directory (your cwd): ${ctx.projectDir}\n`;
   const scratchDir = runScratchDir(ctx.runRoot);
-  const scratchLine = scratchDir
+  const scratchLine = scratchDir && !ctx.noShell
     ? `Scratch folder: ${scratchDir} — put every throwaway file, clone and test home here, never in /tmp. Use \`mktemp -d \"\$TMPDIR/x.XXXXXX\"\`: a bare mktemp ignores TMPDIR on macOS. The folder is deleted when the run ends.\n`
     : '';
   const nodeEngine = ctx.node?.engine || 'claude';
   const personalOff = ctx.pluginsOff === true;
-  const skillsHint = nodeEngine === 'codex' || nodeEngine === 'opencode'
+  const skillsHint = ctx.noCheckoutSettings === true ? '' : nodeEngine === 'codex' || nodeEngine === 'opencode'
     ? `Project, root, set and your personal skills are mounted at .agents/skills for this run and are listed for ` +
       `you — read a skill's SKILL.md and use any that fit (e.g. design, framework-pattern, or knowledge-graph ` +
       `skills) rather than guessing conventions.\n\n`
@@ -745,13 +741,13 @@ export function taskHeader(ctx, title) {
     folderRunNote(ctx) +
     noProjectRunNote(ctx) +
     skillsHint +
-    workspaceProjectsBlock(ctx.workspace, { relative: wsRun }) +
+    workspaceProjectsBlock(ctx.workspace, { relative: wsRun, noShell: ctx.noShell === true }) +
     requestBlock +
     attachBlock
   );
 }
 
-function workspaceProjectsBlock(ws, { relative = false } = {}) {
+function workspaceProjectsBlock(ws, { relative = false, noShell = false } = {}) {
   const projects = ws && Array.isArray(ws.projects) ? ws.projects : [];
   if (projects.length === 0) return '';
   const lines = projects.map((p) => {
@@ -773,7 +769,7 @@ function workspaceProjectsBlock(ws, { relative = false } = {}) {
     : '';
   const intro = relative
     ? `This run spans the member projects below, each checked out INSIDE your cwd.${folderNote} Work in ` +
-      `a member in place — edit \`repos/<key>/…\` and run git as \`git -C repos/<key> …\` ` +
+      `a member in place — edit \`repos/<key>/…\` ` + (noShell ? '' : `and run git as \`git -C repos/<key> …\` `) +
       `(never chdir out of the run root) — and diff it against that project's checkpoint:`
     : `This run spans the member projects below. A fan-out sub-agent cwds into the ` +
       `named worktree and diffs against that project's checkpoint:`;
@@ -790,8 +786,8 @@ export function workspaceDiffInstruction(ctx) {
   return wsMembers(ctx)
     .map((p) => (p.workMode === 'folder'
       ? `- **${p.projectName || p.projectKey}**: Folder, no git — read \`${p.changesPatch}\``
-      : `- **${p.projectName || p.projectKey}**: \`git -C ${relRepo(p)} diff ` +
-        `${p.checkpointRef || 'HEAD'}\``))
+      : `- **${p.projectName || p.projectKey}**: ` + (ctx.noShell ? `worktree \`${relRepo(p)}\`, checkpoint \`${p.checkpointRef || 'HEAD'}\``
+        : `\`git -C ${relRepo(p)} diff ${p.checkpointRef || 'HEAD'}\``)))
     .join('\n');
 }
 
@@ -853,7 +849,7 @@ export function siblingsBlock(siblings, { code = true } = {}) {
     `${siblings.length} other implementer(s) are editing THIS SAME working tree right now, each on its own task:\n` +
     `${lines}\n\n` +
     `Hard rules:\n` +
-    `1. Edit ONLY the files your TASK file lists. If you need another file to make your step work, DO NOT touch it — record a deviation and stop that step. When your task's goal reaches another file, do not touch it either: name it, with the reason, in your final note and in the \`.reach.md\` file beside your TASK file, then finish the rest of the step.\n` +
+    `1. Edit ONLY the files your TASK file lists, and your own new test files. If you need another file to make your step work, DO NOT touch it — record a deviation and stop that step. When your task's goal reaches another file, do not touch it either: name it, with the reason, in your final note and in the \`.reach.md\` file beside your TASK file, then finish the rest of the step.\n` +
     `2. Run tests SCOPED to your task (the TASK file's verify command or your own test files). Do NOT run the full suite — siblings' in-progress red tests make it nondeterministic. Full-suite verification happens after the phase.\n` +
     `3. A failure in a file you do not own is a sibling's work in progress. Ignore it. Never edit or "fix" a sibling's file.\n` +
     `4. No tree-wide git operations: no stash, no checkout --, no reset, no clean, no add, no commit.\n`
@@ -877,7 +873,7 @@ export function implementerBody({ mode = 'implement', planPath, reviewPath, task
   }
   if (taskPath) {
     return (
-      `Implement the task below using TDD (red-green-refactor). The TASK file is a ` +
+      `Implement the task below, test first for every change that can plausibly break (see the agent's Tests section). The TASK file is a ` +
       `self-contained task and is AUTHORITATIVE — do exactly what it says and ` +
       `nothing outside its scope. The plan is reference/context only; you do NOT need to ` +
       `read the whole plan. When the task's goal reaches a file outside its list, do not edit that file, ` +
@@ -891,7 +887,7 @@ export function implementerBody({ mode = 'implement', planPath, reviewPath, task
     );
   }
   return (
-    `Implement the plan using TDD (red-green-refactor). Follow its contracts; deviate only if a contract ` +
+    `Implement the plan, test first for every change that can plausibly break (see the agent's Tests section). Follow its contracts; deviate only if a contract ` +
     `does not work at all. The plan's goal sets the reach: cover every place the goal governs that the plan ` +
     `missed, and list each one under Reach (see the agent's Recording section).\n\n` +
     `Plan: ${planPath}\n`
@@ -918,14 +914,14 @@ export function diffInstruction(ctx) {
       '`git diff HEAD`.';
 }
 
-export function genericIoBlock(inputs = {}, outputs = {}) {
+export function genericIoBlock(inputs = {}, outputs = {}, { noShell = false } = {}) {
   const inLines = [];
   for (const [c, h] of Object.entries(inputs || {})) {
     if (!h || c === 'userPrompt') continue;
     const p = h.path || h.mdPath
       || (h.kind === 'worktree' ? '(the working tree — inspect with `git diff` / `git status` in your cwd)' : null)
       || (h.kind === 'runroot'
-        ? `(the member checkouts under your cwd — inspect each with \`git -C repos/<key> diff <base>\`: ${
+        ? `(the member checkouts under your cwd — ${noShell ? 'read each directly' : 'inspect each with \`git -C repos/<key> diff <base>\`'}: ${
             (h.repos || [])
               .map((r) => (r.workMode === 'folder'
                 ? `${r.relDir || `repos/${r.projectKey}`} (Folder: read ${r.changesPatch})`

@@ -1,62 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpDir } from './helpers/tmp.mjs';
 
-const SHIM_DIR = resolve('test/helpers/no-real-claude');
-const SHIM = join(SHIM_DIR, 'claude');
-const ASSERT = join(SHIM_DIR, 'assert-none.mjs');
-const POSIX = { skip: process.platform === 'win32' ? 'the guard is a POSIX sh script' : false };
-const UNDER_NPM_TEST = { skip: process.env.npm_lifecycle_event === 'test' ? false : 'only meaningful under `npm test`' };
+const GUARD = resolve('test/helpers/no-real-claude/claude');
 
-function withLog(fn) {
-  const dir = tmpDir('worca-cc-guard-');
-  const log = join(dir, 'spawns.log');
-  try { return fn(log, { ...process.env, WORCA_NO_REAL_CLAUDE_LOG: log }); }
-  finally { rmSync(dir, { recursive: true, force: true }); }
-}
-
-test('under `npm test` the guard dir is first on PATH', UNDER_NPM_TEST, () => {
-  const head = (process.env.PATH || '').split(':')[0];
-  assert.equal(resolve(head), SHIM_DIR);
+test('a test that starts claude reaches the guard, never the real program, and turns the suite red', { skip: process.platform === 'win32' && 'the guard is a POSIX sh script' }, () => {
+  const file = join(tmpDir('worca-cc-guard-'), 'asks-claude.test.mjs');
+  // Why: The path is compared before anything starts, so a lost guard can not lead to a paid call.
+  writeFileSync(file, `import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+test('asks claude', () => {
+  const found = spawnSync('sh', ['-c', 'command -v claude'], { encoding: 'utf8' }).stdout.trim();
+  console.log('found:', found);
+  if (found === ${JSON.stringify(GUARD)}) console.log('exit:', spawnSync('claude', ['-p', 'x']).status);
 });
-
-test('guard answers --version and --help like a capable build and logs nothing', POSIX, () => {
-  withLog((log, env) => {
-    const v = spawnSync(SHIM, ['--version'], { env, encoding: 'utf8' });
-    assert.equal(v.status, 0, v.stderr);
-    assert.match(v.stdout, /^\d+\.\d+\.\d+ \(Claude Code\)/, 'probeClaudeCapabilities parses a semver here');
-    const h = spawnSync(SHIM, ['--help'], { env, encoding: 'utf8' });
-    assert.equal(h.status, 0, h.stderr);
-    assert.ok(h.stdout.includes('--mcp-config'), 'probeClaudeCapabilities reads this flag from --help');
-    assert.ok(h.stdout.includes('--plugin-dir'), 'probeClaudeCapabilities reads this flag from --help (skills registry §4.1)');
-    assert.ok(h.stdout.includes('--forward-subagent-text'), 'probeClaudeCapabilities reads this flag from --help (session groups)');
-    assert.equal(existsSync(log), false, 'probes are not real spawns');
-  });
-});
-
-test('guard refuses a prompt run with exit 97 and logs the invocation', POSIX, () => {
-  withLog((log, env) => {
-    const r = spawnSync(SHIM, ['-p', 'Write the title for this task:\n\nx', '--output-format', 'stream-json'],
-      { env, encoding: 'utf8' });
-    assert.equal(r.status, 97);
-    assert.match(r.stderr, /REAL claude binary/);
-    const entry = readFileSync(log, 'utf8');
-    assert.match(entry, /\targs=-p Write the title/);
-    assert.match(entry, new RegExp(`\\tpid=\\d+\\tppid=${process.pid}\\t`), 'ppid is the spawning test process');
-  });
-});
-
-test('assert-none exits 0 when no spawn was logged and 1 (naming the offenders) otherwise', () => {
-  withLog((log, env) => {
-    const clean = spawnSync(process.execPath, [ASSERT], { env, encoding: 'utf8' });
-    assert.equal(clean.status, 0, clean.stderr);
-    writeFileSync(log, '2026-08-30T00:00:00Z\tpid=1\tppid=2\tcwd=/x\targs=-p hi\n');
-    const dirty = spawnSync(process.execPath, [ASSERT], { env, encoding: 'utf8' });
-    assert.equal(dirty.status, 1);
-    assert.match(dirty.stderr, /1 test spawn\(s\) reached the real-claude guard/);
-    assert.match(dirty.stderr, /args=-p hi/);
-  });
+`);
+  const { status, stdout, stderr } = spawnSync(process.execPath, ['tools/test.mjs', file], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+  assert.deepEqual(stdout.match(/^(found|exit): .*$/gm), [`found: ${GUARD}`, 'exit: 97'], stdout + stderr);
+  assert.match(stdout, /^. fail 0$/m);
+  assert.equal(status, 1);
 });

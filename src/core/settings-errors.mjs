@@ -33,9 +33,6 @@ export const SETTINGS_FIELD_LABELS = Object.freeze({
   autoWorkflowModel: 'Auto workflow model',
   prDescriptionModel: 'PR description model',
   autoGeneratePrDescription: 'Draft the PR description automatically',
-  memoryDefrag: 'Defragment model',
-  'memoryDefrag.model': 'Defragment model',
-  'memoryDefrag.effort': 'Effort',
   agentGenModel: 'Agent generation model',
   'agentGenModel.model': 'Agent generation model',
   'agentGenModel.effort': 'Effort',
@@ -125,7 +122,7 @@ const SPECIAL = [
   [/^unknown model "(.+)"(?:;| —) (?:pick one from the catalog|add it to the catalog first)$/, null,
     (m) => `The model “${m[1]}” is not in the catalog. Pick another one.`],
   [/^utilityModels\.claude: Claude's helper models are /, 'utilityModels.claude',
-    'Claude’s helper models are set in Title generation model, Auto workflow model, PR description model and Defragment model.'],
+    'Claude’s helper models are set in Title generation model, Auto workflow model and PR description model.'],
   [/^utilityModels\.(\w+): unknown job "requirementsInterview"/, 'utilityModels',
     'The requirements interview runs on Claude: set it under Models › Jobs › Claude Code.'],
   [/^path does not exist$/, null, 'That folder does not exist.'],
@@ -135,7 +132,7 @@ const SPECIAL = [
     (m) => `${quote(labelOf(ALIASES[m[1]] || m[1]) || 'This setting')} got a value Worca can’t read. Reload the page and try again.`],
 ];
 
-export const INTERNAL_KEY = /\b[a-z]+[A-Z][a-z]\w*\b|\b(?:askWeb|smartNaming|memoryDefrag|workspaceScan|nightMode|actions|sync|schedule|criteria|chat|search)\.\w+/;
+export const INTERNAL_KEY = /\b[a-z]+[A-Z][a-z]\w*\b|\b(?:askWeb|smartNaming|workspaceScan|nightMode|actions|sync|schedule|criteria|chat|search)\.\w+/;
 const VERB = /^(?:must|is|are|needs?|has|have|holds?|cannot|can’t|can't|should)\b/;
 
 const labelOf = (path) => SETTINGS_FIELD_LABELS[path] || null;

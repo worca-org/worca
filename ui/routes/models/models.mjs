@@ -354,9 +354,8 @@ app.delete('/api/models/:id', async (req, res) => {
         warning = `Deleted, but the jobs that use it could not be cleared: ${err && err.message ? err.message : String(err)}`;
       }
     }
-    const clearedJobs = cleared + (result.clearedMemoryDefrag ? 1 : 0);
-    if (clearedJobs > 0) ctx.emitChanged('settings-changed');
-    res.json({ ...result, clearedJobs, ...(warning ? { warning } : {}), models: maskedGlobalModels() });
+    if (cleared > 0) ctx.emitChanged('settings-changed');
+    res.json({ ...result, clearedJobs: cleared, ...(warning ? { warning } : {}), models: maskedGlobalModels() });
   } catch (err) {
     return badRequest(res, err && err.message ? err.message : String(err));
   }

@@ -33,7 +33,6 @@ Ratings are **blocking**, **major** and **minor**. `ok` means no finding, and `n
 | workspace-reviewer | major ✎ | ok | major ✎ | ok | major ✎ | ok |
 | manual-tests-checklist | minor | ok | minor | n/a | ok | n/a |
 | manual-web-ui-testing | ok | ok | minor | n/a | ok | ok |
-| memory-defragmenter | n/a | n/a | n/a | n/a | minor | n/a |
 | `diffInstruction` | ok | ok | ok | n/a | n/a | n/a |
 | Chat rule 10 (how a brief is written) | minor | ok | n/a | n/a | ok | n/a |
 | Chat rule 4 (workflow choice) | fixed in #1562 | fixed in #1562 | n/a | n/a | n/a | n/a |
@@ -164,7 +163,6 @@ The implementer was out of scope for this audit, because #1562 owns it, so this 
 - **clarify Q4.** `agents/worca-cc-clarify.md:69`: "Skip fan-out for a trivial task". The fan-out directive from #1562 already overrides this at run time.
 - **manual-tests-checklist Q1/Q3.** `:27` derives cases from the plan and the diff ("adjacent existing behavior that the diff could plausibly break"). Proposed: "Add a case for each screen the request's goal reaches that the diff leaves untouched: a stale reading there is a failure the code review can miss."
 - **manual-web-ui-testing Q3.** It tests only the checklist. It inherits the gap above.
-- **memory-defragmenter Q5.** `:23`: "Remove a rule that is stale, superseded or contradicted". "Stale" has no evidence rule, and the agent cannot read the project. Proposed: "Remove a rule only when another file or a newer `updated` stamp supersedes or contradicts it; when unsure, keep it."
 - **Chat rule 10 Q1.** `src/core/ask/prompt.mjs:37`: "the files and symbols worth starting from". The rule already says to mark unverified things as leads. Since #1562, the renderPromptArtifact note tells the run that the lists are leads, not the edge of the work. Proposed: "…worth starting from (where to start, not the edge of the work)".
 - **deck-reviewer Q2.** `:53`: "so you are verifying a claim rather than discovering a problem". Proposed: "The manifest columns are claims: check them against the renders, and look for problems the plan never named."
 - **deck-narrative Q2/Q4/Q6.** `:15` reads sources only when the brief names them, and `:71` re-checks only titles and resets. Proposed: find a source for each fact the brief states, or mark it unverified in Notes, and re-check the whole spine against the brief.
@@ -196,7 +194,7 @@ What this means for the findings:
 
 ## Proof
 
-This section describes the first audit's change. The follow-up below changed more, see its own Proof.
+The fixtures and tests named here went with the test cut of December 2026. This section describes the first audit's change. The follow-up below changed more, see its own Proof.
 
 - The resolved-graph fixtures for `wf_default`, `wf_lean_build` and `wf_pr_fix` were regenerated with `UPDATE_RESOLVED_GRAPHS=1`. Only the two implementer directives changed.
 - `UPDATE_PROMPT_SNAPSHOTS=1 … test/graph-prompt-parity.test.mjs` produced no snapshot change. The task prompts carry neither the agent bodies nor the fix and task directives.
@@ -216,7 +214,7 @@ The first audit skipped three agents: the test writer, the feature verifier (rem
 - **Reach covers acting code.** The reach list now ends "and code that reads the state and then acts on it: a check, a write, a route, a job" in every agent that carries it.
 - **Cost of the search (F-m3, F-m5, F-m8).** Every reach check starts with one line saying so when the goal sets no rule over a state. The code reviewer checks Reach in full on cycle 1, then only the implementer's same-shape sites and what the fix diff adds. The Grounded-claims bullets (code reviewer, plan reviewer, refiner) put the evidence in a "Claims checked" list with file:line.
 - **F-m1, F-m2, F-m4, F-m6.** The `.claude/agents/` planner and refiner carry no fan-out sentence, so F-m1 changed nothing there (the `agents/` copies already have it). Stale descriptions fixed (implementer meta and frontmatter, promo scenes). Reviewer `promptHints` name the request's goal and a reach check. Chat rule 4 adds "even when the brief looks specific". The fix-mode "findings, not instructions" sentence is now in the implementer body (both copies).
-- **Lane findings.** Fixed: the manual web UI tester now has Write; the memory defragmenter removes a rule only when another file or a newer `updated` stamp supersedes or contradicts it; the scanner and usage-mapper claim that worca redacts secrets now says what the code does (it redacts the file's lines and the `match` before comparing). Not changed, because not true as quoted: deck-system "used at least twice" (the distribution example carries Cover 2), deck-export "verify exactly what was requested" (no such text), promo-writer "No numbers" (the 214 line is an example for an invented product), synthesizer "at most 10 notes" (it already says the checker accepts 20 and to stay within 10).
+- **Lane findings.** Fixed: the manual web UI tester now has Write; the scanner and usage-mapper claim that worca redacts secrets now says what the code does (it redacts the file's lines and the `match` before comparing). Not changed, because not true as quoted: deck-system "used at least twice" (the distribution example carries Cover 2), deck-export "verify exactly what was requested" (no such text), promo-writer "No numbers" (the 214 line is an example for an invented product), synthesizer "at most 10 notes" (it already says the checker accepts 20 and to stay within 10).
 
 ### Review fixes (PR #1693)
 

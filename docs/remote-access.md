@@ -319,9 +319,13 @@ both set, worca posts a few seconds after start and then every 60 s:
   less than 5% of the disk is free, start-up maintenance failed or the scheduler has stalled. The
   reason is in worca's log, not in the heartbeat.
 - `nextScheduledAt` is the next planned start in Unix seconds (runs that wait for another run have
-  no time yet and don't count), or `null`.
+  no time yet and don't count), or `null`. An automation event that waits for its rule's daily run
+  limit counts too: it starts at the next UTC midnight.
 - `suspendable` is `true` when stopping the container now interrupts nothing: no active run, Ask
-  turn, terminal, action or setup job.
+  turn, terminal, action or setup job, and no [automation](git-automations.md) work that is due
+  soon (an issue in its quiet time, a queued event that can start, a finished run whose result is
+  not posted yet, a comment to post again). Automation work that makes no progress for an hour, or
+  that waits for a paused run, does not keep the instance up.
 - The body holds counts, the version and true/false values only: no titles, projects or names.
 
 ## Outbound network policy (hosting platform)

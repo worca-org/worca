@@ -1,5 +1,6 @@
 // Why: Claude Code also reads paths its allow list does not name, so only this hook confines a read.
-import { readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { q as quoteFailClosed, below } from './design/write-guard.mjs';
@@ -13,10 +14,39 @@ function cliPath() {
 }
 
 export function readGuardHookEntry(allowedPath, { log = null } = {}) {
+  if (allowedPath && typeof allowedPath === 'object') return readScopeHookEntry(allowedPath);
   if (typeof allowedPath !== 'string' || !path.isAbsolute(allowedPath)) throw new Error('readGuardHookEntry: the allowed file must be an absolute path');
   if (log != null && (typeof log !== 'string' || !path.isAbsolute(log))) throw new Error('readGuardHookEntry: the decision log must be an absolute path');
   const args = [process.execPath, cliPath(), allowedPath, ...(log ? [log] : [])];
   return { matcher: '*', hooks: [{ type: 'command', command: args.map(q).join(' ') }] };
+}
+
+const SCOPE_READ_TOOLS = ['Read', 'Grep', 'Glob', 'LS', 'NotebookRead'];
+// Why: These read files without a path the hook can judge, so the scope refuses every call.
+const SCOPE_REFUSED_TOOLS = ['Bash', 'BashOutput', 'Skill', 'WebFetch', 'mcp__.*'];
+export const READ_SCOPE_MATCHER = [...SCOPE_READ_TOOLS, ...SCOPE_REFUSED_TOOLS].join('|');
+const SCOPE_OTHER_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent', 'TodoWrite'];
+
+export function readScopeHolds(tool) {
+  const name = String(tool ?? '').replace(/\(.*$/s, '').trim();
+  return SCOPE_READ_TOOLS.includes(name) || SCOPE_OTHER_TOOLS.includes(name);
+}
+
+// Why: Claude Code opens a file named @path in a prompt before any hook; a mark added after the @ would be part of the path.
+export const literalMentions = (prompt) => String(prompt ?? '').replace(/(?<![\x21-\x7e\p{L}\p{N}])@/gu, '\uff20');
+export const plainMentions = (text) => String(text ?? '').replaceAll('\uff20', '@');
+
+export function readScopeOver(dirs) {
+  return { allowedDirs: [...new Set((Array.isArray(dirs) ? dirs : []).filter((d) => typeof d === 'string' && d))] };
+}
+
+function readScopeHookEntry({ allowedDirs }) {
+  const usable = (d) => typeof d === 'string' && path.isAbsolute(d) && lexicalPath(d) !== null && !/^([a-z]:)?\/$/.test(lexicalPath(d));
+  if (!Array.isArray(allowedDirs) || !allowedDirs.length || !allowedDirs.every(usable)) {
+    throw new Error('readGuardHookEntry: allowedDirs must be a non-empty array of absolute paths, none of them the root');
+  }
+  const qq = (s) => q(s).replace(/[$`]/g, '\\$&');
+  return { matcher: READ_SCOPE_MATCHER, hooks: [{ type: 'command', command: `${[process.execPath, cliPath(), '--within', ...allowedDirs].map(qq).join(' ')} || exit 2` }] };
 }
 
 const defaultReal = (p) => realpathSync.native(p);
@@ -89,6 +119,78 @@ export function evaluateReadRoots(payload, roots, { platform = process.platform,
   let target;
   try { target = lexicalPath(real(nativeOf(fp, platform)), { platform }); } catch { return no; }
   return target && spellings.some(({ realRoot }) => inside(target, realRoot)) ? null : no;
+}
+
+export function realTarget(fp, { platform, real, lstat }) {
+  const P = platform === 'win32' ? path.win32 : path.posix;
+  let at = nativeOf(fp, platform);
+  const tail = [];
+  for (;;) {
+    try { lstat(at); break; } catch (e) {
+      if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) return null;
+    }
+    const up = P.dirname(at);
+    if (up === at) return null;
+    tail.unshift(P.basename(at));
+    at = up;
+  }
+  let base;
+  try { base = real(at); } catch { return null; }
+  return lexicalPath(tail.length ? P.join(base, ...tail) : base, { platform });
+}
+
+const SCOPE_PATH_FIELD = { Read: 'file_path', NotebookRead: 'notebook_path', LS: 'path', Grep: 'path', Glob: 'path' };
+const SCOPE_CWD_DEFAULT = new Set(['LS', 'Grep', 'Glob']);
+const SCOPE_PATTERN_FIELD = { Glob: 'pattern', Grep: 'glob' };
+const hasDotDot = (p) => /(^|[\\/{,])\.\.([\\/},]|$)/.test(p);
+const patternOk = (p) => typeof p === 'string' && p !== '' && !p.includes('\0') && !/^([\\/~]|[a-zA-Z]:)/.test(p) && !hasDotDot(p);
+const within = (p, dir) => p === dir || p.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
+
+function scopeReadings(p, cwd, { platform, home }) {
+  if (typeof p !== 'string' || !p || p !== p.trim() || p.includes('\0') || hasDotDot(p)) return null;
+  const P = platform === 'win32' ? path.win32 : path.posix;
+  if (lexicalPath(p, { platform })) return [p];
+  const out = [];
+  if (p[0] === '~') {
+    if ((p.length > 1 && p[1] !== '/' && p[1] !== '\\') || typeof home !== 'string' || !lexicalPath(home, { platform })) return null;
+    out.push(P.join(home, p.slice(1)));
+  } else if (P.isAbsolute(p)) return null;
+  if (!cwd) return null;
+  out.push(P.join(cwd, p));
+  return out;
+}
+
+export function evaluateScopedRead(payload, allowedDirs, { platform = process.platform, real = defaultReal, lstat = lstatSync, home = homedir() } = {}) {
+  const tool = payload && typeof payload === 'object' && typeof payload.tool_name === 'string' ? payload.tool_name : '';
+  const field = Object.hasOwn(SCOPE_PATH_FIELD, tool) ? SCOPE_PATH_FIELD[tool] : null;
+  if (!field) return `read scope: this run's file reads stay inside its own folders, so ${tool || 'an unknown tool'} is refused here. Use ${SCOPE_READ_TOOLS.slice(0, 3).join(', ')}.`;
+  const names = Array.isArray(allowedDirs) ? allowedDirs.filter((d) => typeof d === 'string' && d) : [];
+  const no = names.length
+    ? `read scope: this run may read and search only inside ${names.join(', ')}. Use a path inside one of them, with no ".." step, and a relative file pattern.`
+    : 'read scope: no folder is open for reading here, so this call is refused.';
+  const input = payload.tool_input;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return no;
+  const dirs = [];
+  for (const d of names) {
+    const server = lexicalPath(d, { platform });
+    if (!server) continue;
+    try { const realDir = lexicalPath(real(d), { platform }); if (realDir) dirs.push({ server, realDir }); } catch {}
+  }
+  if (!dirs.length) return no;
+  const pattern = SCOPE_PATTERN_FIELD[tool];
+  if (pattern && (tool === 'Glob' || input[pattern] != null) && !patternOk(input[pattern])) return no;
+  const cwd = lexicalPath(payload.cwd, { platform }) ? payload.cwd : null;
+  let p = input[field];
+  if ((p == null || p === '') && SCOPE_CWD_DEFAULT.has(tool)) p = cwd;
+  const readings = scopeReadings(p, cwd, { platform, home });
+  if (!readings) return no;
+  for (const r of readings) {
+    const candidate = lexicalPath(r, { platform });
+    if (!candidate || !dirs.some((d) => within(candidate, d.server) || within(candidate, d.realDir))) return no;
+    const target = realTarget(r, { platform, real, lstat });
+    if (!target || !dirs.some((d) => within(target, d.realDir))) return no;
+  }
+  return null;
 }
 
 const str = (v) => (typeof v === 'string' ? v : null);

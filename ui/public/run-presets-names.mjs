@@ -1,10 +1,11 @@
 import { ENGINES } from '../../src/shared/engine-switch.mjs';
+import { HINDSIGHT_NAME, HINDSIGHT_WORKFLOW_ID } from '../../src/shared/hindsight.mjs';
 import { AUTO_WORKFLOW_ID, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME } from '../../src/shared/workflow-capabilities.mjs';
 
 export const AUTO_WORKFLOW_LABEL = 'Auto workflow';
 export const WORKFLOW_REMOVED_LABEL = 'Workflow removed';
 export const UNKNOWN_ENGINE_LABEL = 'Unknown engine';
-const BUILTIN_WORKFLOW_NAMES = Object.freeze({ [DEFAULT_WORKFLOW_ID]: DEFAULT_WORKFLOW_NAME });
+const BUILTIN_WORKFLOW_NAMES = Object.freeze({ [DEFAULT_WORKFLOW_ID]: DEFAULT_WORKFLOW_NAME, [HINDSIGHT_WORKFLOW_ID]: HINDSIGHT_NAME });
 
 export function workflowNamesFrom(list) {
   if (!Array.isArray(list)) return null;

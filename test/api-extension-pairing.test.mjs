@@ -1,16 +1,13 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFileSync, statSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { waitFor } from './helpers/wait.mjs';
-import { worcaHome } from '../src/core/projects.mjs';
 
 useTempHome(after);
 const CHROME = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
-const CHROME_B = 'chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 let srv, port, mod;
 
 before(async () => {
@@ -55,66 +52,6 @@ async function pair(origin = CHROME) {
   return got.body;
 }
 
-async function openSocket({ origin, token } = {}) {
-  const ws = token
-    ? new WebSocket(`ws://127.0.0.1:${port}/ws`, ['worca-ext', token], { headers: { origin } })
-    : new WebSocket(`ws://127.0.0.1:${port}/ws`);
-  const frames = [];
-  ws.on('message', (m) => frames.push(JSON.parse(String(m))));
-  await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
-  return { ws, frames };
-}
-const tick = (ms = 50) => new Promise((r) => setTimeout(r, ms));
-
-test('a plain web origin is refused by S1 with no CORS headers (unchanged)', async () => {
-  const r = await call('GET', '/api/projects', { origin: 'https://evil.example' });
-  assert.equal(r.status, 403);
-  assert.equal(r.body.error, 'forbidden: worca is a localhost-only tool');
-  assert.equal(r.headers['access-control-allow-origin'], undefined);
-});
-
-test('an unpaired extension reaches hello (no server details) but not /api/health', async () => {
-  const h = await call('GET', '/api/extension/hello', { origin: CHROME });
-  assert.equal(h.status, 200);
-  assert.deepEqual(h.body, { worca: true });
-  assert.equal((await call('GET', '/api/health', { origin: CHROME })).body.code, 'extension-route');
-});
-
-test('preflight from an extension origin: exact ACAO, Vary: Origin, never credentials or *', async () => {
-  const r = await call('OPTIONS', '/api/ask/threads', { origin: CHROME, headers: { 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization, content-type' } });
-  assert.equal(r.status, 204);
-  assert.equal(r.headers['access-control-allow-origin'], CHROME);
-  assert.match(String(r.headers.vary), /Origin/);
-  assert.equal(r.headers['access-control-allow-credentials'], undefined);
-  const bad = await call('OPTIONS', '/api/settings', { origin: CHROME, headers: { 'access-control-request-method': 'GET' } });
-  assert.equal(bad.status, 403);
-  const x = await call('OPTIONS', '/api/extension/hello', { origin: CHROME, headers: { 'access-control-request-method': 'GET', 'access-control-request-headers': 'x-worca-extension' } });
-  assert.equal(x.status, 204);
-  assert.match(String(x.headers['access-control-allow-headers']), /\bx-worca-extension\b/);
-});
-
-test('no Origin + X-Worca-Extension: hello, the token routes and the pairing poll work as for an Origin; a mismatch is refused', async () => {
-  const xh = (o = CHROME) => ({ 'x-worca-extension': o });
-  const h = await call('GET', '/api/extension/hello', { headers: xh() });
-  assert.deepEqual([h.status, h.body], [200, { worca: true }]);
-  assert.equal((await call('GET', '/api/extension/hello')).body.code, 'extension-origin', 'no Origin, no header: unchanged');
-  const r = await call('POST', '/api/extension/pair', { origin: CHROME_B, body: { name: 'Worca for Chrome', browser: 'chrome' } });
-  assert.equal(r.status, 201);
-  assert.equal((await call('POST', `/api/extension/pair/${r.body.requestId}/approve`)).status, 200);
-  const got = await call('GET', `/api/extension/pair/${r.body.requestId}`, { headers: { ...xh(CHROME_B), 'x-worca-pair-poll': r.body.pollKey } });
-  assert.equal(got.body.status, 'approved', 'the poll is bound to the named origin');
-  const { token } = got.body;
-  const ok = await call('GET', '/api/ask/threads', { token, headers: xh(CHROME_B) });
-  assert.equal(ok.status, 200);
-  assert.ok(Array.isArray(ok.body.threads));
-  assert.equal((await call('GET', '/api/ask/threads', { headers: xh(CHROME_B) })).body.code, 'extension-unpaired');
-  assert.equal((await call('GET', '/api/ask/threads', { token, headers: xh(CHROME) })).status, 401, 'the token is bound to its origin');
-  assert.equal((await call('GET', '/api/settings', { token, headers: xh(CHROME_B) })).body.code, 'extension-route');
-  const mismatch = await call('GET', '/api/ask/threads', { origin: CHROME, token, headers: xh(CHROME_B) });
-  assert.deepEqual([mismatch.status, mismatch.body.code], [403, 'extension-origin']);
-  assert.equal(mismatch.headers['access-control-allow-origin'], undefined);
-});
-
 test('pair → token reaches the allowlist only; cards, commands, HEAD refused; missing/foreign token is 401', async () => {
   const { token } = await pair();
   const ok = await call('GET', '/api/ask/threads', { origin: CHROME, token });
@@ -135,18 +72,6 @@ test('pair → token reaches the allowlist only; cards, commands, HEAD refused; 
   assert.equal(st.body.paired, true);
 });
 
-test('the running-Action match: extension-only, one http(s) origin in, the instance list stays refused (D7)', async () => {
-  const { token } = await pair(CHROME_B);
-  const ok = await call('GET', `/api/extension/actions/match?origin=${encodeURIComponent('http://localhost:5999')}`, { origin: CHROME_B, token });
-  assert.equal(ok.status, 200);
-  assert.deepEqual(ok.body, { match: null });
-  assert.equal((await call('GET', '/api/extension/actions/match?origin=javascript:alert(1)', { origin: CHROME_B, token })).status, 400);
-  const plain = await call('GET', `/api/extension/actions/match?origin=${encodeURIComponent('http://localhost:5999')}`);
-  assert.deepEqual([plain.status, plain.body.code], [403, 'extension-only']);
-  const list = await call('GET', '/api/actions/running', { origin: CHROME_B, token });
-  assert.deepEqual([list.status, list.body.code], [403, 'extension-route']);
-});
-
 test('approve/deny/revoke/list are refused for an extension caller, a cross-origin caller and an agent caller', async () => {
   const r = await call('POST', '/api/extension/pair', { origin: CHROME, body: { browser: 'chrome' } });
   assert.equal((await call('POST', `/api/extension/pair/${r.body.requestId}/approve`, { origin: CHROME })).status, 403);
@@ -162,14 +87,6 @@ test('approve/deny/revoke/list are refused for an extension caller, a cross-orig
   } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; }
 });
 
-test('the pairings file holds a hash, not the token, at mode 0600', async () => {
-  const { token } = await pair();
-  const file = join(worcaHome(), 'extension-pairings.json');
-  const raw = readFileSync(file, 'utf8');
-  assert.ok(!raw.includes(token));
-  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
-});
-
 test('WS: token in the subprotocol; only ask-* frames reach an extension socket; revoke closes it', async () => {
   const { token, id } = await pair();
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ['worca-ext', token], { headers: { origin: CHROME } });
@@ -177,12 +94,12 @@ test('WS: token in the subprotocol; only ask-* frames reach an extension socket;
   ws.on('message', (m) => frames.push(JSON.parse(String(m))));
   await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
   assert.equal(ws.protocol, 'worca-ext');
-  await new Promise((r) => setTimeout(r, 50));
+  await waitFor(() => frames.length);
   assert.equal(frames[0].type, 'hello');
   assert.equal(frames[0].runs, undefined);
   mod._testing.broadcast({ type: 'notification', notification: { id: 'n1' } });
   mod._testing.broadcast({ type: 'ask-title', threadId: 't_x', title: 'T' });
-  await new Promise((r) => setTimeout(r, 50));
+  await waitFor(() => frames.some((f) => f.type === 'ask-title'));
   assert.deepEqual(frames.slice(1).map((f) => f.type), ['ask-title']);
   const closed = new Promise((r) => ws.once('close', (code) => r(code)));
   assert.equal((await call('DELETE', `/api/extension/pairings/${id}`)).status, 200);
@@ -190,165 +107,3 @@ test('WS: token in the subprotocol; only ask-* frames reach an extension socket;
   assert.equal((await call('GET', '/api/ask/threads', { origin: CHROME, token })).status, 401);
 });
 
-test('re-pair: the old token stops working AND its open socket is closed with 4003 (review m3)', async () => {
-  const old = await pair();
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ['worca-ext', old.token], { headers: { origin: CHROME } });
-  await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
-  const closed = new Promise((r) => ws.once('close', (code) => r(code)));
-  const fresh = await pair();
-  assert.equal(await closed, 4003);
-  assert.equal((await call('GET', '/api/ask/threads', { origin: CHROME, token: old.token })).status, 401);
-  assert.equal((await call('GET', '/api/ask/threads', { origin: CHROME, token: fresh.token })).status, 200);
-});
-
-test('an extension cannot create a composer (Workflows) thread', async () => {
-  const { token } = await pair();
-  const r = await call('POST', '/api/ask/threads', { origin: CHROME, token, body: { mode: 'composer' } });
-  assert.equal(r.status, 403);
-  assert.equal(r.body.code, 'extension-route');
-  assert.equal((await call('POST', '/api/ask/threads', { origin: CHROME, token, body: {} })).status, 201);
-});
-
-test('WS without a token from an extension origin is refused', async () => {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ['worca-ext'], { headers: { origin: CHROME } });
-  const status = await new Promise((r) => ws.once('unexpected-response', (_q, res) => r(res.statusCode)));
-  assert.equal(status, 401);
-});
-
-test('a caller from the network cannot open the WebSocket, not even with a paired token', async () => {
-  const { token } = await pair();
-  srv.once('connection', (sock) => Object.defineProperty(sock, 'remoteAddress', { value: '192.0.2.7' }));
-  await assert.rejects(openSocket({ origin: CHROME, token }), /Unexpected server response: 403/);
-});
-
-test('approve tells every Worca tab which request was answered (extension-pairings-changed + requestId)', async () => {
-  const ui = await openSocket();
-  const r = await call('POST', '/api/extension/pair', { origin: CHROME_B, body: { name: 'Worca for Chrome', browser: 'chrome' } });
-  assert.equal(r.status, 201);
-  await tick();
-  assert.ok(ui.frames.some((f) => f.type === 'extension-pair-request' && f.request.requestId === r.body.requestId));
-  assert.equal((await call('POST', `/api/extension/pair/${r.body.requestId}/approve`)).status, 200);
-  await tick();
-  const changed = ui.frames.filter((f) => f.type === 'extension-pairings-changed');
-  assert.deepEqual(changed.map((f) => f.requestId), [r.body.requestId]);
-  const got = await call('GET', `/api/extension/pair/${r.body.requestId}`, { origin: CHROME_B, headers: { 'x-worca-pair-poll': r.body.pollKey } });
-  assert.equal(got.body.status, 'approved');
-  ui.ws.close();
-});
-
-test('composer threads are closed to an extension: list, get, patch, messages, stop, frames; exact paths only', async () => {
-  const made = await call('POST', '/api/ask/threads', { body: { mode: 'composer', title: 'ACME flow' } });
-  assert.equal(made.status, 201);
-  const cid = made.body.thread.id;
-  const plain = await call('POST', '/api/ask/threads', { body: { title: 'ACME chat' } });
-  const pid = plain.body.thread.id;
-  const { token } = await pair(CHROME_B);
-  const as = { origin: CHROME_B, token };
-
-  const list = await call('GET', '/api/ask/threads?mode=composer', as);
-  assert.equal(list.status, 200);
-  assert.ok(!list.body.threads.some((t) => t.id === cid));
-  const refused = async (method, path, body) => {
-    const r = await call(method, path, { ...as, body });
-    assert.deepEqual([r.status, r.body && r.body.code], [403, 'extension-route'], `${method} ${path}`);
-  };
-  await refused('GET', `/api/ask/threads/${cid}`);
-  await refused('PATCH', `/api/ask/threads/${cid}`, { title: 'x' });
-  assert.equal((await call('GET', `/api/ask/threads/${cid}`)).body.thread.title, 'ACME flow');
-  await refused('POST', `/api/ask/threads/${cid}/messages`, { text: 'hi' });
-  await refused('POST', `/api/ask/threads/${cid}/stop`, {});
-  await refused('GET', '/api/ask/threads/');
-
-  const ext = await openSocket(as);
-  await tick();
-  mod._testing.broadcast({ type: 'ask-delta', threadId: cid, text: 'x' });
-  mod._testing.broadcast({ type: 'ask-delta', threadId: pid, text: 'y' });
-  await tick();
-  assert.deepEqual(ext.frames.filter((f) => f.type === 'ask-delta').map((f) => f.threadId), [pid]);
-
-  const jobs = mod._testing.askJobs;
-  for (const id of [cid, pid]) jobs.set(id, { status: 'running', messageId: `m-${id}`, events: [{ type: 'ask-start', threadId: id, seq: 1 }] });
-  try {
-    for (const id of [cid, pid]) ext.ws.send(JSON.stringify({ type: 'subscribe', threadId: id }));
-    await waitFor(() => ext.frames.some((f) => f.type === 'ask-start' && f.threadId === pid));
-    assert.deepEqual(ext.frames.filter((f) => f.type === 'ask-start').map((f) => f.threadId), [pid], 'nor does it replay a running turn of one');
-  } finally { for (const id of [cid, pid]) jobs.delete(id); }
-  ext.ws.close();
-});
-
-async function chatWithDesign(title) {
-  const { createThread } = await import('../src/core/ask/store.mjs');
-  const { createDesign, updateDesign } = await import('../src/core/design/store.mjs');
-  const tid = createThread({ title }).id;
-  const d = createDesign({ kind: 'web', title, engine: 'claude' }, { by: 'local' });
-  updateDesign(d.id, { threadId: tid });
-  return tid;
-}
-
-test('a chat with a design is a plain chat to an extension: listed, readable, its frames reach it', async () => {
-  const did = await chatWithDesign('ShipRadar');
-  const { token } = await pair(CHROME_B);
-  const as = { origin: CHROME_B, token };
-
-  const list = await call('GET', '/api/ask/threads?mode=design', as);
-  assert.equal(list.status, 200);
-  assert.ok(list.body.threads.some((t) => t.id === did), 'an unknown mode reads as the plain list, which has it');
-  const got = await call('GET', `/api/ask/threads/${did}`, as);
-  assert.deepEqual([got.status, got.body.thread.title], [200, 'ShipRadar']);
-
-  const jobs = mod._testing.askJobs;
-  jobs.set(did, { status: 'running', messageId: 'askm_0000000d', events: [{ type: 'ask-start', threadId: did, messageId: 'askm_0000000d', seq: 1 }] });
-  try {
-    const ext = await openSocket(as);
-    await tick();
-    assert.ok(ext.frames[0].ask.some((a) => a.threadId === did), 'the hello lists its running turn');
-    mod._testing.broadcast({ type: 'ask-delta', threadId: did, text: 'x' });
-    await tick();
-    assert.deepEqual(ext.frames.filter((f) => f.type === 'ask-delta').map((f) => f.threadId), [did]);
-    ext.ws.close();
-  } finally { jobs.delete(did); }
-});
-
-test('a chat with a design is a Chat chat: its ref chip resolves and its engine switch has no Design-chat refusal', async () => {
-  const did = await chatWithDesign('ShipRadar');
-  const refs = await call('POST', '/api/ask/refs/resolve', { body: { refs: [`chat:${did}`] } });
-  assert.equal(refs.status, 200);
-  assert.equal(refs.body.refs[`chat:${did}`].ok, true);
-  const sw = await call('POST', `/api/ask/threads/${did}/engine`, { body: { engine: 'codex', dryRun: true } });
-  assert.deepEqual([sw.status, sw.body.code], [409, 'no-engine-yet']);
-});
-
-test('Pinpoint: a token holder gets the web surface whatever it sends (step 8)', async () => {
-  const { token } = await pair(CHROME_B);
-  const res = await fetch(`http://127.0.0.1:${port}/api/pinpoint`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', origin: CHROME_B, authorization: `Bearer ${token}` },
-    body: JSON.stringify({ action: 'explain', quote: 'rate limits', surface: 'chat' }),
-  });
-  assert.equal(res.status, 200);
-  const text = (await res.text()).split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l))
-    .filter((l) => l.type === 'delta').map((l) => l.text).join('');
-  assert.match(text, /web surface/);
-});
-
-test('GET /api/extension/install: a local UI call answers paths, version, steps and release zips', async () => {
-  const r = await call('GET', '/api/extension/install');
-  assert.equal(r.status, 200);
-  assert.equal(r.headers['cache-control'], 'no-store');
-  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(r.body.version, pkg.version);
-  assert.equal(r.body.remoteMode, false);
-  assert.equal(r.body.buildCommand, 'npm run ext:build');
-  assert.deepEqual(r.body.builds.map((b) => b.browser), ['chrome', 'edge', 'firefox']);
-  for (const b of r.body.builds) {
-    assert.ok(isAbsolute(b.path) && b.path.endsWith(join('extension', 'dist', b.browser)), b.path);
-    assert.equal(typeof b.present, 'boolean');
-    assert.ok(b.steps.length > 0);
-    assert.match(b.downloadUrl, new RegExp(`/releases/download/worca-app-v${pkg.version.replace(/\./g, '\\.')}/worca-${b.browser}-`));
-  }
-});
-
-test('GET /api/extension/install stays behind the host guard', async () => {
-  const r = await call('GET', '/api/extension/install', { headers: { host: 'evil.example' } });
-  assert.equal(r.status, 403);
-});

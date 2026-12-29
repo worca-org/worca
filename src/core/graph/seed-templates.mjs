@@ -16,7 +16,8 @@ const WF_FULL = {
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1860, y: 198, config: {} },
     { id: 'n_check', kind: 'agent', key: 'manualTestsChecklist', x: 2160, y: 198, config: {} },
     { id: 'n_webui', kind: 'agent', key: 'manualWebUiTesting', x: 2460, y: 198, config: {} },
-    { id: 'n_end', kind: 'end', x: 2760, y: 198, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 2760, y: 198, config: {} },
+    { id: 'n_end', kind: 'end', x: 3040, y: 198, config: {} },
     { id: 'n_or', kind: 'or', x: 2010, y: 430, config: { arity: 2 } },
   ],
   wires: [
@@ -35,7 +36,8 @@ const WF_FULL = {
     { id: 'w13', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_check', port: 'await' } },
     { id: 'w14', from: { node: 'n_check', port: 'checklist' }, to: { node: 'n_webui', port: 'checklist' } },
     { id: 'w15', from: { node: 'n_webui', port: 'review' }, to: { node: 'n_or', port: 'in2' }, config: { maxCycles: 3 } },
-    { id: 'w16', from: { node: 'n_webui', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w16', from: { node: 'n_webui', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
     { id: 'w17', from: { node: 'n_or', port: 'out' }, to: { node: 'n_impl', port: 'fix' } },
   ],
 };
@@ -55,7 +57,8 @@ const WF_NO_CLARIFY = {
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1560, y: 198, config: {} },
     { id: 'n_check', kind: 'agent', key: 'manualTestsChecklist', x: 1860, y: 198, config: {} },
     { id: 'n_webui', kind: 'agent', key: 'manualWebUiTesting', x: 2160, y: 198, config: {} },
-    { id: 'n_end', kind: 'end', x: 2460, y: 198, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 2460, y: 198, config: {} },
+    { id: 'n_end', kind: 'end', x: 2740, y: 198, config: {} },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_plan', port: 'task' } },
@@ -70,7 +73,8 @@ const WF_NO_CLARIFY = {
     { id: 'w10', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 3 } },
     { id: 'w11', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_check', port: 'await' } },
     { id: 'w12', from: { node: 'n_check', port: 'checklist' }, to: { node: 'n_webui', port: 'checklist' } },
-    { id: 'w13', from: { node: 'n_webui', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w13', from: { node: 'n_webui', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 };
 
@@ -88,7 +92,8 @@ const WF_PROVIDED_PLAN = {
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1260, y: 198, config: {} },
     { id: 'n_check', kind: 'agent', key: 'manualTestsChecklist', x: 1560, y: 198, config: {} },
     { id: 'n_webui', kind: 'agent', key: 'manualWebUiTesting', x: 1860, y: 198, config: {} },
-    { id: 'n_end', kind: 'end', x: 2160, y: 198, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 2160, y: 198, config: {} },
+    { id: 'n_end', kind: 'end', x: 2440, y: 198, config: {} },
     { id: 'n_or', kind: 'or', x: 1410, y: 430, config: { arity: 2 } },
   ],
   wires: [
@@ -104,7 +109,8 @@ const WF_PROVIDED_PLAN = {
     { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_check', port: 'await' } },
     { id: 'w11', from: { node: 'n_check', port: 'checklist' }, to: { node: 'n_webui', port: 'checklist' } },
     { id: 'w12', from: { node: 'n_webui', port: 'review' }, to: { node: 'n_or', port: 'in2' }, config: { maxCycles: 3 } },
-    { id: 'w13', from: { node: 'n_webui', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w13', from: { node: 'n_webui', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
     { id: 'w14', from: { node: 'n_or', port: 'out' }, to: { node: 'n_impl', port: 'fix' } },
   ],
 };
@@ -124,7 +130,8 @@ const WF_FULL_NO_DECOMPOSE = {
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1560, y: 198, config: {} },
     { id: 'n_check', kind: 'agent', key: 'manualTestsChecklist', x: 1860, y: 198, config: {} },
     { id: 'n_webui', kind: 'agent', key: 'manualWebUiTesting', x: 2160, y: 198, config: {} },
-    { id: 'n_end', kind: 'end', x: 2460, y: 198, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 2460, y: 198, config: {} },
+    { id: 'n_end', kind: 'end', x: 2740, y: 198, config: {} },
     { id: 'n_or', kind: 'or', x: 1710, y: 430, config: { arity: 2 } },
   ],
   wires: [
@@ -141,7 +148,8 @@ const WF_FULL_NO_DECOMPOSE = {
     { id: 'w11', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_check', port: 'await' } },
     { id: 'w12', from: { node: 'n_check', port: 'checklist' }, to: { node: 'n_webui', port: 'checklist' } },
     { id: 'w13', from: { node: 'n_webui', port: 'review' }, to: { node: 'n_or', port: 'in2' }, config: { maxCycles: 3 } },
-    { id: 'w14', from: { node: 'n_webui', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w14', from: { node: 'n_webui', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
     { id: 'w15', from: { node: 'n_or', port: 'out' }, to: { node: 'n_impl', port: 'fix' } },
   ],
 };
@@ -157,7 +165,8 @@ const WF_QUICK_FIX = {
     { id: 'n_plan', kind: 'agent', key: 'planner', x: 360, y: 198, config: {} },
     { id: 'n_impl', kind: 'agent', key: 'implementer', x: 660, y: 198, config: {} },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 960, y: 198, config: {} },
-    { id: 'n_end', kind: 'end', x: 1260, y: 198, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 1260, y: 198, config: {} },
+    { id: 'n_end', kind: 'end', x: 1540, y: 198, config: {} },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_plan', port: 'task' } },
@@ -165,7 +174,8 @@ const WF_QUICK_FIX = {
     { id: 'w3', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_review', port: 'plan' } },
     { id: 'w4', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_review', port: 'done' } },
     { id: 'w5', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 3 } },
-    { id: 'w6', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w6', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 };
 
@@ -182,7 +192,8 @@ const WF_CLARIFY_IMPLEMENT = {
     { id: 'n_refine', kind: 'agent', key: 'refiner', x: 960, y: 198, config: {} },
     { id: 'n_impl', kind: 'agent', key: 'implementer', x: 1260, y: 198, config: {} },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1560, y: 198, config: {} },
-    { id: 'n_end', kind: 'end', x: 1860, y: 198, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 1860, y: 198, config: {} },
+    { id: 'n_end', kind: 'end', x: 2140, y: 198, config: {} },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_clarify', port: 'task' } },
@@ -194,7 +205,8 @@ const WF_CLARIFY_IMPLEMENT = {
     { id: 'w7', from: { node: 'n_refine', port: 'plan' }, to: { node: 'n_review', port: 'plan' } },
     { id: 'w8', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_review', port: 'done' } },
     { id: 'w9', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 3 } },
-    { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 };
 
@@ -210,7 +222,8 @@ const WF_CLARIFY_QUICK_FIX = {
     { id: 'n_plan', kind: 'agent', key: 'planner', x: 660, y: 198, config: {} },
     { id: 'n_impl', kind: 'agent', key: 'implementer', x: 960, y: 198, config: {} },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1260, y: 198, config: {} },
-    { id: 'n_end', kind: 'end', x: 1560, y: 198, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 1560, y: 198, config: {} },
+    { id: 'n_end', kind: 'end', x: 1840, y: 198, config: {} },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_clarify', port: 'task' } },
@@ -220,7 +233,8 @@ const WF_CLARIFY_QUICK_FIX = {
     { id: 'w5', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_review', port: 'plan' } },
     { id: 'w6', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_review', port: 'done' } },
     { id: 'w7', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 3 } },
-    { id: 'w8', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w8', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 };
 

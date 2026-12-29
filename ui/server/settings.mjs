@@ -3,7 +3,7 @@ import {
   assertCostLimitInputs, assertHumanRateInput, assertAskLimitInputs, assertAskWebInput, assertSmartNamingInput, assertDebugSpawnInput,
   SETTINGS_POST_KEYS, RETIRED_SETTINGS_KEYS, assertResumeAfterUsageLimitInput, assertAutoGeneratePrDescriptionInput, assertUpdateCheckInput,
   setUpdateCheck, assertTitleModelInput, assertHideBuiltinModelsInput, assertHideBuiltinEnginesInput, assertThemeInput, assertScreensaverInput,
-  assertUiLevelInput, assertAutoWorkflowModelInput, assertPrDescriptionModelInput, assertMemoryDefragModelInput, assertAgentGenModelInput,
+  assertUiLevelInput, assertAutoWorkflowModelInput, assertPrDescriptionModelInput, assertAgentGenModelInput,
   assertNamingModelInput, assertCommandSummaryModelInput, assertSecondOpinionModelInput, assertWorkspaceScanInput, setNightModeToggle,
   assertNightModeToggleInput, setPersonNightModeToggle, actionsSettings, setActionsSettings, assertActionsInput, assertSyncSettingsInput,
   assertNetworkWaitInput, assertRunLimitsInput, setRunLimits, setKeepAwake, assertKeepAwakeInput, assertChatLinksInPanelInput, assertRunEngineInput,
@@ -20,7 +20,6 @@ import { engineLabel } from '../../src/shared/engine-switch.mjs';
 import { canonicaliseModelIds } from '../../src/core/setup/slot-checks.mjs';
 import { reevaluateAllReadiness, readinessAfterSettingsPatch } from '../../src/core/repo-readiness/projects.mjs';
 import { normaliseDimensions } from '../../src/shared/tag-dimensions.mjs';
-import { isTeamMemoryOn, switchTeamMemoryOn, teamMemorySettingChanged } from '../../src/core/memory-team.mjs';
 import { asSettingsField } from '../../src/core/settings-errors.mjs';
 import { isObj } from '../../src/shared/is.mjs';
 
@@ -41,13 +40,7 @@ async function applyProjectSettingsPatch(project, patch) {
   const roles = agentSteps().map(({ key }) => key);
   const items = assertProjectSettingsPatch(patch, { roles });
   await assertSlotModels(items.filter(({ entry, value }) => entry.family && value).map(({ entry, value }) => ({ id: entry.id, engine: entry.engine, value })), { projectDir: project.path });
-  const teamSwitch = items.find(({ entry }) => entry.id === 'memory.team');
-  const write = () => writeProjectSettings({ projectDir: project.path }, patch, { roles });
-  const wasOn = teamSwitch ? isTeamMemoryOn(project.key) : false;
-  const turnsOn = teamSwitch && !wasOn && (teamSwitch.value === true || teamSwitch.value === 'only');
-  if (turnsOn) await switchTeamMemoryOn(project.key, project.path, write);
-  else write();
-  if (teamSwitch && isTeamMemoryOn(project.key) !== wasOn) void teamMemorySettingChanged(project.key, project.path).catch(ctx.teamWarn);
+  writeProjectSettings({ projectDir: project.path }, patch, { roles });
   ctx.emitChanged('settings-changed');
   readinessAfterSettingsPatch(project, patch);
   return projectSettingsState(project.path);
@@ -118,7 +111,6 @@ const SETTINGS_PATCH_ROWS = Object.freeze([
   patchRow('flags', { assert: (value) => { checkFlags(value); }, set: (value) => setFlags(value), field: true, emits: null }),
   patchRow('autoWorkflowModel', { claudeOnly: true, catalog: true, input: orClear, assert: assertAutoWorkflowModelInput }),
   patchRow('prDescriptionModel', { claudeOnly: true, catalog: true, input: orClear, assert: assertPrDescriptionModelInput }),
-  patchRow('memoryDefrag', { claudeOnly: true, catalog: true, assert: assertMemoryDefragModelInput }),
   patchRow('agentGenModel', { claudeOnly: true, catalog: true, assert: assertAgentGenModelInput }),
   patchRow('namingModel', { claudeOnly: true, catalog: true, assert: assertNamingModelInput, after: forgetNamingPicks }),
   patchRow('commandSummaryModel', { claudeOnly: true, catalog: true, assert: assertCommandSummaryModelInput }),

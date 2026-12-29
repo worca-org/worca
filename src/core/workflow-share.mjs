@@ -5,9 +5,10 @@ import { ALL_EFFORTS, subagentModelIssue } from './model-env.mjs';
 import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from './agent-registry.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { registryPortsFn } from './graph/registry-ports.mjs';
-import { validateGraph, AGENT_TUNABLES } from '../shared/graph/validate.mjs';
+import { validateGraph, blocksSaving, AGENT_TUNABLES } from '../shared/graph/validate.mjs';
 import { effectiveScriptParams, CONFIRM_PARAM_TYPES } from '../shared/graph/script-meta.mjs';
 import { pickTemplateExtras } from '../shared/graph/template.mjs';
+import { NOT_SHARED_TEXT, capabilitiesOf, goneWorkflowText } from '../shared/workflow-capabilities.mjs';
 import { readWorkflow, runnableOf, writeGraphWorkflow } from './workflows.mjs';
 
 export const SUFFIX_CAP = 20;
@@ -86,10 +87,13 @@ export function isExportUse(use) { return use === 'draft' || (Number.isInteger(u
 
 export function exportContentOf(row, use = 'draft') {
   if (!isExportUse(use)) throw err(`use must be 'draft' or a version number, not ${JSON.stringify(use)}`, 'BAD_REQUEST');
+  if (capabilitiesOf(row?.id).scansRuns) throw err(NOT_SHARED_TEXT, 'UNSUPPORTED');
   return runnableOf(row, { use });
 }
 
 export async function exportGraphJson(id, { use = 'draft' } = {}) {
+  const gone = goneWorkflowText(id);
+  if (gone) throw err(gone, 'GONE');
   const tpl = exportContentOf(await readWorkflow(id), use);
   if (!tpl) throw err(`workflow not found: ${id}`, 'NOT_FOUND');
   if (tpl.auto) throw err('the Auto entry has no graph to export; it is decided per run', 'UNSUPPORTED');
@@ -113,16 +117,18 @@ export function workflowFileSlug(id) {
 }
 
 export function summarizeUnknownAgents(errors) {
+  const gone = (errors || []).find((e) => e?.gone)?.message;
   const keys = [];
   for (const e of errors || []) {
     if (e?.code !== 'V4') continue;
     const m = /unknown agent "([^"]+)"/.exec(String(e.message || ''));
     if (m && !keys.includes(m[1])) keys.push(m[1]);
   }
-  if (!keys.length) return null;
-  return `this workflow references ${keys.length} agent${keys.length === 1 ? '' : 's'} not installed here `
+  if (!keys.length) return gone ?? null;
+  const missing = `this workflow references ${keys.length} agent${keys.length === 1 ? '' : 's'} not installed here `
     + `(${keys.join(', ')}); ask its author to share it as a plugin `
     + '(worca workflow export <id> --format plugin), which bundles them';
+  return gone ? `${gone} ${missing}` : missing;
 }
 
 function prepareGraph(body, { keepId, name }) {
@@ -152,7 +158,9 @@ async function validateForSave(graph, { registry, scripts, agentsDir }) {
   }
   const reg = registry || loadAgentRegistry(agentsDir || DEFAULT_AGENTS_DIR);
   const scr = scripts && typeof scripts === 'object' ? scripts : loadScriptRegistry({ agentKeys: Object.keys(reg) });
-  const { errors, warnings } = validateGraph({ ...graph, version: 2 }, registryPortsFn(reg, scr));
+  const report = validateGraph({ ...graph, version: 2 }, registryPortsFn(reg, scr));
+  const errors = report.errors.filter(blocksSaving);
+  const warnings = [...report.errors.filter((e) => !blocksSaving(e)), ...report.warnings];
   if (errors.length) throw err('invalid graph', 'INVALID_GRAPH', { errors, warnings, summary: summarizeUnknownAgents(errors) });
   return { warnings, scripts: scr };
 }

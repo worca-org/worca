@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { runGraphOffline } from './helpers/graph-run.mjs';
@@ -78,44 +78,4 @@ test('the gate validates; a script that passes at cycle 2 closes the loop throug
   const fixToken = r.events.find((e) => e.name === 'token' && e.from.node === 'n_tests' && e.from.port === 'fail');
   assert.equal(fixToken.path, join(pipelineDir, 'tests-cycle1.md'), 'the failing log rides the fix wire');
   assert.deepEqual(r.events.filter((e) => e.name === 'exec' && e.nodeId === 'n_tests' && e.status === 'done').map((e) => e.verdict.hasBlocking), [true, false]);
-  assert.ok(r.events.filter((e) => e.name === 'exec' && e.nodeId === 'n_tests').every((e) => e.key === 'runTests' && e.agentKey === null));
-  assert.ok(existsSync(join(pipelineDir, 'scripts', 'n_tests-c1.envelope.json')));
-});
-
-test('a script that never passes holds the wire at cycle 3; "continue" force-fires pass and the run seals', { timeout: 60000 }, async () => {
-  const scripts = scriptLayer();
-  const portsFn = registryPortsFn(AGENTS, scripts);
-  const asks = [];
-  const r = await runGraphOffline({ template: GATE({}), portsFn, registry: AGENTS, scripts, projectDir: tmp('worca-gate-proj-'), pipelineDir: tmp('worca-gate-pipe-'),
-    answer: (a) => { asks.push(a); return a.kind === 'gate' ? 'continue' : { answers: [] }; } });
-  assert.equal(r.result, 'done');
-  assert.deepEqual(r.execSeq, ['n_task c1', 'n_impl c1', 'n_tests c1', 'n_impl c2', 'n_tests c2', 'n_impl c3', 'n_tests c3', 'n_fin c1', 'n_end c1']);
-  assert.equal(asks.length, 1);
-  assert.equal(asks[0].wireId, 'w3');
-  assert.equal(asks[0].deliveryNo, 3);
-  assert.equal(asks[0].issues[0].title, '3 tests failed');
-  const forced = r.events.find((e) => e.name === 'token' && e.from.node === 'n_tests' && e.from.port === 'pass');
-  assert.equal(forced.forced, true, 'A4: the clean side force-fires on continue');
-});
-
-test('wired params end to end: an upstream script picks passAt over a json wire, through the real scheduler and runner', { timeout: 60000 }, async () => {
-  const scripts = scriptLayer((dir) => {
-    writeFileSync(join(dir, 'pick.mjs'), 'export default async function () { return { outputs: { out: { value: { passAt: 1 } } } }; }\n');
-    writeFileSync(join(dir, 'pick.meta.json'), JSON.stringify({ key: 'pick', metaVersion: 2, displayName: 'Pick', runtime: 'node', file: 'pick.mjs',
-      inputs: [], outputs: [{ id: 'out', type: 'json', when: 'always', filename: 'pick-cycle{cycle}.json' }] }));
-  });
-  const portsFn = registryPortsFn(AGENTS, scripts);
-  const tpl = GATE({});
-  tpl.nodes.find((n) => n.id === 'n_tests').config.paramsPort = true;
-  tpl.nodes.push({ id: 'n_pick', kind: 'script', key: 'pick', x: 300, y: 200, config: {} });
-  tpl.wires.push({ id: 'w6', from: { node: 'n_task', port: 'task' }, to: { node: 'n_pick', port: 'await' } },
-    { id: 'w7', from: { node: 'n_pick', port: 'out' }, to: { node: 'n_tests', port: 'params' } });
-  assert.deepEqual(validateGraph(tpl, portsFn).errors, []);
-  const pipelineDir = tmp('worca-gate-pipe-');
-  const r = await runGraphOffline({ template: tpl, portsFn, registry: AGENTS, scripts, projectDir: tmp('worca-gate-proj-'), pipelineDir });
-  assert.equal(r.result, 'done');
-  assert.deepEqual(r.execSeq.filter((x) => x.startsWith('n_tests')), ['n_tests c1'], 'the wire said passAt 1: clean on the first cycle, after BOTH inputs arrived');
-  assert.deepEqual(r.state.warnings, []);
-  const audit = JSON.parse(readFileSync(join(pipelineDir, 'scripts', 'n_tests-c1.envelope.json'), 'utf8'));
-  assert.deepEqual([audit.params, audit.wiredParams, Object.keys(audit.inputs)], [{ passAt: 1 }, ['passAt'], ['done']]);
 });

@@ -172,6 +172,25 @@ moves past the gap; one that occurs twice fires once.
   A planned run started before its time (`worca schedule run-now` with that run's own id)
   is that occurrence: it counts, and the next run is the one after it.
 
+### Hindsight once a week
+
+A project with three finished runs gets one repeating schedule from Worca itself: **Hindsight**, every Monday at 09:00 in
+the time zone of the machine Worca runs on, 50 runs ([memory.md](memory.md#hindsight)). It is a schedule like any other: change
+its time or its number of runs, pause it, delete it. Worca does not make it again after you deleted it, and makes none when
+the project already has a schedule that starts Hindsight.
+
+- When no run finished since the last scan, nothing starts and nothing is spent. There is no notice; the row says "Last
+  Monday: no new runs, nothing started".
+- While a scan of the project is running or paused, the next one is skipped, with a notice that says why.
+- It never pauses itself after failures, and it catches up a slot missed by up to a week.
+
+### A schedule whose workflow holds a step that is gone
+
+The step Memory defragment is gone. A repeating schedule of a workflow of yours that still holds it is paused, and its row
+says "paused, a step of its workflow is gone". Its card under **Needs you** has only **Dismiss**. Take the step out of the
+workflow, then switch the schedule on. Until then **Resume** and **Run now** are refused with that sentence, in the app, on
+the command line and in the chat. `worca schedule show <id>` prints it as `why`.
+
 The rule maths, the sentence ("Every weekday at 02:00", "Every 15 minutes, 09:00–18:00, weekdays",
 "Every day at 09:00, 13:00 and 17:00") and the parsers live in
 `src/shared/schedule/recurrence.mjs`: one module for the server, the CLI and the
@@ -185,7 +204,7 @@ worca --prompt "…" --at 02:00 --wait                             # …and star
 worca --file task.md --every "weekdays 02:00"                    # repeat
 worca --prompt "…" --every "15m 09:00-18:00 weekdays"           # every 15 minutes, office hours
 worca --prompt "…" --every "day 09:00,13:00,17:00"              # several fixed times a day
-worca --memory-scope global --workflow wf_memory_defrag --every "day 03:30"
+worca --workflow wf_hindsight --every "mon 09:00" --scan-runs 50 # scan the project's finished runs once a week
 worca --prompt "…" --cron "0 2 * * 1-5"                          # cron subset (*/N, ranges, lists)
 worca --prompt "Add tests" --after 1a2b3c4d --source-from-previous   # when that run ends, on its branch
 worca --prompt "Docs" --after 1a2b3c4d --after-any                    # even if it fails or is stopped
@@ -226,6 +245,7 @@ others wait for; they are marked missed on the next tick.
 POST /api/run            + scheduledFor (ISO 8601 with offset or Z)      -> 202 { runId, status:"scheduled", scheduledFor }
                          + repeat { rule, overlap?, maxFailures? }        -> 202 { …, scheduleId, sentence }
                          + ifMissed ("run"|"skip"), graceMin (0..10080)
+                         + scanRuns (10|20|50|100), only for workflowId "wf_hindsight"
 POST /api/run            + after { kind:"ticket"|"pipeline", id }, afterPolicy? ("done"|"any"), sourceFromPrevious?
                                                                           -> 202 { runId, status:"scheduled", after:{kind,id,title}, sourceFromPrevious }
 POST /api/schedules/resume  { pipelineId, scheduledFor | after, afterPolicy?, ifMissed?, graceMin?, engine? }
@@ -235,6 +255,7 @@ POST /api/schedules/resume  { pipelineId, scheduledFor | after, afterPolicy?, if
 GET    /api/schedules[?projectDir=|workspaceId=][&all=1]  -> { schedules, tickets, chains, stoppedChains, counts, defaults }
                                   each series row: lastRun { at, outcome, durationMs, pipelineId } | null
 GET    /api/schedules/history?limit=&from=&to=          -> { starts }  past starts, newest first, with outcome
+                                                                       + skipReason of a skipped one
 GET    /api/schedules/:id                                 -> { kind, item, history, notifications }
 GET    /api/schedules/after-candidates?projectDir=|workspaceId=  -> { runs, tickets, options }
                                   each option: { kind, id, title, status, startsAt, waitsFor, row, finishedAt, branchGone }
@@ -242,10 +263,12 @@ GET    /api/schedules/after-candidates?projectDir=|workspaceId=  -> { runs, tick
                                   runs finished done in the last week come last (src/core/after-options.mjs)
 GET    /api/schedules/after/:id                                  -> { kind, id, title, status, projectDir, workspaceId }
 PATCH  /api/schedules/:id         ticket: { scheduledFor?, ifMissed?, graceMin? }
-                                  series: { title?, rule?, overlap?, maxFailures?, ifMissed?, graceMin? }
+                                  series: { title?, rule?, overlap?, maxFailures?, ifMissed?, graceMin?, scanRuns? }
+                                  scanRuns only for a series that starts Hindsight
 PATCH  /api/schedules/:id         ticket: { after?, afterPolicy?, sourceFromPrevious? }  (after OR scheduledFor)
 DELETE /api/schedules/:id         cancel a one-off ticket / delete a series
 POST   /api/schedules/:id/run-now | skip-next | pause | resume
+                                  run-now and resume: 409, code GONE_STEP, while the workflow holds a step that is gone
 POST   /api/schedules/preview     { rule, count? } -> { rule, sentence, next[] }
 GET    /api/schedules/dependents?workflowId=|projectDir=|workspaceId=
 GET    /api/schedules/dependents?pipelineId=|ticketId=
@@ -269,9 +292,9 @@ the caller's zone) and so is a time in the past.
 ![The Schedules page: the headline with the next start, Any day and New schedule, and three active repeating schedules (a monthly flaky-test sweep, a weekly broken-link sweep and a nightly dependency audit) for demo projects, each row with its time, title and project](screenshots/schedules.png)
 
 - **The New schedule dialog** asks in three numbered steps. *What should run?* takes the task, the project
-  (and, at Advanced and up, a workspace) and the workflow (Auto reads "Auto, Worca picks"). Memory defragment (at
-  Advanced and up) asks for its memory scope, Global or This project, in place of the task; a global one runs on the
-  picked project. *When?* offers Once (quick picks such as In 1 hour, Tonight at 02:00, Tomorrow at 09:00, or a date and
+  (and, at Advanced and up, a workspace) and the workflow (Auto reads "Auto, Worca picks"). Hindsight asks for the
+  **Runs to scan** in place of the task: 10, 20, 50 or 100. It needs a project, so a workspace switches it off. *When?*
+  offers Once (quick picks such as In 1 hour, Tonight at 02:00, Tomorrow at 09:00, or a date and
   time), After a run, Every day, Weekdays, Weekly and Monthly; *More than once a day* picks a list of times or every N
   minutes or hours, optionally only between two times. After a run lists the runs of that project or workspace that
   are going, waiting or timed, a line of runs offered by its last run, and runs finished in the last week. *Check*
@@ -279,7 +302,8 @@ the caller's zone) and so is a time in the past.
   the time zone and, for a repeat, overlap and failures). The **New schedule** button and the example cards on the
   Schedules page open it over New run (`#new/schedule`, an example seeding its task and time); **Schedule** lands on
   the new row, opened, and **Cancel**, Close or Escape land on the Schedules page. A repeating row's **Edit** opens it as *Edit schedule*:
-  the task is read only, Once and After a run are not offered, and **Save** changes the rule and its run rules.
+  the task is read only, Once and After a run are not offered, and **Save** changes the rule and its run rules, and for
+  Hindsight the number of runs.
 - **New run**: *Start run* is a split button; *Schedule…* opens the same dialog as *Schedule this run*, with no task
   step (the form holds the task), and **Set time** puts the pick on the form ("Scheduled · Starts Sat Sep 19, 02:00 ·
   Change… · Start now instead") while *Start run* reads as **Schedule**; *Change…* opens it again. The pick is never
@@ -294,9 +318,10 @@ the caller's zone) and so is a time in the past.
   problem; a picked day lists that day's starts, past ones with their outcome, until **Back to all days**. **New
   schedule** opens the New schedule dialog (`#new/schedule`). The page's parts:
   - **Needs you**: what you can still act on, each as a card with its buttons; acting on one resolves it. A one-off
-    run that is still missed and a series that is still paused stay cards until you act; every other problem is a
+    run that is still missed and a series that is still paused stay cards until you act, and so does the message that
+    Memory defragment and its schedules are gone, until you press **OK**. Every other problem is a
     card for 7 days, then only a row in Done. From two cards with a *Dismiss*, the heading offers **Dismiss all**. A
-    line of runs that stopped shows here too ("‘Defragment: store’ ended with an error", "was stopped", "could not
+    line of runs that stopped shows here too ("‘Upgrade dependencies’ ended with an error", "was stopped", "could not
     start", "was canceled", "2 runs wait behind it"), with *Start the next anyway* (*Start it anyway* when the run that
     could not start is the stopped one) and *Open run*; when it has neither, *Cancel the N that wait*, the same request
     as the line's foot. A stopped line never offers *Dismiss*: one with nothing to press shows no card, and its

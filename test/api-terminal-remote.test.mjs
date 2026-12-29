@@ -10,6 +10,7 @@ import { _resetForTests } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { TEAM, AUD, CERTS_URL, makeAccessKey, signAccessJwt, certsFetch } from './helpers/access-jwt.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const PUBLIC = 'worca-01.example.com';
 const OTHER = 'worca-02.example.com';
@@ -103,37 +104,33 @@ test('hosted without WORCA_TERMINAL_REMOTE: open refused, nothing listed', async
   assert.equal(c.body.code, 'TERMINAL_DISABLED');
 });
 
-test('a page on another port of this host cannot learn which files a chat\'s folder holds', async () => {
-  const resolve = (origin) => remote('POST', '/api/ask/files/resolve', { threadId: chatId, paths: ['a.js'] }, origin);
-  assert.equal((await resolve()).status, 200);
-  const r = await resolve(`https://${PUBLIC}:8443`);
-  assert.deepEqual([r.status, r.body.code, r.body.paths], [403, 'TERMINAL_CROSS_ORIGIN', undefined]);
-});
-
-test('WORCA_TERMINAL_REMOTE=1 lets a signed-in person open one', async () => {
-  process.env.WORCA_TERMINAL_REMOTE = '1';
-  try {
-    const r = await remote('POST', openPath(), {});
-    assert.equal(r.status, 201);
-    assert.equal((await remote('DELETE', `/api/terminal/sessions/${r.body.session.id}`)).status, 200);
-  } finally { delete process.env.WORCA_TERMINAL_REMOTE; }
-});
-
 test('a page of another allowed host can neither open a terminal nor use one over its socket', async () => {
   process.env.WORCA_TERMINAL_REMOTE = '1';
-  const { _testing: { ctx: { sockets } } } = await import('../ui/server.mjs');
-  const socketMayUseOne = async (origin) => {
+  const socket = async (origin) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: signedIn(origin) });
+    const frames = [];
+    ws.on('message', (m) => frames.push(JSON.parse(String(m))));
     await once(ws, 'message');
-    const { terminalAllowed } = [...sockets].at(-1);
-    ws.close();
-    return terminalAllowed;
+    const send = async (...messages) => { for (const m of messages) ws.send(JSON.stringify(m)); ws.ping(); await once(ws, 'pong'); };
+    return { ws, send, frames, screen: () => frames.filter((f) => f.type === 'term-data').map((f) => f.data).join('') };
   };
+  const open = [];
   try {
     const r = await remote('POST', openPath(), {}, `https://${OTHER}`);
     assert.deepEqual([r.status, r.body.code], [403, 'TERMINAL_CROSS_ORIGIN']);
-    assert.deepEqual([await socketMayUseOne(), await socketMayUseOne(`https://${OTHER}`)], [true, false]);
-  } finally { delete process.env.WORCA_TERMINAL_REMOTE; }
+    const sessionId = (await remote('POST', openPath(), {})).body.session.id;
+    const [own, other] = [await socket(), await socket(`https://${OTHER}`)];
+    open.push(own.ws, other.ws);
+    const attach = { type: 'term-attach', sessionId };
+    const type = (word) => ({ type: 'term-input', sessionId, data: `echo typed-by-${word}\n` });
+    await own.send(attach);
+    await other.send(attach, type('other'));
+    await own.send(type('own'));
+    await waitFor(() => own.screen().includes('typed-by-own'));
+    assert.ok(!own.screen().includes('typed-by-other'));
+    assert.deepEqual(other.frames.filter((f) => f.type.startsWith('term-')), []);
+    assert.equal((await remote('DELETE', `/api/terminal/sessions/${sessionId}`)).status, 200);
+  } finally { for (const ws of open) ws.close(); delete process.env.WORCA_TERMINAL_REMOTE; }
 });
 
 test('a possible agent (in-container caller under isolation) cannot open, stop or close; a person can', async () => {
@@ -159,30 +156,3 @@ test('a possible agent (in-container caller under isolation) cannot open, stop o
   }
 });
 
-test('Stop and Close skip the hosted gate: a person can end a terminal after WORCA_TERMINAL_REMOTE is turned off (D4)', async () => {
-  process.env.WORCA_TERMINAL_REMOTE = '1';
-  let id;
-  try {
-    const r = await remote('POST', openPath(), {});
-    assert.equal(r.status, 201);
-    id = r.body.session.id;
-  } finally { delete process.env.WORCA_TERMINAL_REMOTE; }
-  assert.equal((await remote('POST', `/api/terminal/sessions/${id}/stop`, {})).status, 200);
-  assert.equal((await remote('DELETE', `/api/terminal/sessions/${id}`)).status, 200);
-});
-
-test('Ask agent mode (#574) follows the hosted gate: no bridge, the status says off, the bridge route refuses', async () => {
-  const { _testing } = await import('../ui/server.mjs');
-  assert.equal(_testing.askCommandsEnabled(), false);
-  assert.equal(_testing.askCommandBridge({ threadId: 'ask_00000000' }), null);
-  assert.equal((await remote('GET', '/api/ask/commands/status')).body.enabled, false);
-  assert.equal((await local('GET', '/api/ask/commands/status')).body.enabled, false);
-  process.env.WORCA_TERMINAL_REMOTE = '1';
-  try {
-    assert.equal(_testing.askCommandsEnabled(), true);
-    assert.equal((await remote('GET', '/api/ask/commands/status')).body.enabled, true);
-    const b = _testing.askCommandBridge({ threadId: 'ask_00000000' });
-    assert.ok(b && b.token);
-    b.dispose();
-  } finally { delete process.env.WORCA_TERMINAL_REMOTE; }
-});

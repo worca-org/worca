@@ -1,10 +1,11 @@
 import { nextOccurrence, occurrencesBetween, describeRule, zonedParts } from '../../../src/shared/schedule/recurrence.mjs';
 import { LIVE } from '../../../src/shared/run-status.mjs';
+import { DEFRAGMENT_GONE_KIND, GONE_STEP_REASON, GONE_STEP_ROW, GONE_STEP_TEXT } from '../../../src/shared/workflow-capabilities.mjs';
 import { prRowText } from '../pr-auto-view.mjs';
 import {
   toMs, dayNumber, weekdayOf, dayStart, weekdayShort, MONTHS, MONTHS_LONG, inWords, dayTitle, timeOf, dayWord,
   chipWords, groupOf, onceSentence, closedRule, graceWords, ruleLines, lastRunLine, outcomeWords, KIND, afterWord,
-  plainFeedMessage, localMessage, memberWhen, memberChip, cancelWaitingLabel, headline, isResumeTicket, defragRowWords, defragScopeDetail,
+  plainFeedMessage, localMessage, memberWhen, memberChip, cancelWaitingLabel, headline, isResumeTicket, scanSizeOf, emptyScanWords,
   lineSpot, afterName, headWords, timeHeadWords, stopTitle, behindWords,
 } from './schedule-words.mjs';
 
@@ -19,13 +20,13 @@ const FAMILY_TONE = { amber: 'amber', red: 'red', green: 'green', blue: 'ink', g
 const GROWTH_REASONS = new Set(['open-plans', 'no-plans', 'too-many', 'refused']);
 
 const isResolved = (n) => !!n.resolvedAt;
+const hasGoneStep = (s) => !!s && s.pauseReason === GONE_STEP_REASON;
 const isUnread = (n) => !!n.unread && !isResolved(n);
 const quoted = (s) => `‘${s}’`;
 
 function row(o) {
   return { key: '', kind: 'once', t1: '', t2: '', title: '', rule: '', project: '', series: false, dot: null, unread: false,
-    eta: '', etaTone: 'ink', etaAt: null, chevron: true, item: null, open: null, rail: null, target: null, at: null,
-    defrag: defragRowWords(o.item && o.item.summary), ...o };
+    eta: '', etaTone: 'ink', etaAt: null, chevron: true, item: null, open: null, rail: null, target: null, at: null, emptyScan: '', ...o };
 }
 
 function monthGrid(now, tz) {
@@ -78,13 +79,15 @@ export function pageModel(input) {
     if (!item) return [];
     const sm = item.summary || {};
     const src = sm.source && sm.source.type === 'plugin' ? sm.source : null;
+    const scanSize = scanSizeOf(sm);
     const git = deps.gitOn();
     const recurring = item.kind === 'recurring';
     const pol = item.after && item.after.policy;
     return [
-      ['Task', src ? `${src.plugin} · ${src.taskId} (fetched when the run starts)` : (sm.prompt || '—')],
+      hasGoneStep(item) ? ['Paused', GONE_STEP_TEXT] : null,
+      ['Task', src ? `${src.plugin} · ${src.taskId} (fetched when the run starts)` : (sm.prompt || (scanSize ? '' : '—'))],
       ['Workflow', sm.workflowId ? deps.workflowLabel(sm.workflowId) || '' : ''],
-      ['Memory scope', defragScopeDetail(sm, project(item))],
+      ['Runs to scan', scanSize ? String(scanSize) : ''],
       ['Project', project(item)],
       ['Created by', shown(item.createdBy)],
       shown(item.updatedBy) && shown(item.updatedBy) !== shown(item.createdBy) ? ['Changed by', shown(item.updatedBy)] : null,
@@ -195,12 +198,12 @@ export function pageModel(input) {
   function seriesRow(s, at = null, { eta = true } = {}) {
     const live = at != null;
     const why = s.status === 'paused'
-      ? (s.pauseReason === 'failure_streak' ? `paused after ${s.maxFailures} failure${s.maxFailures === 1 ? '' : 's'}` : s.pauseReason === 'user' ? 'paused by you' : 'paused')
+      ? (hasGoneStep(s) ? GONE_STEP_ROW : s.pauseReason === 'failure_streak' ? `paused after ${s.maxFailures} failure${s.maxFailures === 1 ? '' : 's'}` : s.pauseReason === 'user' ? 'paused by you' : 'paused')
       : 'ended';
     return row({
       key: `s:${s.id}`, kind: 'series', t1: live ? timeOf(at, tz) : 'Off', title: s.title || 'Repeating schedule', rule: closedRule(s),
       project: project(s), series: true, eta: live ? (eta ? inWords(at - now) : '') : why, etaTone: live ? 'ink' : 'muted',
-      etaAt: live && eta ? at : null, item: s, open: seriesBody(s), at,
+      etaAt: live && eta ? at : null, item: s, open: seriesBody(s), at, emptyScan: emptyScanWords(s, now, tz),
     });
   }
   const entries = timedTickets.map((t) => ({ at: toMs(t.runAt), row: onceRow(t) }));
@@ -454,7 +457,7 @@ export function pageModel(input) {
     const s = scheduleById.get(n.scheduleId || (t && t.scheduleId)) || null;
     const owned = !!t && seqOwned({ ticketId: t.id });
     const oneOff = n.kind === 'missed' && t && t.status === 'missed' && !t.scheduleId;
-    const standing = (oneOff && !owned) || (n.kind === 'paused' && s && s.status === 'paused');
+    const standing = (oneOff && !owned) || (n.kind === 'paused' && s && s.status === 'paused') || n.kind === DEFRAGMENT_GONE_KIND;
     if (!standing && !(now - toMs(n.createdAt) <= REPORT_DAYS * DAY)) continue;
     const title = (t && t.title) || (s && s.title) || n.title || 'Scheduled run';
     const plain = noticeText(n.message);
@@ -473,6 +476,10 @@ export function pageModel(input) {
         buttons: [{ act: 'run-series', label: 'Run now', primary: true }, dismiss] };
     } else if (n.kind === 'failed') {
       card = { title: `${quoted(title)} could not start`, why: (t && t.failReason) || plain, ref, buttons: [dismiss, ...(n.pipelineId ? [openRun()] : [])] };
+    } else if (n.kind === DEFRAGMENT_GONE_KIND) {
+      card = { title: n.title || KIND[n.kind][0], why: plain, ref, leftByDismissAll: true, buttons: [{ act: 'dismiss', label: 'OK' }] };
+    } else if (n.kind === 'paused' && hasGoneStep(s)) {
+      card = { title: `${quoted(title)} ${GONE_STEP_ROW}`, why: GONE_STEP_TEXT, ref: { ...ref, kind: 'series' }, buttons: [dismiss] };
     } else if (n.kind === 'paused') {
       const max = s ? s.maxFailures : null;
       card = { title: `${quoted(title)} paused after ${max} failure${max === 1 ? '' : 's'}`, why: plain, ref: { ...ref, kind: 'series' },
@@ -489,7 +496,7 @@ export function pageModel(input) {
     card.buttons = card.buttons.map(({ act, label, primary }) => ({ act, label, primary: !!primary }));
     needs.push({ key: `n:${n.id}`, ...card, noticeIds: [String(n.id)] });
   }
-  const dismissable = needs.filter((c) => c.buttons.some((b) => b.act === 'dismiss'));
+  const dismissable = needs.filter((c) => !c.leftByDismissAll && c.buttons.some((b) => b.act === 'dismiss'));
   const dismissAll = dismissable.length >= 2 ? { noticeIds: dismissable.flatMap((c) => c.noticeIds) } : null;
 
   const empty = !schedules.length && !tickets.length && !chainRows.length && !needs.length;

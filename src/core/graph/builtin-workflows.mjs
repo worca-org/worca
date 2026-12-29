@@ -1,9 +1,10 @@
+import { HINDSIGHT_NAME, HINDSIGHT_WORKFLOW_ID } from '../../shared/hindsight.mjs';
 import {
   AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME, LEAN_WORKFLOW_ID, LEAN_WORKFLOW_NAME,
-  MEMORY_DEFRAG_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_NAME,
+  GONE_WORKFLOWS,
 } from '../../shared/workflow-capabilities.mjs';
 export {
-  DEFAULT_WORKFLOW_ID, LEAN_WORKFLOW_ID, LEAN_WORKFLOW_NAME, MEMORY_DEFRAG_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_NAME, capabilitiesOf,
+  DEFAULT_WORKFLOW_ID, LEAN_WORKFLOW_ID, LEAN_WORKFLOW_NAME, capabilitiesOf,
 } from '../../shared/workflow-capabilities.mjs';
 export { WORKSPACE_SCAN_DEFAULT_MODELS } from '../factory-models.mjs';
 
@@ -28,7 +29,8 @@ export const GRAPH_DEFAULT_WORKFLOW = deepFreeze({
     { id: 'n_refine', kind: 'agent', key: 'refiner', x: 880, y: 200, config: {} },
     { id: 'n_impl', kind: 'agent', key: 'implementer', x: 1160, y: 200, config: {} },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1440, y: 200, config: {} },
-    { id: 'n_end', kind: 'end', x: 1720, y: 200, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 1720, y: 200, config: {} },
+    { id: 'n_end', kind: 'end', x: 2000, y: 200, config: {} },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_clarify', port: 'task' } },
@@ -40,7 +42,8 @@ export const GRAPH_DEFAULT_WORKFLOW = deepFreeze({
     { id: 'w7', from: { node: 'n_refine', port: 'plan' }, to: { node: 'n_review', port: 'plan' } },
     { id: 'w8', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_review', port: 'done' } },
     { id: 'w9', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 3 } },
-    { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
 
@@ -57,7 +60,8 @@ export const GRAPH_LEAN_WORKFLOW = deepFreeze({
     { id: 'n_plan', kind: 'agent', key: 'planner', x: 600, y: 200, config: { subagentModel: 'sonnet' } },
     { id: 'n_impl', kind: 'agent', key: 'implementer', x: 880, y: 200, config: {} },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1160, y: 200, config: {} },
-    { id: 'n_end', kind: 'end', x: 1440, y: 200, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 1440, y: 200, config: {} },
+    { id: 'n_end', kind: 'end', x: 1720, y: 200, config: {} },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_clarify', port: 'task' } },
@@ -67,7 +71,8 @@ export const GRAPH_LEAN_WORKFLOW = deepFreeze({
     { id: 'w7', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_review', port: 'plan' } },
     { id: 'w8', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_review', port: 'done' } },
     { id: 'w9', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 2 } },
-    { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
 
@@ -83,21 +88,22 @@ export const AUTO_WORKFLOW_STUB = deepFreeze({
   updatedAt: '1970-01-01T00:00:00.000Z',
 });
 
-export const GRAPH_MEMORY_DEFRAG_WORKFLOW = deepFreeze({
-  id: MEMORY_DEFRAG_WORKFLOW_ID,
-  name: MEMORY_DEFRAG_WORKFLOW_NAME,
+export const GRAPH_HINDSIGHT_WORKFLOW = deepFreeze({
+  id: HINDSIGHT_WORKFLOW_ID,
+  name: HINDSIGHT_NAME,
   version: 2,
   domain: 'shared',
+  codeGraph: false,
   createdAt: '1970-01-01T00:00:00.000Z',
   updatedAt: '1970-01-01T00:00:00.000Z',
   nodes: [
     { id: 'n_task', kind: 'task', x: 40, y: 200, config: {} },
-    { id: 'n_defrag', kind: 'agent', key: 'memoryDefragmenter', x: 320, y: 200, config: {} },
+    { id: 'n_judge', kind: 'agent', key: 'hindsight', x: 320, y: 200, config: {} },
     { id: 'n_end', kind: 'end', x: 600, y: 200, config: {} },
   ],
   wires: [
-    { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_defrag', port: 'task' } },
-    { id: 'w2', from: { node: 'n_defrag', port: 'report' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_judge', port: 'task' } },
+    { id: 'w2', from: { node: 'n_judge', port: 'report' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
 
@@ -176,16 +182,18 @@ export const GRAPH_PR_FIX_WORKFLOW = deepFreeze({
     { id: 'n_task', kind: 'task', x: 40, y: 200, config: {} },
     { id: 'n_impl', kind: 'agent', key: 'implementer', x: 320, y: 200, config: {} },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 600, y: 200, config: {} },
-    { id: 'n_end', kind: 'end', x: 880, y: 200, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 880, y: 200, config: {} },
+    { id: 'n_end', kind: 'end', x: 1160, y: 200, config: {} },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_impl', port: 'plan' } },
     { id: 'w2', from: { node: 'n_task', port: 'task' }, to: { node: 'n_review', port: 'plan' } },
     { id: 'w3', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_review', port: 'done' } },
     { id: 'w4', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 3 } },
-    { id: 'w5', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w5', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
 
-export const RESERVED_WORKFLOW_IDS = Object.freeze([GRAPH_DEFAULT_WORKFLOW.id, LEAN_WORKFLOW_ID, AUTO_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID, WORKSPACE_SCAN_WORKFLOW_ID, PR_FIX_WORKFLOW_ID, WORKSPACE_RESYNTH_WORKFLOW_ID]);
+export const RESERVED_WORKFLOW_IDS = Object.freeze([GRAPH_DEFAULT_WORKFLOW.id, LEAN_WORKFLOW_ID, AUTO_WORKFLOW_ID, HINDSIGHT_WORKFLOW_ID, WORKSPACE_SCAN_WORKFLOW_ID, PR_FIX_WORKFLOW_ID, WORKSPACE_RESYNTH_WORKFLOW_ID, ...Object.keys(GONE_WORKFLOWS)]);
 export function isReservedWorkflowId(id) { return RESERVED_WORKFLOW_IDS.includes(id); }

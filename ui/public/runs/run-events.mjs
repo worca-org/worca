@@ -129,7 +129,7 @@ export function createRunEvents({ deps }) {
     if (r.status === 'paused' && typeof msg.pauseDetail === 'string') r.pauseDetail = msg.pauseDetail;
     if (msg.networkWait !== undefined) r.networkWait = msg.networkWait || null;
     r.subAgents = msg.subAgents || r.subAgents;
-    for (const k of ['active', 'endReached', 'result', 'warnings', 'scopeNotices', 'wireDeliveries', 'tokens', 'gate', 'progressFacts', 'roleReviews', 'sessionHosts', 'memory']) {
+    for (const k of ['active', 'endReached', 'result', 'warnings', 'scopeNotices', 'wireDeliveries', 'tokens', 'gate', 'progressFacts', 'roleReviews', 'sessionHosts']) {
       if (msg[k] !== undefined) r[k] = msg[k];
     }
     if (msg.skillMount !== undefined) r.skillMount = msg.skillMount;
@@ -239,8 +239,8 @@ export function createRunEvents({ deps }) {
   }
 
   function onError(r, msg) {
-    const why = msg && msg.message != null ? String(msg.message).split('\n')[0].slice(0, 200) : '';
-    if (why) r.error = why;
+    const why = msg && msg.message != null ? String(msg.message).split('\n')[0] : '';
+    if (why) { r.error = why.slice(0, 200); r.failReason = why.slice(0, 600); }
     finishRun(r, 'error');
   }
 

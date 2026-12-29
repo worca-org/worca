@@ -7,11 +7,12 @@ import { helperCost } from '../title.mjs';
 import { safeParseJson } from '../protocol.mjs';
 import { classifyError } from '../recoverable-error.mjs';
 import { normalizeShape, ShapeError, cleanText, SHAPE_LIMITS } from '../../shared/graph/assemble.mjs';
-import { RECIPE_GUIDE, WORKSPACE_GUIDE, mockShapeFor, givenPlanShape } from './recipes.mjs';
+import { RECIPE_GUIDE, WORKSPACE_GUIDE, mockShapeFor, givenPlanShape, finishShape } from './recipes.mjs';
 import { rmSync } from 'node:fs';
 import { join, resolve, isAbsolute } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { writeFilesMcpConfig } from '../engines/codex-files-mcp.mjs';
+import { plainMentions, readScopeHolds, readScopeOver } from '../file-read-guard.mjs';
 
 export const CLASSIFIER_TIMEOUT_MS = 90_000;
 export const REPO_LOOK_TOOLS = Object.freeze(['Read', 'Grep', 'Glob']);
@@ -57,7 +58,7 @@ export function summarizeTools(tools) {
   return [...(plain.length ? [plain.join(', ')] : []), ...folded].join('; ');
 }
 
-export const AUTO_SKIPPED_AGENTS = new Set(['prerequisites', 'promoBrand']);
+export const AUTO_SKIPPED_AGENTS = new Set(['prerequisites', 'promoBrand', 'testKeeper']);
 
 export function autoAgentVocabulary(registry, opts) {
   return agentVocabulary(Object.fromEntries(Object.entries(registry || {}).filter(([k]) => !AUTO_SKIPPED_AGENTS.has(k))), opts);
@@ -133,7 +134,7 @@ export function shapeForPrompt(shape) {
     const { tunables, ...rest } = st;
     return { ...rest, ...(isObject(tunables) ? tunables : {}) };
   };
-  return { ...shape, stages: (Array.isArray(shape.stages) ? shape.stages : []).map((u) => (isObject(u) && Array.isArray(u.parallel) ? { ...u, parallel: u.parallel.map(flatStage) } : flatStage(u))) };
+  return { ...shape, stages: (Array.isArray(shape.stages) ? shape.stages : []).filter((u) => !(isObject(u) && u.script)).map((u) => (isObject(u) && Array.isArray(u.parallel) ? { ...u, parallel: u.parallel.map(flatStage) } : flatStage(u))) };
 }
 
 function workspaceSection(workspace, repoLook, repoRoot = null) {
@@ -170,6 +171,7 @@ export function buildClassifierSystemPrompt({ agents = [], models = [], humanInL
     '  "signals": [string, ...] (up to 8 short cues that drove the choice — e.g. "web UI", "risky", "large", "trivial", "plan"),',
     '  "stages": [ { "agent": <key>, "model"?: <model id>, "effort"?: <effort> (only together with "model"), "fanOut"?: boolean, "askQuestions"?: boolean, "selfLoop"?: true | { "maxCycles": 1-20 }, "loop"?: false }',
     '              | { "parallel": [ <stage>, <stage>, ... ] } ],',
+    '  "testsWanted": boolean (true only when the task\'s own words, or the user\'s feedback, ask for a test to be written or kept; false when in doubt and for a mere list of checks in a plan, and Worca then adds a last step that takes the run\'s new test files out),',
     '  "loops"?: [ { "from": <agent key or stage id>, "to": <agent key or stage id>, "maxCycles": 1-20 } ] }',
     'Stages run in order; a "parallel" entry runs its members at once. Loops are wired automatically (a verifier loops to the nearest earlier stage that can take its verdict); declare "loops" only to override that.',
     '',
@@ -257,17 +259,20 @@ export async function classifyTask(input, deps = {}) {
     taskText = '', extras = [], fingerprint = '', models = [], humanInLoop = true, feedback = [], priorShape = null, registry = {}, domain = null, requireModel = false,
     model, modelEnv, engine, cwd = process.cwd(), bin, mock = false, signal, envScrub, envAllowlist, maxAttempts = 2, repoLook: lookAsked = false, timeoutMs, bridgeTag = null,
     workspace = null, addDirs = [], askLockdown = false, rates = null, effort = null, givenPlan = false,
+    settingSources, noSettingSources, strictMcpConfig, disableSlashCommands, mentionsAsText, readDirs = null,
   } = input || {};
   const repoLook = !!lookAsked;
+  const lookTools = readDirs ? REPO_LOOK_TOOLS.filter(readScopeHolds) : [...REPO_LOOK_TOOLS];
   const timeout = Number.isFinite(timeoutMs) ? timeoutMs : (repoLook ? REPO_LOOK_TIMEOUT_MS : CLASSIFIER_TIMEOUT_MS);
   const run = deps.run || runClaude;
   const usage = { input_tokens: 0, output_tokens: 0 };
   const agents = autoAgentVocabulary(registry, { domain });
+  const finished = (raw) => withCardsSignal(finishShape(raw, registry), agents.length);
   if (givenPlan === true) {
-    return { shape: withCardsSignal(normalizeShape(givenPlanShape()), agents.length), warnings: [], attempts: 0, costUsd: 0, usage, raw: '', model: model || null };
+    return { shape: finished(givenPlanShape()), warnings: [], attempts: 0, costUsd: 0, usage, raw: '', model: model || null };
   }
   if (mockEnabled({ mock })) {
-    return { shape: withCardsSignal(normalizeShape(mockShapeFor(taskText, { humanInLoop })), agents.length), warnings: [], attempts: 0, costUsd: 0, usage, raw: '', model: model || null };
+    return { shape: finished(mockShapeFor(taskText, { humanInLoop })), warnings: [], attempts: 0, costUsd: 0, usage, raw: '', model: model || null };
   }
   const known = new Set(agents.map((a) => a.key));
   const onClaude = !engine || engine === 'claude';
@@ -292,7 +297,9 @@ export async function classifyTask(input, deps = {}) {
         cwd, systemPrompt, prompt, model, modelEnv: onClaude ? (modelEnv ?? resolveModelEnv(model, { tag: bridgeTag || undefined })) : undefined,
         ...(onClaude ? {} : { engine, sandbox: 'read-only', ...(askLockdown ? { askLockdown: true } : {}), ...(mcpConfigPath ? { mcpConfigPath } : {}) }),
         effort: effort || 'medium', permissionMode: 'acceptEdits',
-        allowedTools: repoLook ? [...REPO_LOOK_TOOLS] : [], tools: repoLook ? [...REPO_LOOK_TOOLS] : [],
+        ...(onClaude ? { settingSources, noSettingSources, strictMcpConfig, disableSlashCommands, mentionsAsText } : {}),
+        allowedTools: repoLook ? lookTools : [], tools: repoLook ? lookTools : [],
+        ...(repoLook && readDirs ? { readGuard: readScopeOver(readDirs) } : {}),
         ...(repoLook ? { maxTurns: REPO_LOOK_MAX_TURNS } : {}),
         ...(repoLook && onClaude && addDirs.length ? { addDirs: [...addDirs] } : {}),
         signal: ctrl.signal, bin, mock, envScrub: askLockdown && !onClaude ? true : envScrub, envAllowlist,
@@ -311,7 +318,7 @@ export async function classifyTask(input, deps = {}) {
           if (c != null) costUsd += c;
         }),
       });
-      text = res?.text || '';
+      text = plainMentions(res?.text);
     } catch (err) {
       const up = bridgeTag ? bridgeCostFor(bridgeTag) : null;
       if (up) { forgetBridgeTag(bridgeTag); costUsd += up.costUsd; }
@@ -341,11 +348,14 @@ export async function classifyTask(input, deps = {}) {
     else {
       try { shape = normalizeShape(raw); } catch (e) { if (e instanceof ShapeError) issues = e.issues; else throw e; }
       if (shape) {
-        for (const st of flat(shape)) if (!known.has(st.agent)) issues.push({ code: 'UNKNOWN_AGENT', message: `stage "${st.id}": unknown agent "${st.agent}"`, stageId: st.id });
+        for (const st of flat(shape)) {
+          if (st.script) issues.push({ code: 'SCRIPT_STAGE', message: `stage "${st.id}": name an agent, a script cannot be chosen here`, stageId: st.id });
+          else if (!known.has(st.agent)) issues.push({ code: 'UNKNOWN_AGENT', message: `stage "${st.id}": unknown agent "${st.agent}"`, stageId: st.id });
+        }
         issues.push(...checkShapeModels(shape, models, { requireModel }));
       }
     }
-    if (!issues.length) return { shape: withCardsSignal(shape, agents.length), warnings, attempts: attempt, costUsd, usage, raw: text, model: model || null };
+    if (!issues.length) return { shape: finished(shape), warnings, attempts: attempt, costUsd, usage, raw: text, model: model || null };
     const detail = issues.map((i) => i.message).join('; ');
     warnings.push({ code: 'CLASSIFIER_RETRY', message: `attempt ${attempt}: ${detail}` });
     if (attempt === maxAttempts) throw new ClassifierError('CLASSIFIER_FAILED', `unusable shape after ${attempt} attempts: ${detail}`, issues, { costUsd, usage });

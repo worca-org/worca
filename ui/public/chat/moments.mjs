@@ -17,7 +17,7 @@ import { cardAwaitsPerson } from '../../../src/shared/chat-run-start.mjs';
 export const MOMENT_CARD_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, RUN_QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
   ...PROPOSAL_CARD_TYPES, 'pull-request', 'run-stop', 'changes', 'workflow', 'sequence-stop', 'run-sequence']);
 export const NOT_MOMENT_CARD_TYPES = new Set(['receipt', 'files', 'command', 'canvas-edit', 'design-round', 'design-questions',
-  'design-sound', 'design-gate', 'ship', 'route', 'req-change']);
+  'design-sound', 'design-gate', 'ship', 'route', 'req-change', 'memory']);
 const GONE_STATES = new Set(['declined', 'dismissed', 'superseded']);
 const DONE_STATES = new Set(['applied', 'saved', 'started', 'scheduled', 'answered']);
 const RUN_DONE = new Set(['ready', 'in-review', 'merged']);

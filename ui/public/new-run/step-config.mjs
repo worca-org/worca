@@ -102,11 +102,11 @@ export function createStepConfig({ host: el, deps, form }) {
     const f = host.querySelector('.step-fanout');
     const q = host.querySelector('.step-questions');
     const sa = host.querySelector('.step-subagent');
-    if (m && !m.dataset.locked) {
+    if (m) {
       out.model = m.value;
       out.engine = m.dataset.engine || '';
     }
-    if (e && !e.dataset.locked) out.effort = e.value;
+    if (e) out.effort = e.value;
     if (f) out.fanOut = f.checked;
     if (q && !q.disabled) out.askQuestions = q.checked;
     if (sa) out.subagentModel = sa.value;
