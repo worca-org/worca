@@ -131,6 +131,10 @@ characters. To get the commit SHA of the plugin for the same release, run
 `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's
 options.
 
+Until a release holds this plugin, run it from `dev`: a maintainer of `worca-org/worca` starts the workflow "Container image
+from dev" (Actions, Run workflow, branch `dev`). It builds the current `dev` commit when its CI is green and prints both values
+in the run summary; set them by hand. The tag `dev` moves with every build, so always use the printed digest.
+
 ## Permissions
 
 - The workflow files ask GitHub for only what each job needs. The Review job has a read token, the model key and the pull
