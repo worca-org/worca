@@ -1,5 +1,4 @@
 import { guardModal } from '../modal-guard.mjs';
-import { makeSwitch } from '../switch.mjs';
 
 export function createModals({ host: el }) {
   let modalGen = 0;
@@ -31,16 +30,6 @@ export function createModals({ host: el }) {
       for (const f of fields || []) {
         const wrap = document.createElement('div');
         wrap.className = 'confirm-field';
-        if (f.switch) {
-          const sw = makeSwitch(document, { label: f.label, checked: !!f.checked });
-          sw.input.id = `confirm-f-${f.id}`;
-          sw.input.dataset.fieldId = f.id;
-          wrap.append(sw.row);
-          if (f.hint) wrap.append(Object.assign(document.createElement('small'), { className: 'hint', textContent: f.hint }));
-          el.confirmFields.appendChild(wrap);
-          inputs.push(sw.input);
-          continue;
-        }
         const lab = document.createElement('label');
         lab.textContent = f.label;
         lab.htmlFor = `confirm-f-${f.id}`;
@@ -116,7 +105,7 @@ export function createModals({ host: el }) {
         if (shellDone === done) shellDone = null;
         const checked = el.confirmCheckbox.checked;
         const values = {};
-        for (const i of inputs) values[i.dataset.fieldId] = i.type === 'checkbox' ? (i.checked ? 'yes' : '') : i.value.trim();
+        for (const i of inputs) values[i.dataset.fieldId] = i.value.trim();
         el.confirmOk.classList.remove('danger');
         el.confirmTitle.classList.remove('danger');
         el.confirmMessage.classList.remove('err');

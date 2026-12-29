@@ -23,8 +23,6 @@ const ACTION_WORDS = Object.freeze({ run: 'Run a workflow', triage: 'Run a workf
 const TRIAGE_WORDS = Object.freeze({ bug: 'bug', feature: 'feature request', question: 'question', unclear: 'unclear' });
 const STATUS = Object.freeze({
   skipped: ['Skipped', 'grey'], debouncing: ['Waiting for quiet', 'grey'], queued: ['Queued', 'grey'], starting: ['Starting', 'blue'], running: ['Running', 'blue'],
-  resolving: ['Fixing conflicts', 'blue'], checking: ['Checking', 'grey'], refused: ['Refused', 'grey'], ignored: ['Ignored', 'grey'],
-  offered: ['Offered a fix', 'grey'], cleared: ['Conflict gone', 'grey'],
   'awaiting-approval': ['Waiting for approval', 'amber'], paused: ['Paused', 'amber'], done: ['Done', 'green'], failed: ['Failed', 'red'],
 });
 const REASONS = Object.freeze({
@@ -33,16 +31,11 @@ const REASONS = Object.freeze({
   'monthly-budget': 'monthly review budget reached · starts next month',
   concurrency: 'waiting for a free slot', 'rule-off': 'rule turned off', 'queue-full': 'too many waiting (100)', removed: 'removed from the queue',
   superseded: 'a newer push replaced it', 'label-stale': 'pushed after the trigger label (add it again to review the new push)',
-  'not-allowed': 'no write access · no answer posted', 'permission-unread': 'the commenter\'s access could not be read · no answer posted',
-  fork: 'a pull request from a fork', merged: 'the pull request is merged', 'no-conflict': 'no conflict any more', 'watch-busy': 'Watch PR is on it',
-  attempts: 'this pull request had 2 attempts', busy: 'another fix is at work', moved: 'the branch moved', commits: 'not exactly one merge commit',
-  markers: 'conflict markers left', unrelated: 'files outside the conflict changed', 'no-tests': 'no tests file on the base branch', 'bad-tests': 'the tests file is not valid', 'workflow-files': 'files under .github/ are in conflict', binary: 'files in conflict are not text',
-  'setup-failed': 'the setup of the tests failed', 'tests-failed': 'the tests failed', 'tests-timeout': 'the tests ran out of time',
-  'push-refused': 'the push was refused', 'fetch-failed': 'the branches could not be read', 'cost-cap': 'cost cap reached', interrupted: 'interrupted',
+  'cost-cap': 'cost cap reached',
   question: 'a question · commented, no run', 'needs-info': 'unclear · asked for details, no run',
   comment: 'a comment asked for another round',
   'already-posted': 'a review of this head was already there · not posted again', 'pr-unread': 'the pull request could not be read',
-  'pr-unread-stopped': 'the pull request could not be read 5 times · no review posted', edited: 'the command was edited · not run',
+  'pr-unread-stopped': 'the pull request could not be read 5 times · no review posted',
 });
 
 const isAzure = (repo) => /^dev\.azure\.com\//i.test(String(repo || ''));
@@ -66,7 +59,6 @@ export function ruleSummary(rule, workflowNames = {}) {
   const mapped = Object.entries(o.labelMap || {});
   if (mapped.length) bits.push(`labels ${mapped.slice(0, 4).map(([k, v]) => `${k} → “${v}”`).join(', ')}${mapped.length > 4 ? ` +${mapped.length - 4}` : ''}`);
   if (o.labelGroups?.length) bits.push(`one label per group ${o.labelGroups.map((g) => `“${g.trim()}…”`).join(', ')}`);
-  if (rule.action === 'review' && o.fixConflicts) bits.push('offers to fix conflicts');
   if (rule.action === 'review' && o.replyWorkflowId) bits.push(`answers review threads with ${workflowNames[o.replyWorkflowId] || o.replyWorkflowId}`);
   return { title: `${EVENT_WORDS[rule.event] || rule.event} → ${what}`, detail: bits.join(' · '), limits: limitsLine(rule.limits) };
 }
@@ -112,17 +104,9 @@ export const budgetEditField = (rule) => (rule.action === 'review' ? [{ id: 'mon
   hint: '0.1 to 100000, empty for none. Past it, new reviews and replies wait until the month changes (UTC) or the budget is raised.' }] : []);
 export const budgetLimits = (action, v, { keepEmpty = false } = {}) => (action !== 'review' || (!keepEmpty && !String(v.monthlyBudgetUsd ?? '').trim()) ? {} : { monthlyBudgetUsd: v.monthlyBudgetUsd });
 
-export const FIX_CONFLICTS_FIELD = Object.freeze({ id: 'fixConflicts', switch: true,
-  label: 'Offer to fix merge conflicts (GitHub, PR review rules that run again on comments)',
-  hint: 'When a reviewed pull request conflicts, the review offers a fix. A collaborator with write access replies /worca fix conflicts. Worca merges the base branch, runs the pull request\'s tests on this machine and pushes one merge commit.' });
-
-export const FIX_TESTS_FIELD = Object.freeze({ id: 'fixTestsFile', label: 'Tests file for fixing conflicts (on the base branch)', placeholder: '.worca/fix.json',
-  hint: 'Read from the base branch. Empty: nothing is tested, so nothing is pushed. The tests of the pull request run on this machine with an empty home and no key or token in their environment, but with the rights of the user who runs Worca, so they can reach what this user can reach. Use it only for pull requests from people you trust; for others, use the GitHub way.' });
-
 export function reviewOptions(v) {
   if (v.comments !== 'yes') return {};
-  return { comments: true, ...(v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : {}),
-    ...(v.fixConflicts === 'yes' ? { fixConflicts: true } : {}), ...(v.fixConflicts === 'yes' && String(v.fixTestsFile ?? '').trim() ? { fixTestsFile: String(v.fixTestsFile).trim() } : {}) };
+  return { comments: true, ...(v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : {}) };
 }
 
 export function ruleGuardrailField(sets) {

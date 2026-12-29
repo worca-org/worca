@@ -10,21 +10,18 @@ import { mockEnabled } from '../../src/core/claude-runner.mjs';
 import { budgetStatus, recordUtilityCost } from '../../src/core/cost-budget.mjs';
 import { namingRuns, resolveNamingModel } from '../../src/core/naming.mjs';
 import { createGithubOwnIdentity } from '../../src/core/automation-identity.mjs';
-import { createGithubIssuePictures, githubLabelOps, githubPermissionOps, githubReviewOps, githubThreadOps, newestItems } from '../../src/core/automation-github.mjs';
+import { createGithubIssuePictures, githubLabelOps, githubReviewOps, githubThreadOps, newestItems } from '../../src/core/automation-github.mjs';
 import { listModels, modelCostConfig } from '../../src/core/config.mjs';
 import { getDb } from '../../src/core/db.mjs';
-import { runShellStep } from '../../src/core/workflow-tests/shell-step.mjs';
-import { fetchPullHead, fetchRefs } from '../../src/core/git-sync.mjs';
-import { conflictGit } from '../../src/core/pr-conflict.mjs';
+import { fetchPullHead } from '../../src/core/git-sync.mjs';
 import { listRemotes, anyPrHost, ghApi, branchExists, commitsAhead } from '../../src/core/git-info.mjs';
 import { forgeOfPrUrl } from '../../src/core/forge.mjs';
-import { setWatch, getWatch, watchActive } from '../../src/core/pr-watch.mjs';
+import { setWatch } from '../../src/core/pr-watch.mjs';
 import {
-  createAutomationEngine, createAutomationRunner, listRules as listAutomationRules, forgeOfRepo, TRIAGE_SYSTEM, triagePrompt, parseTriage, mockTriage, CONVERSATION_LIMITS,
+  createAutomationEngine, listRules as listAutomationRules, forgeOfRepo, TRIAGE_SYSTEM, triagePrompt, parseTriage, mockTriage, CONVERSATION_LIMITS,
 } from '../../src/core/automations.mjs';
 import { REPLY_VERDICT_KINDS, automationNotificationKind, replyFromVerdict } from '../../src/core/automation-reviews.mjs';
 import { runVerdicts } from '../../src/core/pr-post.mjs';
-import { createPrResolver, reviewConflictNote, offerPosted } from '../../src/core/pr-resolve.mjs';
 import { ensureAutomationTemplate, TEMPLATE_FOR_ACTION } from '../../src/core/automation-templates.mjs';
 import { createAzureAutomationHost } from '../../src/core/automation-azure.mjs';
 import { workspaceMembers as prStateMembers, openWorkspaceRunPrs, createPrWithDraftRetry } from '../../src/core/workspace-prs.mjs';
@@ -114,7 +111,6 @@ const automationHost = {
   issueComments: ({ repo, number }) => newestItems(ghApi, { repo, path: `repos/${repo}/issues/${Number(number)}/comments`, want: CONVERSATION_LIMITS.comments }),
   comment: ({ repo, number, body }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/comments`, body: { body } }),
   ...githubReviewOps(ghApi),
-  ...githubPermissionOps(ghApi),
   fetchPrHead: async ({ projectDir, repo, number, headSha }) => {
     const remote = await automationRemote(projectDir, repo);
     const r = await fetchPullHead(projectDir, { remote, number });
@@ -223,34 +219,8 @@ const automationDeps = {
   intervalMs: 60_000,
   pollEveryMs: () => (ctx.webhookSecret() || ctx.adoWebhookSecret() ? 300_000 : 60_000),
   log: (m) => console.warn(`[worca-ui] ${m}`),
-  conflictNote: ({ rule, event, host }) => reviewConflictNote({ rule, event, host }),
-  conflictPosted: (a) => offerPosted(a),
-  fixConflictsCommand: (a) => prResolver.handleCommand(a),
 };
 const automations = createAutomationEngine(automationDeps);
-const resolveGit = (args, { cwd, env = {} } = {}) => conflictGit(args, { cwd, env });
-const prResolver = createPrResolver({
-  hostFor: automationHostFor,
-  remoteOf: automationRemote,
-  scopeRule: (rule, repo) => automations.scoped(rule, repo),
-  runShell: runShellStep,
-  git: { fetchRefs, run: resolveGit },
-  startRun: (body, opts) => ctx.invokeStartRun(body, null, opts),
-  pipelineOfRun: automationDeps.pipelineOfRun,
-  pipelineStatus: automationDeps.pipelineStatus,
-  pipelineArchived: automationDeps.pipelineArchived,
-  pipelineCost: automationDeps.pipelineCost,
-  stopRun: automationDeps.stopRun,
-  reviews: runVerdicts,
-  watchBusy: (url) => watchActive(getWatch(url)),
-  notify: automationNotify,
-  changed: automationDeps.onChange,
-  log: automationDeps.log,
-});
-automations.runner = createAutomationRunner({
-  tick: async (opts) => { await automations.tick(opts); await prResolver.tick(); },
-  intervalMs: automationDeps.intervalMs, env: automationDeps.env, enabled: automationDeps.enabled,
-});
 const kickAutomations = () => { void automations.runner.kick(); };
 
 return { projectAutomationRepo, automationWorkspaceMembers, automationAzureRepos, automationDraftPr, automationHost, automations, kickAutomations };

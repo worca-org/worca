@@ -414,6 +414,7 @@ jobs:
       NUMBER: ${{ github.event.issue.number }}
       HEAD_SHA: ${{ needs.decide.outputs.head }}
       HEAD_REF: ${{ needs.decide.outputs.head-ref }}
+      BASE_REF: ${{ needs.decide.outputs.base-ref }}
       BASE_SHA: ${{ needs.resolve.outputs.base }}
       COMMIT: ${{ needs.resolve.outputs.commit }}
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
@@ -517,6 +518,11 @@ jobs:
           if [ "$status" != yes ]; then
             echo "status=${status:-unknown}" >> "$GITHUB_OUTPUT"
             echo "reason=${reason:-pr-unread}" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          if [ "$(jq -r '.pr.base.ref // ""' "$out")" != "$BASE_REF" ]; then
+            echo "status=refused" >> "$GITHUB_OUTPUT"
+            echo "reason=target-changed" >> "$GITHUB_OUTPUT"
             exit 1
           fi
 

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
 import { TEST_REASONS } from './fix-bundle.mjs';
+import { load as loadTexts } from './conflict/texts.mjs';
 
 export const COUNT_EXTRA = 'I could not count the earlier fixes';
 const NOT_FIXED = '**Conflict not fixed, nothing was pushed.**';
@@ -96,8 +97,7 @@ export async function main(argv, { env = process.env } = {}) {
   if (!values['worca-app'] || !values.out || !values['state-env']) { process.stderr.write('pr-review fix-answer: --worca-app, --state-env and --out are required\n'); return 2; }
   try {
     const app = resolve(values['worca-app']);
-    const load = (file) => import(pathToFileURL(join(app, file)).href);
-    const lib = { ...(await load('src/core/pr-conflict.mjs')), ...(await load('src/core/pr-resolve.mjs')), AUTOMATION_MARKER: (await load('src/core/automations.mjs')).AUTOMATION_MARKER };
+    const lib = await loadTexts(app);
     let success = null;
     if (values.result) { try { success = JSON.parse(readFileSync(join(values.result, 'result.json'), 'utf8')); } catch { success = null; } }
     const state = {

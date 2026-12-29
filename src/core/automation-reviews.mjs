@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
 import { WATCH_MARKER } from './pr-watch.mjs';
 import { SEVERITIES, normalizeSeverity } from '../shared/graph/verdict.mjs';
-import { isFixCommand } from './pr-resolve.mjs';
 import { registryPortsFn } from './graph/registry-ports.mjs';
 import { reviewKindOf } from './runs/run-record.mjs';
 import {
@@ -41,6 +40,7 @@ export function reviewRuleGuardrails(rule) {
 export const automationNotificationKind = (kind) => (kind === 'paused' ? 'run_paused' : `automation_${kind}`);
 
 const threadIdOf = (event) => /:([^:]+)$/.exec(baseSubject(event.subject))?.[1];
+const isCommandComment = (comment) => /^\s*\/worca[ \t]+\S/.test(String(comment?.body ?? '').split(/\r?\n/)[0]);
 const isAzure = (repo) => forgeOfRepo(repo) === 'azure';
 const nowIso = (ms) => new Date(ms).toISOString();
 
@@ -88,7 +88,6 @@ export function replyFromVerdict(verdict) {
 export const GITHUB_BODY_LIMIT = 65_536;
 export const REVIEW_BODY_BUDGET = 60_000;
 const SUMMARY_LIMIT = 20_000;
-const TAIL_LIMIT = 1_000;
 const STAMP_KEY_RE = /^[A-Za-z0-9._:-]{1,80}$/;
 const STAMP_RE = /^<!-- worca:review head=([0-9a-f]{7,40})(?: key=([A-Za-z0-9._:-]{1,80}))? -->$/;
 
@@ -113,7 +112,6 @@ export function readStamp(body) {
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const POINT_LIMIT = 10_000;
-const EDIT_SLACK_MS = 10_000;
 
 export function cutText(text, limit) {
   const src = String(text ?? '');
@@ -229,14 +227,6 @@ export function asComment(review, reason) {
   return { ...review, event: 'COMMENT', body: `${review.body}\n\n_Worca asked for changes, but the host refused it (${why}). This review is posted as a comment._` };
 }
 
-export function isUneditedComment(comment, { via = 'poll' } = {}) {
-  if (via === 'webhook') return true;
-  for (const k of ['lastEditedAt', 'last_edited_at']) if (comment && k in comment) return comment[k] == null;
-  if (!comment?.updated_at) return true;
-  const gap = Date.parse(comment.updated_at) - Date.parse(comment.created_at);
-  return Number.isFinite(gap) ? gap <= EDIT_SLACK_MS : comment.updated_at === comment.created_at;
-}
-
 const POSTED_EVENTS = { CHANGES_REQUESTED: 'REQUEST_CHANGES', COMMENTED: 'COMMENT', DISMISSED: 'COMMENT' };
 
 const isHex = (s) => /^[0-9a-f]{7,40}$/i.test(String(s ?? ''));
@@ -276,7 +266,7 @@ const withStamp = (body, stamp) => {
   return at < 0 ? `${body}\n${stamp}` : `${body.slice(0, at)}\n${stamp}${body.slice(at)}`;
 };
 
-export async function postReview({ host, repo, number, commitId = null, projectDir = null, reviews, verdictFields = false, post = true, tail = null, key = null }) {
+export async function postReview({ host, repo, number, commitId = null, projectDir = null, reviews, verdictFields = false, post = true, key = null }) {
   let pinned = commitId;
   if (!pinned && post && host) {
     try {
@@ -294,9 +284,8 @@ export async function postReview({ host, repo, number, commitId = null, projectD
   if (guard.skip) return { ok: false, posted: false, skipped: guard.skip, merged: guard.merged, head: guard.head, review };
   if (!guard.go && !guard.alreadyPosted) return { ok: false, posted: false, unread: true, error: guard.error, review };
   const stamp = reviewStamp({ head: guard.head, key });
-  const tailText = tail && githubLength(tail) <= TAIL_LIMIT ? tail : null;
   const send = () => host.review({ projectDir, repo, number, commitId: guard.head, stamp,
-    review: { ...review, body: withStamp(tailText ? `${review.body}\n\n${tailText}` : review.body, stamp) } });
+    review: { ...review, body: withStamp(review.body, stamp) } });
   let r = await send();
   if (!r?.ok && r?.status === 422 && review.comments.length) {
     review = foldReview(review);
@@ -340,38 +329,12 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
     return (await rulesFor(ev0)).filter((x) => x.rule.options?.comments && x.rule.action === 'review' && (!ruleIds || ruleIds.has(x.rule.id)));
   }
 
-  function recordEditedCommand({ rule, repo, number, comment, via }) {
-    const at = nowIso(now());
-    const r = getDb().prepare(`INSERT OR IGNORE INTO automation_events (id, rule_id, project_key, repo, subject, kind, number, url, title, author, action, via, status, reason, created_at, updated_at)
-      VALUES (?,?,?,?,?,'pr',?,?,'',?,'resolve',?,'ignored','edited',?,?)`)
-      .run(`aev_${randomUUID().slice(0, 12)}`, rule.id, rule.projectKey, repo, `resolve:${repo}#${Number(number)}:c${comment.id}`, Number(number),
-        `https://github.com/${repo}/pull/${Number(number)}`, comment.user?.login || null, via, at, at);
-    if (r.changes === 1) changed();
-  }
-
-  async function takeFixCommand({ repo, number, comment, rules, via }) {
-    if (!isFixCommand(comment.body)) return rules;
-    if (isAzure(repo)) return [];
-    const fixers = rules.filter((x) => x.rule.options?.fixConflicts).sort((a, b) => (a.rule.id < b.rule.id ? -1 : a.rule.id > b.rule.id ? 1 : 0));
-    if (!fixers.length) return [];
-    const known = postedCommentIds(repo, [comment.id]).has(String(comment.id));
-    if (!known && !isBotComment(comment) && !String(comment.body || '').includes(AUTOMATION_MARKER)) {
-      if (isUneditedComment(comment, { via })) {
-        try { await deps.fixConflictsCommand?.({ rule: fixers[0].rule, repo, number: Number(number), comment, via }); }
-        catch (err) { log(`automations: /worca fix conflicts on ${repo}#${number}: ${err?.message || err}`); }
-      } else recordEditedCommand({ rule: fixers[0].rule, repo, number, comment, via });
-    }
-    const taken = new Set(fixers.map((x) => x.rule.id));
-    return rules.filter((x) => !taken.has(x.rule.id));
-  }
-
   async function handlePrComment({ repo, number, comment }, { via, ruleIds }) {
-    let rules = await prCommentRules(repo, number, ruleIds);
+    if (isCommandComment(comment)) return 0;
+    const rules = await prCommentRules(repo, number, ruleIds);
     if (!rules.length) return 0;
     const own = await ownOf(repo);
     if (isAzure(repo) && !own.complete) return 0;
-    rules = await takeFixCommand({ repo, number, comment, rules, via });
-    if (!rules.length) return 0;
     const postedIds = postedCommentIds(repo, [comment.id]);
     const at = Date.parse(comment.created_at || '');
     let n = 0;
@@ -400,12 +363,11 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
     if (!repo || !comment) return 0;
     const n = Number(number ?? comment.number);
     if (!Number.isFinite(n)) return 0;
-    let rules = await prCommentRules(repo, n);
+    if (isCommandComment(comment)) return 0;
+    const rules = await prCommentRules(repo, n);
     if (!rules.length) return 0;
     const own = await ownOf(repo);
     if (isAzure(repo) && !own.complete) return 0;
-    rules = await takeFixCommand({ repo, number: n, comment, rules, via });
-    if (!rules.length) return 0;
     const postedIds = postedCommentIds(repo, [comment.id]);
     const threadId = String(comment.threadId ?? comment.id);
     const first = String(comment.id) === threadId;
@@ -483,12 +445,9 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
     if (event.posted) return upd(event.id, { status: 'done' });
     const reviews = (await deps.reviews?.(pipelineId)) || [];
     if (!reviews.length) return fail(event, rule, 'run-failed', 'the run wrote no review');
-    let tail = null;
-    try { tail = (await deps.conflictNote?.({ rule, event, host: H(event.repo) })) || null; }
-    catch (err) { log(`automations: conflict note on ${event.url}: ${err?.message || err}`); }
     const host = { ...H(event.repo), ownLogins: (repo) => ownOf(repo) };
     const out = await postReview({ host, repo: event.repo, number: event.number, commitId: event.headSha,
-      projectDir: rule.projectDir, reviews, verdictFields: reviewRuleNamesWorkflow(rule) && Boolean(rule.workflowId), tail, key: event.id });
+      projectDir: rule.projectDir, reviews, verdictFields: reviewRuleNamesWorkflow(rule) && Boolean(rule.workflowId), key: event.id });
     if (out.skipped) {
       const next = upd(event.id, { status: 'skipped', reason: out.skipped });
       notify('skipped', next, rule, `No review posted on PR #${event.number}: ${out.skipped === 'closed' ? 'it is closed' : 'a newer push replaced the head'}.`);
@@ -510,7 +469,6 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
     }
     unreadCount.delete(event.id);
     if (!out.ok) { log(`automations: review on ${event.url}: ${out.error}`); return event; }
-    try { await deps.conflictPosted?.({ rule, event, tail }); } catch (err) { log(`automations: offer memory on ${event.url}: ${err?.message || err}`); }
     if (out.vote?.ok === false) log(`automations: review on ${event.url}: the request for changes was not recorded: ${out.vote.error}`);
     const next = upd(event.id, { status: 'done', posted: true, reason: null });
     notify('done', next, rule, out.changesRequested ? `Review posted on PR #${event.number}, changes requested.` : `Review posted on PR #${event.number}.`);

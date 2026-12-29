@@ -4,7 +4,7 @@ import { devNull } from 'node:os';
 import { samePath } from './project-kind.mjs';
 import { gitEnvFor, stripHostCredentials } from './host-credentials.mjs';
 import { worcaHome } from './projects.mjs';
-import { parseRemoteUrl, prBaseBranch, listRemotes, resolveRemoteUrl, pushEnv } from './git-info.mjs';
+import { parseRemoteUrl, prBaseBranch, listRemotes, resolveRemoteUrl } from './git-info.mjs';
 import { forgeOf, linkTargetOf, sameRepo } from './forge.mjs';
 import { mapWithCap } from './fanout.mjs';
 import { isSafeBranchName } from '../shared/branch-name.mjs';
@@ -256,38 +256,6 @@ export async function fetchPullHead(dir, { remote = 'origin', number, branch = n
   }
   const sha = await _run(['rev-parse', '--verify', `${local}^{commit}`], { cwd: dir });
   return { ok: true, ref: `${remote}/worca-pr-${n}`, sha: sha.ok ? String(sha.stdout || '').trim() : null };
-}
-
-const refFailure = (r, what, timeoutMs) => ({ ok: false, kind: r.timedOut ? 'timeout' : classifyFetchError(r.stderr),
-  error: scrubGitText(r.stderr) || (r.timedOut ? `git ${what} timed out after ${timeoutMs} ms` : `git ${what} exited ${r.code}`) });
-
-export async function fetchRefs(dir, { remote = 'origin', refspecs = [], timeoutMs = RUN_TIMEOUT_MS } = {}) {
-  if (!dir || !Array.isArray(refspecs) || !refspecs.length) return { ok: false, kind: 'failed', error: 'a project and refspecs are required' };
-  const info = await remoteInfo(dir, remote);
-  if (!info.ok) return info;
-  const cred = await readCred(info);
-  const r = await _run(['fetch', '--no-tags', info.name, ...refspecs], { cwd: dir, env: cred.env, timeoutMs });
-  return r.ok ? { ok: true } : refFailure(r, 'fetch', timeoutMs);
-}
-
-export async function remoteBranchSha(dir, { remote = 'origin', branch, timeoutMs = RUN_TIMEOUT_MS } = {}) {
-  if (!dir || !isSafeBranchName(branch)) return { ok: false, kind: 'failed', error: `invalid branch ${branch}` };
-  const info = await remoteInfo(dir, remote);
-  if (!info.ok) return info;
-  const cred = await readCred(info);
-  const r = await _run(['ls-remote', info.name, `refs/heads/${branch}`], { cwd: dir, env: cred.env, timeoutMs });
-  if (!r.ok) return refFailure(r, 'ls-remote', timeoutMs);
-  const line = String(r.stdout || '').split(/\r?\n/).find((l) => l.endsWith(`\trefs/heads/${branch}`));
-  return { ok: true, sha: line ? line.split('\t')[0] : null };
-}
-
-export async function pushCommitTo(dir, { remote = 'origin', sha, branch, timeoutMs = RUN_TIMEOUT_MS } = {}) {
-  if (!dir || !/^[0-9a-f]{40,64}$/i.test(String(sha || '')) || !isSafeBranchName(branch)) return { ok: false, stderr: 'a commit and a branch are required' };
-  if (!isSafeRemoteName(remote)) return { ok: false, stderr: `invalid remote ${remote}` };
-  const cred = await pushEnv(dir, remote);
-  if (cred.error) return { ok: false, stderr: cred.error };
-  const r = await _run(['push', remote, `${sha}:refs/heads/${branch}`], { cwd: dir, env: cred.env, timeoutMs });
-  return { ok: r.ok, stderr: scrubGitText(r.stderr || '') };
 }
 
 async function standingFailure(dir, remote) {

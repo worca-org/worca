@@ -3,6 +3,9 @@ import { parseArgs } from 'node:util';
 import { appendFileSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { RESOLVE_LIMITS } from './conflict/texts.mjs';
+import { load as loadMerge } from './conflict/merge.mjs';
+import { load as loadPush } from './conflict/push.mjs';
 
 export const TEST_REASONS = ['moved', 'commits', 'markers', 'unrelated', 'file-kind', 'workflow-files', 'binary', 'setup-failed', 'tests-failed', 'tests-timeout', 'no-tests', 'bad-tests', 'git-failed', 'bundle'];
 const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
@@ -44,7 +47,7 @@ export function checkResultShape(obj, { head, isSafeBranchName, maxConflicted })
 async function load(values, { log }) {
   const app = resolve(values['worca-app']);
   const imp = (file) => import(pathToFileURL(join(app, file)).href);
-  const { conflictGit, RESOLVE_LIMITS } = await imp('src/core/pr-conflict.mjs');
+  const { conflictGit } = await loadMerge(app);
   const { isSafeBranchName } = await imp('src/shared/branch-name.mjs');
   const dir = resolve(values.from);
   const repo = resolve(values.dir);
@@ -81,7 +84,7 @@ export function outcomeOf(verifyText, exitCode) {
 async function push(values) {
   const app = resolve(values['worca-app']);
   const imp = (file) => import(pathToFileURL(join(app, file)).href);
-  const lib = await imp('src/core/pr-conflict.mjs');
+  const lib = await loadPush(app);
   const { isSafeBranchName } = await imp('src/shared/branch-name.mjs');
   const { dir, branch, head, base, commit, pr } = values;
   if (![head, base, commit].every((v) => SHA_RE.test(v)) || !/^\d{1,9}$/.test(pr) || !isSafeBranchName(branch)) return null;

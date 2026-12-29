@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { pipelineDirOf } from './outcome.mjs';
+import { load as loadMerge } from './conflict/merge.mjs';
+import { load as loadTexts } from './conflict/texts.mjs';
 
 export const EDIT_ONLY_NOTE = [
   'This checkout has no shell and no network. The merge is already started: the files listed above hold the conflict markers',
@@ -142,8 +144,8 @@ export async function main(argv, { env = process.env, deps = null } = {}) {
   const write = (text) => appendFileSync(values.output, text);
   try {
     const app = resolve(values['worca-app']);
-    const conflict = await load(app, 'src/core/pr-conflict.mjs');
-    const resolveLib = await load(app, 'src/core/pr-resolve.mjs');
+    const conflict = await loadMerge(app);
+    const resolveLib = await loadTexts(app);
     const { isSafeBranchName } = await load(app, 'src/shared/branch-name.mjs');
     const who = resolveLib.WORCA_IDENTITY;
     const lib = {

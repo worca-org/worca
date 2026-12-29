@@ -714,7 +714,7 @@ const INCREMENTAL_COLUMNS = {
   projects:               { vcs: 'TEXT' },
   wf_test_example_projects: { project_name: 'TEXT' },
   automation_rules:       { options: 'TEXT' },
-  automation_events:      { due_at: 'TEXT', activity_at: 'TEXT', base_sha: 'TEXT', push_sha: 'TEXT',
+  automation_events:      { due_at: 'TEXT', activity_at: 'TEXT',
                             follow_up: 'INTEGER NOT NULL DEFAULT 0',
                             comment_attempts: 'INTEGER NOT NULL DEFAULT 0',
                             comment_retry_at: 'TEXT',
@@ -938,7 +938,7 @@ CREATE TABLE IF NOT EXISTS automation_events (
   url         TEXT,
   title       TEXT,
   author      TEXT,
-  head_sha    TEXT, base_sha TEXT, push_sha TEXT,
+  head_sha    TEXT,
   action      TEXT,
   phase       TEXT,                                  -- propose: plan, then fix once approved
   via         TEXT NOT NULL,                         -- poll | webhook

@@ -153,7 +153,7 @@ import { createDesignActivity } from './design/activity.mjs';
 import { createLevelController, levelAtLeast, currentLevel, keepVisible, LEVEL_INFO } from './ui-level.mjs';
 import { applyFlags, currentFlags, decorateFlagChips, flagOn, onFlagChange } from './flags.mjs';
 import { gitOn, applyGit, onGitChange as onGitFlip, refreshGit, GIT_MISSING_TEXT } from './git-gate.mjs';
-import { renderAutomations, renderAutomationsOverview, ruleGuardrailField, ruleGuardrailsId, budgetEditField, BUDGET_ADD_FIELD, budgetLimits, FIX_CONFLICTS_FIELD, FIX_TESTS_FIELD, reviewOptions, replyWorkflowField } from './automations-view.mjs';
+import { renderAutomations, renderAutomationsOverview, ruleGuardrailField, ruleGuardrailsId, budgetEditField, BUDGET_ADD_FIELD, budgetLimits, reviewOptions, replyWorkflowField } from './automations-view.mjs';
 import { createTagInput, fetchTagVocabulary } from './tag-input.mjs';
 import { createFlagsView, bindFlagSwitch } from './flags-view.mjs';
 import { createFlyout } from './side-flyout.mjs';
@@ -5668,7 +5668,6 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         { id: 'excludeLabels', label: 'Skip issues with these labels', placeholder: 'status: in progress, wontfix', hint: 'Comma separated. Any one of them stops the rule.' },
         { id: 'comments', label: 'Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
         ...(replyField ? [replyField] : []),
-        FIX_CONFLICTS_FIELD, FIX_TESTS_FIELD,
         { id: 'debounceMinutes', label: 'Wait for quiet (minutes)', placeholder: '3 with comments, else 0', hint: 'A run starts only after this long without a new issue or trusted comment.' },
         { id: 'labelMap', label: 'Labels for the workflow\'s values (comment and labels rule)', placeholder: 'needs-info = status: needs clarification; S = size: S',
           hint: 'value = label name, separated by ; (size=M = size: M when a value means different things).' },

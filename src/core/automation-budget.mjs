@@ -2,7 +2,7 @@ import { getDb } from './db.mjs';
 import { fmtUsd } from '../shared/format.mjs';
 import { DEFAULT_LIMITS } from './automations.mjs';
 
-const LIVE_RUN_STATUSES = new Set(['starting', 'running', 'paused', 'resolving']);
+const LIVE_RUN_STATUSES = new Set(['starting', 'running', 'paused']);
 const cents = (n) => Math.round(n * 100) / 100;
 const usd = (n) => fmtUsd(n, { round: 'fixed' });
 

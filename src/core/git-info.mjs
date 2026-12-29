@@ -423,7 +423,7 @@ export async function hasGh({ fresh = false } = {}) {
   return _ghCache;
 }
 
-export async function pushEnv(projectDir, remote) {
+async function pushEnv(projectDir, remote) {
   if (!hostLookupNeeded({ push: true })) return githubOnlyEnv('write', { repo: null });
   const u = await _run('git', ['remote', 'get-url', '--push', remote], { cwd: projectDir, env: stripHostCredentials(process.env) });
   const url = u.ok ? String(u.stdout || '').trim().split(/\r?\n/)[0] : '';

@@ -150,11 +150,6 @@ A fixed reply shows the decision line only. The first comment of a thread is rea
 Only an issue posted inline has a thread. An issue that was folded into the review body is answered by a new review
 round, which a conversation comment on the PR queues. In GitHub Actions a reply is answered as described in [Replies from GitHub](#replies-from-github).
 
-A review of a pull request that conflicts with its base branch ends with one line about it. On GitHub, when the rule has
-the option `fixConflicts` on, that line offers a fix once per conflict, and a collaborator with write access answers
-`/worca fix conflicts`. Worca then merges the base branch in a private worktree, checks the result in code, pushes one
-normal merge commit without force and comments. See [On pull requests](git-automations.md#on-pull-requests).
-
 ## The plugin and its gate
 
 The `pr-review` plugin ships a workflow and a gate script. Install it from the Marketplace page's Browse tab, or with
@@ -750,6 +745,18 @@ base branch, with `version`, `setup`, `test` and `timeoutMs`. Worca runs these o
 of a run is limited to the lower of 5 dollars and `PR_REVIEW_COST_LIMIT_USD`. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, a
 budget that cannot be read holds the fix back. A command while another fix runs gets the busy answer, and a re-run of only the failed jobs needs the command again.
 
+**Refusals.** The fix is refused when files under `.github/` are in conflict, when a conflicted file is not plain text (binary, a symlink, a submodule, or larger than 8 MiB), and when the attribute `conflict-marker-size` is set for a conflicted file.
+
+**The tests file.** `fix.json` has the keys `version` (1), `test`, an optional `setup` and an optional `timeoutMs` (1 second to 2 hours, default 30 minutes); any other key is refused. This repository's own file runs `CHECK_BASE=HEAD^2 npm run check && npm test`: the check compares the merge with its second parent, the base branch, and then the whole test suite runs.
+
+**How the tests run.** On the exact commit that is pushed, in a clone of their own with an empty home, a fresh temporary folder and an environment of only `PATH`, `LANG`, `CI`, `HOME`, `TMPDIR`, `GIT_CONFIG_NOSYSTEM` and `GIT_TERMINAL_PROMPT`. Their processes are ended and the folder is removed afterwards.
+
+**Checks before the push.** In a new empty repository with none of the project's config, hooks, attributes or replace refs, the commit must be one merge commit of the head and the base, with no conflict markers found in the file contents (a lone `=======` line is not one). A conflicted file keeps its kind, a regular file with the mode of the head or the base, and only the conflicted files differ from the plain merge.
+
+**The push.** It is plain, never forced and never with tags, so a branch that moved is rejected. A small gap stays: a branch wound back in the second between the last read and the push gets its removed commits back.
+
+**The four parts.** `ci/conflict.mjs check`, `prepare`, `verify` and `push`, each with `--worca-app <dir>`, read no database and print one result with `--json`. They exit 0 for yes, 3 for refused, 1 when it could not be found out and 2 on a usage error.
+
 **Approve and run.** A push made with the workflow's own token starts no other workflows. The checks on the new commit
 wait until someone with write access clicks "Approve and run" on the pull request, and the success comment says so.
 
@@ -1037,7 +1044,7 @@ Run every review with the **Confined** guardrail set: `--guardrails confined` on
 
 ### CI scripts
 
-The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text), `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and `post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Evidence job runs the scripts in `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in [Reviewing in CI](#reviewing-in-ci-github-actions); the job is described in [Browser evidence (CI)](#browser-evidence-ci). `labels.mjs` sets the optional state labels, as described in [State labels](#state-labels).
+The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text), `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and `post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Evidence job runs the scripts in `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in [Reviewing in CI](#reviewing-in-ci-github-actions); the job is described in [Browser evidence (CI)](#browser-evidence-ci). The conflict fix is run by `fix-decide.mjs`, `fix-resolve.mjs`, `fix-bundle.mjs`, `fix-answer.mjs` and `conflict.mjs`, which share the modules in `ci/conflict/`. `labels.mjs` sets the optional state labels, as described in [State labels](#state-labels).
 
 The gate hands the browser results to the core, design and challenge reviewers through the hold step, as data. A failed check is a lead to find in the changed code, and a pass proves only what that check covers. The comment has one line on what was checked or failed, or that the change was not tested in a browser.
 

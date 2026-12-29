@@ -3,6 +3,8 @@ import { parseArgs } from 'node:util';
 import { resolve, join } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { load as loadMerge } from './conflict/merge.mjs';
+import { load as loadPush } from './conflict/push.mjs';
 
 const COMMON = { 'worca-app': { type: 'string' }, dir: { type: 'string' }, remote: { type: 'string' }, json: { type: 'boolean' } };
 const SPECS = {
@@ -37,7 +39,7 @@ export async function main(argv) {
       return Number(values[name]);
     };
     const app = resolve(values['worca-app']);
-    const conflict = await load(app, 'src/core/pr-conflict.mjs');
+    const conflict = { ...await loadMerge(app), ...await loadPush(app) };
     const dir = resolve(values.dir || process.cwd());
     const remote = values.remote || 'origin';
     let res;
