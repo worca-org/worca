@@ -34,6 +34,7 @@ export function readScopeHolds(tool) {
 
 // Why: Claude Code opens a file named @path in a prompt before any hook; a mark added after the @ would be part of the path.
 export const literalMentions = (prompt) => String(prompt ?? '').replace(/(?<![\x21-\x7e\p{L}\p{N}])@/gu, '\uff20');
+export const plainMentions = (text) => String(text ?? '').replaceAll('\uff20', '@');
 
 export function readScopeOver(dirs) {
   return { allowedDirs: [...new Set((Array.isArray(dirs) ? dirs : []).filter((d) => typeof d === 'string' && d))] };
