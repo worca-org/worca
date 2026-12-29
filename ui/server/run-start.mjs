@@ -259,7 +259,8 @@ async function readStart(asked, origin) {
   if (body.noMemory != null && typeof body.noMemory !== 'boolean') return bad('noMemory must be true or false');
   const noMemory = body.noMemory === true;
   if (body.noCheckoutSettings != null && typeof body.noCheckoutSettings !== 'boolean') return bad('noCheckoutSettings must be true or false');
-  const noCheckoutSettings = body.noCheckoutSettings === true;
+  const noCheckoutSettings = body.noCheckoutSettings === true || presetRow?.setup.noCheckoutSettings === true;
+  if (noCheckoutSettings) body.noCheckoutSettings = true;
   const prBody = checkRunPrBody(body.pr);
   if (!prBody.ok) return bad(prBody.error);
   const bodyHumanInLoop = typeof body.humanInLoop === 'boolean' ? body.humanInLoop : null;

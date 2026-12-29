@@ -29,6 +29,10 @@ A review runs on code someone else wrote, and a checkout can commit its own Clau
 - CLI: `--no-checkout-settings`.
 - API: `POST /api/run { noCheckoutSettings: true }`.
 - Automatically on a run of a review rule that names its review workflow, and on a reply run.
+- Automatically, however the run is started, when its guardrail set has the read scope on and every agent of its workflow
+  writes only its own outputs (`"writes": "outputs"`). The plugin's review, recheck and reply workflows are such workflows.
+- **Rerun** and a preset saved from such a run keep it, and the page shows it. A run started with the CLI flag records no run
+  setup, so set the option again there.
 
 **Claude only.** On another engine the run is refused: `This run keeps the checkout's settings out of its agents, which only works on Claude. …`
 
@@ -104,9 +108,11 @@ worca pr post --pr <url> --verdict <file> [--head <sha>] [--dry-run] [--json]
 worca pr post --verdict <file> --dry-run [--json]
 ```
 
-It posts a run's verdict, or a verdict file, as a review on a GitHub or Azure DevOps pull request, from a script or CI. It uses the same poster as the automation rule: inline comments where a finding names a line, the fold into the review body when the host answers 422, and request changes with its fallback to a comment. It needs no flag.
+It posts a run's verdict, or a verdict file, as a review on a GitHub or Azure DevOps pull request, from a script or CI. It uses the same poster as the automation rule: inline comments where a finding names a line of the diff, and request changes with its fallback to a comment. It needs no flag.
 
 `--dry-run` is the silent mode: it checks the verdict and prints what would be posted, and posts nothing. Run it before anything is posted. The options, the limits on the verdict file, the tokens and the exit codes are in [the CLI guide](cli.md).
+
+On GitHub each line is checked against the hunks of the diff before the review is posted, over all pages of changed files (up to GitHub's 3,000). A point outside the diff, or in a file GitHub shows no diff for, goes into the review body with its place, and the others stay inline. If the host still answers 422, all points go into the body.
 
 ### One review per head, and the size of a review
 
@@ -655,6 +661,7 @@ Repository secrets:
 | Name | Meaning |
 | --- | --- |
 | `PR_REVIEW_ANTHROPIC_API_KEY` | The model key. Give it a key of its own with a spend limit: the egress proxy covers programs that honour `HTTPS_PROXY`, not raw sockets. |
+| `PR_REVIEW_ANTHROPIC_API_KEY_2` to `_5` | Optional further model keys. The runs of the review, reply and conflict-fix workflows go round the keys that are set (`ci/pick-key.sh`: the run number plus the attempt, modulo the number of set keys). Only the step that starts the model has the keys, its container gets only the chosen one, and the job summary names the turn. A refused key or a reached limit stops the run as with one key; the README says how to go on with the next one. Anthropic's rate limits and monthly spend cap are set for the organization, so keys of one organization share them. The cost limit and the monthly budget hold for all keys together. |
 | `PR_REVIEW_APP_PRIVATE_KEY` | The reviewer app's private key, the whole `.pem` text. Only the token step of the Post job gets it. |
 
 To pin the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the release you
@@ -769,7 +776,7 @@ In a ruleset, a required `PR review` check can be tied to the app. The fallback 
 
 ### Keys in an environment
 
-Set the repository variable `PR_REVIEW_ENVIRONMENT` to the name of a GitHub environment, and every job that holds a key runs in it. Put the two keys in the environment's secrets, the Worca variables in its variables, and give it one deployment branch rule that names the default branch. Then a workflow on another branch does not get the keys.
+Set the repository variable `PR_REVIEW_ENVIRONMENT` to the name of a GitHub environment, and every job that holds a key runs in it. Put the keys in the environment's secrets, the Worca variables in its variables, and give it one deployment branch rule that names the default branch. Then a workflow on another branch does not get the keys.
 
 It needs a protected default branch, and a plan that has environments for private repositories. Only an admin can edit the environment. The setup check reads the names and says what is wrong. The steps are in the plugin's README, under "Keep the keys in an environment (recommended)".
 

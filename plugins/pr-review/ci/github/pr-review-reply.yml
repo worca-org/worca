@@ -246,10 +246,17 @@ jobs:
       - name: Answer
         env:
           ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY_2: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_2 }}
+          ANTHROPIC_API_KEY_3: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_3 }}
+          ANTHROPIC_API_KEY_4: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_4 }}
+          ANTHROPIC_API_KEY_5: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_5 }}
           WORCA_EGRESS_MODE: allow
           WORCA_EGRESS_ALLOW: ${{ vars.PR_REVIEW_EGRESS_ALLOW || 'api.anthropic.com' }}
           COUNT: ${{ needs.decide.outputs.count }}
         run: |
+          # Why: an older pinned plugin has no pick-key.sh; the first key is used then.
+          pick="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/pick-key.sh"
+          if [ -f "$pick" ]; then . "$pick"; fi
           case "$COUNT" in
             1|2|3) ;;
             *) echo "::error::PR review: the number of threads must be 1 to 3"; exit 1 ;;

@@ -247,9 +247,16 @@ jobs:
         if: steps.start.outputs.stage == 'ready'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY_2: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_2 }}
+          ANTHROPIC_API_KEY_3: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_3 }}
+          ANTHROPIC_API_KEY_4: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_4 }}
+          ANTHROPIC_API_KEY_5: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_5 }}
           WORCA_EGRESS_MODE: allow
           WORCA_EGRESS_ALLOW: ${{ vars.PR_REVIEW_EGRESS_ALLOW || 'api.anthropic.com' }}
         run: |
+          # Why: an older pinned plugin has no pick-key.sh; the first key is used then.
+          pick="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/pick-key.sh"
+          if [ -f "$pick" ]; then . "$pick"; fi
           set +e
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/worca:/work" \

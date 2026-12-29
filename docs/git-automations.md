@@ -104,6 +104,11 @@ on a switch once it has been turned on (before that it shows the defaults it sta
   reads Paused with the run's reason, writes one notice and no longer holds a slot; Resume continues it
   (the event reads Running again, even if another run took the slot meanwhile) and the review or reply is posted when it
   ends. Archiving or deleting the paused run ends its event like a stopped run.
+- **A post that fails:** when a run is done but its review, reply, plan or triage comment cannot be posted, Worca tries
+  again after 1, 5, 15 and 60 minutes, 5 times in all. The next event does not wait for it, unless a monthly review
+  budget is nearly used up: a review holds its cost cap until it is posted or has failed. After the last try the event
+  reads Failed with the host's answer, and you get the usual notice. The result stays in the run. A fix whose draft PR
+  is open but whose comment cannot be posted ends as Done and says so.
 - **Runs per day:** the event waits in the queue and starts the next day (the count resets at midnight UTC). A run
   counts on the day it starts, so a backlog drains at the daily limit, not all at once.
 - **Monthly review budget:** a dollar limit on all runs this rule started in the calendar month (UTC), re-reviews and

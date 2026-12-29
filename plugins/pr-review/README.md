@@ -122,6 +122,7 @@ Repository variables and secrets, set in the repository settings. Only the three
 | `PR_REVIEW_APP_ID` | variable | no | not set | The reviewer app's Client ID or App ID. Set it together with PR_REVIEW_APP_PRIVATE_KEY. | `Iv1.0123456789abcdef` |
 | `PR_REVIEW_ENVIRONMENT` | variable | no | not set | The GitHub environment that holds the keys. Recommended; see Keep the keys in an environment. | `pr-review` |
 | `PR_REVIEW_ANTHROPIC_API_KEY` | secret | yes | not set | The model key, with a spend limit of its own. | a key from the Anthropic console |
+| `PR_REVIEW_ANTHROPIC_API_KEY_2` to `PR_REVIEW_ANTHROPIC_API_KEY_5` | secret | no | not set | Further model keys. The runs go round the keys that are set; see More than one model key. | a key from the Anthropic console |
 | `PR_REVIEW_APP_PRIVATE_KEY` | secret | no | not set | The reviewer app's private key, the whole .pem text. | the text of the .pem file |
 
 To get the digest of the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the
@@ -134,6 +135,31 @@ options.
 Until a release holds this plugin, run it from `dev`: a maintainer of `worca-org/worca` starts the workflow "Container image
 from dev" (Actions, Run workflow, branch `dev`). It builds the current `dev` commit when its CI is green and prints both values
 in the run summary; set them by hand. The tag `dev` moves with every build, so always use the printed digest.
+
+## More than one model key (optional)
+
+1. Make a further key in the Anthropic console. A spend limit is set for a workspace, so give the key a workspace of its own if
+   it should have its own limit.
+2. Save it as the secret `PR_REVIEW_ANTHROPIC_API_KEY_2`, in the same place as the first key: the environment, if you use one.
+   Up to five keys work, with the names `_2` to `_5`. A number may be left out.
+3. Run the setup check. You should see `set` for each key.
+
+The number of the workflow run picks the key, so the runs of a review, a reply or a conflict fix go round the keys that are set.
+GitHub also counts runs that start no review, so one key can come up twice in a row. The summary of the job names the turn, such as
+"model key 2 of 3 (PR_REVIEW_ANTHROPIC_API_KEY_2)", never the key.
+
+When a key is refused or its limit is reached, the run stops as it does with one key. To go on with the next key:
+
+- A review that posted nothing: run all jobs of that run again.
+- A reply: replace or delete the refused key, then write a new reply in the thread. Without that, the new reply may get the same
+  key again.
+- A conflict fix: run all jobs again, once. A pull request gets two attempts.
+
+To stop using a further key, delete its secret. The first one stays required: to retire it, put another key in its place.
+
+Anthropic sets its rate limits and the monthly spend cap for the organization, not for a key, so several keys of one organization
+share them ([Rate limits](https://platform.claude.com/docs/en/api/rate-limits)). `PR_REVIEW_COST_LIMIT_USD` and
+`PR_REVIEW_MONTHLY_BUDGET_USD` hold for all keys together.
 
 ## Permissions
 
@@ -169,20 +195,20 @@ the app: delete both settings, after which reviews post as `github-actions`, and
 
 ## Keep the keys in an environment (recommended)
 
-A GitHub environment can keep the two keys so that only the default branch may use them. The jobs that hold a key run in
+A GitHub environment can keep the keys so that only the default branch may use them. The jobs that hold a key run in
 the environment named by the variable `PR_REVIEW_ENVIRONMENT`. Without that variable, nothing changes.
 
 1. In the repository: Settings, Environments, New environment. Give it a name such as `pr-review`, then Configure
    environment. You should see the environment's page.
 2. Under "Deployment branches and tags" choose "Selected branches and tags", then "Add deployment branch or tag rule", and
    type the exact name of the default branch. You should see one rule with that name.
-3. Under Environment secrets, "Add environment secret": `PR_REVIEW_ANTHROPIC_API_KEY`, and `PR_REVIEW_APP_PRIVATE_KEY` when
+3. Under Environment secrets, "Add environment secret": `PR_REVIEW_ANTHROPIC_API_KEY`, the further model keys if you have any, and `PR_REVIEW_APP_PRIVATE_KEY` when
    you use an app. You should see their names.
 4. Under Environment variables add `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and `PR_REVIEW_PLUGIN_REPO` (also when it is the
    default `worca-org/worca`) and, when you use them, `PR_REVIEW_EGRESS_ALLOW` and `PR_REVIEW_APP_ID`, with the same values
    as in the repository. The repository keeps them too: the jobs read them before the environment.
 5. In Settings, Secrets and variables, Actions, Variables: set `PR_REVIEW_ENVIRONMENT` to the environment's name.
-6. Delete the two keys from the repository's own secrets.
+6. Delete these keys from the repository's own secrets.
 7. Run the setup check. You should see `set` for the environment, its branch rule, each key and each variable, and no `error`.
 
 What it gives: a workflow on another branch does not get the keys, and a person with write access cannot point the jobs

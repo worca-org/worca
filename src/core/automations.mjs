@@ -496,7 +496,7 @@ export function queuedForRule(ruleId) {
   return getDb().prepare("SELECT COUNT(*) AS n FROM automation_events WHERE rule_id = ? AND status = 'queued'").get(ruleId).n;
 }
 export function liveRunsInProject(projectKey) {
-  return getDb().prepare("SELECT COUNT(*) AS n FROM automation_events WHERE project_key = ? AND status IN ('starting','running')")
+  return getDb().prepare("SELECT COUNT(*) AS n FROM automation_events WHERE project_key = ? AND status IN ('starting','running') AND COALESCE(reason, '') <> 'post-failed'")
     .get(projectKey).n;
 }
 
@@ -513,7 +513,7 @@ export function pendingWork({ now = Date.now() } = {}) {
         AND e.comment_stopped IS NULL AND COALESCE(e.comment_retry_at, e.updated_at) > ? AND ${ruleOn}`, recent)
     + count("e.status IN ('starting','running') AND e.pipeline_id IS NULL AND e.updated_at > ?", recent)
     + count(`e.status IN ('starting','running') AND EXISTS (SELECT 1 FROM pipelines p WHERE p.id = e.pipeline_id
-        AND p.status IN (${sqlStatuses([...ENDED, 'failed', 'interrupted'])}) AND COALESCE(p.updated_at, p.started_at) > ?)`, recent);
+        AND p.status IN (${sqlStatuses([...ENDED, 'failed', 'interrupted'])}) AND (COALESCE(p.updated_at, p.started_at) > ? OR (e.reason = 'post-failed' AND e.comment_retry_at > ?)))`, recent, recent);
   let nextAt = null;
   const today = utcDayStart(now);
   const queued = db.prepare(`SELECT e.rule_id, COUNT(*) AS n FROM automation_events e WHERE e.status = 'queued' AND ${ruleOn} GROUP BY e.rule_id`).all();
@@ -770,6 +770,7 @@ export function limitDecision(rule, { startedToday = 0, liveInProject = 0, budge
   return null;
 }
 
+const POST_TRIES = 5;
 const SKIP_WORDS = Object.freeze({
   closed: 'it is closed', own: 'Worca opened it', 'before-rule': 'it was opened before the rule was turned on',
   missed: 'it was opened while Worca was not running (missed items are not replayed). A maintainer can add the trigger label to start it', filtered: 'its labels do not match the rule',
@@ -784,6 +785,7 @@ const SKIP_WORDS = Object.freeze({
   'needs-info': 'triage could not tell a bug from a feature. Worca asked for details and started no run',
   comment: 'a trusted comment asked for another round. It starts once the issue has been quiet for the rule\'s debounce time',
   'rule-off': 'the rule was turned off', 'pr-unread-stopped': 'the pull request or its reviews could not be read 5 times in a row, so nothing was posted',
+  'post-failed-stopped': `the result could not be posted ${POST_TRIES} times, so Worca stopped trying`,
   'nothing-new': 'there are no new finished runs to scan', 'no-runs': 'the project has no finished runs yet',
   'scan-running': 'a scan of this project is already running or paused',
 });
@@ -1174,7 +1176,7 @@ export function createAutomationEngine(deps = {}) {
     if (out?.status !== 200 || !out.body?.runId) return fail(event, rule, 'start-refused', out?.body?.error || `HTTP ${out?.status}`);
     const startedAt = nowIso(now());
     const activityAt = nowIso(seenUpTo);
-    const next = upd(event.id, { status: 'starting', reason: null, runId: out.body.runId, pipelineId: out.body.pipelineId || null, posted: false, startedAt, activityAt,
+    const next = upd(event.id, { status: 'starting', reason: null, runId: out.body.runId, pipelineId: out.body.pipelineId || null, posted: false, commentAttempts: 0, commentRetryAt: null, startedAt, activityAt,
       ...(action === 'fix' && rule.action === 'propose' ? { phase: 'fix' } : rule.action === 'propose' ? { phase: triage?.kind || 'bug' } : {}) });
     notify('started', next, rule, `${titles[action]} started (${ev.kind === 'pr' ? 'PR' : 'issue'} #${ev.number}, opened by @${ev.author || 'unknown'}).`);
     changed();
@@ -1281,7 +1283,20 @@ export function createAutomationEngine(deps = {}) {
     return next;
   }
 
-  const followUps = createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log });
+  async function tryPost(post) {
+    try { return (await post()) || { ok: false, error: 'failed' }; } catch (err) { return { ok: false, error: err?.message || 'failed' }; }
+  }
+
+  const lastTry = (event) => event.commentAttempts + 1 >= POST_TRIES;
+
+  function postFailed(event, rule, what, r) {
+    log(`automations: ${what} on ${event.url}: ${r.error || 'failed'}`);
+    if (lastTry(event)) return fail(event, rule, 'post-failed-stopped', r.error);
+    const tries = event.commentAttempts + 1;
+    return upd(event.id, { reason: 'post-failed', commentAttempts: tries, commentRetryAt: nowIso(now() + TRIAGE_COMMENT_WAITS_MS[tries - 1]) });
+  }
+
+  const followUps = createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log, tryPost, postFailed });
 
   async function handleEvent(ev, { via = 'poll', headOnly = false } = {}) {
     if (!ev) return [];
@@ -1537,12 +1552,14 @@ export function createAutomationEngine(deps = {}) {
     const cost = Number(deps.pipelineCost?.(pipelineId)) || 0;
     if (cost && cost !== event.costUsd) event = upd(event.id, { costUsd: cost });
     if (!['done', 'error', 'stopped', 'failed', 'interrupted'].includes(status)) {
+      if (event.reason === 'post-failed') event = upd(event.id, { reason: null });
       if (cost > rule.limits.maxCostUsd && (LIVE_SET.has(status) || status === 'paused')) {
         try { await deps.stopRun?.(pipelineId, 'cost-cap'); } catch (err) { log(`automations: stop ${pipelineId}: ${err?.message || err}`); }
         return fail(event, rule, 'cost-cap', `${fmtUsd(cost, { round: 'fixed' })} of ${fmtUsd(rule.limits.maxCostUsd, { round: 'fixed' })}`);
       }
       return followUps.pausedReview(rule, event, pipelineId, status);
     }
+    if (event.reason === 'post-failed' && Date.parse(event.commentRetryAt || '') > now()) return event;
     const action = event.phase === 'fix' ? 'fix' : event.phase === 'reply' ? 'reply' : rule.action;
     if (action === 'reply') return followUps.finishReply(rule, event, pipelineId, status);
     if (action === 'review') return followUps.finishReview(rule, event, pipelineId);
@@ -1559,11 +1576,11 @@ export function createAutomationEngine(deps = {}) {
   async function finishPropose(rule, event, pipelineId) {
     if (!event.posted) {
       const plan = await deps.planText?.(pipelineId);
-      const r = await H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
-        body: planComment({ plan, runUrl: deps.runUrl?.(pipelineId) || null, forge: forgeOfRepo(event.repo), triage: event.phase }) });
-      if (!r?.ok) { log(`automations: plan comment on ${event.url}: ${r?.error || 'failed'}`); return event; }
+      const r = await tryPost(() => H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
+        body: planComment({ plan, runUrl: deps.runUrl?.(pipelineId) || null, forge: forgeOfRepo(event.repo), triage: event.phase }) }));
+      if (!r.ok) return postFailed(event, rule, 'plan comment', r);
     }
-    const next = upd(event.id, { status: 'awaiting-approval', posted: true });
+    const next = upd(event.id, { status: 'awaiting-approval', posted: true, reason: null, commentAttempts: 0, commentRetryAt: null });
     notify('awaiting-approval', next, rule, `Plan for #${event.number} posted; waiting for approval.`);
     changed();
     return next;
@@ -1574,10 +1591,10 @@ export function createAutomationEngine(deps = {}) {
     if (!String(text || '').trim()) return fail(event, rule, 'run-failed', 'the run wrote no result');
     const out = parseTriageOutput(text);
     if (!event.posted) {
-      const r = await H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
-        body: triageRoundComment({ comment: out.comment, runUrl: deps.runUrl?.(pipelineId) || null }) });
-      if (!r?.ok) { log(`automations: triage comment on ${event.url}: ${r?.error || 'failed'}`); return event; }
-      event = upd(event.id, { posted: true });
+      const r = await tryPost(() => H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
+        body: triageRoundComment({ comment: out.comment, runUrl: deps.runUrl?.(pipelineId) || null }) }));
+      if (!r.ok) return postFailed(event, rule, 'triage comment', r);
+      event = upd(event.id, { posted: true, reason: null, commentAttempts: 0, commentRetryAt: null });
     }
     let note = '';
     if (event.phase !== 'labeled') {
@@ -1635,20 +1652,23 @@ export function createAutomationEngine(deps = {}) {
     if (!prUrl) {
       const pr = await deps.openDraftPr?.(pipelineId, { event, rule });
       if (!pr?.ok) {
-        await H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number, body: fixComment({ error: pr?.error, forge: forgeOfRepo(event.repo) }) });
+        await tryPost(() => H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number, body: fixComment({ error: pr?.error, forge: forgeOfRepo(event.repo) }) }));
         return fail(event, rule, 'pr-failed', pr?.error);
       }
       prUrl = pr.url;
       event = upd(event.id, { prUrl, ...(Array.isArray(pr.prs) && pr.prs.length ? { prs: pr.prs } : {}) });
     }
+    let r = { ok: true };
     if (!event.posted) {
-      const r = await H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
-        body: fixComment({ prUrl, prs: event.prs, forge: forgeOfRepo(event.repo) }) });
-      if (!r?.ok) return event;
+      r = await tryPost(() => H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
+        body: fixComment({ prUrl, prs: event.prs, forge: forgeOfRepo(event.repo) }) }));
+      if (!r.ok && !lastTry(event)) return postFailed(event, rule, 'fix comment', r);
+      if (!r.ok) log(`automations: fix comment on ${event.url}: ${r.error || 'failed'}`);
     }
-    const next = upd(event.id, { status: 'done', posted: true });
+    const next = upd(event.id, { status: 'done', posted: r.ok, reason: r.ok ? null : `fix-comment-missing: ${redactAskText(r.error || 'failed').slice(0, 300)}` });
     const urls = (event.prs || []).map((p) => p.url).filter(Boolean);
-    notify('done', next, rule, urls.length > 1 ? `Draft PRs created for #${event.number} · ${urls.join(', ')}` : `Draft PR created for #${event.number} · ${prUrl}`);
+    const note = r.ok ? '' : ` · the comment on #${event.number} could not be posted`;
+    notify('done', next, rule, `${urls.length > 1 ? `Draft PRs created for #${event.number} · ${urls.join(', ')}` : `Draft PR created for #${event.number} · ${prUrl}`}${note}`);
     changed();
     return next;
   }

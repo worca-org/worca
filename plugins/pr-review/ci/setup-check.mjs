@@ -14,6 +14,8 @@ export const WORKFLOW_FILES = Object.freeze([
 const v = (name, required, def, meaning, example) => Object.freeze({ name, kind: 'variable', required, default: def, meaning, example });
 const s = (name, required, def, meaning, example) => Object.freeze({ name, kind: 'secret', required, default: def, meaning, example });
 
+const MORE_KEYS = Object.freeze([2, 3, 4, 5].map((n) => `PR_REVIEW_ANTHROPIC_API_KEY_${n}`));
+
 export const SETTINGS = Object.freeze([
   v('PR_REVIEW_IMAGE', true, null, 'The Worca image, pinned by digest.', 'ghcr.io/worca-org/worca:VERSION, then its digest'),
   v('PR_REVIEW_PLUGIN_REF', true, null, 'The commit of the plugin, a full SHA.', '40 hex characters'),
@@ -33,6 +35,7 @@ export const SETTINGS = Object.freeze([
   v('PR_REVIEW_APP_ID', false, null, "The reviewer app's Client ID or App ID. Set it together with PR_REVIEW_APP_PRIVATE_KEY.", 'Iv1.0123456789abcdef'),
   v('PR_REVIEW_ENVIRONMENT', false, null, 'The GitHub environment that holds the keys. Recommended.', 'pr-review'),
   s('PR_REVIEW_ANTHROPIC_API_KEY', true, null, 'The model key, with a spend limit of its own.', 'a key from the Anthropic console'),
+  ...MORE_KEYS.map((name) => s(name, false, null, 'A further model key. The runs go round the keys that are set.', 'a key from the Anthropic console')),
   s('PR_REVIEW_APP_PRIVATE_KEY', false, null, "The reviewer app's private key, the whole .pem text.", 'the text of the .pem file'),
 ]);
 
@@ -51,7 +54,7 @@ const ENV_PROTECTED = 'The environment allows protected branches only. Every pro
 const KEY_NOT_IN_ENV = (n) => `${n} is not in the environment, so a workflow on any branch can read it.`;
 const KEY_ALSO_REPO = (n) => `${n} is still in the repository's own secrets too, where a workflow on any branch can read it. Delete it there.`;
 const VAR_NOT_IN_ENV = (n) => `${n} is not an environment variable, so the jobs that hold the keys take the repository's value, which anyone with write access can change.`;
-const ENV_KEYS = ['PR_REVIEW_ANTHROPIC_API_KEY', 'PR_REVIEW_APP_PRIVATE_KEY'];
+const ENV_KEYS = ['PR_REVIEW_ANTHROPIC_API_KEY', ...MORE_KEYS, 'PR_REVIEW_APP_PRIVATE_KEY'];
 const ENV_VARIABLES = ['PR_REVIEW_IMAGE', 'PR_REVIEW_PLUGIN_REF', 'PR_REVIEW_PLUGIN_REPO'];
 const VERDICTS = Object.freeze({
   ok: 'A review can start.',
