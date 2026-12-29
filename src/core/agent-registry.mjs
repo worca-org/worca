@@ -126,7 +126,7 @@ export function normalizeMeta(raw, { warn = console.warn, onDropForm = null } = 
   };
   for (const field of ['verdict', 'sideEffect', 'mockRole', 'wantsRequest', 'workspaceFanOut',
     'workspaceStrategy', 'workspaceVariantOf', 'placeable', 'ask', 'humanEffort', 'requiresAssets', 'progressStage', 'needsRepo',
-    'writesProject', 'writes']) {
+    'writesProject', 'writes', 'modelRole']) {
     if (field in meta) merged[field] = meta[field];
   }
   return merged;
@@ -268,6 +268,7 @@ export function registryToSteps(registry) {
     .map((m) => ({
       key: m.key,
       label: LEGACY_LABELS[m.key] || m.displayName,
+      ...(m.modelRole ? { modelRole: m.modelRole } : {}),
       fanOut: !!m.fanOut,
       asksQuestions: !!m.asksQuestions,
       questionsLocked: !!m.questionsLocked,

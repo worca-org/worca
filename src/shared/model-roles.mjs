@@ -17,9 +17,12 @@ const DEEP_STEP_NAMES = new Set(['plan', 'plan review', 'refine plan', 'review i
 export const SLOT_ROLES = Object.freeze(Object.fromEntries(
   MODEL_JOBS.filter((r) => r.settingsKey).map((r) => [r.settingsKey, jobRole('claude', r.id)])));
 
-export function roleOf(slot, { name = '' } = {}) {
+export const isModelRole = (v) => MODEL_ROLES.includes(v);
+
+export function roleOf(slot, { name = '', modelRole = null } = {}) {
   const id = typeof slot === 'string' ? slot : '';
   if (id.startsWith('steps.')) {
+    if (isModelRole(modelRole)) return modelRole;
     const key = id.slice('steps.'.length);
     return DEEP_STEP_KEYS.has(key) || DEEP_STEP_NAMES.has(String(name || '').trim().toLowerCase()) ? 'deep' : 'everyday';
   }
@@ -43,12 +46,12 @@ export function jobSlot(engine, job) {
 }
 export const roleOfJob = (engine, job) => roleOf(jobSlot(engine, job));
 
-export function roleOfSettingId(settingId, { name = '' } = {}) {
+export function roleOfSettingId(settingId, { name = '', modelRole = null } = {}) {
   const m = /^models\.([A-Za-z0-9_-]+)\.(.+)$/.exec(typeof settingId === 'string' ? settingId : '');
   if (!m) return null;
   const [, engine, rest] = m;
   if (rest.startsWith('roles.')) return null;
-  if (rest.startsWith('steps.')) return roleOf(rest, { name });
+  if (rest.startsWith('steps.')) return roleOf(rest, { name, modelRole });
   if (rest === 'design.lead') return roleOf('designLead');
   if (rest === 'design.builder') return roleOf('designBuilder');
   const job = rest.startsWith('utility.') ? rest.slice('utility.'.length) : rest;

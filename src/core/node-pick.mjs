@@ -1,7 +1,6 @@
 import { effortOn } from '../shared/connections.mjs';
 import { cleanPick, pickEngine } from '../shared/graph/role-slots.mjs';
 import { factoryNodePick } from './factory-models.mjs';
-import { roleOf } from './model-roles.mjs';
 
 export const NO_PICK = Object.freeze({ pick: Object.freeze({}), dropped: null });
 
@@ -71,7 +70,7 @@ export async function resolveNodePick({
       : selP.model ? (ownSel?.model ? (auto ? 'auto' : 'run') : 'project') : legacyP.model ? 'legacy'
         : team.model ? 'slot' : cfgP.model ? (factoryApplied ? 'factory' : 'template')
           : roleO.kind === 'cli-decides' ? 'cli-decides' : runModel ? 'run-model' : null,
-    modelRole: roleP.model && roleO.kind === 'role' ? roleOf(`steps.${authored}`, { name }) : null,
+    modelRole: roleP.model && roleO.kind === 'role' ? roleO.raw.role : null,
     factoryNote: factoryNote && { ...factoryNote, used: { model: model ?? runModel, effort: effort ?? null } },
     config,
   };

@@ -208,7 +208,7 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
 
   function agentTools(node, meta) {
     const { models } = composer.models();
-    const lbl = columnsLabel(columnsValue(node.config), models);
+    const lbl = columnsLabel(columnsValue(node.config), models, { modelRole: meta?.modelRole });
     const model = btn('model', '', { menu: true });
     model.setAttribute('aria-haspopup', 'dialog');
     const mark = lbl.engine ? [markTile(doc, { kind: 'harness', key: lbl.engine, size: 'sm', label: engineLabel(lbl.engine) })] : [];
