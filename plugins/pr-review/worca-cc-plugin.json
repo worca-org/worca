@@ -3,5 +3,40 @@
   "version": "0.1.0",
   "description": "Reviews pull requests with a ready-made workflow: a gate script, one reviewer per role, a challenge step and an assembled verdict.",
   "license": "MIT",
-  "engines": { "worca-cc-api": ">=4 <5" }
+  "engines": {
+    "worca-cc-api": ">=4 <5"
+  },
+  "projectFiles": [
+    {
+      "from": "ci/github/pr-review.yml",
+      "to": ".github/workflows/pr-review.yml"
+    },
+    {
+      "from": "ci/github/pr-review-labels.yml",
+      "to": ".github/workflows/pr-review-labels.yml"
+    },
+    {
+      "from": "ci/github/pr-review-reply-signal.yml",
+      "to": ".github/workflows/pr-review-reply-signal.yml"
+    },
+    {
+      "from": "ci/github/pr-review-reply.yml",
+      "to": ".github/workflows/pr-review-reply.yml"
+    },
+    {
+      "from": "ci/github/pr-review-fix.yml",
+      "to": ".github/workflows/pr-review-fix.yml"
+    },
+    {
+      "from": "starter/gate.json",
+      "to": ".worca/pr-review/gate.json",
+      "starter": true
+    },
+    {
+      "from": "starter/voice.json",
+      "to": ".worca/pr-review/voice.json",
+      "starter": true
+    }
+  ],
+  "projectNotes": "ci/github/SETUP.md"
 }
