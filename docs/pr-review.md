@@ -191,8 +191,28 @@ The gate has four params:
 | --- | --- | --- |
 | `base` | blank | The base ref to diff against. Blank reads it from the task. |
 | `criteriaDir` | `.worca/pr-review` | The folder on the base branch that holds the criteria. |
-| `maxDiffBytes` | 512000 | The largest diff handed to the reviewers, in bytes. |
+| `maxDiffBytes` | 512000 | The largest first diff file handed to the reviewers, in bytes. What does not fit goes into further files, see [A large diff](#a-large-diff). |
 | `evidenceDir` | blank | The folder the [browser checks](#browser-checks-ci) is read from. Blank reads it from the task; with none there, the review runs without browser checks. |
+
+#### A large diff
+
+The first diff file takes up to `maxDiffBytes`: sensitive files and files with hits first, small files before large ones,
+always whole files. The files that do not fit go into further files next to it, `pr-diff-cycle<n>-part1.md` and so on:
+at most 60,000 bytes each, so one read shows all of it, and 1 MiB together. Sensitive files and files with hits come first
+there too, then small files before large ones, and a file larger than one part goes on in the next. `diffParts` in the
+scan names the files in each part. What does not fit there either is left out or cut at a line, and named; so is a file
+with a line of more than 1,900 characters.
+
+The core reviewer, and in a recheck the one that judges the earlier points, reads every part; the others read the parts
+with files of their lens. No reviewer is added. Each names in its verdict (`parts`) the parts it read to the end. That is
+the reviewer's own word. Files in a part nobody names count as not read: the comment names them, the review is
+"not fully checked", and the next recheck remembers them.
+
+**What it costs.** Only a pull request over the limit costs more. An example: a pull request of 214 files and 21,900 changed
+lines has 1.4 MB of diff. The first file holds 0.5 MB, and 21 parts hold the rest. That is about 320,000 more tokens for
+the core reviewer, an estimated 2 US dollars on Claude Sonnet 5.6 and 4 on Claude Opus 5.6, and less for each of the others.
+Such a review can reach `PR_REVIEW_COST_LIMIT_USD` (5 by default) and then stops without a review: raise the limit for it,
+or set `skip.maxChangedLines`.
 
 `evidenceDir` must be an absolute folder that is not the checkout and not inside it, by its text and by where it
 really is; anything else stops the gate with an error. In the task it is the line
@@ -544,9 +564,9 @@ read, no reviewer is needed.
 
 What an earlier review could not read. When the diff was cut, a file was left out or shown as binary, the review remembers
 those files (up to 200 names, and a count of the rest). A recheck names them under "Not checked" and stays "not fully checked" until
-a review has read them: a file counts as read when it changed again and its whole diff was handed over, and it is dropped when the pull request
-no longer changes it. The count of the rest is never higher than the files that are left. A binary file, or one whose own diff is
-over the size limit, stays listed as long as the pull request changes it: a person looks at it, dismisses the request for changes
+a review has read them: a file counts as read when it changed again and its whole diff was handed over (for a file in a [further file](#a-large-diff): and a reviewer names every part with it), and it is dropped when the pull request
+no longer changes it. The count of the rest is never higher than the files that are left. A binary file, or one that
+is too large for the further files too, stays listed as long as the pull request changes it: a person looks at it, dismisses the request for changes
 if there is one, and decides on the merge.
 
 A full review with earlier points. With `"whole": true` in `earlier.json` the same workflow reads the whole pull request again:
@@ -685,7 +705,7 @@ and shipped in a plugin of its own.
 
 When the cost limit is reached the run stops and the check ends neutral.
 
-`export-verdict.mjs` also writes `checked.json` (`notFullyChecked`, `reasons`, `unread` and `state` of the last verdict's cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`. When points were set aside, it writes `set-aside.json` too.
+`export-verdict.mjs` also writes `checked.json` (`notFullyChecked`, `reasons`, `unread` and `state` of the last verdict's cycle, with the parts of the diff nobody read) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`. When points were set aside, it writes `set-aside.json` too.
 
 The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-reply.yml` and `pr-review-fix.yml` together; a workflow file the repository does not have counts nothing. The Review job and the reply workflow's Answer job record what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped, the budget held it back, or it comes from a fork; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. The deciding job uploads a tally (`pr-review-budget-tally`, kept 45 days) of every finished run attempt with its cost or "not known". The next decision uses the newest tally that job itself wrote, at most three are tried, and reads only the runs it does not hold, so a decision makes a few calls plus about three per newly finished run; `GITHUB_TOKEN` allows 1000 calls an hour. When GitHub's API rate limit is reached, no review starts and the check names the limit and when it opens. Reply runs count too, so the reply workflow checks the budget only when a reply is due. A decision from a workflow file not named `pr-review.yml`, `pr-review-reply.yml` or `pr-review-fix.yml` stops with a sentence that names it. A waiting reply or fix run counts 0; a reply thread whose run never started counts 0, an unknown one at the cost limit. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
 
@@ -1100,8 +1120,7 @@ await page.close();
 - **A silent script is not a pass.** A script that exits 0 and writes no file or an empty list gives one `not-run` check.
   A result is `passed` only when a check passed; when nothing passed and nothing failed, it is `error` with the reason
   `no-pass`. A `not-run` check is named in the comment line.
-- **A cut diff.** When the gate cannot fit the whole diff, it takes sensitive files and files with hits first, takes small
-  files before large ones, cuts a large file at a line, even inside one hunk, and records `diffCut` in the scan. A file
+- **A cut diff.** What does not fit into the diff file and its [further files](#a-large-diff) is recorded as `diffCut` in the scan. A file
   that the diff shows as binary is left out unless its extension is a picture, font, audio, video or PDF; it adds a
   security question and is listed in `diffCut.binary`. The comment names it in its own sentence. The review then reads as
   not fully checked.

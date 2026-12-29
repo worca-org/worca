@@ -264,6 +264,8 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
 - A review of a small pull request, with the default models, costs about 0.30 to 0.45 US dollars and takes about 3 minutes. A
   recheck costs less, because a specialist joins only when the changed files call for it. With `recheck.mode` set to `full`,
   every reviewer that a full review needs joins again.
+- A diff over 512,000 bytes goes on in further files, which the core reviewer reads in full. For 1 MB more that is an estimated
+  2 to 4 US dollars, so raise the cost limit before you review a pull request of that size.
 - `PR_REVIEW_COST_LIMIT_USD` limits one review. `PR_REVIEW_MONTHLY_BUDGET_USD` limits all reviews of a month. A budget
   turned on in the middle of a month counts the earlier reviews of that month at the cost limit.
 - When the budget is reached, raise it and add the label again. The review does not restart on its own.

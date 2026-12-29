@@ -15,18 +15,22 @@ const line = (v, max) => cleanText(typeof v === 'string' ? v.replace(/\s+/g, ' '
 const key = (s) => String(s ?? '').toLowerCase().replace(/[`"'“”‘’\u200b]/g, '').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
 export const isSerious = (i) => SERIOUS.includes(i.severity);
 
-export function raisedIn(dir, cycle) {
-  const raised = [];
-  for (const name of readdirSync(dir).sort()) {
-    if (REVIEW_FILE.exec(name)?.[1] !== String(cycle)) continue;
-    let issues = null;
-    try { if (statSync(join(dir, name)).size <= MAX_BYTES) issues = JSON.parse(readFileSync(join(dir, name), 'utf8'))?.issues; } catch {}
-    for (const i of Array.isArray(issues) ? issues : []) {
-      const severity = String(i?.severity ?? '').toLowerCase();
-      if (SEVERITIES.includes(severity)) raised.push({ severity, title: line(i.title, 300) || '(no title)', lens: line(i.lens, 80), location: line(i.location, 300) });
-    }
-  }
-  return raised;
+export function reviewsIn(dir, cycle) {
+  return readdirSync(dir).sort().filter((name) => REVIEW_FILE.exec(name)?.[1] === String(cycle)).map((name) => {
+    try { return statSync(join(dir, name)).size <= MAX_BYTES ? JSON.parse(readFileSync(join(dir, name), 'utf8')) : null; } catch { return null; }
+  });
+}
+
+const listOf = (reviews, name) => reviews.flatMap((r) => (Array.isArray(r?.[name]) ? r[name] : []));
+
+export function raisedIn(reviews) {
+  return listOf(reviews, 'issues').map((i) => ({ severity: String(i?.severity ?? '').toLowerCase(), title: line(i?.title, 300) || '(no title)', lens: line(i?.lens, 80), location: line(i?.location, 300) }))
+    .filter((i) => SEVERITIES.includes(i.severity));
+}
+
+export function partsNotRead(diffParts, reviews) {
+  const read = new Set(listOf(reviews, 'parts').map((p) => String(p).split('/').pop()));
+  return [...new Set((Array.isArray(diffParts) ? diffParts : []).filter((p) => !read.has(p.file)).flatMap((p) => p.paths))];
 }
 
 const place = (x) => key(x.location);

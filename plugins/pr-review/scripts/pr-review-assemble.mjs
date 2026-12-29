@@ -3,13 +3,14 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { checkedFrom } from '../gate/evidence.mjs';
 import { readBaseFile, DEFAULTS_DIR } from '../gate/criteria.mjs';
+import { unreadFrom } from '../gate/earlier.mjs';
 import { linkIssues } from '../gate/scan-checkout.mjs';
 import { mergeIssues, cleanText } from '../assemble/merge.mjs';
 import { scoreReview, validateScoreConfig, lensesOf, SEVERITIES } from '../assemble/score.mjs';
 import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
 import { validateVoice, allPassed, browserLine, isUntried, quote, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { stateOf } from '../assemble/state.mjs';
-import { isSerious, raisedIn, setAsideOf, setAsideLine } from '../assemble/set-aside.mjs';
+import { isSerious, partsNotRead, raisedIn, reviewsIn, setAsideOf, setAsideLine } from '../assemble/set-aside.mjs';
 import { readJudged, decidePoints, splitNew, keepRaised, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
@@ -162,6 +163,12 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const voice = baseFile({ ...from, file: 'voice.json', fallback: 'voice.json', check: checkVoice });
   const recheckTemplate = rechecking ? baseFile({ ...from, file: 'recheck.md', fallback: 'recheck.md', check: checkRecheck }) : null;
 
+  const reviews = held.length ? [] : reviewsIn(ctx.pipelineDir, cycleOf({ inputs, outputs }));
+  const notRead = partsNotRead(scan.diffParts, reviews).filter((p) => ![...(scan.diffCut?.left ?? []), ...(scan.diffCut?.cut ?? [])].includes(p));
+  if (notRead.length) {
+    scan.diffCut = { cut: [], binary: [], ...scan.diffCut, count: (scan.diffCut?.count ?? 0) + notRead.length, left: [...(scan.diffCut?.left ?? []), ...notRead].slice(0, 200) };
+    scan.unread = unreadFrom([...(scan.unread?.paths ?? []), ...notRead], scan.unread?.more ?? 0);
+  }
   const merged = mergeIssues(challenge, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
   const dropped = merged.dropped;
   let issues = merged.issues;
@@ -182,8 +189,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   }
   const all = merged.issues;
   if (!held.length) {
-    const raised = raisedIn(ctx.pipelineDir, cycleOf({ inputs, outputs }));
-    setAside.push(...setAsideOf(raised, { kept: all, dropped: merged.dropped, openEarlier: decided.some((p) => p.status === 'open' || p.status === 'partly') }));
+    setAside.push(...setAsideOf(raisedIn(reviews), { kept: all, dropped: merged.dropped, openEarlier: decided.some((p) => p.status === 'open' || p.status === 'partly') }));
   }
   if (held.length && earlier) {
     const capped = capNew(splitNew(all, earlier).fresh, earlier.length);
@@ -195,6 +201,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     ? scoreReview({ issues: counted, scan: { ...scan, reviewers: lookedAt(scan) }, config: config.value, areas: decided.flatMap(lensesOf) })
     : scoreReview({ issues: counted, scan, config: config.value, held: held.length > 0 });
   const checked = checkedFrom(scan);
+  if (notRead.length && !checked.reasons.includes('diff')) Object.assign(checked, { notFullyChecked: true, reasons: [...checked.reasons, 'diff'] });
   const unanswered = setAside.filter((p) => !p.answered).length;
   if (unanswered) Object.assign(checked, { notFullyChecked: true, reasons: [...checked.reasons, 'challenge'] });
   const { humour, wording, ideas } = voice.value;
@@ -253,7 +260,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     `Set aside: ${setAside.length}`,
     ...setAside.map((p) => `- ${p.severity}: ${p.title} (${p.lens || 'no lens'}, ${p.location || 'no location'}): ${p.reason}`), '',
   ].join('\n'), 'utf8');
-  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, state: state.key, verdict, ...checked, lenses: s.lenses, issues, dropped, setAside, criteria }, null, 2)}\n`, 'utf8');
+  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, state: state.key, verdict, ...checked, lenses: s.lenses, issues, dropped, setAside, unread: scan.unread, criteria }, null, 2)}\n`, 'utf8');
 
   if (outputs.points) {
     const list = rechecking ? allPoints
