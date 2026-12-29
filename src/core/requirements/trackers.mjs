@@ -63,15 +63,69 @@ const installOf = (plugin) => {
 /** A source's connections: a multi-profile source's profiles; a single-profile source is its one configuration. */
 const connectionsOf = (s) => (s.multiProfile === true ? (s.profiles || []) : [{ id: null, label: s.displayName }]);
 
-const NO_CAPS = Object.freeze({ export: false, import: false, ticketUpdates: false });
+/** GitHub import D1: the key format of a source that declares none — Jira's, as import has always taken it. */
+export const DEFAULT_IMPORT_FORMAT = Object.freeze({ keyPattern: '^[A-Z][A-Z0-9_]*-\\d+$', keyFlags: 'i', keyExample: 'SHOP-124', upperCase: true, oneProject: false });
+const PATTERN_MAX = 300;
+const EXAMPLE_MAX = 40;
+const compiled = (src) => { try { return new RegExp(src); } catch { return null; } };
+/**
+ * GitHub import D1: the import key format a source's capabilities() declare (`importFormat`), normalised: a pattern that is not a
+ * string, is over 300 characters or does not compile is ignored, and the key then follows Jira's default (pattern, example,
+ * upper case). A plugin's pattern is compiled without flags; only the host's default keeps `i`. Frozen; `re` is the compiled
+ * pattern, not enumerable, so the format serialises without it. Never throws.
+ */
+export function formatOf(raw) {
+  const o = raw && typeof raw === 'object' ? raw : {};
+  const re = typeof o.keyPattern === 'string' && o.keyPattern && o.keyPattern.length <= PATTERN_MAX ? compiled(o.keyPattern) : null;
+  const D = DEFAULT_IMPORT_FORMAT;
+  const example = typeof o.keyExample === 'string' && o.keyExample.trim() && o.keyExample.length <= EXAMPLE_MAX && !/[\r\n]/.test(o.keyExample)
+    ? o.keyExample.trim() : D.keyExample;
+  const f = re
+    ? { keyPattern: o.keyPattern, keyFlags: '', keyExample: example, upperCase: o.upperCase === true, oneProject: o.oneProject === true }
+    : { keyPattern: D.keyPattern, keyFlags: D.keyFlags, keyExample: D.keyExample, upperCase: true, oneProject: o.oneProject === true };
+  Object.defineProperty(f, 're', { value: re || new RegExp(D.keyPattern, D.keyFlags), enumerable: false });
+  return Object.freeze(f);
+}
+
+const WORD_MAX = 40;
+const TEXT_MIN = 1_000;
+const TEXT_MAX = 10_000_000;
+const SECTION_TARGETS = ['comment', 'skip'];
+const wordOf = (v, fallback) => (typeof v === 'string' && v.length >= 1 && v.length <= WORD_MAX ? v : fallback);
+/**
+ * GitHub issues D3/D4: the tracker-neutral rules a source declares in capabilities() (`repoScoped`, `projectWord`, `ticketWord`,
+ * `shortName` and the `exportRules` object), normalised: a boolean counts only when `true` (`worcaLabel` and `priority`, which
+ * default to true, only drop on `false`), a word is a string of 1–40 characters, `maxText` an integer from 1,000 to 10,000,000, and an
+ * unknown section target is dropped. The defaults are Jira's behaviour as it has always been (I8). Frozen. Never throws.
+ */
+export function rulesOf(raw) {
+  const o = raw && typeof raw === 'object' ? raw : {};
+  const x = o.exportRules && typeof o.exportRules === 'object' ? o.exportRules : {};
+  const targets = Array.isArray(x.sectionTargets) ? [...new Set(x.sectionTargets.filter((t) => SECTION_TARGETS.includes(t)))] : [];
+  return Object.freeze({
+    repoScoped: o.repoScoped === true,
+    projectWord: wordOf(o.projectWord, 'project'),
+    ticketWord: wordOf(o.ticketWord, 'ticket'),
+    shortName: wordOf(o.shortName, null),
+    sectionTargets: Object.freeze(targets),
+    worcaLabel: x.worcaLabel !== false,
+    priority: x.priority !== false,
+    issueTypeOptional: x.issueTypeOptional === true,
+    editableTitle: x.editableTitle === true,
+    maxText: Number.isInteger(x.maxText) && x.maxText >= TEXT_MIN && x.maxText <= TEXT_MAX ? x.maxText : null,
+  });
+}
+
+const NO_CAPS = Object.freeze({ export: false, import: false, ticketUpdates: false, importFormat: formatOf(null), rules: rulesOf(null) });
 
 async function probe(s, first, d) {
   try {
     const caps = await callOf(d)({ plugin: s.plugin, sourceId: s.sourceId, op: 'capabilities', args: { inputs: {} },
       profile: first.id || undefined, timeoutMs: PROBE_TIMEOUT_MS });
-    // A6 D3, A6.1 D2 and Ticket updates D14: one answer says all three; only `true` counts
+    // A6 D3, A6.1 D2 and Ticket updates D14: one answer says all three; only `true` counts. GitHub import D1: and the key format
     return { keep: true, caps: { export: !!(caps && caps.export === true), import: !!(caps && caps.import === true),
-      ticketUpdates: !!(caps && caps.ticketUpdates === true) } };
+      ticketUpdates: !!(caps && caps.ticketUpdates === true), importFormat: formatOf(caps && caps.importFormat),
+      rules: rulesOf(caps) } };
   } catch (err) {
     // A connector without the op can do neither (kept); any other failure stands for PROBE_RETRY_MS (D3)
     return { keep: (err && err.kind) === 'unimplemented', caps: NO_CAPS };
@@ -95,17 +149,33 @@ async function capsOf(s, first, d) {
 /** The sources whose capabilities() say `cap` ('export' for A6, 'import' for A6.1): enabled plugin task sources with a
  *  connection (a multi-profile source needs a profile; it is probed with its first, since it refuses a call without one), in
  *  listTaskSources' order. All sources are probed at once, so one slow connector costs a view at most PROBE_TIMEOUT_MS.
- *  Never throws. */
+ *  An import source also carries its key format (formatOf). Never throws. */
 export async function trackersWith(cap, d = {}) {
   let sources = [];
   try { sources = listTaskSources().filter((s) => s.type === 'plugin'); } catch { return []; }
   const found = await Promise.all(sources.map(async (s) => {
     const conns = connectionsOf(s);
-    if (!conns.length || !(await capsOf(s, conns[0], d))[cap]) return null;
+    const caps = conns.length ? await capsOf(s, conns[0], d) : NO_CAPS;
+    if (!caps[cap]) return null;
     return { plugin: s.plugin, sourceId: s.sourceId, name: s.displayName, multiProfile: s.multiProfile === true,
-      profiles: conns.map((p) => ({ id: p.id || null, label: String(p.label || p.id || s.displayName) })) };
+      profiles: conns.map((p) => ({ id: p.id || null, label: String(p.label || p.id || s.displayName) })),
+      importFormat: caps.importFormat || NO_CAPS.importFormat, rules: caps.rules || NO_CAPS.rules };
   }));
   return found.filter(Boolean);
+}
+
+/**
+ * GitHub issues D3: a connection's rules (rulesOf) from its source's probe answer: the cached one, else the source is asked
+ * (with the connection's profile), else the defaults. A plugin that is not an installed task source, or a probe that failed,
+ * answers the defaults. Never throws.
+ */
+export async function rulesFor(conn, d = {}) {
+  try {
+    if (!conn || !conn.plugin || !conn.sourceId) return NO_CAPS.rules;
+    const s = listTaskSources().find((x) => x.type === 'plugin' && x.plugin === conn.plugin && x.sourceId === conn.sourceId);
+    if (!s) return NO_CAPS.rules;
+    return (await capsOf(s, { id: conn.profile || null }, d)).rules || NO_CAPS.rules;
+  } catch { return NO_CAPS.rules; }
 }
 
 /** Ticket updates D14: can this connection's connector hear a move? Only a kept probe answer that lacks ticketUpdates says no; an

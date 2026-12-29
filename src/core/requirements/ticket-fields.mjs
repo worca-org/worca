@@ -13,25 +13,33 @@ export const SUPPLIED = new Set(['project', 'issuetype', 'summary', 'description
 
 const FAILED = () => ({ targets: [], required: [], fields: [], names: {}, readFailed: true, gone: false });
 
+/** What the shim waits for the connector's field read (its own default is 30 s; GitHub reads four lists). */
+const EXPORT_FIELDS_TIMEOUT_MS = 60_000;
+
+const isField = (f) => !!f && typeof f === 'object' && typeof f.id === 'string' && f.id !== '';
+
 const plainNames = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
 /**
  * @param {object} d test stand-ins: callSource
  * @param {{ plugin: string, sourceId: string, profile?: string|null }} conn
  * @param {{ key: string } | { project: string, issueType: string }} target an existing issue, or a new one's project and type
- * @returns {Promise<{ targets: object[], required: object[], fields: object[], names: object, projectUrl?: string, readFailed: boolean, gone: boolean }>}
+ * @returns {Promise<{ targets: object[], required: object[], fields: object[], settable: object[], names: object, projectUrl?: string, key?: string, readFailed: boolean, gone: boolean }>}
  *   `fields` is every other field the screen has (a kind and its allowed values); `gone` is the tracker saying the issue is not there
  *   (a read that failed any other way is `readFailed` alone, and says nothing about the issue)
  */
 export async function readExportFields(d, conn, target) {
   try {
     const args = target && target.key ? { key: target.key } : { project: target && target.project, issueType: target && target.issueType };
-    const r = await callOf(d)({ plugin: conn.plugin, sourceId: conn.sourceId, profile: conn.profile || undefined, op: 'exportFields', args });
+    const r = await callOf(d)({ plugin: conn.plugin, sourceId: conn.sourceId, profile: conn.profile || undefined, op: 'exportFields', args,
+      timeoutMs: d && d.fieldsTimeoutMs != null ? d.fieldsTimeoutMs : EXPORT_FIELDS_TIMEOUT_MS });
     if (!r) return FAILED();
     if (r.gone === true) return { ...FAILED(), gone: true };
     const out = { targets: Array.isArray(r.targets) ? r.targets : [], required: Array.isArray(r.required) ? r.required : [],
-      fields: Array.isArray(r.fields) ? r.fields : [], names: plainNames(r.names), readFailed: false, gone: false };
+      fields: Array.isArray(r.fields) ? r.fields : [], settable: Array.isArray(r.settable) ? r.settable.filter(isField) : [],
+      names: plainNames(r.names), readFailed: false, gone: false };
     if (r.projectUrl) out.projectUrl = r.projectUrl;
+    if (r.key) out.key = r.key;
     return out;
   } catch { return FAILED(); }
 }
@@ -41,6 +49,14 @@ export function neededFields(required, mapping, filledIds) {
   const mapped = new Set(Object.values(mapping || {}));
   const filled = new Set(filledIds || []);
   return (required || []).filter((f) => !SUPPLIED.has(f.id) && !mapped.has(f.id) && !filled.has(f.id));
+}
+
+/** The fields of a read by id over `fields`, `settable`, `targets` and `required`; a later list wins over an earlier one. */
+export function fieldIndex(read) {
+  const r = read || {};
+  const byId = new Map();
+  for (const f of [...(r.fields || []), ...(r.settable || []), ...(r.targets || []), ...(r.required || [])]) byId.set(f.id, f);
+  return byId;
 }
 
 const allowedValue = (a) => (a && typeof a === 'object' ? a.value : a);
@@ -54,7 +70,8 @@ export function validateExtra(extra, required, targets, others = []) {
   for (const [id, value] of Object.entries(extra || {})) {
     const f = byId.get(id);
     if (!f) { ids.push(id); continue; }
-    if (f.kind === 'list' && !f.allowedCut && !(f.allowed || []).some((a) => allowedValue(a) === value)) ids.push(id);
+    const fits = (v) => [].concat(f.current ?? []).includes(v) || (f.allowed || []).some((a) => allowedValue(a) === v);
+    if (f.kind === 'list' && !f.allowedCut && !(Array.isArray(value) ? value.every(fits) : fits(value))) ids.push(id);
     else if (f.kind === 'number' && !(typeof value === 'number' && Number.isFinite(value))) ids.push(id);
   }
   return ids.length ? { ok: false, stale: true, ids } : { ok: true };

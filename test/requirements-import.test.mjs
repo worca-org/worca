@@ -12,7 +12,7 @@ import { rememberChoice } from '../src/core/requirements/ticket-choices.mjs';
 import { LIMITS } from '../src/core/requirements/spec.mjs';
 import { claimTicket, releaseTicket } from '../src/core/requirements/starting.mjs';
 import { saveSetup, _resetExportCaches } from '../src/core/requirements/export.mjs';
-import { IMPORT_TIMEOUT_MS, importView, importOptions, searchTickets, previewImport, prepareImport, createImported, linkTicket } from '../src/core/requirements/import.mjs';
+import { IMPORT_TIMEOUT_MS, importView, importOptions, searchTickets, previewImport, prepareImport, createImported, linkTicket, addFromTicket } from '../src/core/requirements/import.mjs';
 
 useTempHome(after, 'worca-req-import-');
 const prevMock = process.env.WORCA_MOCK;
@@ -37,7 +37,10 @@ test("importView (D2, D3): the sources that can import; defaults from an export 
   assert.equal(IMPORT_TIMEOUT_MS, 60_000);
   const v0 = await importView(SCOPE, {}, d);
   assert.deepEqual(v0.sources, [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira',
-    profiles: [{ id: 'acme', label: 'acme.atlassian.net (Cloud)' }, { id: 'beta', label: 'jira.beta.test (Data Center)' }] }]);
+    profiles: [{ id: 'acme', label: 'acme.atlassian.net (Cloud)' }, { id: 'beta', label: 'jira.beta.test (Data Center)' }],
+    importFormat: { keyPattern: '^[A-Z][A-Z0-9_]*-\\d+$', keyFlags: 'i', keyExample: 'SHOP-124', upperCase: true, oneProject: false },
+    rules: { repoScoped: false, projectWord: 'project', ticketWord: 'ticket', shortName: null, sectionTargets: [], worcaLabel: true, priority: true,
+      issueTypeOptional: false, editableTitle: false, maxText: null } }]);
   assert.deepEqual([v0.defaultConnection, v0.defaultProject], [ACME, null]);
   await saveSetup(SCOPE, { ...ACME, profile: 'beta', project: 'OPS', projectName: 'OPS — Operations', issueType: '10001', issueTypeName: 'Story' }, { by: 'po' }, d);
   const v1 = await importView(SCOPE, {}, d);
@@ -228,7 +231,7 @@ test('pasted link: one connected Jira resolves; none is notConnected; two are am
     [true, [['acme', 'acme.atlassian.net (Cloud)'], ['beta', 'jira.beta.test (Data Center)']]]);
   const one = await linkTicket(scopeN(2), { url, connection: { ...ACME, profile: 'beta' } }, d);
   assert.deepEqual(one, { connection: { ...ACME, profile: 'beta', label: 'jira.beta.test (Data Center)' }, key: 'SHOP-124' });
-  const refuse = (e) => e.code === 'BAD_REQUEST' && e.data.notConnected === true && e.message === 'That link points to a Jira that is not connected in Worca.';
+  const refuse = (e) => e.code === 'BAD_REQUEST' && e.data.notConnected === true && e.message === 'That link points to a tracker that is not connected in Worca.';
   await assert.rejects(linkTicket(scopeN(2), { url: 'https://elsewhere.test/browse/SHOP-1' }, d), refuse);
   await assert.rejects(linkTicket(scopeN(2), { url: 'https://elsewhere.test/browse/SHOP-1', connection: ACME }, d), refuse);
   await assert.rejects(linkTicket(scopeN(2), { url, connection: { ...ACME, profile: 'gamma' } }, d), (e) => e.code === 'BAD_REQUEST' && e.message === 'Choose a connection from the list.');

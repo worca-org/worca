@@ -6,7 +6,7 @@ import { resolveLink, LINK_TIMEOUT_MS } from '../src/core/requirements/ticket-li
 import { RequirementsError } from '../src/core/requirements/spec.mjs';
 
 const URL_ = 'https://acme.example/browse/ABC-1';
-const NOT_CONNECTED = 'That link points to a Jira that is not connected in Worca.';
+const NOT_CONNECTED = 'That link points to a tracker that is not connected in Worca.';
 
 const tracker = (plugin, profiles) => ({ plugin, sourceId: 'jira', name: 'Jira', multiProfile: true,
   profiles: profiles.map((id) => ({ id, label: `${plugin}:${id}` })) });

@@ -232,7 +232,7 @@ test("the server's 'listening' starts the tracker probe once, with the flag on; 
 });
 
 // ---- Jira fields, readable attachments, Remember and the pasted link (plan §3.4, §3.5) ----
-const NOT_CONNECTED = 'That link points to a Jira that is not connected in Worca.';
+const NOT_CONNECTED = 'That link points to a tracker that is not connected in Worca.';
 const KEY = (over = {}) => ({ scopeType: 'project', scopeKey: projKey, ...ACME, trackerProject: 'SHOP', ...over });
 
 test('POST …/link: a link to a connected Jira answers its connection and key; an unconnected one is 400 notConnected; a connection that does not own it is refused; every error is a body', async () => {

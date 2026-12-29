@@ -19,7 +19,7 @@ const MOCK_TASKS = [
 // ticketState returns the last one written.
 let mockTicketNo = 123;
 const mockFingerprints = new Map();
-export function resetMockTickets() { mockTicketNo = 123; mockFingerprints.clear(); }
+export function resetMockTickets() { mockTicketNo = 123; mockFingerprints.clear(); ghResetCreated(); }
 const mockFingerprint = (text) => createHash('sha256').update(String(text ?? '')).digest('hex');
 const mockUrl = (key) => `https://mock.test/browse/${key}`;
 // The fingerprint over the fields a write sent (plan §3.1): with no target ids, or only the description, it is the description's
@@ -204,4 +204,126 @@ export const MOCK_DEFAULTS = {
     writeFileSync(args.dest, body, { flag: 'wx', mode: 0o600 });
     return { name: a.name, mime: a.mime, bytes: body.length };
   },
+};
+
+// plans/…-github-v5 §4 Step 8: github-source's canned answers (a repository tracker), so the Requirements browser proof for GitHub
+// runs offline. plugin-shim.mjs asks this table first when the plugin is github-source; every other op, listTasks and the New
+// run's ops included, still answers from MOCK_DEFAULTS. Keys are Octo/Shop#N; every name is made up.
+const GH_REPO = 'Octo/Shop';
+const GH_MISSING = 999;
+const ghUrl = (n) => `https://github.com/octo/shop/issues/${n}`;
+const ghKey = (n) => `${GH_REPO}#${n}`;
+const ghNumber = (key) => {
+  const m = /^octo\/shop#(\d+)$/i.exec(String(key ?? '').trim());
+  return m ? Number(m[1]) : null;
+};
+const ghCreated = new Map();   // number -> fingerprint of the last body written
+let ghTicketNo = 200;
+const ghResetCreated = () => { ghCreated.clear(); ghTicketNo = 200; };
+const MOCK_GH_ISSUES = Object.freeze([
+  [12, 'Cancel an order before it ships', 'open', 'Story', '2026-10-26T12:00:00.000Z'],
+  [13, 'Partial cancel for multi-item orders', 'open', 'Story', '2026-10-25T12:00:00.000Z'],
+  [31, 'Cancel button hidden on the mobile order page', 'closed', 'Bug', '2026-10-24T12:00:00.000Z'],
+].map(([number, title, status, type, updatedAt]) => Object.freeze({ number, title, status, type, updatedAt })));
+const GH_DESCRIPTION = 'Customers cannot cancel an order once part of it has shipped.\n\n- Cancel the items not yet picked up.\n- Refund only those items.';
+const GH_ATTACHMENTS = Object.freeze([
+  ['gh-1', 'packing-slip.png', 'image/png'], ['gh-2', 'refund-matrix.txt', 'text/plain'],
+].map(([id, name, mime]) => Object.freeze({ id, name, mime, bytes: null, created: '2026-10-21T09:00:00.000Z' })));
+const GH_SETTABLE = Object.freeze([
+  { id: 'gh-labels', name: 'Labels', kind: 'list', multi: true, allowed: ['bug', 'feature', 'support'].map((v) => ({ value: v, label: v })) },
+  { id: 'gh-assignees', name: 'Assignees', kind: 'list', multi: true, allowed: ['ann-example', 'bo-example'].map((v) => ({ value: v, label: `@${v}` })) },
+  { id: 'gh-milestone', name: 'Milestone', kind: 'list', multi: false, allowed: [{ value: '3', label: 'Q4 launch' }, { value: '4', label: 'Q1 cleanup' }] },
+  { id: 'gh-type', name: 'Issue type', kind: 'list', multi: false, allowed: ['Bug', 'Feature', 'Task'].map((v) => ({ value: v, label: v })) },
+].map((f) => Object.freeze(f)));
+/** What an existing mock issue holds now (the same labels importTicket shows), so the export's pre-fill and clears run offline. */
+const GH_CURRENT = Object.freeze({ 'gh-labels': ['feature'], 'gh-assignees': [], 'gh-milestone': '', 'gh-type': 'Feature' });
+const ghSettable = (withType, current = false) => GH_SETTABLE.filter((f) => withType || f.id !== 'gh-type')
+  .map((f) => ({ ...f, allowed: f.allowed.map((a) => ({ ...a })), ...(current ? { current: Array.isArray(GH_CURRENT[f.id]) ? [...GH_CURRENT[f.id]] : GH_CURRENT[f.id] } : {}) }));
+const ghLinkKey = (url) => {
+  const m = /^https:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+)\/(issues|pull)\/(\d+)(?:[/?#].*)?$/i.exec(String(url ?? '').trim());
+  if (!m) return null;
+  if (m[3].toLowerCase() === 'pull') return { notIssue: true };
+  const repo = `${m[1]}/${m[2]}`;
+  return { key: `${repo.toLowerCase() === GH_REPO.toLowerCase() ? GH_REPO : repo}#${m[4]}` };
+};
+const ghPasted = (s) => {
+  const t = String(s ?? '').trim();
+  const link = ghLinkKey(t);
+  if (link?.key) return ghNumber(link.key);
+  const m = /^(?:octo\/shop)?#?(\d+)$/i.exec(t);
+  return m ? Number(m[1]) : null;
+};
+const ghWrite = (n, ticket) => {
+  const fp = mockTicketFingerprint(ticket);
+  ghCreated.set(n, fp);
+  return { key: ghKey(n), url: ghUrl(n), fingerprint: fp };
+};
+
+export const MOCK_GITHUB = {
+  capabilities: () => ({
+    writeBack: true, incrementalSync: false, ticketUpdates: true, import: true, export: true,
+    importFormat: { keyPattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\\.\\.?#)[A-Za-z0-9._-]{1,100}#[1-9]\\d{0,9}$', keyExample: 'octo/shop#12', upperCase: false, oneProject: true },
+    repoScoped: true, projectWord: 'repository', ticketWord: 'issue', shortName: 'GitHub',
+    exportRules: { sectionTargets: ['comment', 'skip'], worcaLabel: false, priority: false, issueTypeOptional: true, editableTitle: true, maxText: 65536 },
+  }),
+  linkKey: (args = {}) => ghLinkKey(args.url),
+  importOptions: () => ({ projects: [{ value: GH_REPO, label: GH_REPO }] }),
+  searchTickets: (args = {}) => {
+    const pasted = ghPasted(args.search);
+    const words = pasted ? [] : String(args.search ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = MOCK_GH_ISSUES.filter((i) => (pasted ? i.number === pasted
+      : (args.openOnly !== true || i.status === 'open') && words.every((w) => i.title.toLowerCase().includes(w))))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return { tickets: hits.map((i) => ({ key: ghKey(i.number), title: i.title, url: ghUrl(i.number), type: i.type, status: i.status, updatedAt: i.updatedAt })) };
+  },
+  importTicket: (args = {}) => {
+    const n = ghNumber(args.key);
+    if (n === null || n === GH_MISSING) return { gone: true };
+    const known = MOCK_GH_ISSUES.find((i) => i.number === n);
+    const fp = mockFingerprint(GH_DESCRIPTION);
+    if (!ghCreated.has(n)) ghCreated.set(n, fp);
+    return {
+      key: ghKey(n), url: ghUrl(n), title: known ? known.title : MOCK_GH_ISSUES[0].title, description: GH_DESCRIPTION, criteria: null,
+      comments: [], commentsTotal: 0, restrictedComments: 0, attachments: GH_ATTACHMENTS.map((a) => ({ ...a })),
+      meta: { project: GH_REPO, projectName: GH_REPO, type: known ? { id: known.type, name: known.type } : null, status: known ? known.status : 'open', priority: null },
+      fields: [{ id: 'labels', name: 'Labels', text: 'feature', cut: false }], fieldsMore: 0, knownFields: ['labels', 'assignees', 'milestone', 'type'],
+      fingerprint: fp,
+    };
+  },
+  attachmentAccess: (args = {}) => ({
+    access: Object.fromEntries((Array.isArray(args.ids) ? args.ids : []).map((id) => [String(id), { ok: true }])),
+  }),
+  downloadAttachment: (args = {}) => {
+    const a = GH_ATTACHMENTS.find((x) => x.id === String(args.id));
+    if (!a) return { gone: true };
+    const body = mockBody(a.name);
+    writeFileSync(args.dest, body, { flag: 'wx', mode: 0o600 });
+    return { name: a.name, mime: a.mime, bytes: body.length };
+  },
+  exportOptions: () => ({
+    projects: [{ value: GH_REPO, label: GH_REPO }],
+    issueTypes: ['Bug', 'Feature', 'Task'].map((v) => ({ value: v, label: v })), priorities: [], doneStatus: null,
+  }),
+  exportFields: (args = {}) => {
+    const byKey = !!args.key;
+    if (byKey === !!args.project) throw Object.assign(new Error('exportFields needs exactly one of key, or project'), { kind: 'plugin' });
+    const base = { targets: [], required: [], fields: [], names: {} };
+    if (byKey) {
+      const n = ghNumber(args.key);
+      if (n === null || n === GH_MISSING) return { gone: true };
+      return { ...base, settable: ghSettable(true, true), projectUrl: 'https://github.com/octo/shop', projectKey: GH_REPO, issueType: 'Story', issueTypeName: 'Story', key: ghKey(n) };
+    }
+    return { ...base, settable: ghSettable(false), projectUrl: 'https://github.com/octo/shop', projectKey: GH_REPO };
+  },
+  createTicket: (args = {}) => ghWrite(ghTicketNo++, args.ticket),
+  updateTicket: (args = {}) => {
+    const n = ghNumber(args.key);
+    return n === null || n === GH_MISSING ? { gone: true } : ghWrite(n, args.ticket);
+  },
+  commentTicket: () => ({ ok: true }),
+  ticketState: (args = {}) => {
+    const n = ghNumber(args.key);
+    return { exists: n !== null && n !== GH_MISSING, url: n === null ? null : ghUrl(n), fingerprint: ghCreated.get(n) ?? null };
+  },
+  findTicket: () => null,
 };

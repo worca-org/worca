@@ -1190,3 +1190,7 @@ test('M1 (cycle 2): a value for a field a section is mapped to is refused 400 fi
   await assert.rejects(previewExport(f.seq, { mode: 'create', mapping, extra: { customfield_10070: 'OVERRIDE' } }, { target: TARGET }, d),
     (e) => e.code === 'BAD_REQUEST' && e.data.filled === 'customfield_10070');
 });
+
+// The runner force-exits a file as soon as its last test ends. With this many tests the last events were still queued on its pipe and
+// were lost (a summary that counted fewer tests than ran), so the file ends with a beat that lets them drain.
+after(() => new Promise((r) => setTimeout(r, 500)));

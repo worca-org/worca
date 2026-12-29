@@ -12,7 +12,8 @@
 
 import { gitOn, onGitChange, GIT_MISSING_TEXT } from './git-gate.mjs';
 import { makeSwitch } from './switch.mjs';
-import { mergeFields, connLabel, defaultMapping, neededFields, fieldInput, canSend, refusedInputs } from './requirements-ticket-model.mjs';
+import { mergeFields, connLabel, defaultMapping, neededFields, fieldInput, canSend, refusedInputs, ticketKeyHint, sectionTargetOptions, pseudoOf,
+  settableDefaults, changedValues } from './requirements-ticket-model.mjs';
 import { icon as sharedIcon, runIcon } from './icons.mjs';
 import { openRunSetupOverlay, RUN_IN_PROGRESS_TEXT } from './run-setup-overlay.mjs';
 import { STATE, READY_CHECKS, RUN_LIVE, liveStart, readyText } from './feature-pull/labels.mjs';
@@ -2991,6 +2992,9 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('div', {}, h('h3', { text: `Files · ${list.length}`, tabindex: '-1', 'data-ui': 'files-head' }),
           h('p', { class: 'hint', text: 'Worca reads each one once and uses what it took from it in every round.' })),
         h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'files-add', disabled: locked || list.length >= REQ_ATTACH.maxFiles, onclick: () => input.click() }, 'Add files'),
+        h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'files-add-ticket', 'aria-haspopup': 'dialog',
+          disabled: locked || list.length >= REQ_ATTACH.maxFiles || !!(xOf(f) && xOf(f).exporting),
+          onclick: (e) => { void addFromTicket(f, e.currentTarget); } }, 'Add from a ticket…'),
         input),
       privacyNote(f.interview),
       refusalAlert(key),
@@ -3734,6 +3738,20 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   const linkOf = (f) => (xOf(f) && xOf(f).link) || null;
   /** The menu's tracker name: "Jira", "a tracker" (several, none bound), or null (none can export). */
   const trackerName = (f) => { const x = xOf(f); return x && x.tracker ? (x.tracker.name || 'a tracker') : null; };
+  /** A tracker's rules as an export dialog reads them (a source's rules in a preview, or in the setup's tracker row): Jira's behaviour when it
+   *  declares none, so Jira's text and fields stay exactly as they were. */
+  const viewRules = (r) => ({ projectWord: 'project', ticketWord: 'ticket', shortName: null, sectionTargets: [], worcaLabel: true, priority: true,
+    issueTypeOptional: false, editableTitle: false, maxText: null, ...(r && typeof r === 'object' ? r : {}) });
+  /** "a ticket", "an issue". */
+  const article = (w) => (/^[aeiou]/i.test(w) ? 'an' : 'a');
+  /** The sentence for what a preview says is over the tracker's limit ({ id, name, chars, limit } each); the server's own when it gives one. */
+  const tooLongText = (items, who) => (items || []).map((x) => {
+    if (x && typeof x.message === 'string' && x.message) return x.message;
+    const n = Number(x.chars).toLocaleString('en-US');
+    const lim = Number(x.limit).toLocaleString('en-US');
+    return x.id === '@comment' ? `The comment is ${n} characters; ${who} takes at most ${lim}.`
+      : `The description is ${n} characters; ${who} takes at most ${lim}. Send fewer sections, or send some to a new comment.`;
+  }).join(' ');
   const exportUrl = (f, path = '') => `/api/requirements/${f.seq}/export${path}`;
   const setupUrl = (f, path = '') => `/api/requirements/export-setup/${f.scopeType}/${encodeURIComponent(f.scopeKey)}${path}`;
   const connValue = (c) => `${c.plugin}|${c.sourceId}|${c.profile || ''}`;
@@ -3882,6 +3900,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     // a saved connection that is gone (or none at all): the list leads with "Choose a connection", so picking any one loads
     const connKnown = () => !!st.conn && conns().some((x) => x.value === connValue(st.conn));
     const selOf = (wrap) => wrap.querySelector('select');
+    // the words and the fields of the connection's tracker (its rules), as the setup's tracker row carries them
+    const rulesNow = () => viewRules((trackerNow() || {}).rules);
 
     let c = null;   // the controls, once built
     function build() {
@@ -3900,12 +3920,11 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       };
       c.connFld = exportField('req-setup-conn', 'Connection', c.conn, ' ', 'req-setup-conn-h');
       c.projFld = exportField('req-setup-proj', 'Project', c.proj);
-      body.replaceChildren(
-        c.connFld,
-        h('div', { class: 'req-export-pair' }, c.projFld, exportField('req-setup-type', 'Issue type', c.type)),
-        h('div', { class: 'req-export-pair' },
-          labelsField({ id: 'req-setup-lab', ui: 'setup-lab', labels: st.labels, draft: st.labDraft, onChange: (next) => { st.labels = next; } }),
-          exportField('req-setup-prio', ['Priority ', h('span', { class: 'opt', text: 'optional' })], c.prio)));
+      c.typeFld = exportField('req-setup-type', 'Issue type', c.type);
+      c.labFld = labelsField({ id: 'req-setup-lab', ui: 'setup-lab', labels: st.labels, draft: st.labDraft, onChange: (next) => { st.labels = next; } });
+      c.prioFld = exportField('req-setup-prio', ['Priority ', h('span', { class: 'opt', text: 'optional' })], c.prio);
+      c.pair2 = h('div', { class: 'req-export-pair' }, c.labFld, c.prioFld);
+      body.replaceChildren(c.connFld, h('div', { class: 'req-export-pair' }, c.projFld, c.typeFld), c.pair2);
     }
 
     /** Brings the built controls up to date with `st`, in place. */
@@ -3915,10 +3934,16 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         const known = connKnown();
         syncSelect(selOf(c.conn), known ? conns() : [{ value: '', label: CHOOSE_CONNECTION }, ...conns()], known ? connValue(st.conn) : '');
         c.connFld.querySelector('.hint').textContent = `Connections are added on the Marketplace page: Installed › ${tn} (Advanced mode).`;
-        c.projFld.querySelector('label').textContent = `${tn} project`;
+        const rules = rulesNow();
+        c.projFld.querySelector('label').textContent = `${tn} ${rules.projectWord}`;
         syncSelect(selOf(c.proj), st.projects, st.project);
-        syncSelect(selOf(c.type), st.types, st.type);
+        // a tracker whose issue type is optional offers None first, and no type at all hides the field
+        syncSelect(selOf(c.type), rules.issueTypeOptional ? [{ value: '', label: 'None' }, ...st.types] : st.types, st.type);
+        c.typeFld.hidden = rules.issueTypeOptional && !st.types.length;
         syncSelect(selOf(c.prio), [{ value: '', label: 'None' }, ...st.prios], st.prio || '');
+        c.prioFld.hidden = !rules.priority;
+        c.labFld.hidden = !rules.worcaLabel;
+        c.pair2.hidden = !rules.priority && !rules.worcaLabel;
       }
       save.disabled = st.busy || !st.ready;
       if (focusUi) { const el = card.querySelector(`[data-ui="${focusUi}"]`); if (el && !el.disabled) el.focus(); }
@@ -3942,16 +3967,18 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           if (!live(g) || n !== st.loads) return;
           st.tooOld = r.tooOld === true;
           st.types = r.issueTypes || [];
-          if (!st.types.some((t) => t.value === st.type)) st.type = (st.types.find((t) => t.label === 'Story') || st.types[0] || {}).value || null;
+          const optional = rulesNow().issueTypeOptional;
+          if (optional) { if (!st.type || !st.types.some((t) => t.value === st.type)) st.type = ''; }
+          else if (!st.types.some((t) => t.value === st.type)) st.type = (st.types.find((t) => t.label === 'Story') || st.types[0] || {}).value || null;
         }
-        if (st.project && st.type && !st.tooOld) {
+        if (st.project && st.type && !st.tooOld && rulesNow().priority) {
           const r = await ask({ project: st.project, issueType: st.type });
           if (!live(g) || n !== st.loads) return;
           st.prios = r.priorities || [];
           if (st.prio && !st.prios.some((p) => p.value === st.prio)) st.prio = null;
         }
         if (st.tooOld) alertEl.textContent = `This ${(trackerNow() || {}).name || 'tracker'} is too old for export setup.`;
-        st.ready = !!(st.project && st.type) && !st.tooOld;
+        st.ready = !!(st.project && (st.type || rulesNow().issueTypeOptional)) && !st.tooOld;
         sync();
       } catch (err) {
         if (!live(g) || n !== st.loads) return;
@@ -3965,8 +3992,10 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       st.busy = true;
       sync();
       try {
-        await api('PUT', setupUrl(f), { ...st.conn, project: st.project, projectName: nameIn(st.projects, st.project), issueType: st.type,
-          issueTypeName: nameIn(st.types, st.type), labels: st.labels, priority: st.prio, priorityName: st.prio ? nameIn(st.prios, st.prio) : null });
+        const rules = rulesNow();
+        const prio = rules.priority ? st.prio : null;
+        await api('PUT', setupUrl(f), { ...st.conn, project: st.project, projectName: nameIn(st.projects, st.project), issueType: st.type || '',
+          issueTypeName: st.type ? nameIn(st.types, st.type) : '', labels: rules.worcaLabel ? st.labels : [], priority: prio, priorityName: prio ? nameIn(st.prios, prio) : null });
         importChanged();   // the saved setup is where the import dialog starts (its connection and project)
         if (!live(g)) return;
         st.busy = false;
@@ -4204,7 +4233,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   /** Send what the dialog previewed (D6, D13): "Exporting to <tracker>…" on its status line and its buttons wait; on success
    *  the dialog closes and the page says what happened. A late answer for a dialog that is gone only repaints the feature
    *  when the host still shows it (paintedKey; the frame does that too). */
-  async function sendExport(f, g, { name, body, statusEl, buttons, setBusy, onFail }) {
+  async function sendExport(f, g, { name, body, statusEl, buttons, setBusy, onFail, words = null }) {
     setBusy(true);
     for (const b of buttons) b.disabled = true;
     statusEl.replaceChildren(h('span', { class: 'badge blue', text: `Exporting to ${name}…` }));
@@ -4214,7 +4243,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       statusEl.replaceChildren();
       if (!live(g)) { if (paintedKey === `feature/${f.seq}`) void paint(); return; }
       closeDialog(false);
-      exported(f, res);
+      exported(f, res, words);
     } catch (err) {
       setBusy(false);
       statusEl.replaceChildren();
@@ -4224,9 +4253,16 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   }
   /** After an export: "Created SHOP-123" (or Updated, Commented on) on the header's status line, the page from the answer,
    *  the focus on the chip (else on Export ▾). Another feature on screen keeps its paint. */
-  function exported(f, res) {
+  function exported(f, res, words = null) {
     const verb = { created: 'Created', new: 'Created', updated: 'Updated', commented: 'Commented on' }[res.action] || 'Exported';
-    exportDone = { seq: f.seq, text: `${verb} ${res.key}` };
+    // what the tracker did not do, as the answer says it: a comment that was not posted, values the tracker left out (its token cannot set them)
+    const { who = 'The tracker', ticket = 'ticket' } = words || {};
+    const notes = [];
+    if (res.commentFailed) notes.push(`The ${ticket} was updated, but the comment was not posted: ${res.commentFailed.message}`);
+    if (Array.isArray(res.notApplied) && res.notApplied.length) {
+      notes.push(`${who} did not apply: ${res.notApplied.map((x) => (x && typeof x === 'object' ? x.name || x.id : x)).join(', ')}. The token may lack push access.`);
+    }
+    exportDone = { seq: f.seq, text: `${verb} ${res.key}`, note: notes.join(' ') };
     if (seqShown !== f.seq) return;
     paintNo += 1;   // a fetch already under way would paint the feature as it was before the export
     if (res.feature) { paintFeature(res.feature, res.turns || []); paintedKey = `feature/${seqShown}`; }
@@ -4284,7 +4320,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const st = { issueType: undefined, issueTypeName: null, labels: null, priority: undefined, priorityName: null,
       types: null, prios: null, choicesFor: null, labDraft: labelDraft(),
       conn: null, project: undefined, projectName: null, projects: null, trackers: null,
-      pasted: null, read: null, readKey: null, mapping: {}, picked: {}, values: {}, refused: [], remember: false };
+      pasted: null, read: null, readKey: null, mapping: {}, picked: {}, values: {}, refused: [], remember: false,
+      title: undefined, set: {} };   // title: the new issue's, once read (a tracker with an editable one); set: the settable pickers' values
     let data = null; let busy = false; let n = 0; let choicesN = 0; let readN = 0; let linkN = 0; let whereN = 0;
     let forceNow = force; let settled = true; let reading = false; let staleLeft = 1;
     let shown = null;   // the last preview that loaded: what a re-read of the fields is for, after a later one failed
@@ -4299,30 +4336,32 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const onlyHint = h('span', { class: 'hint', text: `Only what you see here is sent to ${name}.` });
     // the ticket this feature follows, or the link to one to follow
     const linkIn = h('input', { type: 'text', id: 'req-exp-link', 'data-ui': 'export-link', autocomplete: 'off', 'aria-describedby': 'req-exp-link-h',
-      ...(own ? { readonly: true } : { placeholder: 'Paste a ticket link' }) });
+      ...(own ? { readonly: true } : { placeholder: 'Paste a ticket link' }) });   // the words come with the preview (its tracker's rules)
     if (own) linkIn.value = own.url || own.key;
     const linkMsg = h('p', { class: 'form-msg err req-export-linkmsg', 'aria-live': 'polite' });   // not role=alert: the dialog's own alert line is the first one
     const linkChoices = h('div', { class: 'req-export-linkchoices', role: 'group', 'aria-label': 'Connections that own this link', hidden: true });
     const createBtn = own ? null : h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'export-create-new', 'aria-pressed': 'true',
       onclick: () => { if (!busy) dropLink(); } }, 'Create a new issue');
-    const linkEl = h('div', { class: 'field req-export-fld req-export-linkbox' },
-      h('label', { for: 'req-exp-link' }, own ? `${own.key} · the ticket this feature follows` : 'Existing ticket'), linkIn,
-      h('p', { class: 'hint', id: 'req-exp-link-h', text: own ? 'The link stays with this feature. Forget the link first to follow another ticket.'
-        : 'Paste a link to update that ticket, or leave this empty to create a new issue.' }),
-      createBtn, linkMsg, linkChoices);
+    const linkLabel = h('label', { for: 'req-exp-link' }, own ? `${own.key} · the ticket this feature follows` : 'Existing ticket');
+    const linkHint = h('p', { class: 'hint', id: 'req-exp-link-h', text: own ? 'The link stays with this feature. Forget the link first to follow another ticket.'
+      : 'Paste a link to update that ticket, or leave this empty to create a new issue.' });
+    const linkEl = h('div', { class: 'field req-export-fld req-export-linkbox' }, linkLabel, linkIn, linkHint, createBtn, linkMsg, linkChoices);
     const mapEl = h('div', { class: 'req-export-map', role: 'group', 'aria-labelledby': 'req-exp-map-h', hidden: true },
       h('h3', { id: 'req-exp-map-h', text: 'Where each part goes' }));
     const needEl = h('div', { class: 'req-export-needs', role: 'group', 'aria-labelledby': 'req-exp-need-h', hidden: true });
+    const pickersEl = h('div', { class: 'req-export-pickers', hidden: true });   // the settable fields, under the Fields heading
+    const readFailedEl = h('p', { class: 'hint', 'data-ui': 'export-read-failed', hidden: true });
     const rem = makeSwitch(document, { label: 'Remember this for next time', rowClass: 'req-export-remember', data: { ui: 'export-remember' } });
     rem.input.addEventListener('change', () => { st.remember = rem.input.checked; });
     const rememberEl = rem.row;
     rememberEl.hidden = true;
     const grid = h('div', { class: 'req-export-grid', hidden: true },
       h('div', { class: 'req-export-col', role: 'group', 'aria-labelledby': 'req-exp-fields-h' }, h('h3', { id: 'req-exp-fields-h', text: 'Fields' }),
-        linkEl, fieldsEl, mapEl, needEl, rememberEl),
+        linkEl, fieldsEl, pickersEl, readFailedEl, mapEl, needEl, rememberEl),
       h('div', { class: 'req-export-col', role: 'group', 'aria-labelledby': 'req-exp-desc-h' },
         descHead, desc, more));
     const box = stateBox();
+    const tooLongEl = h('p', { class: 'form-msg err req-export-toolong', 'data-ui': 'export-toolong', hidden: true });   // what is over the tracker's limit
     const statusEl = h('p', { class: 'req-export-status', role: 'status' });
     const cancel = h('button', { type: 'button', class: 'btn', 'data-ui': 'export-cancel', onclick: () => { if (!busy) closeDialog(true); } }, 'Cancel');
     const go = h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'export-go', disabled: true });
@@ -4336,7 +4375,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       h('p', { class: 'hint req-export-sub', text: `${f.id} · ${f.title}` }),
       lead,
       grid,
-      ...box.top,
+      tooLongEl, ...box.top,
       h('div', { class: 'req-export-foot' }, onlyHint, statusEl,
         h('div', { class: 'req-dlg-btns' }, cancel, go), box.hint));   // board 29 (1): the note under Cancel and Try again
     openModal(card, { trigger, first: title, canClose: () => !busy, page: true });
@@ -4346,6 +4385,19 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     go.textContent = goLabel();
 
     const baseConn = () => (data && data.fields && data.fields.conn) || null;
+    /** The issue type a preview names: none ('') for a tracker where it is optional and nothing is chosen. */
+    const typeOf = (fl) => (fl.issueType && fl.issueType.value) || '';
+    /** The tracker's rules, from the preview that came first (the fields read may fail; the rules do not depend on it). */
+    const rulesNow = () => viewRules(((data || shown) || {}).rules);
+    /** The tracker's name in its own sentences: "GitHub" for a source that names itself, else the connection's. */
+    const whoNow = () => rulesNow().shortName || name;
+    const readOk = () => !!st.read && !st.read.readFailed;
+    /** The title of a new issue is edited (D10) once the lists are read: the Title input then replaces the read-only Summary row. */
+    const titleShown = () => curMode === 'create' && rulesNow().editableTitle && readOk() && typeof st.title === 'string';
+    /** The settable fields (labels, assignees, milestone, issue type) of the last read, none when it failed. */
+    const settableOf = () => (readOk() && Array.isArray(st.read.settable) ? st.read.settable : []);
+    /** What a preview of what is over the tracker's limit says (the preview answer's tooLong). */
+    const overLimit = () => tooLongText((data && data.tooLong) || [], whoNow());
     /** What the person gave for the fields Jira needs and for the ones it refused, as the server takes it: { id: text | number | [text] }. */
     function extraOf() {
       const ids = [...needList().map((x) => x.id), ...st.refused.map((x) => x.id)];
@@ -4367,18 +4419,19 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const mappingOf = () => Object.fromEntries(Object.entries(st.mapping).filter(([, to]) => to !== 'description'));
     const bodyOf = () => {
       const map = mappingOf();
-      const extra = extraOf();
+      const extra = { ...extraOf(), ...changedValues(settableOf(), st.set) };
       return { mode: curMode, ...(reason ? { reason } : {}),
         ...(curMode === 'create' && st.conn ? { connection: st.conn } : {}),
         ...(curMode === 'create' && st.project !== undefined ? { project: st.project, projectName: st.projectName } : {}),
         ...(curMode === 'update' && st.pasted ? { link: { url: st.pasted.url, plugin: st.pasted.plugin, sourceId: st.pasted.sourceId, profile: st.pasted.profile } } : {}),
         ...(st.issueType !== undefined ? { issueType: st.issueType, issueTypeName: st.issueTypeName } : {}),
         ...(st.labels ? { labels: st.labels } : {}),
+        ...(curMode === 'create' && rulesNow().editableTitle && typeof st.title === 'string' ? { title: st.title.trim() } : {}),
         ...(st.priority !== undefined ? { priority: st.priority, priorityName: st.priorityName } : {}),
         ...(Object.keys(map).length ? { mapping: map } : {}), ...(Object.keys(extra).length ? { extra } : {}) };
     };
     // I4: Send waits only for the kinds a person can fill; an unknown kind never blocks
-    const sendable = () => !reading && canSend({ needed: needList(), values: st.values });
+    const sendable = () => !reading && canSend({ needed: needList(), values: st.values }) && !(titleShown() && !st.title.trim()) && !overLimit();
     const gate = () => { if (data && !go.hidden && !busy && settled) go.disabled = !sendable(); };
     go.addEventListener('click', () => { if (busy) return; if (data) void run(); else void load(); });
     const ctx = { f, g, name, key, reason, trigger, setBusy: (b) => { busy = b; },
@@ -4393,7 +4446,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       if (staleLeft <= 0) return;
       staleLeft -= 1;
       Object.assign(st, { read: null, readKey: null, mapping: {} });
-      needSig = null; mapSig = null;
+      needSig = null; mapSig = null; pickSig = null;
       const started = await ensureRead();
       if (!started && live(g)) void load({ keep: true });
     }
@@ -4457,11 +4510,12 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         st.trackers = [];
         try { const r = await api('GET', setupUrl(f)); if (live(g)) { st.trackers = r.trackers || []; fill(); } } catch { /* one connection: no choice */ }
       }
-      if (st.choicesFor === `${connValue(fl.conn)}|${fl.project.value}|${fl.issueType.value}`) return;
-      st.choicesFor = `${connValue(fl.conn)}|${fl.project.value}|${fl.issueType.value}`;
+      const typeValue = typeOf(fl);
+      if (st.choicesFor === `${connValue(fl.conn)}|${fl.project.value}|${typeValue}`) return;
+      st.choicesFor = `${connValue(fl.conn)}|${fl.project.value}|${typeValue}`;
       const k = ++choicesN;
       try {
-        const r = await api('POST', setupUrl(f, '/options'), { ...fl.conn, project: fl.project.value, issueType: fl.issueType.value });
+        const r = await api('POST', setupUrl(f, '/options'), { ...fl.conn, project: fl.project.value, ...(typeValue ? { issueType: typeValue } : {}) });
         if (!live(g) || k !== choicesN || !data) return;
         st.types = r.issueTypes || [];
         st.prios = r.priorities || [];
@@ -4478,7 +4532,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       const now = data || shown;
       const fl = now && now.fields;
       if (!fl || !fl.conn) return false;
-      const target = curMode === 'create' ? { mode: 'new', project: fl.project.value, issueType: fl.issueType.value } : { mode: 'existing', key: now.key };
+      const target = curMode === 'create' ? { mode: 'new', project: fl.project.value, issueType: typeOf(fl) } : { mode: 'existing', key: now.key };
       if (target.mode === 'existing' && !target.key) return false;
       const rk = JSON.stringify([connValue(fl.conn), target]);
       if (st.readKey === rk) return false;
@@ -4490,17 +4544,27 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         if (!live(g) || k !== readN) return false;
         reading = false;
         st.read = r;
-        st.mapping = r.readFailed ? {} : defaultMapping(r.sections || [], { ...((r.remembered && r.remembered.map) || {}), ...st.picked }, r.targets || []);
+        st.mapping = r.readFailed ? {} : defaultMapping(r.sections || [], { ...((r.remembered && r.remembered.map) || {}), ...st.picked }, r.targets || [], pseudoOf(r.sectionTargets));
+        st.set = r.readFailed ? {} : settableDefaults(r.settable, r.remembered && r.remembered.values, curMode === 'create' ? 'new' : 'existing');
+        if (r.readFailed) st.title = undefined;   // the feature's own title goes, as the server has it
+        else if (st.title === undefined && typeof r.title === 'string') st.title = r.title;   // an edited one stays across a repository change
         drawMap();
+        drawPickers();
         drawNeeds();
+        fillLead();
         gate();
-        if (Object.keys(mappingOf()).length) { void load({ keep: true }); return true; }   // the preview shows the remembered mapping
+        // the preview shows the remembered mapping and values
+        if (Object.keys(mappingOf()).length || Object.keys(changedValues(settableOf(), st.set)).length) { void load({ keep: true }); return true; }
         return false;
       } catch {
         if (!live(g) || k !== readN) return false;
         reading = false;
         st.read = null;
         st.readKey = null;   // the next preview asks again; until then the whole spec goes to Description
+        st.title = undefined;
+        drawPickers();
+        drawNeeds();
+        fillLead();
         gate();
         return false;
       }
@@ -4531,8 +4595,10 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         if (!live(g) || k !== whereN) return;
         const types = r.issueTypes || [];
         const type = types.find((t) => t.label === 'Story') || types[0];
+        const none = rulesNow().issueTypeOptional;   // no type until one is chosen: another repository's is not this one's
         resetFields();
-        Object.assign(st, { conn, project, projectName: label, types, issueType: type ? type.value : undefined, issueTypeName: type ? type.label : null, choicesFor: null });
+        Object.assign(st, { conn, project, projectName: label, types, issueType: none ? '' : type ? type.value : undefined, issueTypeName: !none && type ? type.label : null,
+          choicesFor: null });
         void load();
       } catch (err) { if (live(g) && k === whereN) box.show(errText(err)); }
     }
@@ -4556,9 +4622,9 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         } }),
         type: exportSelect({ id: 'req-exp-type', ui: 'export-type', list: [], value: null, onchange: (e) => {
           const o = c.types.find((x) => x.value === e.currentTarget.value);
-          if (!o) return;
+          if (!o) return;   // None (an optional type) is an entry of the list: value '', no name
           resetFields();
-          st.issueType = o.value; st.issueTypeName = o.label;
+          st.issueType = o.value; st.issueTypeName = o.value ? o.label : null;
           void load();
         } }),
         prio: exportSelect({ id: 'req-exp-prio', ui: 'export-prio', list: [], value: '', onchange: (e) => {
@@ -4570,8 +4636,10 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       c.connFld = exportField('req-exp-conn', 'Connection', c.conn);
       c.projSel.hidden = true;
       c.projFld = exportField('req-exp-proj', 'Project', [c.proj, c.projSel], ' ');
-      fieldsEl.replaceChildren(c.connFld, c.projFld, exportField('req-exp-type', 'Issue type', c.type), exportField(null, 'Summary', c.summary, "The feature's title"),
-        c.lab, exportField('req-exp-prio', 'Priority', c.prio));
+      c.typeFld = exportField('req-exp-type', 'Issue type', c.type);
+      c.sumFld = exportField(null, 'Summary', c.summary, "The feature's title");
+      c.prioFld = exportField('req-exp-prio', 'Priority', c.prio);
+      fieldsEl.replaceChildren(c.connFld, c.projFld, c.typeFld, c.sumFld, c.lab, c.prioFld);
     }
     /** The field of a Jira input the person fills: a select, a text box, a number or a date, by its kind. */
     function inputFor(spec, fieldId, id, ui, labelId) {
@@ -4606,12 +4674,24 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     /** "Jira needs these": the required fields no section fills, each with the input its kind has and the default Jira names; the
      *  fields Jira refused follow, each with its message. Redrawn only when the list changes, so a value being typed stays. */
     let needSig = null;
+    let pickSig = null;
+    /** The Title input of a new issue (a tracker where it can be edited), pre-filled from the read: Send waits while it is empty. */
+    function titleRow() {
+      const id = 'req-exp-need-title';
+      const input = h('input', { id, type: 'text', 'data-ui': 'export-need-title', maxlength: '256', 'aria-labelledby': `${id}-l` });
+      input.value = st.title;
+      input.addEventListener('input', () => { st.title = input.value; gate(); });
+      input.addEventListener('change', () => { st.title = input.value; if (st.title.trim()) void load({ keep: true }); });   // the title is part of what the hash covers
+      return h('div', { class: 'field req-export-fld' }, h('span', { class: 'req-export-fl', id: `${id}-l`, text: 'Title' }), input);
+    }
     function drawNeeds() {
       const list = needList();
       const listed = new Set(list.map((x) => x.id));
-      const refused = st.refused.filter((x) => !listed.has(x.id));   // a required field Jira refused too is its own row, with its message below
-      const sig = JSON.stringify([list.map((x) => x.id), refused.map((x) => [x.id, x.message]), (st.read || {}).projectUrl || null]);
-      if (sig === needSig) return;
+      const pickers = new Set(settableOf().map((x) => x.id));
+      const refused = st.refused.filter((x) => !listed.has(x.id) && !pickers.has(x.id));   // a required field Jira refused too is its own row, with its message below
+      const titled = titleShown();
+      const sig = JSON.stringify([list.map((x) => x.id), refused.map((x) => [x.id, x.message]), (st.read || {}).projectUrl || null, titled, whoNow()]);
+      if (sig === needSig) { syncRows(); return; }
       needSig = sig;
       for (const x of list) {
         if (st.values[x.id] === undefined && x.default != null) st.values[x.id] = x.multi ? [].concat(x.default) : [].concat(x.default)[0];
@@ -4626,11 +4706,60 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       });
       const again = refused.map((x) => (x.input
         ? needField({ id: x.id, name: x.name }, { spec: x.input.type === 'link' ? { type: 'text' } : x.input, message: x.message })
-        : h('div', { class: 'field req-export-fld' }, h('span', { class: 'req-export-fl', text: x.name }),   // Worca fills it itself: the message alone
-          h('p', { class: 'form-msg err req-export-refmsg', 'data-ui': `export-refused-${x.id}`, text: x.message }))));
-      needEl.replaceChildren(h('h3', { id: 'req-exp-need-h', text: list.length ? `${name} needs these` : `${name} refused these` }),
-        ...(list.length ? rows : []), ...(refused.length && list.length ? [h('h3', { text: `${name} refused these` })] : []), ...again);
-      needEl.hidden = !(list.length || refused.length);
+        : h('div', { class: 'field req-export-fld' }, x.name ? h('span', { class: 'req-export-fl', text: x.name }) : null,   // Worca fills it itself, or no field is named: the message alone
+          h('p', { class: 'form-msg err req-export-refmsg', 'data-ui': `export-refused-${x.id ?? 'general'}`, text: x.message }))));
+      const lead = titled || list.length;
+      needEl.replaceChildren(h('h3', { id: 'req-exp-need-h', text: lead ? `${whoNow()} needs these` : `${whoNow()} refused these` }),
+        ...(titled ? [titleRow()] : []), ...(list.length ? rows : []), ...(refused.length && lead ? [h('h3', { text: `${whoNow()} refused these` })] : []), ...again);
+      needEl.hidden = !(lead || refused.length);
+      syncRows();
+    }
+    /** The Summary row gives way to the Title input; the pickers follow the read. */
+    function syncRows() {
+      if (c) c.sumFld.hidden = titleShown();
+    }
+    const pickSels = new Map();   // field id → its select, as drawn
+    /** Each picker shows what st.set holds, which is what the send carries (I5). */
+    function syncPicked() {
+      for (const [id, sel] of pickSels) {
+        const now = [].concat(st.set[id] == null ? [] : st.set[id]).map(String);
+        for (const o of sel.options) o.selected = now.includes(o.value);
+        if (!sel.multiple && !now.length) sel.value = '';
+      }
+    }
+    /** The settable fields (labels, assignees, milestone, issue type) as pickers, from the last read; a refusal's message sits under its picker. Redrawn
+     *  only when the lists or the messages change, so a choice being made stays. */
+    function drawPickers() {
+      const list = settableOf();
+      const msgs = st.refused.filter((x) => list.some((f) => f.id === x.id));
+      const sig = JSON.stringify([list.map((f) => [f.id, f.name, f.multi, f.allowed]), msgs.map((x) => [x.id, x.message])]);
+      pickersEl.hidden = !list.length;
+      if (sig === pickSig) { syncPicked(); return; }   // the lists are as drawn, but st.set may have changed under them
+      pickSig = sig;
+      pickSels.clear();
+      pickersEl.replaceChildren(...list.map((f) => {
+        const id = `req-exp-pick-${f.id}`;
+        const msg = msgs.find((x) => x.id === f.id);
+        const opts = (f.allowed || []).map((a) => (a && typeof a === 'object' ? { value: String(a.value), label: String(a.label ?? a.value) } : { value: String(a), label: String(a) }));
+        const sel = h('select', { id, 'data-ui': `export-pick-${f.id}`, multiple: f.multi || null, 'aria-describedby': msg ? `${id}-m` : null },
+          ...(f.multi ? [] : [h('option', { value: '', text: 'None' })]), ...opts.map((o) => h('option', { value: o.value, text: o.label })));
+        pickSels.set(f.id, sel);
+        syncPicked();
+        sel.addEventListener('change', () => {
+          st.set[f.id] = f.multi ? [...sel.selectedOptions].map((o) => o.value) : sel.value;
+          void load({ keep: true });   // the values are part of what the preview's hash covers
+        });
+        return h('div', { class: 'field req-export-fld' }, h('label', { for: id }, f.name), h('div', { class: 'select-wrap' }, sel),
+          msg ? h('p', { class: 'form-msg err req-export-refmsg', id: `${id}-m`, text: msg.message }) : null);
+      }));
+    }
+    /** The lead sentence: what this export creates or updates, and what can be chosen for it. */
+    function fillLead() {
+      if (!data) return;
+      const rules = rulesNow();
+      const names = settableOf().map((x) => x.name.toLowerCase());
+      const offer = rules.worcaLabel || rules.priority ? 'Change the issue type, labels or priority for this export.' : names.length ? `Pick ${joinAnd(names)} below.` : '';
+      lead.textContent = `This is the ${rules.ticketWord} Worca will ${curMode === 'update' ? 'update' : 'create'} in ${data.fields.project.value}.${offer ? ` ${offer}` : ''}`;
     }
     /** A Jira field for each section of the spec (Description by default), once the fields were read. */
     let mapSig = null;
@@ -4640,8 +4769,10 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       const show = !!r && !r.readFailed && (r.sections || []).length > 0;
       mapEl.hidden = !show;
       rememberEl.hidden = !(r && !r.readFailed);
+      readFailedEl.hidden = !(r && r.readFailed);
+      readFailedEl.textContent = `Worca could not read the ${rulesNow().projectWord}'s lists, so the whole spec goes to the description.`;
       if (!show) return;
-      const list = [{ value: 'description', label: 'Description' }, ...(r.targets || []).filter((t) => t.id !== 'description').map((t) => ({ value: t.id, label: t.name }))];
+      const list = sectionTargetOptions(r.targets, r.sectionTargets);
       const sig = JSON.stringify([r.sections.map((s) => s.key), list]);
       if (sig !== mapSig) {
         mapSig = sig;
@@ -4658,24 +4789,49 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         }));
       }
       for (const [k, sel] of mapSels) syncSelect(sel, list, st.mapping[k] || 'description');
-      rememberEl.querySelector('.switch-label').textContent = `Remember this for ${(data && data.fields && data.fields.project.label) || name} tickets`;
+      rememberEl.querySelector('.switch-label').textContent = `Remember this for ${(data && data.fields && data.fields.project.label) || name} ${pluralOf(rulesNow().ticketWord)}`;
     }
     /** 409 refused: each refused field is an input with Jira's message under it; the next Send carries what is typed. */
     function showRefused(err) {
-      st.refused = refusedInputs((err.data || {}).fields, st.read, { priority: !!(data && data.fields && data.fields.priority), mapped: mappingOf() });
+      const refusals = (err.data || {}).fields;
+      const before = JSON.stringify(st.set);
+      freshLists(refusals);
+      st.refused = refusedInputs(refusals, st.read, { priority: !!(data && data.fields && data.fields.priority), mapped: mappingOf() });
       needSig = null;
+      pickSig = null;
       drawNeeds();
+      drawPickers();
       box.show(errText(err));
       go.disabled = false;
-      const first = needEl.querySelector('input, select, textarea');
+      if (JSON.stringify(st.set) !== before) void load({ keep: true });   // a value dropped from the fresh lists is not what the last preview's hash covers
+      const own = st.refused.find((x) => settableOf().some((f) => f.id === x.id));
+      const first = (own && pickersEl.querySelector(`[data-ui="export-pick-${own.id}"]`)) || needEl.querySelector('input:not([data-ui="export-need-title"]), select, textarea');
       if (first) first.focus();
+    }
+    /** A refusal carries the tracker's lists as they are now: a picker shows them, and drops a chosen value that is gone from them (a deleted label). */
+    function freshLists(refusals) {
+      for (const x of refusals || []) {
+        const f = settableOf().find((y) => y.id === x.id);
+        if (!f || !Array.isArray(x.allowed)) continue;
+        f.allowed = x.allowed;
+        const now = new Set(x.allowed.map((a) => String(a && typeof a === 'object' ? a.value : a)));
+        const v = st.set[f.id];
+        if (f.multi) st.set[f.id] = (v || []).filter((a) => now.has(String(a)));
+        else if (v !== '' && !now.has(String(v))) st.set[f.id] = f.current == null ? '' : f.current;
+      }
     }
     /** Brings the fields and the description up to date with the preview, in place. */
     function fill() {
       const fl = data.fields;
       if (!c) build();
       const active = card.contains(document.activeElement) ? document.activeElement : null;
-      lead.textContent = `This is the ticket Worca will ${curMode === 'update' ? 'update' : 'create'} in ${fl.project.value}. Change the issue type, labels or priority for this export.`;
+      const rules = rulesNow();
+      const tw = rules.ticketWord;
+      fillLead();
+      linkIn.placeholder = `Paste ${article(tw)} ${tw} link`;
+      linkLabel.textContent = own ? `${own.key} · the ${tw} this feature follows` : `Existing ${tw}`;
+      linkHint.textContent = own ? `The link stays with this feature. Forget the link first to follow another ${tw}.`
+        : `Paste a link to update that ${tw}, or leave this empty to create a new issue.`;
       const choose = curMode === 'create' && !own && !st.pasted;
       const cl = conns();
       c.connFld.hidden = !(choose && cl.length > 1);
@@ -4687,19 +4843,26 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       c.proj.textContent = fl.project.label;
       c.projFld.querySelector('.hint').textContent = `Saved in the export setup · ${fl.connection}`;
       c.summary.textContent = fl.summary;
-      c.types = withNow(st.types || [], fl.issueType);
+      // a tracker whose issue type is optional offers None first, and a repository without types hides the field
+      c.types = rules.issueTypeOptional ? [{ value: '', label: 'None' }, ...(st.types || [])] : withNow(st.types || [], fl.issueType);
+      c.typeFld.hidden = rules.issueTypeOptional && !(st.types || []).length && !typeOf(fl);
       c.prios = [{ value: '', label: 'None' }, ...withNow(st.prios || [], fl.priority)];
-      syncSelect(selOf(c.type), c.types, fl.issueType.value);
+      c.prioFld.hidden = !rules.priority;
+      syncSelect(selOf(c.type), c.types, typeOf(fl));
       syncSelect(selOf(c.prio), c.prios, fl.priority ? fl.priority.value : '');
-      // the Labels field is rebuilt only when the server's labels change; a label being typed survives it (labDraft)
-      const sig = JSON.stringify(fl.labels);
+      // the Labels field is rebuilt only when the server's labels change; a label being typed survives it (labDraft). A tracker with no fixed label
+      // has none: its labels are a picker of the repository's own.
+      const sig = rules.worcaLabel ? JSON.stringify(fl.labels) : 'off';
       if (sig !== labSig) {
         labSig = sig;
-        const lab = labelsField({ id: 'req-exp-lab', ui: 'export-lab', labels: fl.labels.filter((l) => l !== fl.fixedLabel), fixed: fl.fixedLabel,
-          draft: st.labDraft, onChange: (next) => { st.labels = next; void load(); } });
+        const lab = rules.worcaLabel ? labelsField({ id: 'req-exp-lab', ui: 'export-lab', labels: fl.labels.filter((l) => l !== fl.fixedLabel), fixed: fl.fixedLabel,
+          draft: st.labDraft, onChange: (next) => { st.labels = next; void load(); } }) : h('div', { hidden: true });
         c.lab.replaceWith(lab);
         c.lab = lab;
       }
+      const over = overLimit();
+      tooLongEl.textContent = over;
+      tooLongEl.hidden = !over;
       // what goes to each Jira field: Description alone as the setup's one place; the fields a mapping fills after it
       const sends = Array.isArray(data.sends) && data.sends.length ? data.sends : [{ id: 'description', name: 'Description', text: data.ticket.description }];
       const dsig = JSON.stringify(sends);
@@ -4707,7 +4870,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         descSig = dsig;
         const named = sends.length > 1 || sends[0].id !== 'description';
         desc.replaceChildren(...sends.map((s) => h('div', { class: 'req-export-send', 'data-send': s.id },
-          named ? h('p', { class: 'req-export-sendhead', text: `→ ${s.name}` }) : null, ...mdBlocks(s.text))));
+          named && !s.cleared ? h('p', { class: 'req-export-sendhead', text: `→ ${s.name}` }) : null,
+          ...(s.cleared ? [h('p', { text: `${s.name}: None (removed from the ${rules.ticketWord})` })] : mdBlocks(s.text)))));
         descHead.textContent = named ? `What ${name} will show` : `Description, as ${name} will show it`;
       }
       if (createBtn) createBtn.setAttribute('aria-pressed', String(curMode === 'create'));
@@ -4765,10 +4929,10 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     /** What was read, mapped and typed for the old target: nothing of it carries over to another project, issue type or connection (the server
      *  would answer stale for a field the new one lacks, and the dialog would ask again forever). */
     function resetFields() {
-      Object.assign(st, { read: null, readKey: null, mapping: {}, picked: {}, refused: [], values: {} });
+      Object.assign(st, { read: null, readKey: null, mapping: {}, picked: {}, refused: [], values: {}, set: {} });   // the edited title stays: it is the feature's
       readN += 1; reading = false; staleLeft = 1;   // a read still in flight is for the old target: its answer is dropped
-      needSig = null; mapSig = null;
-      mapEl.hidden = true; needEl.hidden = true; rememberEl.hidden = true;
+      needSig = null; mapSig = null; pickSig = null;
+      mapEl.hidden = true; needEl.hidden = true; rememberEl.hidden = true; pickersEl.hidden = true; readFailedEl.hidden = true;
     }
     if (!own) {
       linkIn.addEventListener('change', () => { void followLink(); });
@@ -4777,7 +4941,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     function run() {
       if (busy || !data) return undefined;
       box.clear();
-      return sendExport(f, g, { name, statusEl, buttons: [go, cancel], setBusy: ctx.setBusy,
+      return sendExport(f, g, { name, statusEl, buttons: [go, cancel], setBusy: ctx.setBusy, words: { who: whoNow(), ticket: rulesNow().ticketWord },
         body: { ...bodyOf(), previewHash: data.previewHash, ...(forceNow ? { force: true } : {}), ...(st.remember ? { remember: true } : {}) },
         onFail: (err) => sendFailed(box, err, ctx, g, showEdited) });
     }
@@ -4835,6 +4999,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     function render() {
       const L = data.link;
       const changed = data.changes.length > 0;
+      const withComment = viewRules(data.rules).sectionTargets.includes('comment');   // the tracker puts what changed in a comment
       // A6.1 D11: an imported link says so: until the first export the dialog is about the import, then A6's with "was imported on"
       const imported = L.origin === IMPORT_ORIGIN;
       const first = imported && L.sinceImport;
@@ -4853,8 +5018,9 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         return;
       }
       modes.replaceChildren(
-        option('update', `Update ${L.key}`, first ? `Rewrites its summary, description and fields. Its description was written in ${name}; ${name} keeps the old text in the ticket's history.`
-          : 'Rewrites its summary, description and fields.'),
+        option('update', `Update ${L.key}`, withComment ? 'Replaces its description with the sections you choose and adds a comment saying what changed.'
+          : first ? `Rewrites its summary, description and fields. Its description was written in ${name}; ${name} keeps the old text in the ticket's history.`
+            : 'Rewrites its summary, description and fields.'),
         option('comment', `Add a comment to ${L.key}`, first ? 'Lists what changed since the import. The description stays.'
           : 'Lists what changed since the last export. The description stays.', !changed));
       modes.hidden = false;
@@ -4911,6 +5077,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const statusEl = h('p', { class: 'req-export-status', role: 'status' });
     // hidden until the first comment arrives (a first load that fails shows no empty box)
     const body = h('div', { class: 'req-export-desc req-export-comment', tabindex: '0', role: 'region', 'aria-label': 'Comment preview', hidden: true });
+    const tooLongEl = h('p', { class: 'form-msg err req-export-toolong', 'data-ui': 'export-toolong', hidden: true });   // a comment over the tracker's limit
     const back = h('button', { type: 'button', class: 'btn', 'data-ui': 'comment-back', onclick: () => { if (!busy) openAgain(f, { reason, trigger }); } }, 'Back');
     const add = h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'comment-add', disabled: true }, 'Add comment');
     const title = h('h2', { id: 'req-cm-title', tabindex: '-1', text: `Comment on ${linkKey}` });
@@ -4918,7 +5085,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       backButton(f),
       title,
       h('p', { class: 'req-dlg-lead', text: `This comment is added to ${linkKey}. Its description and fields stay as they are.` }),
-      body, ...box.top,
+      body, tooLongEl, ...box.top,
       h('div', { class: 'req-export-foot' }, h('span', { class: 'hint', text: `Only what you see here is sent to ${name}.` }), statusEl,
         h('div', { class: 'req-dlg-btns' }, back, add), box.hint));   // board 29: the note under the buttons
     openModal(card, { trigger, first: title, canClose: () => !busy, page: true });
@@ -4937,7 +5104,10 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         if (!keep) box.clear();
         add.hidden = false;
         add.textContent = 'Add comment';
-        add.disabled = false;
+        const over = tooLongText(d.tooLong, viewRules(d.rules).shortName || name);
+        tooLongEl.textContent = over;
+        tooLongEl.hidden = !over;
+        add.disabled = !!over;   // a comment the tracker would refuse is not sent
         body.replaceChildren(...mdBlocks(d.comment));
         body.hidden = false;
         if (d.gone) { add.hidden = true; showFailure(box, goneError(linkKey, name), ctx); }
@@ -4977,10 +5147,13 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   function exportDoneLine(f) {
     if (!xOf(f) || (!xOf(f).tracker && !linkOf(f))) return null;
     if (!exportDoneEl) exportDoneEl = h('p', { class: 'req-export-done', role: 'status' });
-    const want = exportDone && exportDone.seq === f.seq ? exportDone.text : '';
-    if (exportDoneEl.dataset.text !== want) {
-      exportDoneEl.dataset.text = want;
-      exportDoneEl.replaceChildren(...(want ? [icon(ICONS.check, { size: 14, width: 2.4 }), want] : []));
+    const here = exportDone && exportDone.seq === f.seq ? exportDone : null;
+    const want = here ? here.text : '';
+    const note = (here && here.note) || '';
+    if (exportDoneEl.dataset.text !== `${want}\n${note}`) {
+      exportDoneEl.dataset.text = `${want}\n${note}`;
+      exportDoneEl.replaceChildren(...(want ? [icon(ICONS.check, { size: 14, width: 2.4 }), want] : []),
+        ...(note ? [h('span', { class: 'hint req-export-donenote', 'data-ui': 'export-notice', text: ` ${note}` })] : []));
     }
     return exportDoneEl;
   }
@@ -5036,23 +5209,43 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   const firstTarget = () => (targets.projects.length ? { scopeType: 'project', scopeKey: targets.projects[0].key }
     : targets.workspaces.length ? { scopeType: 'workspace', scopeKey: targets.workspaces[0].id } : null);
   const SEARCH_MS = 300;
-  const pastedKeyOf = (v) => {
-    const s = String(v || '').trim();
-    if (/^[A-Z][A-Z0-9_]*-\d+$/i.test(s)) return s.toUpperCase();
-    const m = /(?:\/browse\/|[?&]selectedIssue=)([A-Z][A-Z0-9_]*-\d+)\b/i.exec(s);
-    return m ? m[1].toUpperCase() : null;
-  };
   /** An import route's refusal: a gone ticket answers 404 with `gone` and its own sentence, which is not the flag's 404. */
   const importErr = (err) => (err && err.data && err.data.gone && typeof err.data.error === 'string' ? err.data.error : errText(err));
   const sameConnUi = (a, b) => !!a && !!b && a.plugin === b.plugin && a.sourceId === b.sourceId && (a.profile || null) === (b.profile || null);
+  /** The source a pick's connection belongs to (one entry of the import view's sources). */
+  const pickSource = (st) => (st && st.info && st.conn ? (st.info.sources || []).find((x) => x.plugin === st.conn.plugin && x.sourceId === st.conn.sourceId) : null) || null;
   /** The tracker's name for a pick's connection (its source's displayName). */
-  const pickTracker = (st) => {
-    const src = st && st.info && st.conn ? (st.info.sources || []).find((x) => x.plugin === st.conn.plugin && x.sourceId === st.conn.sourceId) : null;
-    return (src && src.name) || 'the tracker';
+  const pickTracker = (st) => (pickSource(st) && pickSource(st).name) || 'the tracker';
+  /** The source's words for what it holds ("project" and "ticket" unless it says otherwise) and whether its projects are repositories. */
+  const pickRules = (st) => {
+    const r = (pickSource(st) && pickSource(st).rules) || {};
+    return { repoScoped: r.repoScoped === true, projectWord: r.projectWord || 'project', ticketWord: r.ticketWord || 'ticket', shortName: r.shortName || null };
   };
+  const pluralOf = (w) => (/y$/.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`);
+  /** The ticket key a typed or pasted text names in the source's key format, else null. */
+  const pickKeyOf = (st, v) => ticketKeyHint(pickSource(st) && pickSource(st).importFormat, v);
+  /** The repositories the scope covers, for a source that has them (a repository-scoped one), else null. */
+  const coveredOf = (st) => { const src = pickSource(st); return src && Array.isArray(src.coveredRepos) ? src.coveredRepos : null; };
+  /** The one covered repository, or ''. */
+  const soleRepo = (st) => { const cov = coveredOf(st); return cov && cov.length === 1 ? cov[0] : ''; };
   /** D19 (board 36): a sheet's way back to New feature (shown at 900 px and narrower only, by A6's CSS). */
   const importBack = () => h('button', { type: 'button', class: 'link-btn req-export-back', 'data-ui': 'import-back', 'aria-label': 'Back to New feature',
     onclick: () => { if (dialog && dialog.canClose()) closeDialog(true); } }, '← New feature');
+
+  /** Add from a ticket (the Files card): the feature's scope names the connections; with none, the card says so. The picker and the
+   *  preview then work as for New feature, the preview showing only the ticket's files. */
+  async function addFromTicket(f, trigger) {
+    const key = `feature:${f.seq}`;
+    const say1 = (text) => { fileMsgs.set(key, text); fileMsgList.set(key, text ? [text] : []); redraw(); };
+    const s = { scopeType: f.scopeType, scopeKey: f.scopeKey };
+    let info;
+    try { info = await importInfoFor(s); } catch (err) { say1(errText(err)); return; }
+    if (!info || !Array.isArray(info.sources) || !info.sources.length) { say1('No tracker is connected for import.'); return; }
+    fileMsgs.set(key, '');
+    fileMsgList.set(key, []);
+    const list = f.attachments || [];
+    openPick({ scope: () => s, trigger, addTo: f, formFiles: () => ({ count: list.length, bytes: list.reduce((n, a) => n + (Number(a.bytes) || 0), 0) }) }, null);
+  }
 
   /** Start from a ticket (board 33; D3, D4, D19). `keep`: the pick Back comes back to (its search, results and choice). */
   function openPick(ctx, keep = null) {
@@ -5060,7 +5253,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const s = ctx.scope();
     const st = keep || { info: importInfoCached(s), conn: null, project: '', projects: [], search: '', searched: '', tickets: [], cursor: null, chosen: null, seq: 0, projSeq: 0 };
     let timer = null;
-    const title = h('h2', { id: 'req-pick-title', tabindex: '-1', text: 'Start from a ticket' });
+    const title = h('h2', { id: 'req-pick-title', tabindex: '-1', text: ctx.addTo ? 'Add files from a ticket' : 'Start from a ticket' });
     const lead = h('p', { class: 'req-dlg-lead', id: 'req-pick-desc' });
     const connField = h('div', { class: 'field req-export-fld', hidden: true });
     // a pasted ticket link: the server says which connection owns it; with none chosen here, the preview opens at once
@@ -5071,6 +5264,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const projSel = h('select', { id: 'req-pick-project', 'data-ui': 'pick-project' });
     const search = h('input', { type: 'search', id: 'req-pick-search', 'data-ui': 'pick-search', placeholder: 'Search by key or words',
       'aria-describedby': 'req-pick-paste', autocomplete: 'off' });
+    const pasteHint = h('p', { class: 'hint', id: 'req-pick-paste', text: "Paste a ticket's key or link to find it in any project." });
     const status = h('p', { class: 'req-import-status', role: 'status' });   // one node: "Searching SHOP…", then the count line
     const empty = h('p', { class: 'hint req-import-empty', hidden: true, text: "Try other words, or paste the ticket's key or link." });
     const failEl = h('p', { class: 'form-msg err req-export-alert', role: 'alert' });
@@ -5092,7 +5286,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       h('div', { class: 'field req-export-fld' }, projLabel, h('div', { class: 'select-wrap' }, projSel)),
       h('div', { class: 'field req-export-fld' }, h('label', { for: 'req-pick-search' }, 'Find a ticket'),
         h('div', { class: 'req-import-search' }, sharedIcon(document, 'search', 14), search),
-        h('p', { class: 'hint', id: 'req-pick-paste', text: "Paste a ticket's key or link to find it in any project." })),
+        pasteHint),
       status, empty, failEl, note, retry, results, more,
       h('div', { class: 'req-dlg-btns' },
         h('button', { type: 'button', class: 'btn', 'data-ui': 'pick-cancel', onclick: () => closeDialog(true) }, 'Cancel'), cont));
@@ -5100,7 +5294,15 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const g = dlgGen;
     let projFailed = false;   // the last projects call for this connection failed: Try again loads them again
     const where = () => st.project || null;
-    const searching = () => status.replaceChildren(h('span', { class: 'badge blue', text: where() ? `Searching ${where()}…` : 'Searching all projects…' }));
+    const searching = () => status.replaceChildren(h('span', { class: 'badge blue', text: where() ? `Searching ${where()}…` : `Searching all ${pluralOf(pickRules(st).projectWord)}…` }));
+    // a repository-scoped source (GitHub) lists no "All" entry when its format wants one repository: the search waits for a choice
+    const oneProject = () => !!(pickSource(st) && pickSource(st).importFormat && pickSource(st).importFormat.oneProject);
+    const noRepos = () => { const cov = coveredOf(st); return !!cov && !cov.length; };
+    const projList = () => {
+      const w = pickRules(st).projectWord;
+      if (!oneProject()) return [{ value: '', label: `All ${pluralOf(w)}` }, ...st.projects];
+      return st.projects.length === 1 ? st.projects : [{ value: '', label: `Choose a ${w}` }, ...st.projects];
+    };
     // D16 (board 36, 1): the server's sentence; for a tracker that could not be reached also "Nothing was changed." and, at the
     // Advanced level, where the connection is fixed
     const showFail = (err) => {
@@ -5113,9 +5315,11 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const clearFail = () => { failEl.textContent = ''; note.hidden = true; retry.hidden = true; };
     const countText = () => {
       const typed = st.searched;
+      if (noRepos()) return `This ${s.scopeType === 'workspace' ? "workspace's" : "project's"} git remotes name no ${pickRules(st).shortName || pickTracker(st)} ${pickRules(st).projectWord}.`;
+      if (oneProject() && !st.project) return `Choose a ${pickRules(st).projectWord} to list its ${pluralOf(pickRules(st).ticketWord)}.`;
       if (!typed) return where() ? `Recently updated in ${where()}` : 'Recently updated';
       const n = st.tickets.length;
-      const key = pastedKeyOf(typed);
+      const key = pickKeyOf(st, typed);
       if (!n) {
         return key ? `${key} was not found in ${pickTracker(st)}, or this connection cannot see it.`
           : where() ? `No ticket in ${where()} matches “${typed}”.` : `No ticket matches “${typed}”.`;
@@ -5125,7 +5329,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     };
     function render() {
       status.textContent = countText();
-      empty.hidden = !(st.searched && !st.tickets.length && !pastedKeyOf(st.searched));
+      empty.hidden = !(st.searched && !st.tickets.length && !pickKeyOf(st, st.searched));
       results.replaceChildren(...st.tickets.map((t, i) => {
         // the radio's name is the key and title; the rest of the row (type, status, date, D12's chip) describes it
         const hintId = `req-pick-row-${i}-hint`;
@@ -5145,6 +5349,12 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     }
     async function run({ next = false } = {}) {
       if (!st.conn) return;
+      if (noRepos() || (oneProject() && !st.project)) {   // nothing to ask: no covered repository, or none chosen yet
+        st.seq += 1; st.tickets = []; st.cursor = null; st.searched = ''; st.chosen = null;
+        clearFail();
+        render();
+        return;
+      }
       const n = ++st.seq;
       const typed = search.value.trim();
       clearFail();
@@ -5170,13 +5380,21 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     async function loadProjects() {
       const n = ++st.projSeq;
       let r;
-      try { r = await api('POST', importUrl(s, '/options'), { ...st.conn }); }
-      catch (err) { if (live(g) && n === st.projSeq) { projFailed = true; throw err; } return false; }
+      if (noRepos()) r = { projects: [] };
+      else {
+        try { r = await api('POST', importUrl(s, '/options'), { ...st.conn }); }
+        catch (err) { if (live(g) && n === st.projSeq) { projFailed = true; throw err; } return false; }
+      }
       if (!live(g) || n !== st.projSeq) return false;
       projFailed = false;
-      st.projects = r.projects || [];
+      // a repository-scoped source lists only the repositories this scope covers
+      const cov = coveredOf(st);
+      const covered = cov && new Set(cov.map((x) => x.toLowerCase()));
+      st.projects = (r.projects || []).filter((p) => !covered || covered.has(String(p.value).toLowerCase()));
       if (st.project && !st.projects.some((p) => p.value === st.project)) st.project = '';
-      syncSelect(projSel, [{ value: '', label: 'All projects' }, ...st.projects], st.project);
+      // one repository to choose from (the others are not readable with this token) is the choice: the select shows it, so no change would ever fire
+      if (!st.project && st.projects.length === 1 && (soleRepo(st) || oneProject())) st.project = st.projects[0].value;
+      syncSelect(projSel, projList(), st.project);
       return true;
     }
     // The projects, then a search with them (a Connection change, and Try again after a projects call failed)
@@ -5200,18 +5418,24 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           const pref = importPrefs && conns.find((c) => sameConnUi(c.conn, importPrefs.conn));
           st.conn = pref ? pref.conn : st.info.defaultConnection || (conns[0] && conns[0].conn) || null;
           st.project = pref ? importPrefs.project || '' : st.info.defaultProject || '';
+          if (!st.project) st.project = soleRepo(st);
         }
         const name = pickTracker(st);
-        lead.textContent = `Pick the ticket this feature starts from. Worca reads it through your ${name} connection and changes nothing in ${name}.`;
-        projLabel.textContent = `${name} project`;
+        const rules = pickRules(st);
+        lead.textContent = `${ctx.addTo ? 'Pick the ticket whose files this feature adds.' : 'Pick the ticket this feature starts from.'} Worca reads it through your ${name} connection and changes nothing in ${name}.`;
+        projLabel.textContent = `${name} ${rules.projectWord}`;
+        if (rules.repoScoped) {
+          search.placeholder = 'Search by words or #number';
+          pasteHint.textContent = `Paste an ${rules.ticketWord}'s link to find it in any covered ${rules.projectWord}.`;
+        }
         if (conns.length > 1) {
           connField.replaceChildren(h('label', { for: 'req-pick-conn' }, 'Connection'),
             exportSelect({ id: 'req-pick-conn', ui: 'pick-conn', list: conns.map((c) => ({ value: connValue(c.conn), label: c.label })), value: connValue(st.conn),
               onchange: (e) => {
                 st.conn = connFrom(e.target.value);
-                st.project = '';
+                st.project = soleRepo(st);
                 st.chosen = null;
-                importPrefs = { conn: st.conn, project: '' };
+                importPrefs = { conn: st.conn, project: st.project };
                 // the old connection's tickets go at once (none can be picked and previewed through the new one), and its
                 // search in flight is superseded; the select keeps only All projects until the new projects arrive
                 st.seq += 1;
@@ -5219,7 +5443,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
                 st.cursor = null;
                 st.searched = '';
                 st.projects = [];
-                syncSelect(projSel, [{ value: '', label: 'All projects' }], '');
+                syncSelect(projSel, projList(), st.project);
                 render();
                 void projectsThenSearch();
               } }));
@@ -5229,7 +5453,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         // failed call shows its error and Try again under them and Try again searches the same words
         if (keep) {
           search.value = st.search;
-          syncSelect(projSel, [{ value: '', label: 'All projects' }, ...st.projects], st.project);
+          syncSelect(projSel, projList(), st.project);
           render();
         }
         if (!keep && !st.project) {
@@ -5243,6 +5467,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
             throw listed.reason;
           }
           if (searched.status === 'rejected') throw searched.reason;
+          if (oneProject() && st.project) await run();   // the list chose the one readable repository: the search it waited for
           return;
         }
         await loadProjects();
@@ -5310,9 +5535,11 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const s = ctx.scope();
     const key = pick.chosen;
     const name = pickTracker(pick);
+    const rules = pickRules(pick);
+    const addTo = ctx.addTo || null;   // Add from a ticket: the feature whose Files card asked; only the attachments are shown
     let data = null;
     let loading = false;
-    const title = h('h2', { id: 'req-ipv-title', tabindex: '-1', text: `Start from ${key}` });
+    const title = h('h2', { id: 'req-ipv-title', tabindex: '-1', text: addTo ? `Add files from ${key}` : `Start from ${key}` });
     const box = stateBox();
     const body = h('div', { class: 'req-import-body' });
     // D16 (plan review S2): a tracker that could not be reached also says nothing changed and, at the Advanced level, where the
@@ -5320,11 +5547,13 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const note = h('p', { class: 'hint req-import-note', hidden: true }, 'Nothing was changed.', h('span', { 'data-min-level': 'advanced' }));
     const retry = h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'ipv-retry', onclick: () => { void load(); } }, 'Try again');
     const use = h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'ipv-use', disabled: true,
-      onclick: () => { if (!data) return; const t = chosen(); closeDialog(false); ctx.onUse(t, pick); } }, 'Use this ticket');
+      onclick: () => { if (!data) return; if (addTo) { void addFiles(); return; } const t = chosen(); closeDialog(false); ctx.onUse(t, pick); } },
+    addTo ? 'Add files' : 'Use this ticket');
     const card = h('section', { class: 'card req-dialog req-export req-import req-import-preview', role: 'dialog', 'aria-modal': 'true',
       'aria-labelledby': 'req-ipv-title', 'aria-describedby': 'req-ipv-desc' },
       importBack(), title,
-      h('p', { class: 'req-dlg-lead', id: 'req-ipv-desc', text: `This is what the new feature takes from ${key}. Untick what it should not start with. Nothing changes in ${name}.` }),
+      h('p', { class: 'req-dlg-lead', id: 'req-ipv-desc', text: addTo ? `These are the files on ${key}. Tick the ones this feature should add. Nothing changes in ${name}.`
+        : `This is what the new feature takes from ${key}. Untick what it should not start with. Nothing changes in ${name}.` }),
       box.els[0], note, ...box.els.slice(1), body,
       h('div', { class: 'req-export-foot' }, h('p', { class: 'hint', text: `Nothing is sent to ${name}.` }),
         h('div', { class: 'req-dlg-btns' }, h('button', { type: 'button', class: 'btn', 'data-ui': 'ipv-back', onclick: () => openPick(ctx, pick) }, 'Back'), use)));
@@ -5378,8 +5607,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         restricted ? h('p', { class: 'hint', text: restricted === 1 ? `1 comment visible only to a ${name} group or role is left out.`
           : `${restricted} comments visible only to a ${name} group or role are left out.` }) : null);
     }
-    /** The ticket's own Jira fields: a checkbox each, named as Jira names it; the ticked ones join the description. Remember keeps the
-     *  choice for this Jira project. Null when the ticket has none and none were left out. */
+    /** The ticket's own fields: a checkbox each, named as the tracker names it; the ticked ones join the description. Remember keeps the
+     *  choice for this tracker project. Null when the ticket has none and none were left out. */
     function fieldsSection(L) {
       ui.fields.clear();
       ui.remember = null;
@@ -5401,14 +5630,14 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         ui.fieldHead = h('h3', { class: 'req-import-h' });
       }
       return h('section', { class: 'req-import-sec req-import-fields' },
-        ui.fieldHead || h('h3', { class: 'req-import-h', text: 'Jira fields' }),
+        ui.fieldHead || h('h3', { class: 'req-import-h', text: 'Fields' }),
         list.length ? h('p', { class: 'hint', text: `Ticked fields are added to the description as sections named after the field.` }) : null,
         list.length ? h('ul', { class: 'req-import-list' }, ...rows) : null,
         more ? h('p', { class: 'hint', text: `and ${plural(more, 'more field')} on ${L.key} that are not shown` }) : null,
-        ui.remember ? h('label', { class: 'req-import-check req-import-remember' }, ui.remember, h('span', { text: `Remember these fields for ${(L.meta && L.meta.project) || 'this project'} tickets` })) : null);
+        ui.remember ? h('label', { class: 'req-import-check req-import-remember' }, ui.remember, h('span', { text: `Remember these fields for ${(L.meta && L.meta.project) || `this ${rules.projectWord}`} ${pluralOf(rules.ticketWord)}` })) : null);
     }
-    /** Why an attachment cannot be taken: the file type's refusal, else Jira's own "you cannot read it". */
-    const offReason = (a) => a.refused || (a.unreadable && a.unreadable.reason) || null;
+    /** Why an attachment cannot be taken: the file type's refusal, else the tracker's own "you cannot read it", else it is on the feature already. */
+    const offReason = (a) => a.refused || (a.unreadable && a.unreadable.reason) || (a.already ? 'Already on this feature' : null);
     function attachmentsSection(L) {
       ui.atts.clear();
       ui.attHead = h('h3', { class: 'req-import-h' });
@@ -5426,7 +5655,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           h('span', { class: 'hint', id: `req-ipv-ameta-${a.id}`, text: a.kind ? `${KIND_TITLE[a.kind]} · ${sizeText(a.bytes)}` : sizeText(a.bytes) })), why);
       });
       return h('section', { class: 'req-import-sec' }, ui.attHead,
-        rows.length ? h('p', { class: 'hint', text: `Picked files become feature files. Worca gets them from ${name} when you start the interview and reads each once, like a file you add.` }) : null,
+        rows.length ? h('p', { class: 'hint', text: addTo ? `Picked files are added to this feature. Worca gets them from ${name} and reads each once, like a file you add.`
+          : `Picked files become feature files. Worca gets them from ${name} when you start the interview and reads each once, like a file you add.` }) : null,
         rows.length ? h('ul', { class: 'req-import-list' }, ...rows) : null);
     }
     function render() {
@@ -5434,6 +5664,11 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       const meta = [L.meta && L.meta.type && L.meta.type.name, L.meta && L.meta.status, L.meta && L.meta.priority && L.meta.priority.name, L.connection]
         .filter(Boolean).join(' · ');
       const hidden = Number(L.redacted) || 0;
+      if (addTo) {   // only the ticket's files: no description, fields, criteria or comments
+        body.replaceChildren(h('p', { class: 'hint req-import-meta', text: meta }), attachmentsSection(L));
+        sync();
+        return;
+      }
       body.replaceChildren(
         ...(L.linkedTo ? [h('p', { class: 'req-import-linked', role: 'alert',
           text: `${L.key} is linked to ${L.linkedTo.id} · ${L.linkedTo.title}. The new feature can start from it but stays unlinked: one ticket follows one feature.` })] : []),
@@ -5460,22 +5695,25 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         if (c.cb.checked) { n += 1; c.code.textContent = `R-po-${n}`; c.cb.setAttribute('aria-label', `Use R-po-${n}: ${c.text}`); }
         else { c.code.textContent = ''; c.cb.setAttribute('aria-label', `Use this criterion: ${c.text}`); }
       }
-      if (ui.fieldHead) ui.fieldHead.textContent = `Jira fields · ${[...ui.fields.values()].filter((cb) => cb.checked).length} of ${ui.fields.size}`;
+      if (ui.fieldHead) ui.fieldHead.textContent = `Fields · ${[...ui.fields.values()].filter((cb) => cb.checked).length} of ${ui.fields.size}`;
       const items = L.criteria.items || [];
-      ui.critHead.textContent = items.length ? `Acceptance criteria · ${items.length}` : 'Acceptance criteria · none';
-      ui.critHint.textContent = !items.length ? `None found in ${L.key}. Round 1 asks for them.`
-        : `Ticked criteria start the spec as ${n === 1 ? 'R-po-1' : `R-po-1 to R-po-${n}`}, kept as your own edits and marked “from ${L.key}”. Unticked ones are left out; they stay in ${name}.`;
-      ui.critHint.hidden = items.length > 0 && n === 0;   // none ticked: the R-po line would be false, so it hides (copy Q1, the user's call)
-      const coms = L.comments.filter((c) => ui.comments.get(c.id).checked);
-      ui.comHead.textContent = L.comments.length ? `Comments · ${coms.length} of ${L.comments.length}` : 'Comments · none';
+      if (ui.critHead) {   // not drawn when only the attachments are (Add from a ticket)
+        ui.critHead.textContent = items.length ? `Acceptance criteria · ${items.length}` : 'Acceptance criteria · none';
+        ui.critHint.textContent = !items.length ? `None found in ${L.key}. Round 1 asks for them.`
+          : `Ticked criteria start the spec as ${n === 1 ? 'R-po-1' : `R-po-1 to R-po-${n}`}, kept as your own edits and marked “from ${L.key}”. Unticked ones are left out; they stay in ${name}.`;
+        ui.critHint.hidden = items.length > 0 && n === 0;   // none ticked: the R-po line would be false, so it hides (copy Q1, the user's call)
+      }
+      const coms = addTo ? [] : L.comments.filter((c) => ui.comments.get(c.id).checked);
+      if (ui.comHead) ui.comHead.textContent = L.comments.length ? `Comments · ${coms.length} of ${L.comments.length}` : 'Comments · none';
       const atts = [...ui.atts.values()].filter((x) => x.cb.checked);
       ui.attHead.textContent = L.attachments.length ? `Attachments · ${atts.length} of ${L.attachments.length}` : 'Attachments · none';
       // D9: the caps count every file the form would hold: its own files, the comments file, the description file, the ticked attachments.
       // An unticked attachment whose tick would pass one is disabled with that line (aria-describedby, after its kind and size); room
       // made frees it again.
       const form = ctx.formFiles();
-      const count = form.count + (coms.length ? 1 : 0) + (L.descriptionFile ? 1 : 0) + atts.length;
-      const bytes = form.bytes + coms.reduce((sum, c) => sum + (Number(c.bytes) || 0), 0) + (L.descriptionFile ? L.descriptionFile.bytes : 0)
+      const own = addTo ? null : L;   // Add from a ticket counts the feature's files and the ticked attachments only
+      const count = form.count + (own && coms.length ? 1 : 0) + (own && L.descriptionFile ? 1 : 0) + atts.length;
+      const bytes = form.bytes + (own ? coms.reduce((sum, c) => sum + (Number(c.bytes) || 0), 0) + (L.descriptionFile ? L.descriptionFile.bytes : 0) : 0)
         + atts.reduce((sum, x) => sum + x.a.bytes, 0);
       for (const x of ui.atts.values()) {
         if (offReason(x.a)) continue;
@@ -5486,6 +5724,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         x.why.hidden = !cap;
         x.cb.setAttribute('aria-describedby', cap ? `req-ipv-ameta-${x.a.id} ${x.why.id}` : `req-ipv-ameta-${x.a.id}`);
       }
+      if (addTo) use.disabled = !data || !atts.length;
     }
     /** What Use this ticket hands the form. */
     function chosen() {
@@ -5504,13 +5743,13 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       if (loading) return;
       loading = true;
       try {
-        const answer = await api('POST', importUrl(s, '/preview'), { ...pick.conn, key, formFiles: ctx.formFiles() });
+        const answer = await api('POST', importUrl(s, '/preview'), { ...pick.conn, key, formFiles: ctx.formFiles(), ...(addTo ? { seq: addTo.seq } : {}) });
         if (!live(g)) return;   // Back, Cancel or Escape came first
         data = answer;
         box.clear();
         note.hidden = true;
         render();
-        use.disabled = false;
+        use.disabled = !!addTo && ![...ui.atts.values()].some((x) => x.cb.checked);
         focusLost(title);   // Try again was the focus and is gone
       } catch (err) {
         if (!live(g)) return;
@@ -5520,6 +5759,32 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         note.lastChild.textContent = ` Fix the connection on the Marketplace page (Installed › ${name}), then try again.`;
         note.hidden = !(err && err.status === 502);
       } finally { loading = false; }
+    }
+    /** Add files (Add from a ticket): the ticked attachments go to the feature; what the server did not add is said on its Files card. */
+    async function addFiles() {
+      const ids = [...ui.atts.entries()].filter(([, x]) => x.cb.checked).map(([id]) => id);
+      if (!ids.length) return;
+      use.disabled = true;
+      try {
+        const r = await api('POST', `/api/requirements/${addTo.seq}/import`, { ...pick.conn, key, attachments: ids });
+        if (!live(g)) return;
+        const named = (id) => ((data.attachments || []).find((a) => a.id === id) || {}).name || id;
+        const gone = (r.notOnTicket && r.notOnTicket.attachments) || [];
+        const lines = [
+          ...(r.filesNotStored || []).map((n) => `${n} was not added: Worca could not store it.`),
+          ...(r.alreadyOn || []).map((n) => `${n} was not added: it is already on this feature.`),
+          ...gone.map((x) => `${named(x.id)} was not added: ${x.reason ? String(x.reason).replace(/^Not offered: /, '') : `it is no longer on ${key}.`}`),
+        ];
+        fileMsgs.set(`feature:${addTo.seq}`, lines.join(' '));
+        fileMsgList.set(`feature:${addTo.seq}`, lines);
+        focusNext = 'files-add-ticket';
+        closeDialog(false);
+        await paint();
+      } catch (err) {
+        if (!live(g)) return;
+        box.show(importErr(err));
+        sync();
+      }
     }
     void load();
   }

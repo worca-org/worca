@@ -22,7 +22,7 @@ useTempHome(after, 'worca-req-att-');
 
 test("the limits are the design's; the inline budget is Ask's", () => {
   const MB = 1024 * 1024;
-  assert.deepEqual(REQ_ATTACH_LIMITS, { files: 10, fileBytes: 25 * MB, requestBytes: 100 * MB, summary: 1500, answer: 600,
+  assert.deepEqual(REQ_ATTACH_LIMITS, { files: 10, fileBytes: 25 * MB, featureBytes: 100 * MB, requestBytes: 100 * MB, summary: 1500, answer: 600,
     question: 200, asks: 20, history: 10, entry: 3000, inlineBytes: 24 * 1024, name: 200 });
   assert.equal(REQ_ATTACH_LIMITS.inlineBytes, ASK_LIMITS.inlineAttachmentsMaxBytes);
   assert.ok(Object.isFrozen(REQ_ATTACH_LIMITS));
@@ -284,3 +284,5 @@ test('kindTitle / kindWord / genericSummary: a generic binary is a File; a PDF a
   assert.match(genericSummary('Plan.DOCX'), /Save it as PDF and Replace it/);
   assert.equal('notAllowed' in reqUploadOptions(), false);
 });
+
+const MB = 1024 * 1024;

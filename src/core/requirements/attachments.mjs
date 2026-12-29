@@ -9,6 +9,7 @@ import { isGenericBinary } from '../../shared/artifact-kinds.mjs';
 export const REQ_ATTACH_LIMITS = Object.freeze({
   files: 10,                        // per feature, and documents per brief (D7)
   fileBytes: 25 * 1024 * 1024,      // per file, every kind
+  featureBytes: 100 * 1024 * 1024,  // per feature, all its files together (D21)
   requestBytes: 100 * 1024 * 1024,  // per upload request: Ask's per-message cap, inside the routes' JSON window (D10)
   summary: 1500, answer: 600, question: 200, asks: 20, history: 10,
   entry: 3000,                      // one file's summary and answers in a prompt (§4)
@@ -154,17 +155,29 @@ export const mockAnswer = (question) => `[mock] ${question}: the file does not s
 /** A history entry on top; at most REQ_ATTACH_LIMITS.history kept, newest first (D4, D11). */
 export const pushHistory = (history, entry) => [entry, ...(Array.isArray(history) ? history : [])].slice(0, REQ_ATTACH_LIMITS.history);
 
+/** The bytes a feature's files count against REQ_ATTACH_LIMITS.featureBytes (D21): a row with no stored body (a failed download,
+ *  its hash still `pending:`) counts 0, a downloading row its declared size, any other its stored size, a file whose read failed
+ *  included (its body stays on disk); a missing size is 0. */
+const noBody = (r) => r.status === 'failed' && (r.error?.job === 'download' || String(r.sha256 ?? '').startsWith('pending:'));
+export const featureBytes = (rows = []) => rows.reduce((sum, r) => sum + (noBody(r) ? 0 : Math.max(0, Number(r.bytes) || 0)), 0);
+
 /** The new files of an owner as they will be stored, or BAD_REQUEST: past the cap (counting the files already there),
- *  a content already attached (by sha256, also within the batch), names made unique within the owner (D7, D9). */
+ *  a content already attached (by sha256, also within the batch), names made unique within the owner (D7, D9), and a feature
+ *  that would hold more than REQ_ATTACH_LIMITS.featureBytes (D21). */
 export function checkNewFiles(ownerType, existing = [], files = []) {
   const cap = ownerType === 'brief' ? `a brief takes up to ${REQ_ATTACH_LIMITS.files} documents.` : `a feature takes up to ${REQ_ATTACH_LIMITS.files} files.`;
   const room = REQ_ATTACH_LIMITS.files - existing.length;
   if (files.length > room) throw new RequirementsError('BAD_REQUEST', `${displayName(files[Math.max(0, room)].name)} was not added: ${cap}`);
   const bySha = new Map(existing.map((r) => [r.sha256, r.name]));
   const taken = existing.map((r) => r.name);
+  let total = ownerType === 'feature' ? featureBytes(existing) : 0;
   return files.map((f) => {
     const was = bySha.get(f.sha256);
     if (was) throw new RequirementsError('BAD_REQUEST', `${displayName(f.name)} is already attached as ${was}.`);
+    if (ownerType === 'feature') {
+      total += Math.max(0, Number(f.bytes) || 0);
+      if (total > REQ_ATTACH_LIMITS.featureBytes) throw new RequirementsError('BAD_REQUEST', `${displayName(f.name)} was not added: the feature would be over 100 MB.`);
+    }
     const name = uniqueName(displayName(f.name), taken);
     taken.push(name);
     bySha.set(f.sha256, name);
