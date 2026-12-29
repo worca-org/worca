@@ -160,6 +160,10 @@ read, the classifier over the run's checkouts. The run title, the overview,
 the PR description and the comment triage have no tools at all, and a session
 host carries its members' scope and has only the tools that start them.
 
+**`@` in a text.** Claude Code opens a file that a prompt names as `@path`
+before the first tool call. In a run with the scope on, an `@` that starts a
+word is given to the agents and helpers as text, so it opens nothing.
+
 **What a script step sees.** A script's envelope has `ctx.confineReads: true`
 (`WORCA_CONFINE_READS=1` for a shell script) when the run's set has the switch
 on, and no such key otherwise. A script that prepares untrusted text for
@@ -190,9 +194,6 @@ What it does not do:
   of the checkout did not walk into a linked folder; the review also holds a
   pull request that adds a link out of its checkout
   ([pr-review.md](pr-review.md#links-that-leave-the-checkout)).
-- It covers the run's agent steps. Helper calls a run makes on the side (the
-  Away mode reviewer of a question, the Auto classifier) keep their own fixed
-  tool lists and rules.
 - Claude Code saves a very large tool result to a file under its own folder in
   the home directory and tells the agent to read it there. That read is
   refused, so the agent has to ask for less (a narrower search).

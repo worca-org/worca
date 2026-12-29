@@ -32,6 +32,9 @@ export function readScopeHolds(tool) {
   return SCOPE_READ_TOOLS.includes(name) || SCOPE_OTHER_TOOLS.includes(name);
 }
 
+// Why: Claude Code opens a file named @path in a prompt before any tool call, so no hook sees that read.
+export const literalMentions = (prompt) => String(prompt ?? '').replace(/(?<!\S)@/g, '@\u200b');
+
 export function readScopeOver(dirs) {
   return { allowedDirs: [...new Set((Array.isArray(dirs) ? dirs : []).filter((d) => typeof d === 'string' && d))] };
 }
@@ -143,7 +146,7 @@ const patternOk = (p) => typeof p === 'string' && p !== '' && !p.includes('\0') 
 const within = (p, dir) => p === dir || p.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
 
 function scopeReadings(p, cwd, { platform, home }) {
-  if (typeof p !== 'string' || !p.trim() || p.includes('\0') || hasDotDot(p)) return null;
+  if (typeof p !== 'string' || !p || p !== p.trim() || p.includes('\0') || hasDotDot(p)) return null;
   const P = platform === 'win32' ? path.win32 : path.posix;
   if (lexicalPath(p, { platform })) return [p];
   const out = [];

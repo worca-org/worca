@@ -57,6 +57,7 @@ function hasPermissionRules(rules) {
 export function decidedNodesGate(host) {
   const nodes = host._checkNodes();
   const plan = host._harnessPlan(nodes);
+  refuseUnconfinable(host, nodes, plan);
   const shellWhy = writesOutputsToolRefusal(nodes);
   if (shellWhy) throw engineRefusal('claude', shellWhy, plan.steps.claude);
   for (const name of plan.engines) {
@@ -91,6 +92,8 @@ export function engineGate(host, nodes = host._checkNodes()) {
 }
 
 function refuseUnconfinable(host, nodes, plan) {
+  const foreign = host.noCheckoutSettings ? plan.engines.find((e) => e !== 'claude') : null;
+  if (foreign) throw engineRefusal(foreign, "this run keeps the checkout's settings out of its agents, which only works on Claude Code", plan.steps[foreign]);
   if (host.guardrails?.confineReads !== true) return;
   const scope = `guardrail set "${host.guardrailsId}" keeps file reads inside the run's folders`;
   const label = (nc) => nc.key || nc.nodeId;

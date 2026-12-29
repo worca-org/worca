@@ -6,7 +6,7 @@ import { resolveClaudeBin } from '../preflight.mjs';
 import { CLAUDE_CLI } from './cli-specs.mjs';
 import { noticeLine } from '../../shared/cli-finding.mjs';
 import { hostGuardEnabled, hostGuardHookEntry, hostGuardSystemPrompt } from '../host-guard.mjs';
-import { readGuardHookEntry, readGuardDecisions, readRootsHookEntry } from '../file-read-guard.mjs';
+import { literalMentions, readGuardHookEntry, readGuardDecisions, readRootsHookEntry } from '../file-read-guard.mjs';
 import { writeGuardHookEntry } from '../design/write-guard.mjs';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -297,7 +297,7 @@ export function stageClaudeInvocation(opts, { bin = DEFAULT_BIN, limit = ARGV_IN
 
 export const carryOverModelEnv = (modelEnv) => !bridgeSpawnKey(modelEnv);
 
-export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, permissionMode, model, effort, onEvent, signal, bin, resumeSessionId, mcpConfigPath, mcpServerGrants, permissionRules, envScrub, envAllowlist, modelEnv, spawnEnv: runSpawnEnv, redactValues, disallowedTools, tools, strictMcpConfig, settingSources, noSettingSources, disableSlashCommands, includePartialMessages, maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, subagentPromptFile, addDirs, agents, pluginDirs, extraSettings, argvInlineLimit, asAgent, systemPromptMode, readGuard, noSessionPersistence, thinkingDisplay, tryGuard, pluginsOff, runLoadsUserSettings, forwardSubagentText, agentsViaFile, mainThreadGuard, writeGuard, execEnv }) {
+export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, permissionMode, model, effort, onEvent, signal, bin, resumeSessionId, mcpConfigPath, mcpServerGrants, permissionRules, envScrub, envAllowlist, modelEnv, spawnEnv: runSpawnEnv, redactValues, disallowedTools, tools, strictMcpConfig, settingSources, noSettingSources, disableSlashCommands, includePartialMessages, maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, subagentPromptFile, addDirs, agents, pluginDirs, extraSettings, argvInlineLimit, asAgent, systemPromptMode, readGuard, noSessionPersistence, thinkingDisplay, tryGuard, pluginsOff, runLoadsUserSettings, forwardSubagentText, agentsViaFile, mainThreadGuard, writeGuard, mentionsAsText, execEnv }) {
   const carry = pretendTryCarry({ pluginsOff, modelEnv, asAgent, cwd, settingSources, runLoadsUserSettings, permissionRules });
   const baseRedactValues = [...(Array.isArray(redactValues) ? redactValues : []), ...carryRedactValues(carry)];
   let redactor = baseRedactValues.length ? createRedactor(baseRedactValues) : null;
@@ -346,7 +346,7 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
     let plan;
     try {
       plan = stageClaudeInvocation({
-        prompt, systemPrompt: guardedSystemPrompt, hostGuard: guardOn,
+        prompt: readGuard != null || mentionsAsText === true ? literalMentions(prompt) : prompt, systemPrompt: guardedSystemPrompt, hostGuard: guardOn,
         permissionMode, model: wireModel, effort, allowedTools, resumeSessionId,
         mcpConfigPath, mcpServerGrants, permissionRules,
         tools, strictMcpConfig, settingSources, noSettingSources, disableSlashCommands, includePartialMessages,

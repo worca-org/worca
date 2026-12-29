@@ -9,8 +9,9 @@ export const loadsUserSettings = (sources) => sources === null || (Array.isArray
 const settingsLeft = (sources) => (CHECKOUT_FREE_KEEPS_USER && loadsUserSettings(sources) ? { settingSources: ['user'] } : { noSettingSources: true });
 
 export function helperSpawnOpts(host) {
-  if (!host.noCheckoutSettings) return {};
-  return { ...settingsLeft(host._claudeSettingSources()), strictMcpConfig: true, disableSlashCommands: true };
+  const mentions = host.guardrails?.confineReads === true ? { mentionsAsText: true } : {};
+  if (!host.noCheckoutSettings) return mentions;
+  return { ...mentions, ...settingsLeft(host._claudeSettingSources()), strictMcpConfig: true, disableSlashCommands: true };
 }
 
 export function classifierIsolation(host) {

@@ -168,6 +168,7 @@ export async function auxTextCall({ systemPrompt, prompt, model, engine = null }
       settingSources: opts.settingSources,
       noSettingSources: opts.noSettingSources,
       disableSlashCommands: opts.disableSlashCommands,
+      mentionsAsText: opts.mentionsAsText,
       mcpConfigPath: opts.mcpConfigPath,
       noSessionPersistence: opts.noSessionPersistence,
       onEvent: normalizingOnEvent((e) => {

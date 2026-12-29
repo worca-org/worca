@@ -259,7 +259,7 @@ export async function classifyTask(input, deps = {}) {
     taskText = '', extras = [], fingerprint = '', models = [], humanInLoop = true, feedback = [], priorShape = null, registry = {}, domain = null, requireModel = false,
     model, modelEnv, engine, cwd = process.cwd(), bin, mock = false, signal, envScrub, envAllowlist, maxAttempts = 2, repoLook: lookAsked = false, timeoutMs, bridgeTag = null,
     workspace = null, addDirs = [], askLockdown = false, rates = null, effort = null, givenPlan = false,
-    settingSources, noSettingSources, strictMcpConfig, disableSlashCommands, readDirs = null,
+    settingSources, noSettingSources, strictMcpConfig, disableSlashCommands, mentionsAsText, readDirs = null,
   } = input || {};
   const repoLook = !!lookAsked;
   const lookTools = readDirs ? REPO_LOOK_TOOLS.filter(readScopeHolds) : [...REPO_LOOK_TOOLS];
@@ -297,7 +297,7 @@ export async function classifyTask(input, deps = {}) {
         cwd, systemPrompt, prompt, model, modelEnv: onClaude ? (modelEnv ?? resolveModelEnv(model, { tag: bridgeTag || undefined })) : undefined,
         ...(onClaude ? {} : { engine, sandbox: 'read-only', ...(askLockdown ? { askLockdown: true } : {}), ...(mcpConfigPath ? { mcpConfigPath } : {}) }),
         effort: effort || 'medium', permissionMode: 'acceptEdits',
-        ...(onClaude ? { settingSources, noSettingSources, strictMcpConfig, disableSlashCommands } : {}),
+        ...(onClaude ? { settingSources, noSettingSources, strictMcpConfig, disableSlashCommands, mentionsAsText } : {}),
         allowedTools: repoLook ? lookTools : [], tools: repoLook ? lookTools : [],
         ...(repoLook && readDirs ? { readGuard: readScopeOver(readDirs) } : {}),
         ...(repoLook ? { maxTurns: REPO_LOOK_MAX_TURNS } : {}),
