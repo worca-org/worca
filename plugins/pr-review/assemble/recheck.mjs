@@ -96,12 +96,14 @@ export function capNew(issues, open) {
 
 export function recheckLines(points, { room = Infinity, wording = 'simple' } = {}) {
   const of = (s) => points.filter((p) => p.status === s);
-  const where = (p) => (p.location ? quoted(p.location) : cutTitle(p));
+  const twice = (p) => points.filter((x) => x.location === p.location).length > 1;
   const plain = (p) => { const t = cutTitle({ title: (wording === 'simple' && plainOf(p)) || plainTitle(p) }); return /[.?!]$/.test(t) ? t : `${t}.`; };
   const withTitle = (p) => (p.location ? `${quoted(p.location)} — ${lower(plain(p))}` : plain(p));
   const list = (items, f) => (items.length === 0 ? 'none' : items.length === 1 ? f(items[0]) : `\n${items.map((p) => `  - ${f(p)}`).join('\n')}`);
   const row = (label, text) => `- **${label}:**${text.startsWith('\n') ? '' : ' '}${text}`;
-  const rows = [`- **Fixed:** ${of('fixed').length ? of('fixed').map(where).join(', ') : 'none'}`];
+  const where = (p) => (p.location ? quoted(p.location) : cutTitle(p));
+  const fixed = of('fixed');
+  const rows = [fixed.some(twice) ? row('Fixed', list(fixed, withTitle)) : `- **Fixed:** ${fixed.length ? fixed.map(where).join(', ') : 'none'}`];
   if (of('partly').length) rows.push(row('Partly fixed', list(of('partly'), withTitle)));
   rows.push(row('Still open', list(of('open'), withTitle)));
   if (of('withdrawn').length) rows.push(row('Taken back', list(of('withdrawn'), withTitle)));

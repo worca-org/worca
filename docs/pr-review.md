@@ -521,7 +521,8 @@ no reviewer looked at are not named as checked, except those of an earlier point
 With `recheck.mode` set to `full` in `gate.json` on the base branch, every reviewer that a full review needs joins. The
 default is `light`. The reviewers and the challenge never raise an earlier point again, and a fault the fix brings is a new
 point. The comment comes from the file `recheck.md` (the plugin's default, or the project's own in the criteria folder on
-the base branch): it starts with "X of Y points fixed" and lists what is fixed, partly fixed, still open, taken back and new.
+the base branch): it starts with "X of Y points fixed" and lists what is fixed, partly fixed, still open, taken back and new. Fixed points
+are listed by their place; when two points share one place, by their titles too.
 
 ```markdown
 ### 3 of 4 points fixed
