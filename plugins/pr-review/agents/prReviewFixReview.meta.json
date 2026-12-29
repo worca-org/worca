@@ -6,6 +6,7 @@
   "domain": "coding",
   "agentFile": "prReviewFixReview.md",
   "runnerType": "verifier",
+  "modelRole": "deep",
   "mockRole": "reviewer",
   "needsRepo": true,
   "wantsRequest": true,

@@ -194,30 +194,30 @@ The gate has four params:
 | `maxDiffBytes` | 512000 | The largest first diff file handed to the reviewers, in bytes. What does not fit goes into further files, see [A large diff](#a-large-diff). |
 | `evidenceDir` | blank | The folder the [browser checks](#browser-checks-ci) is read from. Blank reads it from the task; with none there, the review runs without browser checks. |
 
+`evidenceDir` must be an absolute folder that is not the checkout and not inside it, by its text and by where it
+really is; anything else stops the gate with an error. In the task it is the line
+``Browser checks folder: `<dir>` `` after the review sentence, which `ci/review-task.mjs --evidence-dir <dir>` writes.
+The pull request's own title and body are quoted above that sentence and never name a folder.
+
 #### A large diff
 
 The first diff file takes up to `maxDiffBytes`: sensitive files and files with hits first, small files before large ones,
 always whole files. The files that do not fit go into further files next to it, `pr-diff-cycle<n>-part1.md` and so on:
-at most 60,000 bytes each, so one read shows all of it, and 1 MiB together. Sensitive files and files with hits come first
-there too, then small files before large ones, and a file larger than one part goes on in the next. `diffParts` in the
+at most 32,000 bytes each and 512 KiB together. The order is the same there, and a file larger than one part goes on in the
+next. `diffParts` in the
 scan names the files in each part. What does not fit there either is left out or cut at a line, and named; so is a file
 with a line of more than 1,900 characters.
 
 The core reviewer, and in a recheck the one that judges the earlier points, reads every part; the others read the parts
 with files of their lens. No reviewer is added. Each names in its verdict (`parts`) the parts it read to the end. That is
-the reviewer's own word. Files in a part nobody names count as not read: the comment names them, the review is
+the reviewer's own word. A part counts as read when the core reviewer names it, or the one that judges the earlier points; the
+others count only when neither of the two ran. The files of a part that does not count as read are not read: the comment names them, the review is
 "not fully checked", and the next recheck remembers them.
 
-**What it costs.** Only a pull request over the limit costs more. An example: a pull request of 214 files and 21,900 changed
-lines has 1.4 MB of diff. The first file holds 0.5 MB, and 21 parts hold the rest. That is about 320,000 more tokens for
-the core reviewer, an estimated 2 US dollars on Claude Sonnet 5.6 and 4 on Claude Opus 5.6, and less for each of the others.
-Such a review can reach `PR_REVIEW_COST_LIMIT_USD` (5 by default) and then stops without a review: raise the limit for it,
-or set `skip.maxChangedLines`.
-
-`evidenceDir` must be an absolute folder that is not the checkout and not inside it, by its text and by where it
-really is; anything else stops the gate with an error. In the task it is the line
-``Browser checks folder: `<dir>` `` after the review sentence, which `ci/review-task.mjs --evidence-dir <dir>` writes.
-The pull request's own title and body are quoted above that sentence and never name a folder.
+**What it costs.** Only a pull request over the limit costs more: the further files hold up to about 330,000 tokens, which the
+core reviewer reads in full and the others in part. Such a review can reach `PR_REVIEW_COST_LIMIT_USD` (5 by default) and then
+stops without a review: raise the limit for it, or set `skip.maxChangedLines`. The plugin's own `gate.json` skips a pull
+request of more than 5,000 changed lines, so raise that number too when you want large ones reviewed.
 
 ### Links that leave the checkout
 
@@ -357,8 +357,10 @@ Choose "Use as template" on `wfp_pr-review_default` and edit your copy in the Wo
 ### Engine
 
 The five agents run on Claude, because review runs
-[keep the checkout's settings out](#keep-the-checkouts-settings-out-of-the-agents). The workflow does not pin an
-engine or a model: the run's defaults apply. A node on another engine fails with that mode's message.
+[keep the checkout's settings out](#keep-the-checkouts-settings-out-of-the-agents). The workflows do not pin an
+engine or a model. Each of the plugin's nine agents names the model role Deep thinking (`"modelRole": "deep"` in its
+sidecar), so every model step runs on the model of that role ([Model roles](models.md#model-roles)); a model you pick
+yourself wins. A node on another engine fails with that mode's message.
 
 ## Assemble, score and the comment
 
@@ -736,7 +738,7 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | Budget list unreadable | neutral | Monthly review budget could not be checked |
 | The reviewer app is set up but cannot sign in (one setting missing, or no token) | neutral | Review not posted: the reviewer app could not sign in |
 
-The first row that fits counts, so with `PR_REVIEW_COMMENT_ONLY` a review that needs a change ends as success also when something was not checked.
+The first row that fits counts, so a review that needs a change but only comments (`PR_REVIEW_COMMENT_ONLY`, or the parameter `requestChanges`) ends as success also when something was not checked.
 
 GitHub counts a neutral check as passed where `PR review` is a required check, so neutral does not block a merge.
 

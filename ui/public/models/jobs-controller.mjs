@@ -64,7 +64,7 @@ export function createJobsController({ host: el, deps }) {
     j.settings = settings;
     j.config = {
       catalog: Array.isArray(cfg.models) ? cfg.models : [],
-      steps: Array.isArray(cfg.steps) ? cfg.steps.filter((s) => s && typeof s.key === 'string').map((s) => ({ key: s.key, label: s.label })) : [],
+      steps: Array.isArray(cfg.steps) ? cfg.steps.filter((s) => s && typeof s.key === 'string').map((s) => ({ key: s.key, label: s.label, modelRole: s.modelRole })) : [],
     };
     if (j.engine === null) j.engine = (typeof settings.runEngine === 'string' && settings.runEngine) || 'claude';
     syncRunEngine(settings);

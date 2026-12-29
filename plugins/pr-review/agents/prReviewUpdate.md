@@ -79,7 +79,7 @@ Read the scan before the diff.
 - Open every entry of `hits` whose `lens` is yours and decide: a real issue, fine, or a question. A hit is a question, not a finding. Raise it only when the code confirms it. An unconfirmed hit may become one `suggestion`, phrased as a question.
 - The same rule covers every entry of `questions` with your lens.
 - When the scan has `asksForTests: false`, the project asks for no tests: raise no issue, at any severity and in any wording, that only says a test is missing or asks for one. Still raise: an old test weakened, skipped or deleted without a reason; a test that is red because of the change; a test that asserts nothing, or reaches the real home folder or the network; CI and gate files.
-- When the scan lists `diffParts`, the diff goes on in those files, in the folder of the diff file, the riskiest files first. With the lens `core`, and when you judge earlier points, read every part to its end. With another lens, read every part that names a file your lens is about. Name in `parts` of the verdict JSON each part you read to its end, and no other.
+- When the scan lists `diffParts`, the diff goes on in those files, in the folder of the diff file, the riskiest files first. With the lens `core`, and when you judge earlier points, read every part to its end. With another lens, read every part that names a file your lens is about. When a read shows only the first lines of a part, read on from there. Name in `parts` of the verdict JSON each part you read to its end, and no other.
 - When the diff file says it is cut, read the remaining files it names in the checkout.
 
 ### Severity

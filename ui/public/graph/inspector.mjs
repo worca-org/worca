@@ -63,7 +63,7 @@ export function renderNodeInspector(node, { template, portsFn, meta = null, mode
   if (node.kind === 'agent') {
     root.appendChild(head(doc, (meta && meta.displayName) || node.key || node.id, `${node.key} · ${node.id}`));
     if (session) body.appendChild(memberRow(doc, node.id, session));
-    body.appendChild(modelField(doc, node.config, models));
+    body.appendChild(modelField(doc, node.config, models, meta));
     const effortList = pickEfforts(columnsValue(node.config), { catalog: models, defaultEngine, effortsOf: pickEffortsOn });
     body.appendChild(select(doc, 'ins-effort', 'effort', 'Effort',
       [{ value: '', text: 'default' }, ...effortList.map((e) => ({ value: e, text: e }))], node.config.effort));
@@ -169,10 +169,10 @@ function limitField(doc, node, { key, cls, label, hint }) {
   return [wrap, note];
 }
 
-function modelField(doc, config, models) {
+function modelField(doc, config, models, meta) {
   const wrap = field(doc, 'ins-model', 'Model');
   const value = columnsValue(config);
-  const lbl = columnsLabel(value, models);
+  const lbl = columnsLabel(value, models, { modelRole: meta?.modelRole });
   const btn = h(doc, 'button', `mdl-pick${lbl.inherit ? ' inherit' : ''}`);
   btn.type = 'button';
   btn.dataset.field = 'model';

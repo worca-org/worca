@@ -182,7 +182,7 @@ export function createStepModel({ deps }) {
 
   function emptyStepRole(row) {
     const engine = state.engine || 'claude';
-    const role = roleOf(`steps.${row.key || ''}`, { name: row.label || '' });
+    const role = roleOf(`steps.${row.key || ''}`, { name: row.label || '', modelRole: row.modelRole });
     const eff = state.runDefaults?.effectiveRoles?.[engine]?.[role];
     if (!eff || !role) return null;
     const m = eff.model ? modelById(eff.model) : null;
