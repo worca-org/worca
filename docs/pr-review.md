@@ -242,11 +242,6 @@ the plugin's default as a whole.
 A pull request that changes these files raises the `review-rules-changed` question and is judged by the copy on the
 base branch.
 
-`test/pr-review-rules.test.mjs` checks the files: validation, globs and named paths against the tracked files, one
-sample and one counter-sample per tripwire, the counter-samples for lines that fired for nothing, for each question a
-path list that raises it and one that does not, and which reviewers run. A new tripwire or question needs its samples
-in that test.
-
 ## Reviewers and the challenge
 
 After the gate, four reviewer agents read the change, each through one lens. A challenge agent then checks what they
