@@ -47,6 +47,14 @@ The gate hands the browser results to the core, design and challenge reviewers t
 check is a lead to find in the changed code, and a pass proves only what that check covers. The comment has one line on
 what was checked or failed, or that the change was not tested in a browser.
 
+## Recheck
+
+`workflows/recheck.json` looks at a pull request again after new commits. The task names an earlier review folder
+holding `earlier.json`; the gate `prReviewRecheckGate` reads only the files changed since the earlier head, and
+`prReviewPoints` says for each earlier point whether it is fixed. The comment comes from `criteria/recheck.md`, and
+every review writes a `points` file. GitHub starts no recheck yet. See
+[Recheck after new commits](../../docs/pr-review.md#recheck-after-new-commits).
+
 ## Measure
 
 The harness in `measure/` runs the review on planted defects and real pull requests in silent mode, with

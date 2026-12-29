@@ -23,6 +23,11 @@
       "id": "evidence",
       "type": "md",
       "required": false
+    },
+    {
+      "id": "earlier",
+      "type": "md",
+      "required": false
     }
   ],
   "outputs": [

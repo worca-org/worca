@@ -5,8 +5,9 @@ import { checkedFrom } from '../gate/evidence.mjs';
 import { readBaseFile, DEFAULTS_DIR } from '../gate/criteria.mjs';
 import { linkIssues } from '../gate/scan-checkout.mjs';
 import { mergeIssues, cleanText } from '../assemble/merge.mjs';
-import { scoreReview, validateScoreConfig, SEVERITIES } from '../assemble/score.mjs';
-import { validateTemplate, renderComment, renderAreas, countPhrase } from '../assemble/template.mjs';
+import { scoreReview, validateScoreConfig, lensesOf, SEVERITIES } from '../assemble/score.mjs';
+import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
+import { readJudged, decidePoints, splitNew, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
 const safeDir = (d) => { const s = String(d || ''); return s && !s.startsWith('/') && !s.startsWith('-') && !s.split('/').includes('..') && !s.includes('\\'); };
@@ -75,6 +76,11 @@ function checkScore(text) {
   return validateScoreConfig(parsed);
 }
 const checkTemplate = (text) => { const v = validateTemplate(text); return v.ok ? { ok: true, value: text } : v; };
+const checkRecheck = (text) => {
+  const v = validateTemplate(text, { name: 'recheck.md', placeholders: RECHECK_PLACEHOLDERS, required: 'points' });
+  return v.ok ? { ok: true, value: text } : v;
+};
+const HELD_WHY = 'The review was held; the point stays as it was.';
 
 function verdictWord(policy, issues) {
   if (policy === 'never') return 'comment';
@@ -117,20 +123,51 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const warnings = [];
   const from = { cwd: ctx.cwd, base: scan.base, dir: params.criteriaDir, warn: (w) => { warnings.push(w); log('warn', w); } };
   const config = baseFile({ ...from, file: 'score.json', fallback: 'score.json', check: checkScore });
+  const earlier = Array.isArray(scan.recheck?.points) ? scan.recheck.points : null;
+  const rechecking = earlier !== null && held.length === 0;
   const template = baseFile({ ...from, file: params.template, fallback: 'comment.md', check: checkTemplate });
+  const recheckTemplate = rechecking ? baseFile({ ...from, file: 'recheck.md', fallback: 'recheck.md', check: checkRecheck }) : null;
 
-  const { issues, dropped } = mergeIssues(challenge, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
-  const s = scoreReview({ issues, scan, config: config.value, held: held.length > 0 });
+  const merged = mergeIssues(challenge, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
+  const dropped = merged.dropped;
+  let issues = merged.issues;
+  let decided = [];
+  let judgeWarning = null;
+  if (rechecking) {
+    const split = splitNew(issues, earlier);
+    dropped.push(...split.dropped);
+    const read = readJudged({ dir: ctx.pipelineDir, cycle: cycleOf({ inputs, outputs }) });
+    judgeWarning = read.warning;
+    decided = decidePoints(earlier, read.judged);
+    const capped = capNew(split.fresh, decided.filter((p) => p.status === 'open' || p.status === 'partly').length);
+    issues = capped.fresh;
+    dropped.push(...capped.dropped);
+    if (judgeWarning) { warnings.push(judgeWarning); log('warn', judgeWarning); }
+  }
+  const all = merged.issues;
+  if (held.length && earlier) {
+    const capped = capNew(splitNew(all, earlier).fresh, earlier.length);
+    issues = capped.fresh;
+    dropped.push(...capped.dropped);
+  }
+  const counted = rechecking ? [...issues, ...decided.filter((p) => p.status === 'open' || p.status === 'partly')] : all;
+  const s = rechecking
+    ? scoreReview({ issues: counted, scan: { ...scan, reviewers: scan.recheck.reviewers ?? scan.reviewers }, config: config.value, areas: decided.flatMap(lensesOf) })
+    : scoreReview({ issues: counted, scan, config: config.value, held: held.length > 0 });
   const checked = checkedFrom(scan);
   const counts = { critical: 0, major: 0, minor: 0, suggestion: 0 };
-  for (const i of issues) counts[i.severity] += 1;
-  const rendered = renderComment(template.value, {
+  for (const i of counted) counts[i.severity] += 1;
+  const allPoints = rechecking ? [...decided, ...issues.map(pointOfIssue)] : null;
+  const values = {
     score: s.score, band: s.score !== null && checked.notFullyChecked ? `${s.band} (not fully checked)` : s.band, areas: renderAreas(s.lenses), counts: countPhrase(counts) || 'No points', closing: s.closing,
     dropped: dropped.length, liveCheck: scan.liveCheck?.why ?? '', base: scan.base ?? '', head: String(scan.head ?? '').slice(0, 7),
     evidence: evidenceText(scan, checked.reasons),
-  }).trim();
-  const verdict = verdictWord(params.requestChanges, issues);
-  const criteria = { sources: { score: config.source, template: template.source }, warnings };
+  };
+  const heading = rechecking ? recheckHeading(allPoints) : '';
+  const rechecked = rechecking ? { heading, points: recheckLines(allPoints, { room: pointsRoom(recheckTemplate.value, { ...values, heading }) }) } : {};
+  const rendered = renderComment((recheckTemplate ?? template).value, { ...rechecked, ...values }).trim();
+  const verdict = verdictWord(params.requestChanges, counted);
+  const criteria = { sources: { score: config.source, template: template.source, ...(rechecking ? { recheck: recheckTemplate.source } : {}) }, warnings };
 
   const percents = Object.entries(s.lenses).filter(([, l]) => l.applies).map(([k, l]) => `${k} ${l.percent}%`).join(', ');
   writeFileSync(outputs.review.path, [
@@ -140,15 +177,26 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     '## Audit', '',
     `Verdict: ${verdict}`,
     `Lenses: ${percents || '(none applies)'}`,
-    `Criteria: score.json (${config.source}), ${cleanText(params.template)} (${template.source})`,
+    `Criteria: score.json (${config.source}), ${rechecking ? 'recheck.md' : cleanText(params.template)} (${(recheckTemplate ?? template).source})`,
     ...warnings.map((w) => `Warning: ${cleanText(w)}`),
+    ...(rechecking ? ['', '## Earlier points', '', ...decided.map((p) => `- ${p.id} ${p.status}: ${cleanText(p.why)}`)] : []),
     '', `Dropped: ${dropped.length}`,
     ...dropped.map((d) => `- ${d.title || '(no title)'} (${d.lens || 'no lens'}, ${d.location || 'no location'}): ${d.reason}`), '',
   ].join('\n'), 'utf8');
   writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, verdict, ...checked, lenses: s.lenses, issues, dropped, criteria }, null, 2)}\n`, 'utf8');
 
+  if (outputs.points) {
+    const list = rechecking ? allPoints
+      : held.length && earlier ? [...earlier.map((p) => ({ ...p, why: HELD_WHY })), ...issues.map(pointOfIssue)]
+        : issues.map(pointOfIssue);
+    writeFileSync(outputs.points.path, `${JSON.stringify({ version: 1, from: scan.recheck?.from ?? null, head: scan.head, points: list }, null, 2)}\n`, 'utf8');
+  }
+
+  const tally = (st) => decided.filter((p) => p.status === st).length;
   return {
-    summary: `${issues.length} points; score ${s.score ?? '–'} (${s.band}); ${verdict}`,
+    summary: rechecking
+      ? `${issues.length} new, ${tally('open')} open, ${tally('partly')} partly fixed, ${tally('fixed')} fixed; score ${s.score ?? '–'} (${s.band}); ${verdict}`
+      : `${issues.length} points; score ${s.score ?? '–'} (${s.band}); ${verdict}`,
     verdict: {
       summary: rendered,
       issues: issues.map(({ severity, title, detail, location }) => ({ severity, title, detail, location })),

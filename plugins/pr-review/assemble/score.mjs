@@ -53,7 +53,7 @@ export const NOT_REVIEWED = { name: 'Not reviewed', closing: 'No area of this ch
 
 export const HELD = { name: 'Held: not reviewed', closing: 'No reviewer was started because this pull request adds a link out of the checkout, so no area was checked and there is no score.' };
 
-export function scoreReview({ issues, scan, config, held = false }) {
+export function scoreReview({ issues, scan, config, held = false, areas = [] }) {
   const critical = issues.filter((i) => i.severity === 'critical').length;
   const major = issues.filter((i) => i.severity === 'major').length;
   if (held) return { score: null, band: HELD.name, closing: HELD.closing, blocking: critical + major > 0, critical, lenses: {} };
@@ -63,6 +63,7 @@ export function scoreReview({ issues, scan, config, held = false }) {
     return lenses[lens];
   };
   for (const lens of Object.keys(config.weights)) entry(lens).applies = scan?.reviewers?.[lens]?.needed !== false;
+  for (const lens of areas) entry(lens).applies = true;
   for (const i of issues) {
     for (const name of lensesOf(i)) {
       const l = entry(name);

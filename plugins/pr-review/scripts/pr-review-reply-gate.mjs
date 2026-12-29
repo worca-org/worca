@@ -23,7 +23,7 @@ function parseIssue(body) {
   return { severity: m ? m[1] : 'minor', title: (m ? m[2] : first).trim(), detail, consequence: c ? c[1].trim() : '' };
 }
 
-function codeNow(cwd, loc) {
+export function codeNow(cwd, loc) {
   if (!loc) return 'There is no location for this point.';
   const gone = 'the file no longer exists at this path';
   let abs;

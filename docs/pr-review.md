@@ -432,6 +432,32 @@ made from the lens, the location and the title, so the reply workflow can find a
 
 A copy does not receive plugin updates.
 
+## Recheck after new commits
+
+A recheck looks at a pull request again after new commits. It is the workflow `workflows/recheck.json` of the plugin
+(imported as `wfp_pr-review_recheck`). GitHub starts no recheck yet: only the plugin's side exists, so you run it by
+hand or from your own job.
+
+What a recheck reads. The task text names an earlier review folder with the line `Earlier review folder: ` and the
+folder in backticks, after the review sentence (the CI task script writes it with `--earlier-dir`). The folder is an
+absolute path outside the checkout and holds `earlier.json`: the earlier head, and the open or partly fixed points with
+their answers from the thread. The gate refuses a missing or broken file, and an earlier head that is not an ancestor of
+the head now (a rebase or a force push). The reviewers read only the files of the pull request that changed since the
+earlier head, and the gate lists each earlier point with the code at its place now. The live check, the evidence and
+the links out stay for the whole pull request. A recheck is never skipped for its size or for docs only: with nothing new to
+read, no reviewer is needed.
+
+What it says. The step `prReviewPoints` reads the whole new head and says for each earlier point whether it is fixed,
+partly fixed, still open or taken back. An answer that is not clear leaves the point as it was. The reviewers and the
+challenge never raise an earlier point again, and a fault the fix brings is a new point. The comment comes from the file
+`recheck.md` (the plugin's default, or the project's own in the criteria folder on the base branch): it starts with
+"X of Y points fixed" and lists what is fixed, partly fixed, still open, taken back and new. The score and the wish for
+changes count the open, partly fixed and new points.
+
+Every review, also a normal one, writes a `points` file (`pr-points-cycle1.json`): the id, severity, lens, title,
+location, consequence, detail, status (`new`, `open`, `partly`, `fixed` or `withdrawn`) and a reason for each point.
+A later recheck takes its earlier points from it.
+
 ## Reviewing in CI (GitHub Actions)
 
 The workflow `.github/workflows/pr-review.yml` reviews same-repository pull requests headless with Worca and reports

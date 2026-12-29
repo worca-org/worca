@@ -9,11 +9,13 @@
   "inputs": [
     { "id": "challenged", "type": "md", "required": true },
     { "id": "diff", "type": "md", "required": true },
-    { "id": "scan", "type": "json", "required": true }
+    { "id": "scan", "type": "json", "required": true },
+    { "id": "judged", "type": "md", "required": false }
   ],
   "outputs": [
     { "id": "review", "type": "md", "when": "always", "filename": "pr-review-cycle{cycle}.md" },
-    { "id": "issues", "type": "json", "when": "always", "filename": "pr-issues-cycle{cycle}.json" }
+    { "id": "issues", "type": "json", "when": "always", "filename": "pr-issues-cycle{cycle}.json" },
+    { "id": "points", "type": "json", "when": "always", "filename": "pr-points-cycle{cycle}.json" }
   ],
   "params": [
     { "id": "criteriaDir", "type": "string", "default": ".worca/pr-review", "label": "Criteria folder on the base branch (keep equal to the gate's)" },

@@ -7,7 +7,7 @@ import { loadEvidenceConfig } from '../ci/evidence/config.mjs';
 
 export const DIFF_ARGS = ['-c', 'core.quotepath=off', 'diff', '--no-color', '--no-ext-diff', '--ignore-submodules=none'];
 
-export function scanCheckout({ cwd, base, criteriaDir, exec, readMap = loadEvidenceConfig }) {
+export function scanCheckout({ cwd, base, criteriaDir, exec, readMap = loadEvidenceConfig, only = null }) {
   const loaded = loadCriteria({ cwd, base, dir: criteriaDir, defaultsDir: DEFAULTS_DIR });
   const evidence = readMap({ cwd, base, criteriaDir });
   const map = evidence.config?.checks ?? null;
@@ -17,8 +17,17 @@ export function scanCheckout({ cwd, base, criteriaDir, exec, readMap = loadEvide
   const { sections, paths, renames } = parseNameStatus(exec([...DIFF_ARGS, '--name-status', '-z', `${base}...HEAD`]));
   const files = parseUnifiedDiff(u0, sections);
   for (const { from } of renames) if (!files.has(from)) files.set(from, { status: 'D', added: [], removed: [] });
-  const scan = scanDiff(files, loaded.criteria, map);
-  return { criteria: loaded.criteria, sources: loaded.sources, warnings, scan, paths, sections, renames };
+  let scan = scanDiff(files, loaded.criteria, map);
+  let wholeReviewers;
+  if (only) {
+    const whole = scan;
+    wholeReviewers = whole.reviewers;
+    scan = scanDiff(new Map([...files].filter(([path]) => only.has(path))), loaded.criteria, map);
+    scan.liveCheck = whole.liveCheck;
+    if (whole.notCovered) scan.notCovered = whole.notCovered;
+    else delete scan.notCovered;
+  }
+  return { criteria: loaded.criteria, sources: loaded.sources, warnings, scan, paths, sections, renames, ...(only ? { wholeReviewers } : {}) };
 }
 
 export const liveCheckOf = (args) => scanCheckout(args).scan.liveCheck;

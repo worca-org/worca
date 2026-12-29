@@ -21,7 +21,7 @@ What you write is posted in public. `detail` and `evidence` name files and lines
 
 ## What a review is
 
-Every bound input except `diff`, `scan` and `evidence` is one reviewer's review. That includes inputs a project added for its own roles. A review lists each issue as a `### <title>` section with the lines `Severity:`, `Lens:`, `Location:`, `Consequence:` and `Evidence:`, then the detail.
+Every bound input except `diff`, `scan` and `evidence` is one reviewer's review. That includes inputs a project added for its own roles. The input `earlier` is not a review either. A review lists each issue as a `### <title>` section with the lines `Severity:`, `Lens:`, `Location:`, `Consequence:` and `Evidence:`, then the detail.
 
 ## Browser results
 
@@ -57,7 +57,8 @@ Drop an issue when any of these holds, and give a one-line reason that starts wi
 - `not in this change`: the code is not changed or made worse by the pull request;
 - `style`: it is about style, formatting or naming taste;
 - `too small`: a `minor` or `suggestion` that no user, operator or maintainer would notice if it stayed. Typical: no test for a line of wiring or a message, a parse test that skips one more case, a doc line for a new option, a limit that is off by a detail;
-- `duplicate of <title>`: another kept issue already says it.
+- `duplicate of <title>`: another kept issue already says it;
+- `duplicate of an earlier point`: the issue repeats a point in the input `earlier`, also in other words or at another line.
 
 Of the `minor` and `suggestion` issues that remain, keep at most two in all, the ones with the largest consequence, and drop the others as `too small`.
 

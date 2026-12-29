@@ -42,9 +42,14 @@ export async function main(argv) {
   if (evidenceDir !== undefined && (!isAbsolute(evidenceDir) || evidenceDir.split(/[\\/]/).includes('..') || /[`\0\r\n]/.test(evidenceDir))) {
     return fail('--evidence-dir must be an absolute path with no ".." step');
   }
+  const earlierDir = arg(argv, '--earlier-dir');
+  if (earlierDir !== undefined && (!isAbsolute(earlierDir) || earlierDir.split(/[\\/]/).includes('..') || /[`\0\r\n]/.test(earlierDir))) {
+    return fail('--earlier-dir must be an absolute path with no ".." step');
+  }
   const { buildTask } = await import(pathToFileURL(join(resolve(app), 'src/core/automations.mjs')).href);
   const evidence = evidenceDir ? `\n\nBrowser evidence folder: \`${evidenceDir}\`\n` : '';
-  writeFileSync(out, buildTask(res.ev, { action: 'review' }) + evidence, 'utf8');
+  const earlier = earlierDir ? `\n\nEarlier review folder: \`${earlierDir}\`\n` : '';
+  writeFileSync(out, buildTask(res.ev, { action: 'review' }) + evidence + earlier, 'utf8');
   return 0;
 }
 

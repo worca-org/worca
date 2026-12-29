@@ -1,0 +1,23 @@
+{
+  "key": "prReviewPoints",
+  "metaVersion": 2,
+  "displayName": "PR review: points",
+  "description": "Says for each earlier review point whether the code now fixes it, in the real code.",
+  "domain": "coding",
+  "agentFile": "prReviewPoints.md",
+  "runnerType": "verifier",
+  "needsRepo": true,
+  "wantsRequest": true,
+  "mockRole": "reviewer",
+  "promptHints": "For each earlier point, read the whole new head and say whether it is fixed, partly fixed, still open or taken back.",
+  "inputs": [
+    { "id": "diff", "type": "md" },
+    { "id": "scan", "type": "json" },
+    { "id": "earlier", "type": "md" }
+  ],
+  "outputs": [
+    { "id": "judged", "type": "md", "when": "always", "filename": "pr-points-judged-cycle{cycle}.md" }
+  ],
+  "verdict": { "filename": "pr-points-verdict-cycle{cycle}.json" },
+  "writes": "outputs"
+}
