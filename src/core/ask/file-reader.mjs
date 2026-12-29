@@ -26,7 +26,7 @@ function readHead(path, max, root) {
 const isBinary = (buf) => buf.subarray(0, 8192).includes(0);
 
 export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_DENY_RULES, limits = ASK_FILE_LIMITS, redact = redactAskText, signal = null,
-  outsideText = "outside this chat's worktrees, attachments and memory", pinned = null } = {}) {
+  outsideText = "outside this chat's worktrees and attachments", pinned = null } = {}) {
   const pins = Array.isArray(pinned) && pinned.length === roots.length ? pinned : roots.map(real);
   const rootReal = (i) => { const now = real(roots[i]); return now !== null && (pins[i] == null || now === pins[i]) ? now : null; };
   const rootReals = () => roots.map((_, i) => rootReal(i)).filter(Boolean);

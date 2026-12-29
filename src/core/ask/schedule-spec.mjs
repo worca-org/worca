@@ -7,6 +7,7 @@ import { ASK_LIMITS } from './limits.mjs';
 import { holdsHidingMark } from './mask-guard.mjs';
 import { redactProse } from './redact.mjs';
 import { BREAKS_RE, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
+import { HINDSIGHT_NAME, SCAN_WORDS, isScanSize } from '../../shared/hindsight.mjs';
 
 export const MAX_AHEAD_MS = 366 * 86_400_000;
 export const SCHEDULE_CHANGE_ACTIONS = Object.freeze(['run_now', 'move', 'edit', 'cancel', 'delete']);
@@ -130,10 +131,12 @@ export function scheduleRequestFields(schedule) {
 
 const SEQUENCE_TICKET_REFUSAL = 'Part of a run sequence. Use Retry, Skip or Cancel the rest there.';
 
+const SCAN_RUNS_REFUSAL = `scanRuns is only for a schedule that starts ${HINDSIGHT_NAME}`;
+
 const targetName = (item) => (item.workspaceId ? item.workspaceId : item.projectDir ? basename(item.projectDir) : '');
 const itemTitle = (item) => clip(redactProse(item.title || (item.summary && item.summary.prompt) || 'Scheduled run'), 120);
 
-export function createScheduleChangeValidator({ getItem, afterRef = null, sequenceOf = null, now = Date.now }) {
+export function createScheduleChangeValidator({ getItem, afterRef = null, sequenceOf = null, scanRunsOf = () => null, now = Date.now }) {
   return async function validateScheduleChange(input = {}, { timeZone = null } = {}) {
     const raw = input && typeof input === 'object' ? input : {};
     const id = str(raw.id);
@@ -227,19 +230,27 @@ export function createScheduleChangeValidator({ getItem, afterRef = null, sequen
           if (!Number.isSafeInteger(n) || n < 0 || n > 100) errors.push('maxFailures must be a whole number from 0 to 100 (0 = never pause)');
           else if (n !== item.maxFailures) patch.maxFailures = n;
         }
+        const scanRuns = scanRunsOf(item.id);
+        if (raw.scanRuns !== undefined && raw.scanRuns !== null && raw.scanRuns !== '') {
+          if (scanRuns === null) errors.push(SCAN_RUNS_REFUSAL);
+          else if (!isScanSize(raw.scanRuns)) errors.push(SCAN_WORDS.BAD_SIZE);
+          else if (raw.scanRuns !== scanRuns) patch.scanRuns = raw.scanRuns;
+        }
         const newTitle = clip(raw.title, 120);
         if (holdsHidingMark(newTitle, item.title)) errors.push('title holds a redacted value (***, <redacted>) in place of the stored one — leave title out to keep it, or ask the user to rename the schedule');
         else if (newTitle && newTitle !== item.title) patch.title = newTitle;
         if (errors.length) return { ok: false, errors };
-        if (!Object.keys(patch).length) return { ok: false, errors: ['nothing to change — give every, until, count, overlap, maxFailures or title with a new value'] };
-        card.before = { ...beforeSeries(), overlap: item.overlap, maxFailures: item.maxFailures, title: item.title };
+        if (!Object.keys(patch).length) return { ok: false, errors: ['nothing to change — give every, until, count, overlap, maxFailures, title or, for a schedule that starts Hindsight, scanRuns with a new value'] };
+        card.before = { ...beforeSeries(), overlap: item.overlap, maxFailures: item.maxFailures, title: item.title, ...(scanRuns === null ? {} : { scanRuns }) };
         const rule = patch.rule || item.rule;
-        card.after = { ...describeSeries(rule, nowMs), overlap: patch.overlap ?? item.overlap, maxFailures: patch.maxFailures ?? item.maxFailures, title: patch.title ?? item.title };
+        card.after = { ...describeSeries(rule, nowMs), overlap: patch.overlap ?? item.overlap, maxFailures: patch.maxFailures ?? item.maxFailures, title: patch.title ?? item.title,
+          ...(scanRuns === null ? {} : { scanRuns: patch.scanRuns ?? scanRuns }) };
         card.patch = patch;
         const parts = [];
         if (patch.rule) parts.push(`${card.after.sentence}`);
         if (patch.overlap) parts.push(`overlap ${patch.overlap}`);
         if (patch.maxFailures !== undefined) parts.push(patch.maxFailures === 0 ? 'never pause on failures' : `pause after ${patch.maxFailures} failures in a row`);
+        if (patch.scanRuns) parts.push(`scan ${patch.scanRuns} runs instead of ${scanRuns}`);
         if (patch.title) parts.push(`rename to "${patch.title}"`);
         card.summary = `Change "${title}": ${parts.join('; ')}`;
         break;

@@ -1,6 +1,7 @@
 import { zonedParts, zonedToUtc, describeRule, isSubDaily } from '../../../src/shared/schedule/recurrence.mjs';
+import { SCAN_DEFAULT, SCAN_WORDS } from '../../../src/shared/hindsight.mjs';
 import { pauseWord } from '../../../src/shared/pause-words.mjs';
-import { MEMORY_DEFRAG_WORKFLOW_NAME, capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
+import { DEFRAGMENT_GONE_KIND, capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -138,11 +139,13 @@ const OUTCOME = {
   paused: ['Paused', 'amber'], interrupted: ['Interrupted', 'amber'], running: ['Running now', 'ink'], gone: ['Started', 'muted'], skipped: ['Skipped', 'muted'],
   canceled: ['Did not start, canceled', 'muted'],
 };
+const SCAN_SAYS = Object.values(SCAN_WORDS);
 export function outcomeWords(start, { personShown = () => '', personLabel = () => '' } = {}) {
   let text, tone;
   if (start.outcome === 'finished') { text = start.durationMs != null ? `Finished in ${durationWords(start.durationMs)}` : 'Finished'; tone = 'green'; }
   else if (start.outcome === 'missed') { text = 'Did not start'; tone = start.resolved ? 'muted' : 'amber'; }
   else [text, tone] = OUTCOME[start.outcome] || ['Started', 'muted'];
+  if (start.outcome === 'skipped' && SCAN_SAYS.includes(start.skipReason)) text = `Skipped. ${start.skipReason}`;
   const late = start.late;
   if (late) {
     if (late.byPerson && !personShown(late.by)) text = 'Started late by you';
@@ -160,6 +163,7 @@ export const KIND = {
   'automation_awaiting-approval': ['Approve?', 'amber'], automation_done: ['Done', 'green'], automation_failed: ['Failed', 'red'],
   pr_auto: ['Pull request', 'amber'],
   sequence_stopped: ['Stopped', 'red'],
+  [DEFRAGMENT_GONE_KIND]: ['Gone', 'amber'],
 };
 const AFTER_WORD = { running: 'running', starting: 'starting', created: 'starting', pausing: 'pausing', paused: 'paused', scheduled: 'scheduled', firing: 'starting', fired: 'starting',
   done: 'finished', error: 'ended with an error', stopped: 'stopped', interrupted: 'interrupted', missed: 'missed', canceled: 'canceled', failed: 'could not start', skipped: 'skipped' };
@@ -290,28 +294,16 @@ export const SCHEDULE_EXAMPLES = Object.freeze([
   }),
 ]);
 
-export function defragRunText(scope, projectName) {
-  if (scope === 'project') return { prompt: `Defragment the memory of project ${projectName}.`, title: `Memory defragment: ${projectName}` };
-  return { prompt: 'Defragment global memory.', title: 'Memory defragment (global)' };
+export const scanSizeOf = (summary) => (capabilitiesOf(summary?.workflowId).scansRuns ? summary.scanRuns ?? SCAN_DEFAULT : null);
+
+const EMPTY_SCANS = [SCAN_WORDS.NOTHING_NEW, SCAN_WORDS.NO_RUNS];
+
+export function emptyScanWords(schedule, now, tz) {
+  const at = toMs(schedule.lastSkip?.at);
+  if (scanSizeOf(schedule.summary) == null || !EMPTY_SCANS.includes(schedule.lastSkip?.reason) || !Number.isFinite(at)) return '';
+  const days = -ahead(at, now, tz);
+  const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : days <= 7 ? `Last ${WD_LONG[weekdayOf(dayNumber(at, tz))]}` : dayTitle(at, tz);
+  return `${day}: no new runs, nothing started`;
 }
 
-const isDefrag = (summary) => !!summary && capabilitiesOf(summary.workflowId).takesMemoryScope;
-
-export function defragRowWords(summary) {
-  if (!isDefrag(summary)) return '';
-  if (summary.memoryScope === 'global') return 'Defragments global memory';
-  if (summary.memoryScope === 'project') return "Defragments this project's memory";
-  return MEMORY_DEFRAG_WORKFLOW_NAME;
-}
-
-export function defragScopeDetail(summary, projectLabel) {
-  if (!isDefrag(summary)) return '';
-  if (summary.memoryScope === 'global') return projectLabel ? `Global (runs on ${projectLabel})` : 'Global';
-  if (summary.memoryScope === 'project') return 'This project';
-  return '';
-}
-
-export const defragSchedulePick = (now, tz, defaults = {}) => ({
-  repeat: { rule: { freq: 'weekly', interval: 1, weekdays: ['mo'], time: '09:00', tz }, overlap: 'skip', maxFailures: defaults.maxFailures ?? 3 },
-  ifMissed: defaults.ifMissed, graceMin: defaults.graceMin,
-});
+export const scanNotStarted = (answer) => answer?.status === 'skipped' && SCAN_SAYS.includes(answer.failReason);

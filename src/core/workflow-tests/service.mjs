@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { getDb, prepare } from '../db.mjs';
 import { isSafeWorkflowId } from '../workflows.mjs';
-import { isReservedWorkflowId } from '../graph/builtin-workflows.mjs';
+import { capabilitiesOf, isReservedWorkflowId } from '../graph/builtin-workflows.mjs';
 import { isVersionableRow, liveVersionNo, latestVersion, listRevisions } from '../workflow-revisions.mjs';
 import { loadAgentRegistry } from '../agent-registry.mjs';
 import { modelLabeler } from '../workflow-versions.mjs';
@@ -16,6 +16,8 @@ import { workModeOfRow } from '../project-kind.mjs';
 import { diffGraphs } from '../../shared/graph/diff-graphs.mjs';
 import { basicsList } from '../../shared/workflow-tests/checks.mjs';
 import { ENDED, ENDED_SET, sqlStatuses } from '../../shared/run-status.mjs';
+import { goneWorkflowText } from '../../shared/workflow-capabilities.mjs';
+import { SCAN_HAS_NO_TESTS_TEXT } from './start.mjs';
 import { useLabel, testTitle, latestTitle, compareModel, TRIES_AT_ONCE } from '../../shared/workflow-tests/compare.mjs';
 import { loadScriptRegistry } from '../script-registry.mjs';
 import * as store from './store.mjs';
@@ -48,6 +50,9 @@ const parse = (t, f) => { try { return JSON.parse(t) ?? f; } catch { return f; }
 const templateIdSql = "json_extract(CASE WHEN json_valid(stepper) THEN stepper END, '$.template.id')";
 
 export function workflowRowOf(workflowId) {
+  const gone = goneWorkflowText(workflowId);
+  if (gone) throw err(gone, 'NOT_VERSIONABLE');
+  if (capabilitiesOf(workflowId).scansRuns) throw err(SCAN_HAS_NO_TESTS_TEXT, 'NOT_VERSIONABLE');
   if (!isSafeWorkflowId(workflowId) || isReservedWorkflowId(workflowId)) throw err(`unknown workflow "${workflowId}"`, 'NOT_FOUND');
   getDb();
   const row = prepare('SELECT id, name, version, graph, origin, archived_at FROM workflows WHERE id = ?').get(workflowId);
@@ -349,7 +354,7 @@ export async function pastRunSummary(pipelineId, { registry = loadAgentRegistry(
     pipelineId: row.id, workflowId, workflowName: target ? target.row.name : (tpl.name || ''),
     title: row.title || '', at: row.started_at || null, request: row.prompt || '', files: extrasOf(row.id).map((p) => basename(p)), qa: pastAnswers(row.id),
     use, useLabel: use === 'draft' ? 'your draft' : useLabel(use, ctx), testable: !reason, reason,
-    reasonText: reason ? NOT_TESTABLE_REASONS[reason] : null,
+    reasonText: reason ? goneWorkflowText(workflowId) ?? NOT_TESTABLE_REASONS[reason] : null,
     project, hasResult: !reason && !!String((await mainResult(row.id)).text || '').trim(),
   };
 }
@@ -359,7 +364,7 @@ const exampleName = (name, past) => (typeof name === 'string' && name.trim() ? n
 export async function usablePastRun(workflowId, pipelineId, registry) {
   const past = await pastRunSummary(pipelineId, registry ? { registry } : {});
   if (past.workflowId !== workflowId) throw err('this run is of another workflow', 'BAD_REQUEST');
-  if (!past.testable) throw err(NOT_TESTABLE_REASONS[past.reason], 'BAD_REQUEST');
+  if (!past.testable) throw err(past.reasonText, 'BAD_REQUEST');
   return past;
 }
 

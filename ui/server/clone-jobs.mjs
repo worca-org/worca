@@ -8,7 +8,6 @@ import { discoverProject } from '../../src/core/metrics/sync.mjs';
 import { discoverPolicy } from '../../src/core/policy/sync.mjs';
 import { planClone, cloneProject, CloneError } from '../../src/core/clone-project.mjs';
 import { evaluateAddedProject } from '../../src/core/repo-readiness/projects.mjs';
-import { detectTeamMemory } from '../../src/core/memory-team.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
 
 export function createCloneJobs(ctx) {
@@ -16,9 +15,7 @@ function afterProjectRegistered(project, action = 'created') {
   ctx.emitChanged('projects-changed', action);
   if (!project || project.vcs !== 'git') return;
   void projectAddedWork(project.path, { vcs: project.vcs, readiness: false }).then((r) => { if (r.discovered) ctx.emitChanged('team-metrics-changed', 'discovered'); });
-  detectTeamMemorySoon(project.path);
 }
-function detectTeamMemorySoon(dir) { void detectTeamMemory(dir); }
 
 const CLONE_JOBS = new Map();
 function publicCloneJob(j) {
@@ -46,7 +43,6 @@ async function startCloneJob(req) {
         .catch(() => {});
       discoverPolicy(project.path, { force: true }).catch(() => {});
       void evaluateAddedProject(project.path);
-      detectTeamMemorySoon(project.path);
     } catch (err) {
       Object.assign(job, { state: 'error', code: err instanceof CloneError ? err.code : 'failed', error: errText(err) });
     }
@@ -57,5 +53,5 @@ async function startCloneJob(req) {
   return job;
 }
 
-return { afterProjectRegistered, detectTeamMemorySoon, CLONE_JOBS, publicCloneJob, startCloneJob };
+return { afterProjectRegistered, CLONE_JOBS, publicCloneJob, startCloneJob };
 }

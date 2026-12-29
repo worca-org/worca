@@ -6,7 +6,7 @@ import { slugify } from '../shared/slug.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { registryPortsFn } from './graph/registry-ports.mjs';
-import { validateGraph } from '../shared/graph/validate.mjs';
+import { validateGraph, blocksSaving } from '../shared/graph/validate.mjs';
 import { pickTemplateExtras } from '../shared/graph/template.mjs';
 import { NOT_GRAPH_V2 } from './plugin-manifest.mjs';
 import { pluginCurrentDir } from './plugins-lock.mjs';
@@ -60,8 +60,9 @@ export function readPluginWorkflows(name, versionDir, { registry = null, scripts
     const wires = Array.isArray(raw.wires) ? raw.wires : [];
     const extras = pickTemplateExtras(raw, nodes);
     const { errors, warnings } = validateGraph({ id, name: rowName, version: 2, domain, nodes, wires, ...extras }, portsFn);
-    if (errors.length) { skip(f, errors.map((e) => `${e.code}: ${e.message}`)); continue; }
-    for (const w of warnings) warn(`[plugin-workflows] ${name}/${f}: ${w.code}: ${w.message}`);
+    const stops = errors.filter(blocksSaving);
+    if (stops.length) { skip(f, stops.map((e) => `${e.code}: ${e.message}`)); continue; }
+    for (const w of [...errors, ...warnings]) warn(`[plugin-workflows] ${name}/${f}: ${w.code}: ${w.message}`);
     const graph = { nodes, wires, ...extras };
     ready.push({ file: f, id, rowName, domain, graph, origin });
   }

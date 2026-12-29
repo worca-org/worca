@@ -16,7 +16,7 @@ const state = {
   guardrailsDefault: 'normal',
   mcpOptOut: [],
   mcpPreview: null,
-  memoryScope: 'global',
+  scanRuns: SCAN_DEFAULT,
   engine: 'claude',
   runDefaults: null,
   engineTouched: false,
@@ -63,14 +63,14 @@ import { jsonFetch, jsonResult, safeJson, refusalText } from './http.mjs';
 import { NO_PROJECT_KEY } from './run-kind.mjs';
 import {
   AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME, LEAN_WORKFLOW_ID, LEAN_WORKFLOW_NAME,
-  MEMORY_DEFRAG_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_NAME, capabilitiesOf,
+  GONE_WORKFLOW_NAMES, NOT_SHARED_TEXT, goneWorkflowText,
 } from '../../src/shared/workflow-capabilities.mjs';
+import { HINDSIGHT_NAME, HINDSIGHT_WORKFLOW_ID, SCAN_DEFAULT } from '../../src/shared/hindsight.mjs';
 import { openQuestion } from '../../src/shared/run-status.mjs';
 import { fmtUsd, fmtUsd4, fmtDuration } from '../../src/shared/format.mjs';
 import { escapeHtml } from '../../src/shared/html.mjs';
 import { countNeedsYou } from './runs-list.mjs';
 import { setNumeral, stepRunMs } from './run-overview.mjs';
-import { patchRunRefs } from './memory-view.mjs';
 import { createScriptsController, nextCopyKey } from './scripts-view.mjs';
 import { renderShipItStrip, shipItTryState, renderRunningActionRows, historyActionBadges, withPort } from './actions-view.mjs';
 import { editorFieldEl, renderProjectActionsEditor, renderStackEditor } from './actions-config-view.mjs';
@@ -138,6 +138,7 @@ import { createUpdateUi } from './update-view.mjs';
 import { renderReasonOptions, renderOptIns, previewText, reportBlobParts, REPORT_PREVIEW_DEBOUNCE_MS } from './report-run.mjs';
 import { openScheduleSheet, closeScheduleSheet } from './schedule-sheet.mjs';
 import { openScheduleDialog, closeScheduleDialog } from './scheduled-runs/schedule-dialog.mjs';
+import { scanSizeOf } from './scheduled-runs/schedule-words.mjs';
 import { freshSyncState } from './branch-sync.mjs';
 import { describeAwayRow } from '../../src/shared/away-mode/describe.mjs';
 import { createSchedulesView } from './schedules-view.mjs';
@@ -201,7 +202,7 @@ import { createPolicyLine } from './team-policy/policy-line.mjs';
 import { createRequiredPlugins } from './team-policy/required-plugins.mjs';
 import { createResumeEngine } from './runs/resume-engine.mjs';
 import { closeTlPopover, createMetricsView, mergePrStatus } from './team-metrics/metrics-page.mjs';
-import { createSettingsView, paintMemoryModelLink } from './settings/settings-page.mjs';
+import { createSettingsView } from './settings/settings-page.mjs';
 import { createInfoTips } from './settings/info-tips.mjs';
 import { createLookSettings } from './settings/look.mjs';
 import { testFlow, testModelRow } from './models/model-lists.mjs';
@@ -218,7 +219,7 @@ import { createParkedCopies } from './runs/parked-copies.mjs';
 import {
   $, $$, coalesce, COMMENT_POKE_MS, estTitle, mcpApi, oneWrite, pluginApi, projectName, reportStatus, runScopeQuery, testHookInt, viewApi,
 } from './page-util.mjs';
-import { createMemoryControllers, safeDecode } from './settings/memory-controllers.mjs';
+import { safeDecode } from './dom.mjs';
 import { createMentions } from './new-run/mentions.mjs';
 import { createNewRunPage } from './new-run/new-run-page.mjs';
 import { listWorkflowsApi } from './new-run/workflow-picker.mjs';
@@ -432,7 +433,6 @@ const VIEWS = {
       if (tab === 'guardrails' && grvState.wizard) {
         grvState.wizard = null; grvState.editing = null; closePluginModal();
       }
-      if (tab === 'memory' && memoryControllers.memoryTabCtl) { memoryControllers.memoryTabCtl.destroy(); memoryControllers.memoryTabCtl = null; }
     },
     enter: (param) => showSettingsTab(param),
   },
@@ -610,8 +610,9 @@ const el = {
   humanInLoop: $('#humanInLoop'),
   nightMode: $('#nightMode'),
   noMemory: $('#noMemory'),
-  memoryScopeRow: $('#memory-scope-row'),
-  memoryScopeSeg: $('#memory-scope-seg'),
+  scanRunsRow: $('#scan-runs-row'),
+  scanRunsSeg: $('#scan-runs-seg'),
+  scanTargetNote: $('#scanTargetNote'),
   engineSelect: $('#engineSelect'),
   execEnvSelect: $('#execEnvSelect'),
   execEnvStatus: $('#exec-env-status'),
@@ -820,7 +821,6 @@ const el = {
   guardrailCreateBtn: $('#guardrail-create-btn'),
 
   memoryHost: $('#memory-host'),
-  memoryMsg: $('#memory-msg'),
 
   flagsHost: $('#flags-host'),
   flagsMsg: $('#flags-msg'),
@@ -939,7 +939,7 @@ const historyDetail = createHistoryDetail({
   host: el,
   deps: {
     hdMarkdown, state, MAX_LOG_LINES,
-    bindMarkdownReady: (...a) => bindMarkdownReady(...a), pageMarkdown: (...a) => pageMarkdown(...a), buildHdMemory: (...a) => buildHdMemory(...a),
+    bindMarkdownReady: (...a) => bindMarkdownReady(...a), pageMarkdown: (...a) => pageMarkdown(...a),
     buildHdTask: (...a) => buildHdTask(...a), detailTabsOf: (...a) => detailTabsOf(...a), initDetailTabs: (...a) => initDetailTabs(...a),
     buildHdDiff: (...a) => buildHdDiff(...a), personShown: (...a) => personShown(...a), personLabel: (...a) => personLabel(...a),
     buildHdActions: (...a) => buildHdActions(...a), buildChangesTab: (...a) => buildChangesTab(...a),
@@ -1078,12 +1078,11 @@ const {
 
 const taskTab = createTaskTab({
   deps: {
-    state,
-    hdStoreKey: (...a) => hdStoreKey(...a), bindMarkdown: (...a) => bindMarkdown(...a), bindMarkdownReady: (...a) => bindMarkdownReady(...a),
+    bindMarkdown: (...a) => bindMarkdown(...a), bindMarkdownReady: (...a) => bindMarkdownReady(...a),
     openRunArtifactPopup: (...a) => openRunArtifactPopup(...a),
   },
 });
-const { rdMemoryRows, buildHdMemory, buildRdMemory, runTaskCard, paintTaskTab, buildHdTask } = taskTab;
+const { runTaskCard, paintTaskTab, buildHdTask } = taskTab;
 
 const detailTabs = createDetailTabs();
 const { detailTabsOf, initDetailTabs, relayoutDetailTabs } = detailTabs;
@@ -1151,8 +1150,7 @@ const projectsPage = createProjectsView({
   deps: {
     state, localStorage, router, parseHash, showView,
     openPolicyEnableDialog: (...a) => openPolicyEnableDialog(...a), ensureHistoryLoaded: (...a) => ensureHistoryLoaded(...a),
-    memoryApi: (...a) => memoryApi(...a), createMemoryController: (...a) => createMemoryController(...a),
-    createTeamMemoryController: (...a) => createTeamMemoryController(...a), confirmModal: (...a) => confirmModal(...a),
+    confirmModal: (...a) => confirmModal(...a),
     renderProjectOptions: (...a) => renderProjectOptions(...a), setRunTarget: (...a) => setRunTarget(...a),
     workspaceById: (...a) => workspaceById(...a), paintProjectCells: (...a) => paintProjectCells(...a),
     openTmEnableDialog: (...a) => openTmEnableDialog(...a), buildPdActions: (...a) => buildPdActions(...a),
@@ -1254,7 +1252,7 @@ const settingsPage = createSettingsView({
     scanModelsFrom: (...a) => scanModelsFrom(...a), paintScanModelPickers: (...a) => paintScanModelPickers(...a),
     readScanModelPickers: (...a) => readScanModelPickers(...a), paintScanEffort: (...a) => paintScanEffort(...a),
     wireScanEngineChange: (...a) => wireScanEngineChange(...a), openFolderBrowser: (...a) => openFolderBrowser(...a),
-    pickFolder: (...a) => pickFolder(...a), loadPresetsView: (...a) => loadPresetsView(...a), loadMemoryTab: (...a) => loadMemoryTab(...a),
+    pickFolder: (...a) => pickFolder(...a), loadPresetsView: (...a) => loadPresetsView(...a),
     loadFlagsTab: (...a) => loadFlagsTab(...a), loadGuardrailsView: (...a) => loadGuardrailsView(...a),
     paintLevelBanner: (...a) => paintLevelBanner(...a),
     loadAutomationsView: (...a) => loadAutomationsView(...a),
@@ -1386,21 +1384,6 @@ const { endParkedCopy, settleFinishedParkedCopy, parkedInHistory, historyMayBeOu
   },
 });
 
-const memoryControllers = createMemoryControllers({
-  host: el,
-  deps: {
-    state, MEMORY_DEFRAG_WORKFLOW_ID,
-    histDetailParam: (...a) => histDetailParam(...a), confirmModal: (...a) => confirmModal(...a),
-    openNewScheduleDialog: (...a) => openNewScheduleDialog(...a), pluginModal: (...a) => pluginModal(...a),
-    pluginModalShows: (...a) => pluginModalShows(...a), closePluginModal: (...a) => closePluginModal(...a),
-    selectedProjectPath: (...a) => selectedProjectPath(...a), ensureHistoryLoaded: (...a) => ensureHistoryLoaded(...a),
-    get historyAll() { return historyCache.historyAll; },
-  },
-});
-const {
-  memoryApi, memoryRunInfo, memoryHosts, createMemoryController, createTeamMemoryController, loadMemoryTab, pokeGlobalMemory,
-} = memoryControllers;
-
 const mentions = createMentions({
   host: el,
   deps: {
@@ -1490,7 +1473,7 @@ const {
   shownExtrasNames, newRunHash, newRunHashInput, selectedProjectPath, selectedProjectName, selectedProjectRow, paintFormWorkMode,
   loadProjects, renderProjectOptions, onProjectChanged, refreshBranches, wantBranches, effectiveBase, syncApplies, OUTCOME_ICONS,
   refreshSyncStatusQuiet, paintSameAsSource, hideAddProject, setAddMsg, setRunTarget, renderWorkspaceSourceBranches,
-  ensureWorkspaceOptions, buildRunBody, openScheduleExample, openNewScheduleDialog, closeStartMenu, beginRun, setFormMsg, openNewPipeline,
+  ensureWorkspaceOptions, buildRunBody, openScheduleExample, closeStartMenu, beginRun, setFormMsg, openNewPipeline,
   paintNewRunAwayHint, presetTargetNow,
 } = newRunForm;
 
@@ -1650,7 +1633,7 @@ const {
 
 const liveTabRow = createLiveTabRow({
   deps: {
-    buildRdWorkflow, buildRdQa, buildRdTask, buildRdOverview, rdMemoryRows, buildRdMemory, buildRdActions, buildRdDiff, buildRdChanges,
+    buildRdWorkflow, buildRdQa, buildRdTask, buildRdOverview, buildRdActions, buildRdDiff, buildRdChanges,
     rdFolderMembers, buildRdArtifacts, rdFolderChanges, initDetailTabs, detailTabsOf, destroyGraphMounts, trimLogDom, appendLogRec,
     schedulePinToBottom, buildLogFilterBar, stepModelByNode, stepModelPillHtml, hdCurrentRecord, focusLogExecution, runDecorFor,
     paintActionsHeaders, MAX_LOG_LINES, historyDetail, hdScreenHash, setHdMode, cloneLogViewSeg, applyRunLogFilter,
@@ -2218,10 +2201,15 @@ acctMenu.addEventListener('click', (e) => {
 });
 
 const DEDUP_RESET_FRAMES = new Set(['hello', 'flags', 'git']);
+const pokeMemoryPage = coalesce(() => {
+  if (currentView() === 'settings' && router.currentSettingsTab === 'memory') settingsPage.loadMemory();
+  if (currentView() === 'projects') void projectPage.projDetail?.memory?.load();
+}, COMMENT_POKE_MS);
 const FRAMES = {
   hello(msg) {
     const asked = historyCache.historyLoadToken;
     conn.back();
+    pokeMemoryPage();
     onHello(msg, { historyAsked: historyCache.historyLoadToken !== asked });
     refreshRunningActions();
     void refreshUsage();
@@ -2280,7 +2268,11 @@ const FRAMES = {
     if (chatPage.askPanel) chatPage.chatWidgetsHost.onFrame(msg);
   },
 
+  'memory-changed'({ scope }) {
+    if (currentView() === 'settings' || scope === 'everywhere' || projectPage.projDetail?.key === scope) pokeMemoryPage();
+  },
   'pipelines-changed'(msg) {
+    pokeMemoryPage();
     if (msg.settledRunId && runs.has(msg.settledRunId)) runs.get(msg.settledRunId).settled = true;
     scheduleOnboardingRefresh();
     refreshAllCounts();
@@ -2308,6 +2300,7 @@ const FRAMES = {
   'requirements-changed'(msg) { if (currentView() === 'requirements') void requirementsView.changed(msg.seq, msg.brief); },
   'workflow-tests-changed'(msg) { wfvTests.changed(msg); },
   'schedules-changed'(msg) {
+    pokeMemoryPage();
     refreshAllCounts();
     gatherRunGroups();
     if (currentView() === 'schedules' || inRunsView() || router.currentShownView === 'group') void schedulesView.load().then(() => { if (inRunsView()) { paintRunsList(); rdRepaintOpenGlance(); } repaintLimitNotices(); paintGroupPageNow(); });
@@ -2320,9 +2313,6 @@ const FRAMES = {
     if (currentView() === 'schedules') void schedulesView.loadFeed();
   },
   'settings-changed'(msg) {
-    if (memoryControllers.memoryTabCtl) void memoryControllers.memoryTabCtl.load(memoryControllers.memoryTabCtl.selectedName(), { keepDraft: true });
-    delete state.workflowCache[MEMORY_DEFRAG_WORKFLOW_ID];
-    if (currentView() === 'new' && capabilitiesOf(state.workflowId).takesMemoryScope) void renderWorkflowConfig(state.workflowId);
     void refreshAwayBodies().catch(() => {});
     if (currentView() === 'new') void loadRunDefaults(state.runTarget === 'workspace' ? '' : (state.projectDir || ''));
     if (currentView() === 'models') void loadModelsView();
@@ -2392,15 +2382,6 @@ const FRAMES = {
   },
   'workflows-changed'() { if (router.currentShownView === 'workflows' && gvComposer) void wfvRefreshWorkflows(); },
   'actions-changed'() { refreshRunningActions(); for (const c of actionControllers) c.refresh(); refreshActionsStrips(); },
-  'memory-changed'(msg) {
-    const scope = String(msg.scope || '');
-    if (scope === 'global' && currentView() === 'settings' && router.currentSettingsTab === 'memory' && memoryControllers.memoryTabCtl) pokeGlobalMemory();
-    else if (scope && currentView() === 'projects' && projectPage.projDetail && projectPage.projDetail.memCtl && projectPage.projDetail.memCtl.scopeKey === scope) {
-      pokeProjectMemory();
-      if (projectPage.projDetail.memView === 'team') pokeProjectTeam();
-    }
-  },
-  'memory-team-changed'(msg) { if (currentView() === 'projects' && projectPage.projDetail && projectPage.projDetail.teamCtl && projectPage.projDetail.memView === 'team' && projectPage.projDetail.key === msg.projectKey) pokeProjectTeam(); },
 
   'diff-comments-changed'(msg) {
     if (diffTab.hdCommentState && diffTab.hdCommentState.key === msg.storeKey && diffTab.hdCommentState.id === msg.pipelineId) {
@@ -2972,10 +2953,17 @@ async function openBuildFromAsk(build) {
   else location.hash = 'workflows';
 }
 
+function refuseSharing(id, title) {
+  if (id !== HINDSIGHT_WORKFLOW_ID) return false;
+  notify({ tone: 'err', title, detail: NOT_SHARED_TEXT });
+  return true;
+}
+
 async function wfvOpenSaved(id, { copy = false } = {}) {
+  if (refuseSharing(id, 'Could not open the workflow')) return null;
   const mine = wfvOpens += 1, full = await gvApi.readWorkflow(id).catch(() => null);
   if (!full) {
-    notify({ tone: 'err', title: 'Could not open the workflow', detail: `"${id}" was deleted or renamed, or Worca did not answer.` });
+    notify({ tone: 'err', title: 'Could not open the workflow', detail: goneWorkflowText(id) ?? `"${id}" was deleted or renamed, or Worca did not answer.` });
     return null;
   }
   if (mine !== wfvOpens || !(await wfvTests.guardOpen(copy ? null : id))) return false;
@@ -3170,7 +3158,7 @@ function wfvLibraryActions() {
       if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Not deleted', 'It may not have been deleted'), detail: r.error }); return; }
       await wfvRefreshWorkflows();
     },
-    exportWorkflow: (wf) => openExportModal({ id: wf.id, name: wf.name || wf.id, versionable: workflowCanHaveVersions(wf) }),
+    exportWorkflow: (wf) => refuseSharing(wf.id, 'Not exported') || openExportModal({ id: wf.id, name: wf.name || wf.id, versionable: workflowCanHaveVersions(wf) }),
     newAgent: () => { location.hash = 'workflows/agents/new'; },
     newScript: () => { location.hash = 'workflows/scripts/new'; },
     viewAgent: (key) => { location.hash = `workflows/agents/${key}`; },
@@ -3262,7 +3250,6 @@ if (typeof window !== 'undefined') {
     progressText,
     paintHdHeaderMeta,
     buildHdOverview,
-    buildHdMemory,
     paintRdHeader,
     runStatusMeta,
     histStatusMeta,
@@ -3398,13 +3385,14 @@ async function patchSchedule(id, body) {
   await schedulesView.load();
 }
 async function editSeries(s) {
+  const scanRuns = scanSizeOf(s.summary);
   const res = await openScheduleDialog({
-    mode: 'edit', task: s.title || 'Untitled run', targetLabel: projectLabel(s),
+    mode: 'edit', task: s.title || 'Untitled run', targetLabel: projectLabel(s), scanRuns,
     initial: { rule: s.rule, overlap: s.overlap, maxFailures: s.maxFailures, ifMissed: s.ifMissed, graceMin: s.graceMin, runsCount: s.runsCount },
     defaults: schedulesView.defaults,
     submit: async (r) => {
       try {
-        await jsonFetch('PATCH', `/api/schedules/${s.id}`, { rule: r.repeat.rule, overlap: r.repeat.overlap, maxFailures: r.repeat.maxFailures, ifMissed: r.ifMissed, graceMin: r.graceMin });
+        await jsonFetch('PATCH', `/api/schedules/${s.id}`, { rule: r.repeat.rule, overlap: r.repeat.overlap, maxFailures: r.repeat.maxFailures, ifMissed: r.ifMissed, graceMin: r.graceMin, scanRuns: r.scanRuns });
         return { ok: true };
       } catch (err) { return { error: err.message }; }
     },
@@ -4752,16 +4740,7 @@ function paintHistory() {
   refreshProjOverview();
   rdHandOffOpen();
   scheduleGroupPagePaint();
-  for (const h of memoryHosts) patchRunRefs(h, memoryRunInfo);
 }
-const pokeProjectMemory = coalesce(() => {
-  const ctl = projectPage.projDetail && projectPage.projDetail.memCtl;
-  if (ctl) void ctl.load(ctl.selectedName(), { fromFrame: true });
-}, COMMENT_POKE_MS);
-const pokeProjectTeam = coalesce(() => {
-  const ctl = projectPage.projDetail && projectPage.projDetail.teamCtl;
-  if (ctl && projectPage.projDetail.memView === 'team') void ctl.load();
-}, COMMENT_POKE_MS);
 
 costPopover.wire();
 
@@ -4791,7 +4770,7 @@ document.addEventListener('keydown', (e) => {
   if (document.querySelector('.wfv-menu, .group-picker, .label-picker')) return;
   if (currentView() !== 'projects') return;
   if (!el.projShell || !el.projShell.classList.contains('detail-open')) return;
-  if (e.target && typeof e.target.closest === 'function' && e.target.closest('.mem-editor')) return;
+  if (e.target && typeof e.target.closest === 'function' && e.target.closest('.memory-edit')) return;
   void leaveProjDetail();
 }, true);
 
@@ -5089,7 +5068,7 @@ const schedulesView = createSchedulesView({
     workflowLabel: (id) => {
       const opt = el.workflowSelect ? [...el.workflowSelect.options].find((o) => o.value === id) : null;
       if (opt) return opt.textContent.trim();
-      return { [DEFAULT_WORKFLOW_ID]: DEFAULT_WORKFLOW_NAME, [LEAN_WORKFLOW_ID]: LEAN_WORKFLOW_NAME, [AUTO_WORKFLOW_ID]: AUTO_WORKFLOW_NAME, [MEMORY_DEFRAG_WORKFLOW_ID]: MEMORY_DEFRAG_WORKFLOW_NAME }[id] || id;
+      return { [DEFAULT_WORKFLOW_ID]: DEFAULT_WORKFLOW_NAME, [LEAN_WORKFLOW_ID]: LEAN_WORKFLOW_NAME, [AUTO_WORKFLOW_ID]: AUTO_WORKFLOW_NAME, [HINDSIGHT_WORKFLOW_ID]: HINDSIGHT_NAME, ...GONE_WORKFLOW_NAMES }[id] || id;
     },
     onCounts: (c) => paintScheduleCounts(c),
     personLabel: (v) => personLabel(v),
@@ -5344,7 +5323,7 @@ const VIEW_MIN_LEVEL = Object.freeze({
   'team-metrics': 'expert', 'team-policy': 'expert',
   schedules: 'advanced', marketplace: 'advanced', connectors: 'advanced', models: 'expert',
 });
-const SETTINGS_TAB_MIN_LEVEL = Object.freeze({ ask: 'advanced', guardrails: 'advanced', memory: 'advanced', presets: 'advanced' });
+const SETTINGS_TAB_MIN_LEVEL = Object.freeze({ ask: 'advanced', guardrails: 'advanced', presets: 'advanced' });
 const VIEW_TITLES = Object.freeze({
   chat: 'Chat', stats: 'Statistics', workflows: 'Workflows', workspaces: 'Workspaces', 'workspace-create': 'Workspaces',
   'team-metrics': 'Team metrics', 'team-policy': 'Team policy',
@@ -5655,7 +5634,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
           { value: 'pr.opened:review', text: 'A PR is created or ready → review it', group: 'Pull requests' },
           { value: 'pr.opened:run', text: 'A PR is created or ready → run a workflow', group: 'Pull requests' }] },
         { id: 'workflowId', label: 'Workflow (for "run a workflow"; for the comment and labels rule, Default is the ready-made triage workflow)', value: DEFAULT_WORKFLOW_ID,
-          options: [{ value: DEFAULT_WORKFLOW_ID, text: DEFAULT_WORKFLOW_NAME }, ...workflows.filter((w) => w.id !== DEFAULT_WORKFLOW_ID).map((w) => ({ value: w.id, text: w.name }))] },
+          options: [{ value: DEFAULT_WORKFLOW_ID, text: DEFAULT_WORKFLOW_NAME }, ...workflows.filter((w) => w.id !== DEFAULT_WORKFLOW_ID && !(target.workspaceId && w.id === HINDSIGHT_WORKFLOW_ID)).map((w) => ({ value: w.id, text: w.name }))] },
         { id: 'labels', label: 'Only with these labels', placeholder: 'bug, regression', hint: 'Comma separated; empty: any.' },
         { id: 'excludeLabels', label: 'Skip issues with these labels', placeholder: 'status: in progress, wontfix', hint: 'Comma separated. Any one of them stops the rule.' },
         { id: 'comments', label: 'Run again on new comments (issues, run a workflow)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
@@ -5795,7 +5774,6 @@ Promise.resolve().then(() => fetch('/api/settings')).then((r) => safeJson(r)).th
   setChatLinksPref(!(d && d.chatLinksInPanel === false));
   setPreviewPortGate(d);
   if (setWorcaBox(d && d.box)) paintRunExecEnv();
-  paintMemoryModelLink(d);
   paintScreensaver(d && d.screensaver);
 }).catch(() => { setChatLinksPref(true); });
 onFlagChange('commandSummaries', () => { chatPage.askPanel?.refreshCommandCards(); repaintJobs(); });

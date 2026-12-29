@@ -535,7 +535,7 @@ export async function engineSpawnModels(host, engine, fallback) {
     ...Object.values(steps || {}).map((s) => s?.model),
     ...manifestModels(onDefault || []),
     ...(host._helperEngine() === engine
-      ? (await Promise.all(['title', 'overview', 'prDescription', 'memoryDefrag'].map((job) => host._jobModel(job, { withRunModel: job === 'title' }))))
+      ? (await Promise.all(['title', 'overview', 'prDescription'].map((job) => host._jobModel(job, { withRunModel: job === 'title' }))))
         .map((p) => p.model || fallback) : []),
     effectiveNightConfig(host.projectDir).config?.deciderModel,
   ];

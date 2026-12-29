@@ -12,7 +12,7 @@ export {
   ARGV_INLINE_LIMIT, SUBAGENT_PROMPT_INLINE_LIMIT, ARGV_FINAL_LIMIT, argvLength, largestArgvToken, assertArgvWithinLimit, redactArgvForLog,
 } from './engines/claude-argv.mjs';
 export { DEFAULT_SIGKILL_GRACE_MS, sigkillGraceMs, buildSpawnEnv, cleanRunEnv, SPAWN_ENV_BASE } from './engines/spawn.mjs';
-export { MOCK_WRITER_ROLES, MOCK_ROLE_CLARIFY, MOCK_ROLE_DECOMPOSER, MOCK_ROLE_MEMORY_DEFRAG, memoryDirsFromPrompt, mockSpawnLog, recordMockSpawn } from './engines/mock.mjs';
+export { MOCK_WRITER_ROLES, MOCK_ROLE_CLARIFY, MOCK_ROLE_DECOMPOSER, mockSpawnLog, recordMockSpawn } from './engines/mock.mjs';
 
 export function mockEnabled(opts) {
   if (opts && opts.mock) return true;

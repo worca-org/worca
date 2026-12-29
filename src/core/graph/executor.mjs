@@ -1,6 +1,6 @@
 import { join, dirname, relative, basename, isAbsolute, resolve as resolvePath } from 'node:path';
 import { mkdirSync, existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 
 import {
   runClaude, MOCK_WRITER_ROLES, MOCK_ROLE_CLARIFY, MOCK_ROLE_DECOMPOSER,
@@ -16,7 +16,7 @@ import { normalizeClarifyAnswer, answerSourceOf } from '../run-text.mjs';
 import {
   taskHeader, buildSystemPrompt, resolveAgentBody, mockMarkers, runOpts,
   fanOutDirective, ctxParentModel, ctxFanOut, ctxSubagentModel, ctxSubagentEffort, ctxEndpointRouted, workspaceFanOutDirective, workspaceDiffInstruction,
-  renderAnswers, siblingsBlock, diffInstruction, READ_WRITE_TOOLS, IMPLEMENTER_TOOLS, MEMORY_TOOLS,
+  renderAnswers, siblingsBlock, diffInstruction, READ_WRITE_TOOLS, IMPLEMENTER_TOOLS,
   askFormsBlock,
 } from '../phases.mjs';
 import { SUBAGENT_MODELS } from '../model-env.mjs';
@@ -374,7 +374,7 @@ function markersFor({ role, ordinal, runCtx, outputs, verdict, bindings, ports, 
   } else {
     const paths = [...new Set(Object.values(outputs).map((o) => o?.path).filter(Boolean))];
     markers.MOCK_OUT = paths[0];
-    if (role === 'generic-producer') markers.MOCK_OUTS = paths.slice(1).join('|');
+    if (role === 'generic-producer' || role === 'hindsight') markers.MOCK_OUTS = paths.slice(1).join('|');
   }
   if (verdict?.path) markers.MOCK_JSON = verdict.path;
   const primaryIn = (ports?.inputs || [])
@@ -473,7 +473,6 @@ export function toolsForMeta(meta) {
   const lock = lockdownFor(meta?.key);
   if (lock) return [...lock.tools];
   if (meta?.sideEffect === 'code') return IMPLEMENTER_TOOLS;
-  if (meta?.sideEffect === 'memory') return MEMORY_TOOLS;
   return READ_WRITE_TOOLS;
 }
 
@@ -529,7 +528,8 @@ export function memberInfo(full) {
 }
 
 async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools, addon = null }) {
-  const opts = applyLockdown(runOpts(full, { role, prompt, systemPrompt, allowedTools }), full, { worcaHome: lockdownFor(full?.meta?.key) ? worcaHome() : null });
+  const plain = runOpts(full, { role, prompt, systemPrompt, allowedTools });
+  const opts = applyLockdown(plain, full, { worcaHome: lockdownFor(full?.meta?.key) ? worcaHome() : null });
   let sessionId = null;
   let sawInit = false;
   const said = [];
@@ -581,6 +581,7 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools, addo
     limit.stop();
     const { notable: outside, expected: outsideExpected } = scope.result({ sessionId });
     if (outside.length && typeof inner === 'function') { try { inner({ type: 'scope', paths: outside }); } catch {} }
+    if (opts.mcpConfigPath && opts.mcpConfigPath !== plain.mcpConfigPath) await rm(opts.mcpConfigPath, { force: true }).catch(() => {});
     await writeExecManifest(full, { opts, prompt, systemPrompt, sessionId, initModel, startedAt, outcome, error: failure, outside, outsideExpected, addon });
   }
 }

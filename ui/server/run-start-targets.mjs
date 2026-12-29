@@ -2,12 +2,11 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { newPipelineId } from '../../src/core/runs/run-create.mjs';
-import { foreignRunModel, listModels, readRunConfig } from '../../src/core/config.mjs';
+import { readRunConfig } from '../../src/core/config.mjs';
 import { createOrchestratorFor } from '../../src/core/engine-select.mjs';
 import { gitState } from '../../src/core/git-available.mjs';
 import { teamRunDiscover } from '../../src/core/git-free/team-repo.mjs';
 import { isSafeBranchName, resolveSourceRef } from '../../src/core/git-sync.mjs';
-import { checkStartPair } from '../../src/core/memory-defrag-model.mjs';
 import { resolveRunPr } from '../../src/core/pr-auto.mjs';
 import { effectiveWorkMode, workModeForStart } from '../../src/core/project-kind.mjs';
 import { effectiveSyncSettings } from '../../src/core/project-sync.mjs';
@@ -17,10 +16,12 @@ import {
 import { resolveAfterRef } from '../../src/core/scheduler.mjs';
 import { NO_PROJECT_KEY, noProjectWorkDir, projectKey } from '../../src/core/store.mjs';
 import { runSyncOpts, syncPrecheck } from '../../src/core/sync-before-run.mjs';
+import { scanVerdict } from '../../src/core/memory/hindsight.mjs';
 import { TRY_NEEDS_GIT_TEXT, tryRunOptions } from '../../src/core/workflow-tests/start.mjs';
 import { WORKSPACE_KEY_RE, isGitRepo, memberWorkMode, readWorkspace } from '../../src/core/workspaces.mjs';
 import { isValidSourceRef, resolveDefaultBranch } from '../../src/core/worktree.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
+import { SCAN_WORDS } from '../../src/shared/hindsight.mjs';
 import { NO_PROJECT_NAME } from '../../src/shared/no-project.mjs';
 import { overriddenKeys } from '../../src/shared/run-presets.mjs';
 import {
@@ -32,7 +33,6 @@ const tagsOf = ({ body }) => (Array.isArray(body.tags) ? body.tags : []);
 const teamAsk = ({ body, startedBy }) => ({
   pastTeamCap: body.pastTeamCap === true, reason: typeof body.policyReason === 'string' ? body.policyReason : null, by: startedBy,
 });
-const pairOpts = (pair) => (pair ? { model: pair.model, ...(pair.effort ? { effort: pair.effort } : {}) } : {});
 
 export function createRunTargets(ctx) {
 const baseOrchOpts = ({ effectivePrompt, title, workflowId, guardrailsId, runOverlay, mock, runEngine }, claude = {}) => ({
@@ -70,12 +70,15 @@ const branchOrchOpts = ({ origin, stored, guardrailsNote, reportTo, branch, titl
   labels,
 });
 
-const memoryOpts = ({ memoryScope, noMemory }) => ({ ...(memoryScope ? { memoryScope } : {}), ...(noMemory ? { noMemory: true } : {}) });
+const memoryOpts = ({ noMemory }) => (noMemory ? { noMemory: true } : {});
 
-const holdScope = (start, projectDir) => {
-  const held = ctx.holdDefragScope(ctx.memoryScopeKey(start.memoryScope, projectDir), start.runId);
-  if (held.liveId) return answer(409, { error: 'a defragment run for this memory scope is already live', runId: held.liveId });
-  start.releaseScope = held.release;
+const holdForScan = (start, key) => {
+  const held = ctx.holdScan(key, start.runId);
+  if (held.liveId) return answer(409, { error: SCAN_WORDS.SCAN_RUNNING, code: 'SCAN_RUNNING', runId: held.liveId });
+  start.releaseScan = held.release;
+  const { ok, size, code, say, status, pipelineId } = scanVerdict(key, { size: start.body.scanRuns, scheduled: !!start.internal?.ticket?.scheduleId });
+  if (!ok) return answer(status, { error: say, code, ...(pipelineId ? { pipelineId } : {}) });
+  start.scanRuns = size;
   return null;
 };
 
@@ -95,29 +98,19 @@ async function storeSchedule(start, probe, target) {
 
 async function withoutProject(start) {
   const {
-    body, internal, scanTarget, workflowTest, startedBy, effectiveSource, workflowId, guardrailsId, runEngine, mcpOptOutList,
-    memoryScope, bodyHumanInLoop, tagExempt,
+    body, scanTarget, workflowTest, startedBy, effectiveSource, workflowId, guardrailsId, runEngine, mcpOptOutList,
+    bodyHumanInLoop, tagExempt,
   } = start;
-  let { startPair } = start;
   const pipelineId = newPipelineId();
   const projectDir = noProjectWorkDir(pipelineId);
   const fileProblem = await promptFileProblem(effectiveSource, projectDir);
   if (fileProblem) return bad(fileProblem);
-  if (startPair && !internal) {
-    const foreign = runEngine.engine && runEngine.engine !== 'claude' ? null : foreignRunModel(body.model, 'claude', null);
-    if (foreign) return bad(foreign);
-    const checked = checkStartPair(body, await listModels(''));
-    if (checked.error) return bad(checked.error);
-    startPair = checked.pair;
-  }
-  const busy = memoryScope ? holdScope(start, projectDir) : null;
-  if (busy) return busy;
   const untagged = await tagRefusal(body, { startedBy, exempt: tagExempt });
   if (untagged) return untagged;
   const mcpOptOut = await ctx.knownMcpOptOut(mcpOptOutList, { kind: 'project', key: NO_PROJECT_KEY, name: NO_PROJECT_NAME, rank: 0 });
-  const runSetup = scanTarget || memoryScope ? null : await ctx.runSetupOf({ ...body, workflowId, guardrailsId }, {});
+  const runSetup = scanTarget ? null : await ctx.runSetupOf({ ...body, workflowId, guardrailsId }, {});
   const orch = await createOrchestratorFor({
-    ...baseOrchOpts(start, { permissionMode: 'acceptEdits', ...pairOpts(startPair) }),
+    ...baseOrchOpts(start, { permissionMode: 'acceptEdits' }),
     ...nowOrchOpts(start, { mcpOptOut, runSetup }),
     projectDir, pipelineId, projectKey: NO_PROJECT_KEY, workMode: 'none',
     humanInLoop: bodyHumanInLoop ?? true,
@@ -130,7 +123,7 @@ async function withoutProject(start) {
 async function inWorkspace(start) {
   const {
     body, internal, stored, scanTarget, startedBy, sched, effectiveSource, workflowId, guardrailsId, execEnv, runOverlay, mcpOptOutList,
-    memoryScope, bodyHumanInLoop, tagExempt, branch, prBody, prExempt, syncBody, syncAllowed,
+    bodyHumanInLoop, tagExempt, branch, prBody, prExempt, syncBody, syncAllowed,
   } = start;
   const workspaceId = body.workspaceId.trim();
   if (!WORKSPACE_KEY_RE.test(workspaceId)) {
@@ -196,7 +189,7 @@ async function inWorkspace(start) {
     return storeSchedule(start, probe, { body: runOverlay ? { ...body, overlay: runOverlay } : body, workspaceId: ws.id, projectDir: projects[0].projectDir });
   }
   const mcpOptOut = await ctx.knownMcpOptOut(mcpOptOutList, ctx.mcpWorkspaceTarget(ws));
-  const runSetup = scanTarget || memoryScope ? null
+  const runSetup = scanTarget ? null
     : await ctx.runSetupOf({ ...body, workflowId, guardrailsId }, { workspaceId: ws.id });
 
   const wsBuilt = buildWorkspaceMembers(projects, branch, sourceByKey);
@@ -238,14 +231,14 @@ async function inWorkspace(start) {
 async function inProject(start) {
   const {
     body, internal, stored, scanTarget, workflowTest, startedBy, sched, effectiveSource, workflowId, guardrailsId, runEngine, execEnv,
-    runOverlay, mcpOptOutList, memoryScope, bodyHumanInLoop, tagExempt, branch, prBody, prExempt, syncBody, syncAllowed,
+    runOverlay, mcpOptOutList, scans, bodyHumanInLoop, tagExempt, branch, prBody, prExempt, syncBody, syncAllowed,
   } = start;
-  let { startPair } = start;
   const projectDir = normalizeProjectPath(body.projectDir);
   if (!projectDir) return bad('projectDir is required');
 
   const projectRow = getProjectByPath(projectDir); let gitOn = (await gitState()).available;
-  if (projectRow && !fs.existsSync(projectDir) && effectiveWorkMode(projectRow.vcs, gitOn) === 'folder') return bad(`The folder is missing: ${projectDir}`);
+  const needsItsFolder = scans || (projectRow && effectiveWorkMode(projectRow.vcs, gitOn) === 'folder');
+  if (needsItsFolder && !fs.existsSync(projectDir)) return bad(`The folder is missing: ${projectDir}`);
   if (workflowTest && !gitOn) gitOn = (await gitState({ fresh: true })).available;
   const workMode = workModeForStart({ projectDir }, { getProjectByPath: () => projectRow, gitAvailable: gitOn });
   if (workflowTest && workMode !== 'git') return bad(TRY_NEEDS_GIT_TEXT);
@@ -267,6 +260,8 @@ async function inProject(start) {
   }
   const folderKey = projectRow && workMode !== 'git' ? { projectKey: projectRow.key } : {};
   const mcpTarget = { kind: 'project', key: folderKey.projectKey ?? projectKey(projectDir), name: path.basename(projectDir), rank: 0 };
+  const noScan = scans && !sched ? holdForScan(start, mcpTarget.key) : null;
+  if (noScan) return noScan;
 
   let known;
   let r = { ok: false };
@@ -286,15 +281,6 @@ async function inProject(start) {
 
   const fileProblem = await promptFileProblem(effectiveSource, projectDir);
   if (fileProblem) return bad(fileProblem);
-  if (startPair && !internal) {
-    const foreign = runEngine.engine && runEngine.engine !== 'claude' ? null : foreignRunModel(body.model, 'claude', projectDir);
-    if (foreign) return bad(foreign);
-    const checked = checkStartPair(body, await listModels(projectDir));
-    if (checked.error) return bad(checked.error);
-    startPair = checked.pair;
-  }
-  const busy = memoryScope && !sched ? holdScope(start, projectDir) : null;
-  if (busy) return busy;
 
   const { refusal: overCap } = await teamTotalGate({ projectDir }, { ...teamAsk(start), discover: teamRunDiscover(workMode, projectDir) });
   if (overCap) return overCap;
@@ -307,19 +293,17 @@ async function inProject(start) {
   }
   const untagged = await tagRefusal(body, { projectDir, startedBy, after: sched?.afterRef || null, exempt: tagExempt });
   if (untagged) return untagged;
-  const pairBody = startPair ? { ...body, model: startPair.model, effort: startPair.effort || undefined } : body;
-  const storedBody = runOverlay ? { ...pairBody, overlay: runOverlay } : pairBody;
+  const storedBody = runOverlay ? { ...body, overlay: runOverlay } : body;
   if (sched) {
     const probe = await createOrchestratorFor({
       ...baseOrchOpts(start), ...execEnv,
       projectDir, workMode, ...folderKey,
       mcpOptOut: await ctx.knownMcpOptOut(mcpOptOutList, mcpTarget),
-      ...(memoryScope ? { memoryScope } : {}),
     });
     return storeSchedule(start, probe, { body: storedBody, projectDir });
   }
   const mcpOptOut = await ctx.knownMcpOptOut(mcpOptOutList, mcpTarget);
-  const runSetup = scanTarget || memoryScope || workflowTest ? null
+  const runSetup = scanTarget || scans || workflowTest ? null
     : await ctx.runSetupOf({ ...body, workflowId, guardrailsId }, { projectDir });
 
   const members1 = syncAllowed && workMode === 'git' ? [{ projectDir, projectKey: projectKey(projectDir), projectName: path.basename(projectDir),
@@ -333,12 +317,13 @@ async function inProject(start) {
 
   const prAuto = await resolveRunPr({ pr: prBody.pr, projectDir, exempt: prExempt });
   const orch = await createOrchestratorFor({
-    ...baseOrchOpts(start, { permissionMode: stored.permissionMode || 'acceptEdits', ...(startPair ? pairOpts(startPair) : stored.model ? { model: stored.model } : {}) }),
+    ...baseOrchOpts(start, { permissionMode: stored.permissionMode || 'acceptEdits', ...(stored.model ? { model: stored.model } : {}) }),
     ...nowOrchOpts(start, { mcpOptOut, runSetup }),
     ...branchOrchOpts(start, { prAuto, sync }),
     projectDir, workMode, ...folderKey,
     humanInLoop,
     ...memoryOpts(start),
+    ...(scans ? { scanRuns: start.scanRuns } : {}),
     ...tryRunOptions(workflowTest, { project: true }),
   });
   return { orch, entry: newEntry(start, orch, { projectDir, kind: 'run' }) };

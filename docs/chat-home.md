@@ -45,7 +45,7 @@ tab. Each tab shows its cards (a name and a one-line hint):
 **More actions** is the ⋯ button at the right end of the tab row (hidden on Design, which shows **Your designs** under the cards)
 and opens a menu: **Write a script** (left out on Build while the **Write a script** card shows), **Add project** ([Projects](projects.md)),
 **Readiness check** (the readiness card of the chat's project, else of your most recent project, else Projects),
-**Tidy memory** (arms New run with "Run Memory defragment on <project>"), then the Advanced and Expert items (Team metrics,
+then the Advanced and Expert items (Team metrics,
 Add a model, New workspace, Remember something, Find tasks), then your **Pinned** workflows.
 
 Under the block, **Start from a preset** shows your run presets when you have any.

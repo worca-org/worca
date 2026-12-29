@@ -12,9 +12,8 @@ export const isCliDecides = (pick) => !!pick && typeof pick === 'object' && pick
 export function decidesLabel(engineLabel) { return `Let ${engineLabel} decide`; }
 export function toolDecidesText(engineLabel) { return `${engineLabel} decides: Worca can't know which model runs`; }
 
-const DEEP_STEP_KEYS = new Set(['planner', 'planReviewer', 'refiner', 'reviewer', 'deckReviewer']);
+const DEEP_STEP_KEYS = new Set(['planner', 'planReviewer', 'refiner', 'reviewer', 'deckReviewer', 'hindsight']);
 const DEEP_STEP_NAMES = new Set(['plan', 'plan review', 'refine plan', 'review implementation', 'bug root cause', 'deck review']);
-const QUICK_STEP_KEYS = new Set(['memoryDefragmenter']);
 export const SLOT_ROLES = Object.freeze(Object.fromEntries(
   MODEL_JOBS.filter((r) => r.settingsKey).map((r) => [r.settingsKey, jobRole('claude', r.id)])));
 
@@ -22,8 +21,7 @@ export function roleOf(slot, { name = '' } = {}) {
   const id = typeof slot === 'string' ? slot : '';
   if (id.startsWith('steps.')) {
     const key = id.slice('steps.'.length);
-    if (DEEP_STEP_KEYS.has(key) || DEEP_STEP_NAMES.has(String(name || '').trim().toLowerCase())) return 'deep';
-    return QUICK_STEP_KEYS.has(key) ? 'quick' : 'everyday';
+    return DEEP_STEP_KEYS.has(key) || DEEP_STEP_NAMES.has(String(name || '').trim().toLowerCase()) ? 'deep' : 'everyday';
   }
   if (id === 'secondOpinionModel' || id === 'utilityModels.secondOpinion') return null;
   if (id === 'utilityModels.workspaceScan') return SLOT_ROLES.workspaceScan;
@@ -32,7 +30,7 @@ export function roleOf(slot, { name = '' } = {}) {
 }
 
 const CLAUDE_JOB_KEYS = Object.freeze({
-  title: 'titleModel', classifier: 'autoWorkflowModel', prDescription: 'prDescriptionModel', memoryDefrag: 'memoryDefrag',
+  title: 'titleModel', classifier: 'autoWorkflowModel', prDescription: 'prDescriptionModel',
   workspaceScan: 'workspaceScan', overview: 'utilityModels.overview', secondOpinion: 'secondOpinionModel',
 });
 const ENGINE_FREE_JOB_KEYS = Object.freeze({

@@ -15,7 +15,6 @@ export function directionsPromptBlock(ctx) {
 
 export const READ_WRITE_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'Skill'];
 export const IMPLEMENTER_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'Bash', 'Grep', 'Glob', 'Skill'];
-export const MEMORY_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep'];
 
 export function effectiveAllowedTools(base, declared, fanOut = false) {
   const out = Array.isArray(base) ? [...base] : [];
@@ -276,7 +275,7 @@ export function codexFanOutDirective() {
     'area (e.g. UI vs. server vs. store vs. tests) — let them explore concurrently, then synthesize their ' +
     'reports yourself. Do NOT investigate every area serially when the work splits into independent areas.\n\n' +
     'Spawn EVERY sub-agent with `agent_type: "worca_investigator"` and WITHOUT forking your history — the operator ' +
-    'defined it for this run (read-only instructions, its model, and this run\'s memory pointers). Give each one a ' +
+    'defined it for this run (read-only instructions and its model). Give each one a ' +
     'self-contained task: the area, the question, and the directories to look in.\n\n' +
     'Skills are available too: the skills listed for you (this run\'s `.agents/skills`) — read a skill\'s ' +
     '`SKILL.md` and use any that fit (e.g. design, framework-pattern, knowledge-graph) instead of guessing conventions.\n\n' +
@@ -305,11 +304,11 @@ function taskToolFanOutDirective(field, defines) {
 }
 
 export function opencodeFanOutDirective() {
-  return taskToolFanOutDirective('subagent_type', "read-only instructions and this run's memory pointers");
+  return taskToolFanOutDirective('subagent_type', 'read-only instructions');
 }
 
 export function copilotFanOutDirective() {
-  return taskToolFanOutDirective('agent_type', "read-only instructions and tools, and this run's memory pointers");
+  return taskToolFanOutDirective('agent_type', 'read-only instructions and tools');
 }
 
 export function workspaceContextBlock(ws) {
@@ -612,7 +611,6 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
   const ceilEnv = ctx.workMode === 'none' && ctx.projectDir ? { GIT_CEILING_DIRECTORIES: dirname(ctx.projectDir) } : null;
   const scratch = runScratchDir(ctx.runRoot);
   const scratchEnv = scratch ? { TMPDIR: scratch, CLAUDE_CODE_TMPDIR: scratch, PWTEST_SOCKETS_DIR: playwrightSocketsDir() } : null;
-  const addDirs = [ctx.memoryMount, scratch].filter((d) => typeof d === 'string' && d);
   const excluded = bridgedModelInfo(c.model)?.excludeTools;
   const allowed = effectiveAllowedTools(allowedTools, ctx.node?.tools, ctxFanOut(ctx));
   return {
@@ -636,7 +634,7 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
     ...(ctx.workMode && ctx.workMode !== 'git' ? { noGit: true } : {}),
     workspaceWriteTargets: workspaceWriteTargetsFor(ctx),
     permissionMode: c.permissionMode || 'acceptEdits',
-    addDirs: addDirs.length ? addDirs : undefined,
+    addDirs: scratch ? [scratch] : undefined,
     writableDirs: nodeWritableDirs(ctx),
     model: c.model,
     ...(c.cliDefault === true ? { cliDefault: true } : {}),
@@ -646,10 +644,9 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
     redactValues: ctx.mcpRedact?.length ? ctx.mcpRedact : undefined,
     disallowedTools: ctx.mcpStrict === true ? [...(excluded || []), ...(ctx.mcpDisallowed || []), CLAUDE_AI_TOOLS]
       : ctx.mcpDisallowed?.length ? [...(excluded || []), ...ctx.mcpDisallowed] : excluded,
-    appendSubagentSystemPrompt: typeof ctx.memoryBlock === 'string' && ctx.memoryBlock.trim() ? ctx.memoryBlock : undefined,
+    appendSubagentSystemPrompt: ctx.helperMemoryBlock || undefined,
     agents: investigatorAgents(ctx),
     pluginDirs: ctx.skillPluginDirs?.length ? ctx.skillPluginDirs : undefined,
-    memoryLoadLog: typeof ctx.memoryLoadLog === 'string' && ctx.memoryLoadLog ? ctx.memoryLoadLog : undefined,
     permissionRules: c.permissionRules,
     envScrub: c.envScrub,
     envAllowlist: c.envAllowlist,

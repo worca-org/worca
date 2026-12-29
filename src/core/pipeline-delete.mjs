@@ -19,11 +19,10 @@ import { worcaHome } from './projects.mjs';
 import { realOnDisk } from './fs-scope.mjs';
 import { mayBeThere, removeFolderTree } from './real-folder.mjs';
 import { getDb, tx } from './db.mjs';
-import { gitPathOf, injectedRecordsOf, isFolderName, openCheckout } from './mount-folder.mjs';
+import { MEMORY_RULES_REL, gitPathOf, injectedRecordsOf, isFolderName, openCheckout } from './mount-folder.mjs';
 import { memberCheckoutDir, removeWorktree, snapshotWorktreePatch, commitStagedWork, commitOf, headHas, indexTracks, deleteBranchIfAt } from './worktree.mjs';
 import { branchTip, holderText, removingWorktreesIn } from './worktree-registry.mjs';
 import { canon, keepSavedPatches, membersOfRow, patchDirFor, uncommittedCheckoutsOf, updateBranchRecords, withRunLock, fastForwardSource } from './checkout.mjs';
-import { MEMORY_RULES_REL } from './memory-sync.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import {
   rmGuarded, readRunManifest, updateRunManifest, rescueModifiedMounts, scanStrayEntries, copyRunManifestTo, RETAIN_REASONS, RUN_MANIFEST_FILE,
@@ -43,7 +42,7 @@ export async function refreshFinalPrs(row, state) {
     if (members.length && (await anyPrHost())) {
       const known = readMemberPrStates(row.id);
       for (const m of members) {
-        const pr = await findPrForBranch({ projectDir: m.projectDir, head: m.feature, prUrl: known[m.memberKey]?.url || null });
+        const pr = await findPrForBranch({ projectDir: m.projectDir, head: m.feature, base: m.source || null, prUrl: known[m.memberKey]?.url || null });
         if (pr) persistMemberPrState(row.id, m.memberKey, pr);
       }
       return;
@@ -52,7 +51,7 @@ export async function refreshFinalPrs(row, state) {
   }
   const branch = liveFeature(state?.branch);
   if (branch && state?.projectDir && await anyPrHost()) {
-    const pr = await findPrForBranch({ projectDir: state.projectDir, head: branch, prUrl: row.pr_url || null });
+    const pr = await findPrForBranch({ projectDir: state.projectDir, head: branch, base: state.branch?.source || null, prUrl: row.pr_url || null });
     if (pr) persistPrState(row.id, pr);
   }
 }

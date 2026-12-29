@@ -19,7 +19,7 @@ const ALLOWED_THOUGH_NOBODY_ASKED = {
     'read_attachment', 'list_diff_comments', 'list_worktrees', 'list_blocks', 'read_output', 'read_file', 'grep', 'glob',
     'list_projects', 'list_workflows', 'get_workflow', 'get_agent', 'list_presets', 'list_scripts', 'get_script', 'list_models',
     'get_providers', 'get_network_proxy', 'list_mcp_servers', 'get_project_actions', 'get_workspace_stacks', 'get_away_mode',
-    'list_settings', 'list_task_sources', 'list_memory', 'read_memory', 'list_schedules', 'get_schedule',
+    'list_settings', 'list_task_sources', 'list_schedules', 'get_schedule',
     'list_schedule_activity', 'preview_schedule', 'get_design', 'get_canvas',
     'get_security_posture', 'get_execution_environments', 'get_project_environment', 'get_secrets_status',
   ],

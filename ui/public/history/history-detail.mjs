@@ -71,7 +71,7 @@ export function hdChangesOf(record, data) {
 
 export function createHistoryDetail({ host: el, deps }) {
   const {
-    hdMarkdown, state, MAX_LOG_LINES, bindMarkdownReady, pageMarkdown, buildHdMemory, buildHdTask, detailTabsOf,
+    hdMarkdown, state, MAX_LOG_LINES, bindMarkdownReady, pageMarkdown, buildHdTask, detailTabsOf,
     initDetailTabs, buildHdDiff, personShown, personLabel, buildHdActions, buildChangesTab, buildMemberChanges,
     hdFolderMembers, memberChangesTotal, buildHdArtifacts, paintAwayAnswers, paintHdSavePreset,
     paintHdPublish, scheduleLimitResume, repaintLimitNotices, upsertRun, memoFor, histRun, paintRunsList, readLastRun,
@@ -91,7 +91,7 @@ export function createHistoryDetail({ host: el, deps }) {
   const savedTabs = createSavedTabs({
     deps: {
       hdMarkdown,
-      buildHdMemory: (...a) => buildHdMemory(...a), buildHdTask: (...a) => buildHdTask(...a), buildHdDiff: (...a) => buildHdDiff(...a),
+      buildHdTask: (...a) => buildHdTask(...a), buildHdDiff: (...a) => buildHdDiff(...a),
       buildHdActions: (...a) => buildHdActions(...a), hdChangesOf: (...a) => hdChangesOf(...a), buildChangesTab: (...a) => buildChangesTab(...a),
       buildMemberChanges: (...a) => buildMemberChanges(...a), hdFolderMembers: (...a) => hdFolderMembers(...a),
       memberChangesTotal: (...a) => memberChangesTotal(...a),

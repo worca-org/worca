@@ -36,20 +36,19 @@ test('a paused saved run, of the project or of a workspace it is in, refuses the
   }
 });
 
-test('a clean removal cancels the project\'s schedules and scheduled runs and stops sharing its notes, but keeps its other settings; an unknown name removes nothing', async () => {
+test('a clean removal cancels the project\'s schedules and scheduled runs and keeps its settings; an unknown name removes nothing', async () => {
   const p = await add('rm-sched');
   const request = { projectDir: p.path, prompt: 'x', workflowId: 'wf_default' };
   createTicket({ projectDir: p.path, title: 'later', runAtMs: Date.now() + 3_600_000, request });
   createSchedule({ projectDir: p.path, request, rule: { freq: 'daily', time: '06:00', tz: 'UTC', anchor: new Date().toISOString().slice(0, 10) } });
-  writeProjectSettings({ projectKey: p.key }, { 'memory.team': true, 'memory.maxFilesPerScope': 9, askMaxTurns: 7 });
+  writeProjectSettings({ projectKey: p.key }, { skillMount: 'copy', askMaxTurns: 7 });
   await createWorkspace({ name: 'Shop', projectPaths: [p.path, (await add('rm-mate')).path] });
   writeTeamPolicyPrefs(p.key, { present: true, slug: 'acme/web' });
   const extra = () => JSON.parse(getDb().prepare('SELECT extra FROM project_config WHERE project_key = ?').get(p.key).extra);
   const was = extra();
-  assert.equal(was.settings.memory.team, true);
+  assert.equal(was.settings.askMaxTurns, 7);
   const out = await removeProjectChecked('rm-sched');
-  const { team: _team, ...memory } = was.settings.memory;
-  assert.deepEqual(extra(), { ...was, settings: { ...was.settings, memory } });
+  assert.deepEqual(extra(), was);
   assert.equal(out.row.key, p.key);
   assert.equal(out.folder, null);
   assert.equal(out.cancelled, 2);

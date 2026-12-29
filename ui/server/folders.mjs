@@ -7,11 +7,11 @@ export function createFolders(ctx) {
 function teamOriginOk(req, res) {
   const site = req.headers['sec-fetch-site'];
   if (!ctx.terminalSameOrigin(req) || (site && site !== 'same-origin' && site !== 'none')) {
-    res.status(403).json({ error: 'Team memory only answers pages served by this Worca.', code: 'CROSS_ORIGIN' });
+    res.status(403).json({ error: 'This only answers pages served by this Worca.', code: 'CROSS_ORIGIN' });
     return false;
   }
   if (!ctx.agentMayBeCaller(req)) return true;
-  res.status(403).json({ error: 'Team memory cannot be changed from inside the container while agent isolation is on. Open Worca through its published address.', code: 'TEAM_AGENT_BLOCKED' });
+  res.status(403).json({ error: 'This cannot be changed from inside the container while agent isolation is on. Open Worca through its published address.', code: 'TEAM_AGENT_BLOCKED' });
   return false;
 }
 

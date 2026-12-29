@@ -10,8 +10,8 @@ const intents = (deep, light, standard) => Object.freeze(Object.fromEntries([
 
 export const STEP_INTENTS = intents(
   ['planner', 'planReviewer', 'refiner', 'reviewer', 'deckReviewer', 'deckAudit',
-    'workspaceReviewer', 'promoReview', 'architect'],
-  ['decomposer', 'manualTestsChecklist', 'deckExport', 'memoryDefragmenter', 'promoCapture'],
+    'workspaceReviewer', 'promoReview', 'architect', 'hindsight'],
+  ['decomposer', 'manualTestsChecklist', 'deckExport', 'promoCapture'],
   ['implementer', 'clarify', 'architectSetup', 'deckBuilder', 'deckClarify', 'deckNarrative', 'deckOutputs', 'deckSystem',
     'manualWebUiTesting', 'prerequisites', 'promoBrand', 'promoExplorer', 'promoMascot', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
     'testKeeper', 'testWriter', 'workspaceScanner', 'workspaceSynthesizer', 'workspaceUsageMapper'],

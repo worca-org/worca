@@ -56,7 +56,7 @@ export function runBodyFromCard(card, { threadId, cardId, projectDirOf = null } 
     mock: false,
     askThreadId: threadId, askCardId: cardId,
   };
-  if (card.memoryScope && capabilitiesOf(body.workflowId).takesMemoryScope) body.memoryScope = card.memoryScope;
+  if (capabilitiesOf(body.workflowId).scansRuns) { delete body.prompt; body.scanRuns = card.scanRuns; }
   if (Array.isArray(card.tags) && card.tags.length) body.tags = card.tags;
   if (card.engine) body.engine = card.engine;
   if (card.execEnv) body.execEnv = card.execEnv;

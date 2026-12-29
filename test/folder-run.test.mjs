@@ -81,8 +81,6 @@ test('POSIX: an agent that swaps its copy folder (or repos/) for a link never ge
       plant(shape === 'cwd' ? canary : join(canary, basename(orch.runCwd)));
       before = snap(canary);
       renameSync(at, `${at}-moved`); symlinkSync(canary, at);
-      mkdirSync(join(ctx.memoryMount, 'project'), { recursive: true });
-      writeFileSync(join(ctx.memoryMount, 'project', `lesson-${when}-${shape}.md`), 'Run the suite first.\n');
     };
     orch = ENGINES[0].create({ projectDir: dir, workflowId: when === 'verifier' ? 'wf_review-last' : 'wf_default', prompt: 'x', auto: true, claude: { mock: true }, workMode: 'folder',
       runners: { producer: async (ctx) => {

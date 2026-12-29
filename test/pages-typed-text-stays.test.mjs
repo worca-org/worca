@@ -26,9 +26,7 @@ const LISTS = {
   '/api/scripts': { scripts: [] },
   '/api/scripts/runtimes': {},
   '/api/scripts/lint': { meta: { key: 'lint', displayName: 'Lint all', origin: 'user', runtime: 'node', metaVersion: 2, inputs: [], outputs: [] }, source: OLD },
-  '/api/memory/global': { files: [{ name: 'habits' }], totals: {} },
-  '/api/memory/global/files/habits': { name: 'habits', text: OLD },
-  '/api/memory/proposals': { proposals: [] },
+  '/api/memory': { text: OLD, size: { lines: 1, tokens: 3 }, projects: [], lists: { everywhere: { lines: [{ id: 'm1', rev: 'r1', text: OLD, from: 'you', at: '2026-12-01', runs: [], proof: [] }], removed: [], max: 40, left: [], damaged: null } } },
   '/api/presets': { presets: [{ id: 'pr_1', name: OLD, scope: { kind: 'global' }, setup: { workflowId: 'wf_g' } }] },
   '/api/requirements': { features: [] },
   '/api/requirements/1': { turns: [], feature: { seq: 1, id: 'FEAT-1', scopeType: 'project', scopeKey: KEY, title: 'Feature', status: 'your_turn', state: 'your_turn', rounds: 1, costUsd: 0, spec: SPEC,
@@ -47,8 +45,8 @@ const LISTS = {
 const PATCH = 'diff --git a/a.js b/a.js\n--- /dev/null\n+++ b/a.js\n@@ -0,0 +1,1 @@\n+const n = 1;\n';
 const EDITORS = [
   { name: 'a script', at: 'workflows/scripts/lint', field: '[data-field="script:source"]', save: '.script-save', leave: '.script-back' },
-  { name: 'a memory file', at: 'settings/memory/habits', field: '.mem-text', save: '.mem-save', waits: true },
-  { name: 'a new memory file', at: 'settings/memory', open: ['.mem-new'], field: '.mem-text', waits: true },
+  { name: 'a line of the memory', at: 'settings/memory', open: ['Change this line'], field: '[aria-label="Change this line"]', save: 'Save', waits: true },
+  { name: 'a new line of the memory', at: 'settings/memory', open: ['Add memory: Everywhere'], field: '[aria-label="New memory"]', save: 'Save', waits: true },
   { name: 'a part of a feature', at: 'requirements/feature/1', open: ['[data-ui="edit-actors"]'], field: 'main > .view:not(.hidden) textarea', save: 'Save' },
   { name: 'a value of a server', at: 'connectors/sets/work', open: ['Show tracker values'], field: 'input[data-field="site"]', save: null, then: 'Test' },
   { name: 'a test example', at: 'workflows/wf_g/tests/1', field: '#wft-ex-request', save: 'Save example', leave: 'Tests' },
@@ -61,7 +59,7 @@ const EDITORS = [
   { name: 'a setting', at: 'settings', field: '#settingsRoot', save: '#settingsSave' },
 ];
 const FRAMES = ['scripts-changed', 'requirements-changed', 'projects-changed', 'settings-changed', 'workflows-changed', 'schedules-changed', 'plugins-changed', 'run-groups-changed'].map((type) => ({ type, seq: 1 }))
-  .concat({ type: 'memory-changed', scope: 'global' }, { type: 'pipelines-changed' }, { type: 'diff-comments-changed', storeKey: KEY, pipelineId: 'r1' });
+  .concat({ type: 'memory-changed', scope: 'everywhere' }, { type: 'pipelines-changed' }, { type: 'diff-comments-changed', storeKey: KEY, pipelineId: 'r1' });
 const app = useSharedApp({ before, beforeEach, after }, { level: 'expert', flags: { workflowTests: true, requirements: true } });
 const visible = (n) => { for (let x = n; x && x !== app.document.body; x = x.parentElement) if (x.hidden || x.classList.contains('hidden') || (x.tagName === 'DIALOG' && !x.hasAttribute('open'))) return false; return true; };
 const nameOf = (n) => (n.getAttribute('aria-label') || n.textContent).replace(/\s+/g, ' ').trim();

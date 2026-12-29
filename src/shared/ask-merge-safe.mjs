@@ -2,7 +2,7 @@ export const READ_ONLY_ASK_TOOLS = Object.freeze([
   'list_projects', 'list_branches', 'list_workflows', 'list_runs', 'list_people', 'get_run', 'get_run_diff',
   'list_run_artifacts', 'read_run_artifact', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline', 'list_diff_comments', 'read_attachment', 'list_worktrees',
   'get_team_metrics', 'list_team_metrics_runs', 'get_team_policy', 'get_away_mode',
-  'list_memory', 'read_memory', 'list_schedules', 'get_schedule', 'list_schedule_activity', 'preview_schedule',
+  'list_schedules', 'get_schedule', 'list_schedule_activity', 'preview_schedule',
   'list_task_sources', 'find_tasks', 'get_task', 'list_presets',
   'list_scripts', 'get_script', 'get_canvas', 'get_agent', 'get_workflow',
   'list_models', 'get_providers', 'list_copilot_models', 'list_endpoint_models',

@@ -21,7 +21,7 @@ export const FACTORY_MODELS = deepFreeze({
 
 export const FACTORY_SETTING_LABELS = Object.freeze({
   'steps.planReviewer': 'Plan Review',
-  secondOpinion: 'Second-opinion reviewer', memoryDefrag: 'Memory defragment', workspaceScan: 'Workspace scan', care: 'Care',
+  secondOpinion: 'Second-opinion reviewer', workspaceScan: 'Workspace scan', care: 'Care',
 });
 
 export const factorySettingLabel = (setting, { effort = false } = {}) => (effort && setting === 'care' ? 'Effort' : FACTORY_SETTING_LABELS[setting] || setting);
@@ -91,7 +91,7 @@ function whereOf(b) {
     case 'project': return `the project's pick for ${b.node}`;
     case 'legacy': case 'slot': return `Models › Jobs › Steps › ${b.node}`;
     case 'role': return `Models › Jobs › Roles › ${ROLE_LABELS[b.modelRole] || b.modelRole}`;
-    case 'pair': return b.pair === 'scan' ? 'the workspace scan model' : 'Models › Jobs › Helper jobs › Memory defragment';
+    case 'pair': return 'the workspace scan model';
     default: return `the workflow's ${b.node} step`;
   }
 }

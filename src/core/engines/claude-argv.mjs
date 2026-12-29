@@ -76,7 +76,7 @@ export function assertArgvWithinLimit(bin, args, { limit = ARGV_FINAL_LIMIT } = 
   const err = new Error(
     `[worca] claude command line too long: ${total} chars (limit ${limit}). The largest argument is `
     + `${largest}. A Claude Code >= 2.1.281 reads a sub-agent system prompt from a file instead of `
-    + `the command line: if the largest argument is the memory block, check the run's CLI version; `
+    + `the command line: if the largest argument is --append-subagent-system-prompt, check the run's CLI version; `
     + `otherwise that argument must be shortened.`,
   );
   err.errorClass = null;

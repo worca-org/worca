@@ -750,8 +750,10 @@ const SKIP_WORDS = Object.freeze({
   question: 'triage read it as a question. Worca commented and started no run',
   'needs-info': 'triage could not tell a bug from a feature. Worca asked for details and started no run',
   comment: 'a trusted comment asked for another round. It starts once the issue has been quiet for the rule\'s debounce time',
-  'rule-off': 'the rule was turned off',
+  'rule-off': 'the rule was turned off', 'nothing-new': 'there are no new finished runs to scan', 'no-runs': 'the project has no finished runs yet',
+  'scan-running': 'a scan of this project is already running or paused',
 });
+const NOTHING_TO_SCAN = new Map([['NOTHING_NEW', 'nothing-new'], ['NO_RUNS', 'no-runs'], ['SCAN_RUNNING', 'scan-running']]);
 export const skipWords = (reason) => SKIP_WORDS[reason] || reason || 'skipped';
 
 const quote = (s) => String(s || '').split(/\r?\n/).map((l) => `> ${l}`).join('\n');
@@ -1151,6 +1153,7 @@ export function createAutomationEngine(deps = {}) {
     }
     catch (err) { out = { status: 500, body: { error: err?.message || String(err) } }; }
     finally { try { await pics?.cleanup?.(); } catch {} }
+    if (NOTHING_TO_SCAN.has(out?.body?.code)) return skipScan(event, rule, out.body.code);
     if (out?.status !== 200 || !out.body?.runId) return fail(event, rule, 'start-refused', out?.body?.error || `HTTP ${out?.status}`);
     const startedAt = nowIso(now());
     const activityAt = nowIso(seenUpTo);
@@ -1246,6 +1249,13 @@ export function createAutomationEngine(deps = {}) {
     }
   }
 
+  function skipScan(event, rule, code) {
+    const reason = NOTHING_TO_SCAN.get(code);
+    const next = upd(event.id, { status: 'skipped', reason });
+    notify('skipped', next, rule, `Skipped ${event.kind === 'pr' ? 'PR' : 'issue'} #${event.number} · ${skipWords(reason)}.`);
+    changed();
+    return next;
+  }
   function fail(event, rule, reason, detail = null) {
     const said = redactAskText(detail);
     const next = upd(event.id, { status: 'failed', reason: said ? `${reason}: ${said.slice(0, 300)}` : reason });

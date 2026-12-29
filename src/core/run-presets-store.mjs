@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
 import { setupFromBody, checkPresetName, PRESET_LIMITS, PRESET_SCOPES } from '../shared/run-presets.mjs';
+import { goneWorkflowText } from '../shared/workflow-capabilities.mjs';
 
 const ID_RE = /^rp_[0-9a-f]{12}$/;
 const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -111,5 +112,7 @@ export function createPresetFromRun(pipelineId, { name, scope } = {}, opts = {})
   const run = readRunSetup(pipelineId);
   if (run === undefined) throw fail('NOT_FOUND', 'run not found');
   if (!run.setup) throw fail('NO_RUN_SETUP', 'This run started before Worca kept run setups, so there is nothing to save');
+  const gone = goneWorkflowText(run.setup.workflowId);
+  if (gone) throw fail('BAD_PRESET', gone);
   return createPreset({ name, scope, setup: run.setup }, opts);
 }

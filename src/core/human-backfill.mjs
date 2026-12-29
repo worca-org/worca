@@ -6,7 +6,7 @@ import { hasSqliteTable } from './sqlite.mjs';
 import { estimateStepHours, proseWords, jsonItems, roundHours } from '../shared/human-estimate.mjs';
 
 const TERMINAL = "('done','error','stopped')";
-const SKIP_JSON = new Set(['results.json', 'run.json', 'memory.json']);
+const SKIP_JSON = new Set(['results.json', 'run.json']);
 const MD_DIR_RE = /^(plans|reviews)\//;
 const VERSION_RE = /-v(\d+)\.md$/i;
 

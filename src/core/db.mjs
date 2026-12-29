@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { worcaHome } from './home.mjs';
+import { refuseRealData, worcaHome } from './home.mjs';
 import { databaseSyncCtor, hasSqliteTable, mainDbFile, usableBackup } from './sqlite.mjs';
 import { maybeMigrateFromFs } from './migrate-fs-to-db.mjs';
 import { vcsAtUpgrade } from './project-kind.mjs';
@@ -20,6 +20,7 @@ import { SHIPPED_SEEDS } from './graph/shipped-seeds.mjs';
 import { closeOldShaperWork, oldShaperActs, oldShaperWork } from './migrations/old-shaper.mjs';
 import { backfillResolveRounds } from './migrations/resolve-rounds.mjs';
 import { addDiscardCards } from './migrations/discard-card.mjs';
+import { beginFreshStart, finishFreshStart } from './memory/fresh-start.mjs';
 
 let _db = null;
 let _txDepth = 0;
@@ -30,7 +31,7 @@ const BUSY_TIMEOUT_MS = 5000;
 const OPEN_RETRY_LIMIT = 100;
 const OPEN_BACKOFF_MS = 15;
 
-export const SCHEMA_VERSION = 121;
+export const SCHEMA_VERSION = 122;
 
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
 
@@ -41,10 +42,12 @@ export function dbPath() {
 export function getDb() {
   if (_db) return _db;
   const home = worcaHome();
+  refuseRealData(home, { anew: true });
   mkdirSync(home, { recursive: true });
   const db = _openConfiguredMigrated();
   maybeMigrateFromFs(db);
   reconcileAfterFsImport(db);
+  finishFreshStart(db);
   _db = db;
   return _db;
 }
@@ -548,7 +551,7 @@ CREATE TABLE IF NOT EXISTS schedules (
   if_missed      TEXT NOT NULL DEFAULT 'run',    -- run | skip
   grace_min      INTEGER NOT NULL DEFAULT 360,
   status         TEXT NOT NULL DEFAULT 'active', -- active | paused | ended
-  pause_reason   TEXT,                       -- user | failure_streak
+  pause_reason   TEXT,                       -- user | failure_streak | gone_step
   runs_count     INTEGER NOT NULL DEFAULT 0,
   next_run_at    TEXT,
   last_result    TEXT,                       -- last occurrence outcome (display)
@@ -593,7 +596,7 @@ CREATE INDEX IF NOT EXISTS idx_scheduled_runs_after ON scheduled_runs (after_id)
 CREATE TABLE IF NOT EXISTS notifications (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   scope       TEXT NOT NULL DEFAULT 'schedule',
-  kind        TEXT NOT NULL,                 -- missed|failed|skipped|late|paused|completed|run_error|run_paused|ended|retrying
+  kind        TEXT NOT NULL,                 -- missed|failed|skipped|late|paused|completed|run_error|run_paused|ended|retrying|memory_defragment_gone
   severity    TEXT NOT NULL DEFAULT 'problem',   -- problem | info
   schedule_id TEXT,
   ticket_id   TEXT,
@@ -2071,6 +2074,7 @@ export function migrate(db) {
       seedShippedWorkflow(db, GRAPH_PAST_TESTS_WORKFLOW);
       addDiscardCards(db);
     }
+    if (current < 122) beginFreshStart(db);
     if (current < SCHEMA_VERSION) for (const { graph, fingerprints } of SHIPPED_SEEDS) refreshShippedSeed(db, graph, fingerprints);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');

@@ -1,15 +1,12 @@
 import { getDb, prepare, tx } from './db.mjs';
 import { projectKey as keyOfDir } from './store.mjs';
 import {
-  readSettings, setProjectLayerReader, nightModeSettings, memoryDefragModel,
+  readSettings, setProjectLayerReader, nightModeSettings,
   runEngineSetting, execEnvSetting, stepModelsSetting, utilityModelsSetting, normalizeModelPair, SETTING_CHECKS,
   askEngineSetting, askModelsSetting, requirementsInterviewSetting, secondOpinionModelSetting,
   namingModel, agentGenModel, commandSummaryModel,
   assertAskWebInput, askWebStoreShape, assertSmartNamingInput, SMART_NAMING_DEFAULTS, UTILITY_JOBS,
   DEFAULT_CONTEXT_MAX_BYTES_PER_FILE, DEFAULT_CONTEXT_MAX_BYTES_TOTAL, DEFAULT_SKILL_MOUNT,
-  DEFAULT_MEMORY_SOFT_BYTES_PER_FILE, DEFAULT_MEMORY_HARD_BYTES_PER_FILE, DEFAULT_MEMORY_MAX_FILES_PER_SCOPE,
-  DEFAULT_MEMORY_HOOK_MAX_CHARS, DEFAULT_MEMORY_DEFRAG_WRITES, DEFAULT_MEMORY_DEFRAG_FILES,
-  DEFAULT_MEMORY_DEFRAG_BYTES_PCT, DEFAULT_MEMORY_DEFRAG_ALWAYS_ON_BYTES, DEFAULT_MEMORY_TEAM_MAX_FILES,
   DEFAULT_ASK_MAX_TURNS, DEFAULT_ASK_MAX_BUDGET_USD, DEFAULT_HUMAN_RATE_USD,
 } from './settings.mjs';
 import { cachedPolicyForKey } from './policy/cache.mjs';
@@ -71,17 +68,7 @@ const SCALARS = [
   scalar({ id: 'runUserClaudeSettings', check: (value) => typeof value === 'boolean', def: false, hint: 'must be true or false' }),
   scalar({ id: 'secretPaths', check: isSecretPathList, def: Object.freeze([]), hint: 'must be a list of project-relative file patterns, one line each (dir/** for a folder; no ~/, / or ./ start)' }),
   scalar({ id: 'secretPathsUnmask', check: isSecretPathList, def: Object.freeze([]), hint: 'must be a list of project-relative file patterns, one line each (dir/** for a folder; no ~/, / or ./ start)' }),
-  scalar({ id: 'memory.softBytesPerFile', path: ['memory', 'softBytesPerFile'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_SOFT_BYTES_PER_FILE }),
-  scalar({ id: 'memory.maxBytesPerFile', path: ['memory', 'maxBytesPerFile'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_HARD_BYTES_PER_FILE }),
-  scalar({ id: 'memory.team', path: ['memory', 'team'], check: SETTING_CHECKS.teamMemory, def: false, hint: 'must be true, false or "only"', readUser: () => undefined }),
   scalar({ id: 'pr.open', path: ['pr', 'open'], check: (value) => PR_OPEN.includes(value), def: 'none', teamKey: 'pr.open', hint: 'must be one of none | draft | ready', readUser: () => undefined }),
-  scalar({ id: 'memory.teamMaxFiles', path: ['memory', 'teamMaxFiles'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_TEAM_MAX_FILES, hint: 'must be a positive whole number' }),
-  scalar({ id: 'memory.maxFilesPerScope', path: ['memory', 'maxFilesPerScope'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_MAX_FILES_PER_SCOPE }),
-  scalar({ id: 'memory.hookMaxChars', path: ['memory', 'hookMaxChars'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_HOOK_MAX_CHARS }),
-  scalar({ id: 'memory.defrag.writes', path: ['memory', 'defrag', 'writes'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_DEFRAG_WRITES }),
-  scalar({ id: 'memory.defrag.files', path: ['memory', 'defrag', 'files'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_DEFRAG_FILES }),
-  scalar({ id: 'memory.defrag.bytesPct', path: ['memory', 'defrag', 'bytesPct'], check: SETTING_CHECKS.pct, def: DEFAULT_MEMORY_DEFRAG_BYTES_PCT }),
-  scalar({ id: 'memory.defrag.alwaysOnBytes', path: ['memory', 'defrag', 'alwaysOnBytes'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_DEFRAG_ALWAYS_ON_BYTES }),
   { ...scalar({ id: CHAT_SOURCE_BRANCH_ID, path: ['chat', 'sourceBranch'], check: (value) => CHAT_SOURCE_BRANCH_MODES.includes(value),
     def: DEFAULT_CHAT_SOURCE_BRANCH, hint: SOURCE_BRANCH_TEXT.invalid.slice(CHAT_SOURCE_BRANCH_ID.length + 1),
     readUser: () => undefined }),
@@ -102,7 +89,7 @@ const NIGHT = NIGHT_FIELDS.map((field) => ({
 }));
 const STATIC = new Map([...SCALARS, ...NIGHT].map((entry) => [entry.id, entry]));
 const STEP_RE = new RegExp(`^models\\.(${MODEL_ENGINES.join('|')})\\.steps\\.([A-Za-z0-9_-]{1,64})$`);
-const UTIL_RE = new RegExp(`^models\\.(${HELPER_ENGINES.join('|')})\\.(?:utility\\.(title|classifier|overview|prDescription)|(memoryDefrag|workspaceScan|secondOpinion))$`);
+const UTIL_RE = new RegExp(`^models\\.(${HELPER_ENGINES.join('|')})\\.(?:utility\\.(title|classifier|overview|prDescription)|(workspaceScan|secondOpinion))$`);
 const RUN_JOBS = new Set(['title', 'classifier', 'overview', 'prDescription']);
 const utilityId = (engine, job) => (RUN_JOBS.has(job) ? `models.${engine}.utility.${job}` : `models.${engine}.${job}`);
 
@@ -117,7 +104,6 @@ const storedModel = (ctx, key) => typeof ctx.settings()[key] === 'string' && ctx
 const CLAUDE_USER = {
   title: (ctx) => storedModel(ctx, 'titleModel'), classifier: (ctx) => storedModel(ctx, 'autoWorkflowModel'),
   overview: () => undefined, prDescription: (ctx) => storedModel(ctx, 'prDescriptionModel'),
-  memoryDefrag: () => { const pair = memoryDefragModel(); return pair.model ? { model: pair.model, ...(pair.effort ? { effort: pair.effort } : {}) } : undefined; },
   secondOpinion: () => pickPair(secondOpinionModelSetting()),
 };
 function utilEntry(engine, job) {
@@ -198,6 +184,8 @@ export function resolveMany(ids, scope = null) { const ctx = makeCtx(scope); ret
 export function resolveAll(scope = null, { roles = [] } = {}) { return resolveMany(settingIds({ roles }), scope); }
 setProjectLayerReader((id, scope) => { const entry = settingEntry(id); if (!entry || entry.userOnly) return undefined; const ctx = makeCtx(scope); return ctx.projectLayer ? layerValue(entry, 'project', safeRead(entry.readProject, ctx), ctx) : undefined; });
 
+// Why: a page opened before the update still sends these; refusing them would lose the rest of its save.
+const RETIRED_SETTING_RE = /^(?:memory\.|models\.\w+\.memoryDefrag$)/;
 const badPatch = (message) => Object.assign(new Error(message), { status: 400 });
 function setPath(object, path, value) {
   const [head, ...rest] = path;
@@ -211,6 +199,7 @@ export function assertProjectSettingsPatch(patch, { roles = null } = {}) {
   const out = [];
   for (const [id, raw] of Object.entries(patch)) {
     const entry = settingEntry(id);
+    if (!entry && RETIRED_SETTING_RE.test(id)) continue;
     if (!entry) throw badPatch(`unknown setting "${id}"`);
     if (entry.userOnly) throw badPatch(`${id} is set per user, not per project`);
     if (entry.family === 'steps' && Array.isArray(roles) && !roles.includes(entry.role)) throw badPatch(`${id}: unknown step "${entry.role}"`);

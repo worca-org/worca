@@ -413,7 +413,7 @@ test('detached: per-member order — mounts/fence never reach the commit and are
     assert.ok(!existsSync(seenWorktree), 'the checkout was removed after the injected paths');
     assert.ok(!existsSync(join(worcaHome(), 'runs', orch.getState().id)), 'the run root is gone');
     const durable = JSON.parse(await readFile(join(orch.getState().pipelineDir, 'run.json'), 'utf8'));
-    assert.ok(durable.injectedPaths[projectKey(repo)].some((e) => e.kind === 'memory'), 'run.json carries the memory record for the sweep / pipeline-delete');
+    assert.ok(durable.injectedPaths[projectKey(repo)].some((e) => e.kind === 'skill' && e.path === info.skillRel), 'run.json carries the record of a mount for the sweep / pipeline-delete');
   });
 });
 
@@ -552,6 +552,7 @@ test('detached: a hook-failing commit is retried with hooks bypassed even on the
 test('a run commits its work when the project ignores a folder Worca put files in, also in a workflow try with folders of its own', async () => {
   for (const tryFolders of [null, ['build']]) {
     const repo = templateRepo('rrt-ignores', { branch: 'main', user: true, files: { '.gitignore': '.claude/\n' }, into: await tmp() });
+    await writeFiles(repo, { '.claude/skills/deploy/SKILL.md': '---\nname: deploy\n---\nbody\n' });
     const orch = planOnly(repo);
     orch._trySetupPaths = tryFolders;
     orch.on('state', ({ branch }) => {

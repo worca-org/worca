@@ -21,6 +21,9 @@ const series = (id, title, status) => ({ id, kind: 'recurring', title, status, r
   overlap: 'skip', maxFailures: 3, ifMissed: 'run', graceMin: 360, nextRunAt: status === 'active' ? SOON : null, summary: { prompt: 'p' } });
 const line = (id, titles) => ({ id, members: [{ title: `${id} first`, pipelineId: `${id}-p`, state: 'current', runStatus: 'running' },
   ...titles.map((title, i) => ({ title, ticketId: `${id}-${i}`, state: 'waiting', ticketStatus: 'scheduled', after: i + 1 }))] });
+const memoryLine = (id, text, more) => ({ id, rev: `${id}-r1`, text, from: 'you', at: '2026-12-01', runs: [], proof: [], ...more });
+const MEMORY = { text: 'x', size: { lines: 2, tokens: 9 }, projects: [], lists: { everywhere: { removed: [], max: 40, left: [], damaged: null,
+  lines: [memoryLine('m1', 'Store prices as whole cents.', { was: { text: 'Store prices as text.', by: 'the chat', why: 'The code keeps cents.', at: '2026-12-01' } }), memoryLine('m2', 'Be brief.')] } } };
 const LISTS = {
   '/api/projects': { projects: [{ name: 'shop', key: KEY, path: '/repos/shop', exists: true }, { name: 'site', key: 'site-1', path: '/repos/site', exists: true }] },
   '/api/workspaces': { workspaces: [{ id: 'wks_1', name: 'Both', projects: [{ name: 'shop', path: '/repos/shop', key: KEY }, { name: 'site', path: '/repos/site', key: 'site-1' }] }] },
@@ -33,10 +36,7 @@ const LISTS = {
   '/api/scripts/runtimes': {},
   '/api/scripts/lint': { meta: script('lint', 'Lint all'), source: '// lint' },
   '/api/agents': { agents: [agent('one', 'Agent one'), agent('two', 'Agent two')] },
-  '/api/memory/global': { files: [{ name: 'habits' }, { name: 'other' }], totals: {} },
-  '/api/memory/global/files/habits': { name: 'habits', text: 'Be brief.' },
-  '/api/memory/global/history': { snapshots: [{ id: '20261201T100000000Z-user', files: 2 }] },
-  '/api/memory/proposals': { proposals: [] },
+  '/api/memory': MEMORY,
   '/api/presets': { presets: [preset('pr_1', 'Night work'), preset('pr_2', 'Day work')] },
   '/api/labels': { labels: [{ label: 'web', count: 3 }, { label: 'api', count: 1 }] },
   '/api/history': { pipelines: [], ghAvailable: false },
@@ -63,8 +63,6 @@ const ROWS = [
   { at: 'workflows/scripts/lint', clicks: ['.script-delete'], names: ['Lint all'], sent: [D, '/api/scripts/lint'] },
   { at: 'workflows/agents/two', clicks: ['.agent-card[data-agent-key="two"] .agent-delete'], names: ['Agent two'], sent: [D, '/api/agents/two'] },
   { at: 'workflows', clicks: ['More for "Graph one"', 'Delete…'], names: ['Graph one'], sent: [D, '/api/workflows/wf_g'] },
-  { at: 'settings/memory/habits', clicks: ['.mem-delete'], names: ['habits'], sent: [D, '/api/memory/global/files/habits'] },
-  { at: 'settings/memory', clicks: ['.mem-restore'], names: ['every file'], sent: ['POST', '/api/memory/global/history/20261201T100000000Z-user/restore'], stays: 'habits' },
   { at: 'settings/presets', clicks: ['Delete'], names: ['Day work'], sent: [D, '/api/presets/pr_2'] },
   { at: 'settings/tags', clicks: ['More for web', 'Delete'], names: ['web', '3 runs'], sent: [D, '/api/labels/web'] },
   { at: 'settings/guardrails', clicks: ['Delete'], names: ['Loose'], sent: [D, '/api/guardrails/gr_2'] },
@@ -82,6 +80,8 @@ const ROWS = [
   { at: 'running/live-one', clicks: ['.rd-stop'], no: 'Keep running', names: ['Run one'], sent: ['POST', '/api/stop', { runId: 'live-one' }] },
 ];
 const QUIET = [
+  { at: 'settings/memory', clicks: ['[data-line="m2"] [data-act="forget"]'], sent: [D, '/api/memory/lines/m2', { where: 'everywhere', rev: 'm2-r1' }], stays: 'Be brief.' },
+  { at: 'settings/memory', clicks: ['[data-line="m1"] [data-act="more"]', '[data-line="m1"] [data-act="back"]'], sent: ['POST', '/api/memory/lines/m1/back', { where: 'everywhere', rev: 'm1-r1' }], stays: 'Store prices as whole cents.' },
   { at: 'running/live-two', clicks: ['.rd-pause'], sent: ['POST', '/api/pause', { runId: 'live-two' }], stays: 'Run two' },
   { at: 'schedules', clicks: ['[data-key="s:sch_1"] .sx-row-btn', '[data-key="s:sch_1"] [data-act="switch"]'], sent: ['POST', '/api/schedules/sch_1/pause'], stays: 'Nightly' },
   { at: 'schedules', clicks: ['[data-key="s:sch_2"] .sx-row-btn', '[data-key="s:sch_2"] [data-act="switch"]'], sent: ['POST', '/api/schedules/sch_2/resume'], stays: 'Weekly' },

@@ -39,6 +39,7 @@ import { hostAllowed as askHostAllowed } from '../../src/core/web-allowlist.mjs'
 import { RESCAN_CHOICES, memoGitProbe, readWorkspace, removeWorkspaceMember } from '../../src/core/workspaces.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
 import { formatInstant } from '../../src/shared/schedule/recurrence.mjs';
+import { GONE_STEP_REASON, GONE_STEP_TEXT } from '../../src/shared/workflow-capabilities.mjs';
 
 async function applyScheduleCard(ctx, card, { by = null, bySource = null } = {}) {
   const map = { run_now: ['run-now', {}], move: ['patch', card.patch || {}], edit: ['patch', card.patch || {}], cancel: ['delete', {}], delete: ['delete', {}] };
@@ -48,7 +49,8 @@ async function applyScheduleCard(ctx, card, { by = null, bySource = null } = {})
   if (r.status !== 200) return { ok: false, error: (r.body && r.body.error) || `failed (${r.status})` };
   const b = r.body || {};
   let detail = '';
-  if (card.action === 'run_now') {
+  if (card.action === 'run_now' && b.status === 'skipped') detail = `nothing started: ${b.failReason}`;
+  else if (card.action === 'run_now') {
     detail = b.status === 'failed' ? `could not start: ${b.failReason || 'unknown error'}`
       : b.status === 'fired' ? `started${b.pipelineId ? ` as run ${b.pipelineId}` : ''}` : 'starting within seconds';
     if (b.status === 'failed') return { ok: false, error: `could not start: ${b.failReason || 'unknown error'}`, runId: b.runId };
@@ -57,6 +59,7 @@ async function applyScheduleCard(ctx, card, { by = null, bySource = null } = {})
     const it = b.item;
     detail = !it ? 'changed'
       : it.nextRunAt ? `next run ${formatInstant(Date.parse(it.nextRunAt), it.tz || 'UTC')}`
+        : it.status === 'paused' && it.pauseReason === GONE_STEP_REASON ? `still paused. ${GONE_STEP_TEXT}`
         : it.status === 'paused' ? 'still paused (resume it to run again)' : `the schedule is ${it.status}`;
   }
   else detail = card.action === 'cancel' ? 'canceled' : 'deleted';
@@ -278,6 +281,7 @@ const CARD_KINDS = Object.freeze({
   'run-question': { chatApp: true },
   'run-sequence': { chatApp: true },
   'sequence-stop': { chatApp: true },
+  memory: { chatApp: true },
 });
 const kindOf = (type) => (Object.hasOwn(CARD_KINDS, String(type)) ? CARD_KINDS[type] : null);
 

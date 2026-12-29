@@ -6,7 +6,8 @@ import { MODEL_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProb
 import { validateMetaV2, normalizeAgentMeta, indexByKey } from '../shared/graph/agent-meta.mjs';
 import { engineList } from '../shared/engine-switch.mjs';
 import { portsFnFor } from '../shared/graph/ports.mjs';
-import { validateGraph } from '../shared/graph/validate.mjs';
+import { validateGraph, blocksSaving } from '../shared/graph/validate.mjs';
+import { goneStepText } from '../shared/workflow-capabilities.mjs';
 import { validateScriptMetaV2, normalizeScriptMeta } from '../shared/graph/script-meta.mjs';
 import { normalizeCases } from '../shared/graph/script-cases.mjs';
 import { normalizeAskBlock, validateFormDef } from '../shared/forms/form-def.mjs';
@@ -700,7 +701,7 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
       const scriptRefs = nodes.filter((n) => n && n.kind === 'script').map((n) => n.key).filter(Boolean);
       let unresolved = false;
       for (const k of new Set(agentRefs)) {
-        if (agentKeys.has(k) || hostKeys.has(k)) continue;
+        if (agentKeys.has(k) || hostKeys.has(k) || goneStepText(k)) continue;
         if (ungatedKeys.has(k)) {
           push(dataLevel, `workflows/${f}: references agent key "${k}" whose sidecar is not a valid meta v2 sidecar`);
         } else {
@@ -718,7 +719,7 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
       const { errors, warnings } = validateGraph(
         { ...tpl, nodes, wires: Array.isArray(tpl.wires) ? tpl.wires : [] }, portsFn,
       );
-      for (const e of errors) push('error', `workflows/${f}: ${e.code}: ${e.message}`);
+      for (const e of errors) push(blocksSaving(e) ? 'error' : 'warn', `workflows/${f}: ${e.code}: ${e.message}`);
       for (const w of warnings) push('warn', `workflows/${f}: ${w.code}: ${w.message}`);
     }
   }

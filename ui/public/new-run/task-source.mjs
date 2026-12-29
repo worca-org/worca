@@ -35,8 +35,8 @@ export function createTaskSource({ host: el, deps, form }) {
     const my = ++planRefusalGen;
     const src = (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
     let reason = '';
-    if (src === 'plan' && !state.activePluginSource) {
-      const id = workflowId || DEFAULT_WORKFLOW_ID;
+    const id = workflowId || DEFAULT_WORKFLOW_ID;
+    if (src === 'plan' && !state.activePluginSource && !capabilitiesOf(id).scansRuns) {
       const tpl = capabilitiesOf(id).decidesTopology ? AUTO_WORKFLOW : (await form.getWorkflowApi(id)) || (id === DEFAULT_WORKFLOW_ID ? DEFAULT_WF_TOPOLOGY : null);
       if (my !== planRefusalGen) return;
       reason = tpl ? workflowPlanRefusal(tpl) || '' : '';

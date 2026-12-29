@@ -10,6 +10,7 @@ import { githubEnv, credentialEnv } from './github-credentials.mjs';
 import { gitEnvFor, githubOnlyEnv, hostLookupNeeded, stripAllForgesExcept, stripHostCredentials } from './host-credentials.mjs';
 import { parseRemoteUrl, parseGithubPrUrl, remoteRepoSlug, sshUrlHost, forgeOf, forgeOfPrUrl, FORGE_LABEL } from './forge.mjs';
 import { createGithubPr, ownerRepo, ownerRepoOfPrUrl, ciLogTail, rollupChecks, prMergeStatus } from './pr/github.mjs';
+import { createBranchUpstream } from './branch-upstream.mjs';
 import * as azurePr from './pr/azure.mjs';
 import { readAzureCredentials } from './azure-credentials.mjs';
 import { parseAzurePrUrl } from '../shared/azure-remote.mjs';
@@ -722,6 +723,7 @@ export async function ghItemSummaries({ repo, numbers, timeout = GH_CHIP_TIMEOUT
   return out;
 }
 
+export const { branchPushedTo, branchUpstream, publishedHead, prSearchTarget } = createBranchUpstream({ run: _run, listRemotes, scopedRefTips, refScopeOnce, refKey });
 const githubPr = createGithubPr({ run: _run, ghRead, ghWrite, ghUsable, hasGh });
 export const { prChecks: ghPrChecks, prWatchSnapshot: ghPrWatchSnapshot, failedBuildLog: ghFailedJobLog,
   replyToThread: ghReplyToThread, prComment: ghPrComment } = githubPr;
@@ -730,10 +732,11 @@ const restFailure = (e) => ({ ok: false,
   reason: ['rate-limited', 'auth', 'network'].includes(e?.kind) ? e.kind : e?.kind === 'timeout' ? 'network' : 'failed',
   ...(Number.isFinite(e?.retryAt) ? { retryAt: e.retryAt } : {}) });
 
-async function restLookup(pr, { head, prUrl, baseRepo, includeClosed }) {
+async function restLookup(pr, { searchTarget, prUrl, baseRepo, includeClosed }) {
   const strip = (p) => (p ? { state: p.state, url: p.url, number: p.number, isDraft: p.isDraft === true, mergeable: p.mergeable || 'UNKNOWN' } : null);
   const recorded = prUrl ? await pr.viewPr({ prUrl, withMergeable: true, strict: true }) : null;
   if (recorded && (recorded.state === 'OPEN' || recorded.state === 'MERGED')) return strip(recorded);
+  const { head } = await searchTarget();
   const found = await pr.findPrForBranch({ head, baseRepo, includeClosed, withMergeable: !prUrl, strict: true });
   if (!prUrl || (found && found.state !== 'CLOSED')) return strip(found);
   if (!includeClosed) return null;
@@ -744,8 +747,8 @@ const restForge = (forge, pr, { parse, configured }) => ({
   forge, label: FORGE_LABEL[forge], rest: true, configured,
   available: () => pr.available(), forkRefusal: pr.forkRefusal,
   createPr: (opts) => pr.createPr(opts),
-  async lookup({ head, prUrl, baseRepo, includeClosed }) {
-    try { return { ok: true, pr: await restLookup(pr, { head, prUrl, baseRepo: prUrl ? parse(prUrl) : baseRepo, includeClosed }) }; }
+  async lookup({ searchTarget, prUrl, baseRepo, includeClosed }) {
+    try { return { ok: true, pr: await restLookup(pr, { searchTarget, prUrl, baseRepo: prUrl ? parse(prUrl) : baseRepo, includeClosed }) }; }
     catch (e) { return restFailure(e); }
   },
   async prMergeable({ head, prUrl, baseRepo }) {
@@ -852,10 +855,12 @@ export async function findPrForBranch(opts) {
   return r.ok ? r.pr : null;
 }
 
-export async function lookupPrForBranch({ projectDir, head, prUrl = null, withVerdict = false, includeClosed = false } = {}) {
+export async function lookupPrForBranch({ projectDir, head, prUrl = null, withVerdict = false, includeClosed = false, base = null, published = null } = {}) {
   if (!projectDir || !head) return { ok: true, pr: null };
   const baseRepo = prUrl ? null : await restBaseRemote(projectDir);
-  return adapterFor(prUrl || baseRepo).lookup({ projectDir, head, prUrl, baseRepo, withVerdict, includeClosed });
+  const adapter = adapterFor(prUrl || baseRepo);
+  const searchTarget = () => prSearchTarget({ projectDir, head, base, published, withOwner: !adapter.rest });
+  return adapter.lookup({ projectDir, searchTarget, prUrl, baseRepo, withVerdict, includeClosed });
 }
 
 export async function prLifecycleState({ projectDir, prUrl }) {
@@ -886,23 +891,6 @@ export async function createDraftRelease({ projectDir = null, prUrl, tag, target
   if (!r.ok) return { ok: false, error: (r.stderr || '').trim() || `gh exited ${r.code}` };
   const url = String(r.stdout || '').trim().split(/\r?\n/).pop() || null;
   return { ok: true, url };
-}
-
-export async function branchPushedTo(projectDir, branch) {
-  const snap = await scopedRefTips(projectDir);
-  let refs;
-  if (snap) {
-    const tail = `/${branch}`;
-    refs = [...snap.keys()].filter((ref) => ref.startsWith('refs/remotes/') && ref.endsWith(tail)
-      && /^[^/]+$/.test(ref.slice('refs/remotes/'.length, -tail.length)));
-  } else {
-    const r = await _run('git', ['for-each-ref', '--format=%(refname)', `refs/remotes/*/${branch}`], { cwd: projectDir });
-    if (!r.ok) return null;
-    refs = (r.stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  }
-  const remotes = refs.map((ref) => ref.slice('refs/remotes/'.length, ref.length - branch.length - 1));
-  if (!remotes.length) return null;
-  return { remote: remotes.includes('origin') ? 'origin' : remotes[0] };
 }
 
 export async function branchTips(projectDir, branch, remote) {

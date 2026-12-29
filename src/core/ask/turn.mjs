@@ -17,11 +17,11 @@ import { removeFolderTree } from '../real-folder.mjs';
 import { redactAskText } from './redact.mjs';
 import { createTurnReducer, sessionCostDelta, sessionCostSeen } from './events.mjs';
 import { buildAskSpawnOptions, buildMcpConfig, ASK_MCP_SERVER_PATH } from './spawn.mjs';
-import { refreshAskMemoryMount } from './memory-deps.mjs';
-import { createUsageTally, noteOfReadMemory, recordMemoryUsage } from '../memory-usage.mjs';
 import { materializeSkillMount } from '../skills-registry/mount.mjs';
 import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/host.mjs';
-import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames, codexMemoryLine } from './prompt.mjs';
+import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames } from './prompt.mjs';
+import { memoryCard } from './memory-card.mjs';
+import { textForAgents } from '../memory/list.mjs';
 import { validateProposal, proposalClaudeAuth } from './proposal.mjs';
 import { createProposalChecker, replacesRefused, PROPOSAL_TOOLS } from './proposal-check.mjs';
 import { validateRunSequence } from './sequence-proposal.mjs';
@@ -99,7 +99,7 @@ export function openTurnBridges(d, { threadId, agentMode, relayArgs }) {
 }
 
 const turnMcpSpec = (turn, more) => ({
-  threadId: turn.threadId, reader: turn.reader, web: turn.web, engine: turn.engine, model: turn.model, widgets: turn.widgets, turnOrigin: turn.turnOrigin,
+  threadId: turn.threadId, reader: turn.reader, web: turn.web, engine: turn.engine, model: turn.model, widgets: turn.widgets, turnOrigin: turn.turnOrigin, answered: turn.answered,
   extraServers: turn.mcp ? turn.mcp.servers : null,
   relay: turn.relay, commands: turn.commands, proxy: turn.proxyBridge, tabs: turn.tabsBridge,
   ...more,
@@ -146,7 +146,7 @@ class AskTurn extends EventEmitter {
     firstTurn = false, firstText = '', deterministicTitle = null,
     mock = null, attachmentNames = {},
     pinnedScope = undefined,
-    memoryProject = null,
+    memoryProjects = [],
     timeZone = null,
     reader = null,
     web = null,
@@ -160,6 +160,7 @@ class AskTurn extends EventEmitter {
     suggest = false,
     widgets = false,
     turnOrigin = null,
+    answered = false,
     limitsCap = null,
     deps = {},
   } = {}) {
@@ -197,6 +198,7 @@ class AskTurn extends EventEmitter {
     this.surfaceLocked = SURFACES.some((s) => s.locks && !!this[s.id]);
     this.widgets = widgets === true;
     this.turnOrigin = typeof turnOrigin === 'string' && turnOrigin ? turnOrigin : null;
+    this.answered = answered === true;
     this.limitsCap = limitsCap && typeof limitsCap === 'object' ? limitsCap : null;
     this.suggestionPromise = Promise.resolve();
     this._replyText = '';
@@ -219,9 +221,7 @@ class AskTurn extends EventEmitter {
     this.pinnedScope = pinnedScope && typeof pinnedScope === 'object' ? pinnedScope : null;
     this.scopeGated = pinnedScope !== undefined;
     this.timeZone = effectiveTimeZone(timeZone);
-    this.memoryProject = memoryProject && typeof memoryProject === 'object' ? memoryProject : null;
-    this.memoryDir = null;
-    this._memoryReads = createUsageTally();
+    this.memoryProjects = Array.isArray(memoryProjects) ? memoryProjects : [];
     this._wfCards = new Map();
     this._tracked = new Set();
     this.extraCostUsd = 0;
@@ -230,7 +230,6 @@ class AskTurn extends EventEmitter {
       failedBecauseSignedOut: deps.failedBecauseSignedOut ?? failedBecauseSignedOut,
       ...engineDeps(deps),
       askSlot: deps.askSlot ?? askSlotOf,
-      memoryMount: deps.memoryMount ?? refreshAskMemoryMount,
       materializeSkillMount: deps.materializeSkillMount ?? materializeSkillMount,
       removeSkillMount: deps.removeSkillMount ?? ((base) => removeFolderTree(join((deps.worcaHome ?? worcaHome)(), 'ask'), base)),
       store: {
@@ -315,7 +314,6 @@ class AskTurn extends EventEmitter {
       mcpJoinNotice: deps.mcpJoinNotice ?? null,
       mcpJoinNoticeMs: deps.mcpJoinNoticeMs ?? 5000,
       onMemoryMutation: deps.onMemoryMutation ?? (() => {}),
-      recordMemoryUsage: deps.recordMemoryUsage ?? recordMemoryUsage,
       onScriptMutation: deps.onScriptMutation ?? (() => {}),
       onWidgetMutation: deps.onWidgetMutation ?? (() => {}),
       onScheduleMutation: deps.onScheduleMutation ?? (() => {}),
@@ -450,6 +448,24 @@ class AskTurn extends EventEmitter {
     if (!card.summary && typeof this.deps.summariseCommand === 'function') {
       try { this.deps.summariseCommand({ cardId: block.id, blockId: card.blockId, command: card.command }); } catch {}
     }
+  }
+
+  _memoryTexts() {
+    const names = new Map(this.memoryProjects.map(({ key, name }) => [key, name]));
+    const textFor = (reader, onWarn) => textForAgents([...names.keys()], { reader, nameOf: (key) => names.get(key), onWarn });
+    return {
+      chat: textFor(this.surfaceLocked ? 'reader' : 'chat', (say) => console.warn(`[worca-ask] thread ${this.threadId}: ${say}`)),
+      helper: textFor('helper'),
+    };
+  }
+
+  _onMemoryAnswer(answer) {
+    const entry = memoryCard(answer);
+    if (entry) {
+      this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), ...entry, textAt: this.reducer.textLength() });
+      this._persistBlocks();
+    }
+    if (answer?.ok === true) this.deps.onMemoryMutation({ scope: answer.scope });
   }
 
   _onShowFiles(text, isError) {
@@ -728,8 +744,7 @@ class AskTurn extends EventEmitter {
       onScheduleMutation: (e) => { try { this.deps.onScheduleMutation(e); } catch {} },
       onCommentMutation: (e) => { try { this.deps.onCommentMutation(e); } catch {} },
       onWorktreeMutation: (e) => { this._worktreeMutated = true; try { this.deps.onWorktreeMutation(e); } catch {} },
-      onMemoryMutation: (e) => { try { this.deps.onMemoryMutation(e); } catch {} },
-      onMemoryRead: (r) => { this._memoryReads.add(noteOfReadMemory(r), 'read'); },
+      onMemoryAnswer: this.surfaceLocked ? null : (answer) => this._onMemoryAnswer(answer),
       onScriptMutation: (e) => { try { this.deps.onScriptMutation(e); } catch {} },
       onWidgetMutation: (e) => { try { this.deps.onWidgetMutation(e); } catch {} },
       estimateLiveCost: liveRates ? (usage) => estimateCost(usage, liveRates) : null,
@@ -1004,11 +1019,6 @@ class AskTurn extends EventEmitter {
       await d.fs.mkdir(scratchDir, { recursive: true });
       d.claimThreadDir(this.threadId);
       if (!this.lockedDown) this._kickoffTitle();
-      try { this.memoryDir = await d.memoryMount({ projectKey: this.memoryProject?.key ?? null, projectName: this.memoryProject?.name ?? null }); }
-      catch (err) {
-        this.memoryDir = null;
-        console.warn(`[worca-ask] thread ${this.threadId}: memory mount failed (${err?.message || err}); this turn carries no memory`);
-      }
       if (this.skills && !this.abort.signal.aborted) await this._mountSkills();
       const homeBase = process.env.WORCA_HOME?.trim()
         ? pathResolve(process.env.WORCA_HOME)
@@ -1017,7 +1027,7 @@ class AskTurn extends EventEmitter {
       const skillRoot = this.lockedDown && this.skills && this.skillMount ? this._skillBase : null;
       const designRoots = this.lockedDown ? this.designRoots : null;
       bridges = openTurnBridges(d, { threadId: this.threadId, agentMode: this.agentMode,
-        relayArgs: { reader: this.reader || null, web: this.web, widgets: this.widgets, turnOrigin: this.turnOrigin, ...(this.lockedDown ? { model: this.model } : {}), ...(skillRoot ? { skillRoot } : {}), ...(designRoots ? { designRoots } : {}) } });
+        relayArgs: { reader: this.reader || null, web: this.web, widgets: this.widgets, turnOrigin: this.turnOrigin, answered: this.answered, ...(this.lockedDown ? { model: this.model } : {}), ...(skillRoot ? { skillRoot } : {}), ...(designRoots ? { designRoots } : {}) } });
       ({ relay: this.relay, commands: this.commands, proxyBridge: this.proxyBridge, tabsBridge: this.tabsBridge } = bridges);
       this.claudeAuth = authAsk ? await authAsk : null;
       const claudeAuth = this.relay ? null : this.claudeAuth;
@@ -1044,10 +1054,6 @@ class AskTurn extends EventEmitter {
       if (this._skillBase) { try { await d.removeSkillMount(this._skillBase); } catch {} }
       if (bridges) bridges.disposeAll();
       this.relay = this.commands = this.proxyBridge = this.tabsBridge = null;
-      if (this._memoryReads.size) {
-        try { await d.recordMemoryUsage(this._memoryReads.events()); }
-        catch (err) { console.warn(`[worca-ask] thread ${this.threadId}: memory usage not recorded (${err?.message || err})`); }
-      }
     }
     this._kickoffTitle();
     this._kickoffSuggestion();
@@ -1056,6 +1062,7 @@ class AskTurn extends EventEmitter {
 
   async _attempts(limitsNow, mcpConfigPath, scratchDir) {
     const d = this.deps;
+    const memory = this._memoryTexts();
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const isRetry = attempt === 2;
       if (isRetry) {
@@ -1073,7 +1080,7 @@ class AskTurn extends EventEmitter {
         thread: { id: this.threadId, sessionId: isRetry ? null : this.resumeSessionId },
         turn: {
           prompt: isRetry ? this.restoredPrompt : this.prompt,
-          systemPrompt: this.lockedDown ? this.systemPrompt + codexMemoryLine(this.memoryDir) : this.systemPrompt,
+          systemPrompt: this.systemPrompt,
           model: this.model,
           effort: this.effort,
           modelEnv: this.engine === 'claude' ? d.resolveModelEnv(this.model) : undefined,
@@ -1097,7 +1104,7 @@ class AskTurn extends EventEmitter {
         limits: this._spawnLimits(limitsNow, isRetry),
         mcpConfigPath,
         scratchDir,
-        memoryDir: this.memoryDir,
+        memory,
         web: this.web,
         relayed: !!this.relay,
         registry: this.mcp,

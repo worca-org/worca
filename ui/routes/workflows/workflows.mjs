@@ -2,24 +2,21 @@ import { loadAgentRegistry } from '../../../src/core/agent-registry.mjs';
 import { listModels } from '../../../src/core/config.mjs';
 import { flagEnabled } from '../../../src/core/flags.mjs';
 import { gitAvailable } from '../../../src/core/git-available.mjs';
-import { DEFAULT_WORKFLOW_ID, PR_FIX_WORKFLOW_ID, capabilitiesOf } from '../../../src/core/graph/builtin-workflows.mjs';
+import { DEFAULT_WORKFLOW_ID, PR_FIX_WORKFLOW_ID } from '../../../src/core/graph/builtin-workflows.mjs';
 import { exportWorkflowToMarketplace } from '../../../src/core/marketplace-publish.mjs';
-import { defragWorkflowView, resolveDefragModel } from '../../../src/core/memory-defrag-model.mjs';
-import { HELPER_ENGINES } from '../../../src/core/model-env.mjs';
-import { jobSlotPair } from '../../../src/core/settings-cascade.mjs';
 import { ON_CONFLICT_MODES, RESOLUTION_CHOICES, exportWorkflow, exportWorkflowPlugin } from '../../../src/core/workflow-export.mjs';
 import { exportGraphJson, importGraphWorkflow, isExportUse, nodeDefaultsError, saveGraphWorkflow, workflowFileSlug } from '../../../src/core/workflow-share.mjs';
-import { GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW, LEAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID, assertRunnableWorkflow, deleteWorkflow, graphNeedsRepo, listWorkflows, setWorkflowNodeDefaults, workflowNodeDefaults } from '../../../src/core/workflows.mjs';
-import { runsOn } from '../../../src/shared/connections.mjs';
-import { ENGINE_NAMES } from '../../../src/shared/engine-switch.mjs';
+import { GRAPH_DEFAULT_WORKFLOW, GRAPH_HINDSIGHT_WORKFLOW, GRAPH_LEAN_WORKFLOW, LEAN_WORKFLOW_ID, assertRunnableWorkflow, deleteWorkflow, graphNeedsRepo, listWorkflows, setWorkflowNodeDefaults, workflowNodeDefaults } from '../../../src/core/workflows.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
+import { HINDSIGHT_WORKFLOW_ID } from '../../../src/shared/hindsight.mjs';
+import { goneWorkflowText } from '../../../src/shared/workflow-capabilities.mjs';
 import { badRequest, sendError, sendMapped } from '../http.mjs';
 
 export function register(app, ctx) {
 function sendWorkflowShareError(res, err) {
   const code = err && err.code;
   const message = errText(err);
-  if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED') return badRequest(res, message);
+  if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED' || code === 'GONE') return badRequest(res, message);
   if (code === 'INVALID_GRAPH') {
     return res.status(422).json({
       error: message, errors: err.errors || [], warnings: err.warnings || [],
@@ -39,7 +36,7 @@ app.get('/api/workflows', async (req, res) => {
     return res.json({ workflows: all.filter((w) => w.archivedAt) });
   }
   const registry = loadAgentRegistry(ctx.AGENTS_DIR);
-  res.json({ workflows: [GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW,
+  res.json({ workflows: [GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_HINDSIGHT_WORKFLOW,
     ...(await listWorkflows())]
     .map((wf) => ({ ...wf, needsRepo: graphNeedsRepo(wf, registry) })) });
 });
@@ -48,19 +45,9 @@ app.get('/api/workflows/:id', async (req, res) => {
   try {
     const use = req.query.use === 'live' && flagEnabled('workflowTests') ? 'live' : 'draft';
     const wf = await assertRunnableWorkflow(req.params.id, { checkGraph: false, use });
-    if (wf && capabilitiesOf(wf.id).takesMemoryScope) {
-      const engine = ENGINE_NAMES.includes(req.query.engine) ? req.query.engine : 'claude';
-      if (!HELPER_ENGINES.includes(engine)) return res.json(defragWorkflowView(wf, null));
-      const dir = typeof req.query.projectDir === 'string' && req.query.projectDir ? ctx.resolveProjectDir(req.query.projectDir) : null;
-      const slot = jobSlotPair(engine, 'memoryDefrag', dir ? { projectDir: dir } : null);
-      const stored = { model: slot.model, effort: slot.effort };
-      const models = stored.model ? (await listModels(dir || '')).filter((m) => runsOn(m, engine)) : [];
-      const pair = stored.model ? resolveDefragModel({ stored, models }) : null;
-      return res.json(defragWorkflowView(wf, pair));
-    }
     res.json(wf);
   } catch (err) {
-    if (err && (err.code === 'NOT_FOUND' || err.code === 'ARCHIVED')) {
+    if (err && (err.code === 'NOT_FOUND' || err.code === 'ARCHIVED' || err.code === 'GONE')) {
       return res.status(404).json({ error: err.message });
     }
     if (err && err.code === 'PLUGIN_DISABLED') return res.status(409).json({ error: err.message });
@@ -136,9 +123,11 @@ app.patch('/api/workflows/:id/defaults', async (req, res) => {
 
 app.delete('/api/workflows/:id', async (req, res) => {
   const id = req.params.id;
+  const gone = goneWorkflowText(id);
+  if (gone) return badRequest(res, gone);
   if (id === DEFAULT_WORKFLOW_ID) return badRequest(res, 'the default workflow cannot be deleted');
   if (id === LEAN_WORKFLOW_ID) return badRequest(res, 'the Lean workflow cannot be deleted');
-  if (id === MEMORY_DEFRAG_WORKFLOW_ID) return badRequest(res, 'the Memory defragment workflow cannot be deleted');
+  if (id === HINDSIGHT_WORKFLOW_ID) return badRequest(res, 'the Hindsight workflow cannot be deleted');
   if (id === PR_FIX_WORKFLOW_ID) return badRequest(res, 'the PR fix workflow cannot be deleted');
   const removed = await deleteWorkflow(id);
   if (!removed) return res.status(404).json({ error: 'workflow not found' });
@@ -147,7 +136,7 @@ app.delete('/api/workflows/:id', async (req, res) => {
 
 function workflowExportErrorStatus(code) {
   if (code === 'NOT_FOUND') return 404;
-  if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED' || code === 'MISSING_SKILL') return 400;
+  if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED' || code === 'MISSING_SKILL' || code === 'GONE_STEP') return 400;
   if (code === 'INVALID_GRAPH' || code === 'VALIDATION_FAILED' || code === 'DISCOVERY_FAILED' || code === 'MARKETPLACE_INVALID') return 422;
   if (code === 'CONFLICT' || code === 'CANCELLED') return 409;
   if (code === 'GIT_FAILED' || code === 'FORK_FAILED' || code === 'PUSH_FAILED' || code === 'PR_FAILED') return 502;
@@ -160,6 +149,8 @@ app.post('/api/workflows/:id/export', async (req, res) => {
   if (destination !== 'global' && destination !== 'project' && destination !== 'plugin' && destination !== 'marketplace') {
     return badRequest(res, "destination must be 'global', 'project', 'plugin' or 'marketplace'");
   }
+  const gone = goneWorkflowText(req.params.id);
+  if (gone) return badRequest(res, gone);
   const exportUse = exportUseOf(body.use);
   if (exportUse.error) return badRequest(res, exportUse.error);
   const { use } = exportUse;

@@ -1,6 +1,6 @@
 import { listProjects as realListProjects } from '../projects.mjs';
 import { listWorkspaces as realListWorkspaces } from '../workspaces.mjs';
-import { listWorkflows as realListWorkflows, GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW } from '../workflows.mjs';
+import { listWorkflows as realListWorkflows, GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_HINDSIGHT_WORKFLOW } from '../workflows.mjs';
 import { classifyLoops } from '../../shared/graph/loops.mjs';
 import { rankNodes } from '../../shared/graph/layout.mjs';
 import { registryPortsFn } from '../graph/registry-ports.mjs';
@@ -118,7 +118,7 @@ export function createCatalog({
   listWorkspaces = realListWorkspaces,
   listWorkflows = realListWorkflows,
   defaultWorkflow = GRAPH_DEFAULT_WORKFLOW,
-  builtinWorkflows = [GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW],
+  builtinWorkflows = [GRAPH_LEAN_WORKFLOW, GRAPH_HINDSIGHT_WORKFLOW],
   loadAgentRegistry = realLoadAgentRegistry,
   listModels = realListModels,
   costOf = modelCostConfig,

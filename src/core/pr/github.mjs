@@ -233,7 +233,7 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     try { return prVerdictOf(JSON.parse(v.stdout || 'null')); } catch { return null; }
   }
 
-  async function lookup({ projectDir, head, prUrl = null, withVerdict = false, includeClosed = false }) {
+  async function lookup({ projectDir, searchTarget, prUrl = null, withVerdict = false, includeClosed = false }) {
     if (!(await ghUsable())) return { ok: false, reason: 'gh-unavailable' };
     const done = async (pr) => ({ ok: true, pr: withVerdict && pr.state === 'OPEN' ? { ...pr, verdict: await openPrVerdict(projectDir, pr.url) } : pr });
     const limited = (r) => ({ ok: false, reason: 'rate-limited', retryAt: r.rateLimited.until });
@@ -255,9 +255,10 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
         if (pr.state === 'CLOSED') closedAtUrl = pr;
       } else viewFailed = true;
     }
+    const { head, owner } = await searchTarget();
     const r = await ghRead(
       'graphql',
-      ['pr', 'list', '--head', head, '--state', 'all', '--json', PR_FIELDS, '--limit', '30'],
+      ['pr', 'list', '--head', head, '--state', 'all', '--json', owner ? `${PR_FIELDS},headRepositoryOwner` : PR_FIELDS, '--limit', '30'],
       { cwd: projectDir, env: (await githubEnv('read', { repo: null })).env },
     );
     if (r.rateLimited) return limited(r);
@@ -265,7 +266,8 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     let arr;
     try { arr = JSON.parse(r.stdout || '[]'); } catch { arr = null; }
     if (!Array.isArray(arr)) return { ok: false, reason: 'gh-bad-output' };
-    const norm = arr.map(normalizePr);
+    const ownedByUpstream = (p) => String(p?.headRepositoryOwner?.login || '').toLowerCase() === owner.toLowerCase();
+    const norm = (owner ? arr.filter(ownedByUpstream) : arr).map(normalizePr);
     const live = norm.find((p) => p.state === 'OPEN') || norm.find((p) => p.state === 'MERGED');
     if (live) return done(live);
     if (viewFailed) {

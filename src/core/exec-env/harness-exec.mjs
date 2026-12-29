@@ -6,7 +6,6 @@ import { worcaHome } from '../projects.mjs';
 import { runRootMode, execEnvLimit } from '../settings.mjs';
 import { resolveSetting } from '../settings-cascade.mjs';
 import { secretPathsFor } from '../secret-paths.mjs';
-import { MEMORY_INJECTED_ENTRY } from '../memory-sync.mjs';
 import { brokerEnabled } from '../broker-client.mjs';
 import { mockEnabled } from '../claude-runner.mjs';
 import { getExecBackend, ExecEnvLostError, ExecEnvSyncError, LOST_HINT } from './index.mjs';
@@ -17,7 +16,7 @@ import { resolveRunEnvironment } from './project-env.mjs';
 import { markTerminal, REASON } from '../failure-policy.mjs';
 import { effectiveNightConfig } from '../night/effective.mjs';
 import { firstLine } from '../run-text.mjs';
-import { lockdownFor, lockedNodeKey } from '../graph/agent-lockdown.mjs';
+import { lockdownFor, claudeOnlyNodeKey } from '../graph/agent-lockdown.mjs';
 
 export function execBackend(host) { return host.execEnvKind === 'local' ? null : getExecBackend(host.execEnvKind); }
 
@@ -39,7 +38,7 @@ export function execEnvDefaultFallback(host) {
   const b = host._execBackend;
   if (!b || !host._execEnvDefault || host.resumeOpts) return;
   // Why: A locked-down step's guards cannot run inside a sandbox, so the run steps aside to the host.
-  const locked = lockedNodeKey(host._checkNodes());
+  const locked = claudeOnlyNodeKey(host._checkNodes());
   if (!locked && !host._execEnvElsewhere().length) return;
   host.execEnvKind = 'local';
   delete host.state.execEnv;
@@ -63,7 +62,7 @@ export function execEnvPreflight(host) {
     needsSignIn: host._codexSignIn };
   const own = b.preflight(ctx);
   const harness = host._execEnvDefault ? null : remoteHarnessRefusal(b.title, host.claude.engine || 'claude', host._execEnvElsewhere());
-  const key = lockedNodeKey(host._checkNodes());
+  const key = claudeOnlyNodeKey(host._checkNodes());
   const lockdown = key ? `the step "${key}" runs locked down (${lockdownFor(key).why}), and its guards cannot run inside the sandbox. Pick Local for this workflow.` : null;
   return { errors: [...new Set([...remotePreflight({ title: b.title, ...ctx }), ...own.errors, ...(harness ? [harness] : []), ...(lockdown ? [lockdown] : [])])], warnings: own.warnings };
 }
@@ -122,8 +121,7 @@ export function execEnvOpts(host, client, target) {
     rebuildHint: target?.rebuild,
     worktreeDir: host.workDirs.get(m.projectKey), pipelineDir: host.pipeline.dir,
     storeRoots: [paths.plans, paths.reviews], mcpConfigPath: host.mcpConfigPath,
-    injected: entries.filter((e) => e.kind !== 'engineConfig').map((e) => e.path).filter(Boolean),
-    refreshPaths: entries.filter((e) => e.kind === MEMORY_INJECTED_ENTRY.kind).map((e) => e.path),
+    injected: entries.filter((e) => e.kind !== 'engineConfig' && e.kind !== 'memory').map((e) => e.path).filter(Boolean),
     syncExcludes: entries.filter((e) => e?.path && e.kind !== 'claudeMdSection' && e.kind !== 'engineConfig').map((e) => e.path),
     supportFiles: [...SCRIPT_SUPPORT_FILES, ...(host.runRoot ? [join(host.runRoot, 'CLAUDE.md')] : [])],
     metadata: { worca: '1', worcaInstance: instanceTag(worcaHome()), worcaRunId: host.pipeline.id, worcaProject: m.projectKey },

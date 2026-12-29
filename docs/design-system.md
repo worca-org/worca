@@ -240,7 +240,7 @@ primary.
 The pill: `.btn.btn-pill` is 40px high, fully round (`--r-pill`), 13px, and replaces the size (no `.btn-sm` or
 `.btn-lg` beside it; `.btn-pill.btn-icon` is a 40px circle). Its padding is 16px with an
 8px gap, on every pill: there is no other step. Two tones colour a pill for the
-cards beside a chat and the Schedules page: `.btn-soft` (the raised grey, `--cwg-fill`) and `.btn-accent` (the accent,
+cards beside a chat, the Schedules page and the Memory page: `.btn-soft` (the raised grey, `--cwg-fill`) and `.btn-accent` (the accent,
 `--cwg-accent`); both have no border and weigh 600. `.btn-primary` stays beside `.btn-accent`, so the toast and the
 one-primary rule still see the main action. A tone has two states of its own: held (`aria-disabled="true"`, never
 `disabled`, so the focus stays) and starting (`data-state="starting"` or `aria-busy="true"`, the accent's tint). Neither
@@ -331,6 +331,8 @@ controls above it. A textarea grows; it keeps the same fill, corner and padding 
 password and date inputs follow the same field; each joins the base rule when its screen moves.
 `.textarea-lg` is a task box (84px, 12px 14px, the 12px card corner, a `--line-2` edge: the field's own edge is clear in light). It
 follows the textarea's `min-height` at the same specificity; the focus rule is higher, so the ink edge needs nothing restated.
+`.textarea-line` is one line that grows with its text (40px, 9px 12px, no handle to drag), for a sentence that is saved as one line,
+such as a memory. Beside it stand 40px pills. Where the browser cannot size a field by its text, the page sets the height.
 `.input-strong` (15px / 600) and `.select-strong` (600) are for a value read at a glance, a clock time or a day of the month.
 `.hint-box` turns a `.hint.warn` into an amber box (`--amber-wash` fill, `--amber-line` edge, 6px corner).
 ### Switch
@@ -363,8 +365,7 @@ shows, so its selects keep their content width and search shares the switch row 
 ### Tabs
 `.tabs` / `.tab`: underline tabs, 32px, never boxed.
 Overflow under "More" is opt-in per row (`initDetailTabs` `overflow`); only the run pages use it. Every shown tab sits
-on the one line, in table order: Overview, Task, Diff / Changes, Artifacts, Memory (a run that changed memory; a
-brain icon), Actions, Workflow, Q&A, Logs, Sessions, Agents. "More" appears only when the line does not hold them all
+on the one line, in table order: Overview, Task, Diff / Changes, Artifacts, Actions, Workflow, Q&A, Logs, Sessions, Agents. "More" appears only when the line does not hold them all
 (`tab-fold.mjs`, by measured width; no setting and no
 level rule): the tabs fold into it one at a time from the right end, until the line fits. They come back in reverse order
 as the width grows, and "More" goes away with the last of them. The line never wraps and never scrolls. "More" is a
@@ -608,10 +609,9 @@ hides with nothing to show (a failed run with no route: its Report is the header
 git run, Worktree (Expert: Released, Retained or Checked out, then its note or its path's copy button), each cell its
 label over its value and its one control at the right. Then the blocks the canvas does not draw, each in the card
 shell: the findings (titled "Findings"), the Perspective checklists and
-the skills (Advanced). The Overview draws no workflow graph: the Workflow tab holds it. A run's Memory
-changes are its Memory tab (`div.rov-card.rmem`, "Memory changes", one row per note per execution: the path, its state,
-the agent; a Row button that opens the note, or a plain row when it opens nothing; two columns from 872px of content),
-and nothing sits under the card. One card shell
+the skills (Advanced). The Overview draws no workflow graph: the Workflow tab holds it. What the agents got from Worca's
+memory is a row of the Task tab's Run setup card: "Memory", "12 lines, 1 fixed", and a `.link-btn` "Show" that opens the
+list; "None" and "Off" have no button. One card shell
 dresses them all, for the run page only: `.rov-card` is `--panel` with a 1px `--line` border, the 12px corner
 (`--r-lg`) and `--pad-card`; `.rov-card-head` is a baseline row, the title left and a quiet 12px `--ink-2` note right;
 `.rov-title` is `--fs-section` / 600 / -0.01em. The headline is `--fs-display` and its sub `--fs-section`, at every width, the
@@ -710,17 +710,23 @@ The Requirements pages build their header and file menus as `.menu.hd-menu` and 
 `.req-menu` wrapper (the open list floats under its trigger, right-aligned); their danger row (Remove) takes
 `--red-ink-strong`, which keeps AA on `--panel` and on the `--red-bg` hover.
 ### Row button
-`.row-btn`: a whole divided-list row that a person opens (a Library folder, a Memory row, a keyed project row, a folder in
+`.row-btn`: a whole divided-list row that a person opens (a Library folder, a keyed project row, a folder in
 an artifact list, a row of the tool panel's Overview): full width, `--hover` fill and `--r-sm` corner on hover, an inset
 ring on keyboard focus. Each list keeps its own grid and padding. An artifact list's folders take `--field` on hover, as
-the file rows beside them. A row that opens nothing is a plain `span`, never a `.row-btn`. A chevron inside a row is a `.btn-icon` quiet button, not a row.
+the file rows beside them. A row that opens nothing is a plain `span`, never a `.row-btn`.
+The headings of the Memory page wear it too: they stay in sight while the lists scroll, and a press goes to that list.
+A chevron inside a row is a `.btn-icon` quiet button, not a row.
 `.row-btn-card` is for a row that is a card's whole face (the Schedules page): 68px, 12px 18px, the 12px card corner.
 ### Cards versus divided rows
 Prefer divided rows (`.drows` / `.drow`): rows split by one `--line`, no box per item. A card (`.card`, 8px corner,
 24px padding) frames one thing you act on; never a card inside a card. A page list may sit on one card
 that holds its `.drows` (`.card.drows`: Marketplace, Providers, Project settings): the card frames the list, the rows
 keep their divider, and an empty list draws no card. Each Settings section is one such card (`.card.settings-card`,
-760px, centred), and so are the Guardrails and Memory lists. `.drow-wide` puts a wide control
+760px, centred), and so is the Guardrails list. On the Memory page each memory is a
+`.card` of its own (12px 16px, 8px apart) under its list's heading on the page ground. What it opens (the runs it was seen
+in, a fix, a removal) stays in that card under one `--line`, the runs as divided rows that end in a small Open run button. The
+empty list, the open editor and the projects table are such cards too. The lists stand left, the cards Hindsight and What
+agents get right, all in one column on a narrow page. `.drow-wide` puts a wide control
 (a textarea, a table, a path row) under its label at full width; `.drow-stack` holds rich block content (a schedule,
 a preset, a guardrail) with the same divider and padding.
 ### Chat cards

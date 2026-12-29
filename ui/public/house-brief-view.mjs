@@ -9,7 +9,7 @@ const when = (iso) => {
   return Number.isNaN(d.getTime()) ? '' : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${clockTime(d)}`;
 };
 const num = (n) => Number(n || 0).toLocaleString('en-US');
-const EMPTY = 'No sources yet. Add a CLAUDE.md, project memory or a spec in plans/, then refresh.';
+const EMPTY = 'No sources yet. Add a CLAUDE.md, a memory or a spec in plans/, then refresh.';
 
 export function mountHouseBrief(host, { projectKey, fetchFn = (url, options) => fetch(url, options) }) {
   const doc = host.ownerDocument;

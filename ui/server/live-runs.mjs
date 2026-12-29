@@ -9,9 +9,9 @@ import { noteActivity } from '../../src/core/run-activity.mjs';
 import { attachRoleReviews } from '../../src/shared/review/role-review.mjs';
 import { readRunLabels } from '../../src/core/run-labels-store.mjs';
 import { projectKey } from '../../src/core/store.mjs';
-import { scopeKey } from '../../src/core/memory-store.mjs';
 import { setTicketPipeline, recordOutcome, dependentsOfRun } from '../../src/core/scheduler.mjs';
 import { ENDED_SET } from '../../src/shared/run-status.mjs';
+import { capabilitiesOf } from '../../src/shared/workflow-capabilities.mjs';
 
 export function createLiveRuns(ctx) {
 function settleRunEntry(entry) {
@@ -70,24 +70,22 @@ function liveRunEntry(id) {
   return best;
 }
 
-function memoryScopeKey(memoryScope, projectDir) {
-  return memoryScope === 'global' ? 'global' : `projects/${projectKey(projectDir)}`;
-}
-function liveDefragRun(scopeKeyStr) {
-  for (const e of ctx.runs.values()) {
-    if ((e.kind || 'run') !== 'run' || !e.orch?.memoryScope) continue;
-    if (SETTLED_RUN.has(String(e.status || ''))) continue;
-    if (memoryScopeKey(e.orch.memoryScope, e.projectDir) === scopeKeyStr) return e;
+const workflowOf = (orch) => orch?.opts?.resume?.resumePoint?.workflowId ?? orch?.workflowId;
+function liveScanRun(key) {
+  for (const entry of ctx.runs.values()) {
+    if ((entry.kind || 'run') !== 'run' || !capabilitiesOf(workflowOf(entry.orch)).scansRuns) continue;
+    if (SETTLED_RUN.has(String(entry.status || ''))) continue;
+    if (entry.orch.members[0].projectKey === key) return entry;
   }
   return null;
 }
 
-const startingDefrags = new Map();
-function holdDefragScope(scopeKeyStr, runId) {
-  const liveId = liveDefragRun(scopeKeyStr)?.id ?? startingDefrags.get(scopeKeyStr);
+const startingScans = new Map();
+function holdScan(key, runId) {
+  const liveId = liveScanRun(key)?.id ?? startingScans.get(key);
   if (liveId) return { liveId };
-  startingDefrags.set(scopeKeyStr, runId);
-  return { release: () => startingDefrags.delete(scopeKeyStr) };
+  startingScans.set(key, runId);
+  return { release: () => startingScans.delete(key) };
 }
 
 function summarizeRuns() {
@@ -172,6 +170,8 @@ function wireRun(entry) {
     return tagged;
   };
 
+  subscribe(orch, 'memory-changed', (payload) => ctx.emitMemoryChanged(payload?.scope));
+
   for (const name of ctx.EVENT_NAMES) {
     subscribe(orch, name, (payload) => {
       const event = { type: name, ...(payload && typeof payload === 'object' ? payload : { value: payload }) };
@@ -195,9 +195,6 @@ function wireRun(entry) {
         entry.limitEngine = (payload && payload.limitEngine) || null;
         entry.limitResetAt = (payload && payload.limitResetAt) || null;
         resolvePending(entry, { reason: entry.status });
-        if (orch.memory?.dirs?.length) {
-          for (const d of orch.memory.dirs) ctx.emitMemoryChanged(scopeKey(d.scope));
-        }
         if (payload?.reason === 'cost_pipeline' || payload?.reason === 'cost_total') {
           ctx.emitChanged('budget-changed');
         }
@@ -289,7 +286,7 @@ function wireRun(entry) {
 }
 
 return {
-  emitDiffCommentsChanged, bufferEvent, broadcastFor, resolvePending, SETTLED_RUN, liveRunEntry, memoryScopeKey, liveDefragRun, holdDefragScope, summarizeRuns,
+  emitDiffCommentsChanged, bufferEvent, broadcastFor, resolvePending, SETTLED_RUN, liveRunEntry, liveScanRun, holdScan, summarizeRuns,
   announceRun, subscribe, wireRun,
 };
 }

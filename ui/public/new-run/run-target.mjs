@@ -45,6 +45,7 @@ export function createRunTarget({ host: el, deps, form }) {
     const path = selectedProjectPath();
     if (state.runTarget !== 'workspace') form.keepWantedFor(state.runTarget === 'project' ? path : '');
     paintFormWorkMode();
+    form.settleScan();
     form.showEngineRefusal(null);
     state.engineTouched = false;
     state.execEnvTouched = false;
@@ -117,9 +118,7 @@ export function createRunTarget({ host: el, deps, form }) {
     if (el.targetNonePane) el.targetNonePane.classList.toggle('hidden', t !== 'none');
     paintNeedsRepoNote();
     if (t === 'none') { paintNoProjectWorkDir(); form.setPendingSchedule(null); }
-    const projectScopeBtn = el.memoryScopeSeg && el.memoryScopeSeg.querySelector('button[data-scope="project"]');
-    if (projectScopeBtn) projectScopeBtn.hidden = t === 'none';
-    if (t === 'none' && state.memoryScope === 'project') form.setMemoryScope('global');
+    form.settleScan();
 
     if (t === 'workspace') {
       form.keepWantedFor(state.selectedWorkspaceId);

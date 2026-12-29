@@ -1,6 +1,11 @@
 import { checkRunOverlay } from './run-overlay.mjs';
 import { nodeLabel } from '../shared/run-presets.mjs';
-import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../shared/workflow-capabilities.mjs';
+import { DEFAULT_WORKFLOW_ID, capabilitiesOf, goneWorkflowText } from '../shared/workflow-capabilities.mjs';
+
+function workflowRefusal(wfId, e) {
+  if (e?.code === 'GONE_STEP') return e.message;
+  return e?.code === 'NOT_FOUND' ? `Workflow ${wfId} no longer exists` : `Workflow ${wfId}: ${e.message}`;
+}
 
 export async function presetRefusals(setup, ctx) {
   const out = [];
@@ -11,8 +16,10 @@ export async function presetRefusals(setup, ctx) {
   }
   let workflow = null;
   const wfId = setup.workflowId || DEFAULT_WORKFLOW_ID;
-  try { workflow = await ctx.assertWorkflow(wfId); } catch (e) {
-    add('workflow', wfId, e && e.code === 'NOT_FOUND' ? `Workflow ${wfId} no longer exists` : `Workflow ${wfId}: ${e.message}`);
+  const gone = goneWorkflowText(wfId);
+  if (gone) add('workflow', wfId, gone);
+  else {
+    try { workflow = await ctx.assertWorkflow(wfId); } catch (e) { add('workflow', wfId, workflowRefusal(wfId, e)); }
   }
   const gr = setup.guardrailsId || ctx.defaultGuardrailsId();
   if (!(await ctx.guardrailExists(gr))) add('guardrails', gr, `Guardrail set ${gr} no longer exists`);
@@ -32,7 +39,7 @@ export async function presetRefusals(setup, ctx) {
     const wireIds = new Set((workflow.wires || []).map((w) => w.id));
     for (const id of Object.keys(wires)) if (!wireIds.has(id)) add('loop', id, `Loop ${id}: no longer a loop of workflow ${workflow.id}`);
   }
-  if (ctx.engineRefusal) {
+  if (ctx.engineRefusal && !gone) {
     const why = await ctx.engineRefusal();
     if (why) add('engine', setup.engine || 'claude', `Engine ${setup.engine || 'claude'}: ${why}`);
   }

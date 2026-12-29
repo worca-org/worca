@@ -13,15 +13,6 @@ import { branchNotFound } from './branches.mjs';
 
 const FEEDBACK_ROW_ID = '__feedbacks__';
 
-const PINNED_PAIR_TEXT = 'Set in Settings › Memory. Every Memory defragment run uses this model, whatever this project picked.';
-function lockPinnedPair(trigger, effortSel) {
-  for (const s of [trigger, effortSel]) {
-    s.disabled = true;
-    s.dataset.locked = '1';
-    s.title = 'Set in Settings › Memory';
-  }
-}
-
 export function createAgentRows({ host: el, deps, form }) {
   const { state, modelById, activeSetup, readyEngineRows, addModelOn, agentSummaryText, emptyStepText } = deps;
 
@@ -230,7 +221,7 @@ export function createAgentRows({ host: el, deps, form }) {
 
       const origin = document.createElement('small');
       origin.className = 'agent-origin';
-      origin.textContent = row.pinned ? PINNED_PAIR_TEXT : defaultOriginText(row);
+      origin.textContent = defaultOriginText(row);
       body.appendChild(origin);
       if (row.enginePair && row.enginePair.model) {
         const entry = modelById(row.enginePair.model);
@@ -245,7 +236,6 @@ export function createAgentRows({ host: el, deps, form }) {
 
       card.appendChild(body);
       renderEffortSelect(effortSel, { model: row.model, effort: row.effort, engine: row.engine });
-      if (row.pinned) lockPinnedPair(trigger, effortSel);
       host.appendChild(card);
     });
     form.applyFreeDailyToNewView();

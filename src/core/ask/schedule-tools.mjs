@@ -1,3 +1,5 @@
+import { GONE_STEP_REASON, GONE_STEP_TEXT } from '../../shared/workflow-capabilities.mjs';
+
 export function scheduleToolFamily({ deps, SCHEMA, str, clampInt, AskToolError, pinnedScope, SCHEDULE_FIELDS }) {
   const schedulesOf = (tool) => {
     if (!deps.schedules) throw new AskToolError(`${tool}: scheduled runs are unavailable`);
@@ -7,11 +9,12 @@ export function scheduleToolFamily({ deps, SCHEMA, str, clampInt, AskToolError, 
   const shapeRequest = (s) => (s ? {
     target: s.target, workflowId: s.workflowId, guardrailsId: s.guardrailsId,
     prompt: s.prompt ? deps.redact(s.prompt) : '', source: s.source ? { type: s.source.type, plugin: s.source.plugin, taskId: s.source.taskId, title: s.source.title ? deps.redact(s.source.title) : null } : null,
-    sourceBranch: s.sourceBranch, featureBranch: s.featureBranch,
+    sourceBranch: s.sourceBranch, featureBranch: s.featureBranch, ...(Number.isInteger(s.scanRuns) ? { scanRuns: s.scanRuns } : {}),
   } : null);
   const shapeSeries = (s) => ({
     id: s.id, kind: 'repeat', title: deps.redact(s.title || ''), projectKey: s.projectKey, workspaceId: s.workspaceId,
     sentence: s.sentence, timeZone: s.tz, status: s.status, pauseReason: s.pauseReason,
+    ...(s.pauseReason === GONE_STEP_REASON ? { pausedBecause: GONE_STEP_TEXT } : {}),
     nextRun: s.nextRunAt ? { at: s.nextRunAt, when: whenOf(s.nextRunAt) } : null,
     overlap: s.overlap, maxFailures: s.maxFailures, failureStreak: s.failureStreak, ifMissed: s.ifMissed, graceMin: s.graceMin,
     runsCount: s.runsCount, lastResult: s.lastResult, request: shapeRequest(s.summary),
@@ -49,7 +52,8 @@ export function scheduleToolFamily({ deps, SCHEMA, str, clampInt, AskToolError, 
     const found = sch.getItem(id);
     if (!found) throw new AskToolError(`${tool}: no schedule "${id}"`);
     if (found.item.status !== wantStatus) throw new AskToolError(`${tool}: this schedule is ${found.item.status}`);
-    const s = sch[verb](id);
+    let s;
+    try { s = sch[verb](id); } catch (err) { throw err?.code === 'GONE_STEP' ? new AskToolError(`${tool}: ${err.message}`) : err; }
     if (!s) throw new AskToolError(`${tool}: this schedule is ${found.item.status}`);
     return { ok: true, schedule: shapeSeries(s) };
   }
@@ -70,15 +74,16 @@ export function scheduleToolFamily({ deps, SCHEMA, str, clampInt, AskToolError, 
       description: 'Turn the user\'s words into a schedule WITHOUT creating anything: when (once) → the exact date and time; every (repeat) → the rule as a sentence and its next three dates; after (another run) → the run it will wait for. Read in the user\'s timezone. Use it to check a phrase before propose_run or propose_schedule_change, and quote its dates — never compute dates yourself.',
       inputSchema: SCHEMA.obj({ ...SCHEDULE_FIELDS }) },
     { name: 'propose_schedule_change',
-      description: 'Propose a change to an existing schedule for the user to confirm — it never changes anything itself; the user sees a card and applies or declines it. action: "run_now" (start a scheduled run now, or one extra run of a repeating schedule — the schedule keeps its times), "move" (a one-off run to a new `when`, or to `after` another run), "edit" (a repeating schedule: any of every, until, count, overlap, maxFailures, title — the pending run is replaced), "cancel" (a one-off run), "delete" (a repeating schedule). Returns {ok:true, card} or {ok:false, errors} to fix and retry. Never claim a change was applied — the card says so when it happens.',
+      description: 'Propose a change to an existing schedule for the user to confirm — it never changes anything itself; the user sees a card and applies or declines it. action: "run_now" (start a scheduled run now, or one extra run of a repeating schedule — the schedule keeps its times), "move" (a one-off run to a new `when`, or to `after` another run), "edit" (a repeating schedule: any of every, until, count, overlap, maxFailures, title, and scanRuns when it starts Hindsight — the pending run is replaced), "cancel" (a one-off run), "delete" (a repeating schedule). Returns {ok:true, card} or {ok:false, errors} to fix and retry. Never claim a change was applied — the card says so when it happens.',
       inputSchema: SCHEMA.obj({ id: SCHEMA.s('schedule id (sch_…) or scheduled run id'), action: SCHEMA.s('run_now | move | edit | cancel | delete'),
         ...SCHEDULE_FIELDS,
+        scanRuns: SCHEMA.i('edit, only for a schedule that starts Hindsight: how many runs each scan reads, 10, 20, 50 or 100', 10, 100),
         title: SCHEMA.s('edit: a new name for the schedule'), note: SCHEMA.s('one line shown on the card: why this change (≤ 200 chars)') }, ['id', 'action']) },
     { name: 'pause_schedule',
       description: 'Pause a repeating schedule (sch_…): its pending run is dropped and nothing starts until it is resumed. Reversible; only when the user asks.',
       inputSchema: SCHEMA.obj({ id: SCHEMA.s('schedule id (sch_…)') }, ['id']) },
     { name: 'resume_schedule',
-      description: 'Resume a paused repeating schedule (sch_…), including one that paused itself after repeated failures: its failure streak resets and its next run is planned from now. Only when the user asks.',
+      description: 'Resume a paused repeating schedule (sch_…), including one that paused itself after repeated failures: its failure streak resets and its next run is planned from now. Refused while its workflow holds a step that is gone (pauseReason gone_step): tell the user what pausedBecause says. Only when the user asks.',
       inputSchema: SCHEMA.obj({ id: SCHEMA.s('schedule id (sch_…)') }, ['id']) },
     { name: 'skip_next_run',
       description: 'Skip the next run of a repeating schedule (sch_…); the one after it is planned instead. Only when the user asks.',

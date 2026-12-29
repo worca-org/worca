@@ -112,7 +112,7 @@ references break, and the catalog and the import preview flag them.
   keep loading. A skill's inline shell blocks (`` !`cmd` ``) run in pipeline runs without guardrail checks: they run
   when Claude Code renders the skill, not as a tool call a guardrail sees. New run › Advanced › **Sets** lets you
   switch a skill off for one run; skipped skills show their reason, and the run's Overview shows a **Skills from
-  sets** block with the skills it got. Workspace scans and memory defragment runs get none. Delivered as copies under
+  sets** block with the skills it got. Workspace scans and Hindsight scans get none. Delivered as copies under
   the run's own folder: an agent's edit never reaches the library or a plugin.
 - **Chat:** General plus the sets of the projects in play, as for MCP servers. The `Skill` tool is on only
   for a turn that mounts at least one skill, and **inline shell blocks never run in Ask** (every Ask turn runs with

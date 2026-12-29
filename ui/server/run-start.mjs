@@ -17,8 +17,6 @@ import { gitState } from '../../src/core/git-available.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../src/core/graph/builtin-workflows.mjs';
 import { defaultGuardrailSetId } from '../../src/core/guardrail-store.mjs';
 import { callerStartOrigin, resolveIdentity, sharedNameOf } from '../../src/core/identity.mjs';
-import { checkStartPair } from '../../src/core/memory-defrag-model.mjs';
-import { validateMemoryScope } from '../../src/core/memory-sync.mjs';
 import { listProfileIds } from '../../src/core/plugin-config.mjs';
 import { checkRunPrBody } from '../../src/core/pr-auto.mjs';
 import { CLAUDE_SIGNED_OUT_CODE, CLAUDE_SIGNED_OUT_MESSAGE } from '../../src/core/preflight.mjs';
@@ -38,7 +36,9 @@ import { isNoProjectWorkDir, projectKey } from '../../src/core/store.mjs';
 import { holdTryOrch, tryStartRefusal, workflowTestOf } from '../../src/core/workflow-tests/start.mjs';
 import { assertRunnableWorkflow } from '../../src/core/workflows.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
+import { HINDSIGHT_NAME, SCAN_WORDS, isScanSize, scanTask } from '../../src/shared/hindsight.mjs';
 import { NO_PROJECT_ERRORS } from '../../src/shared/no-project.mjs';
+import { goneWorkflowText } from '../../src/shared/workflow-capabilities.mjs';
 import { closedProposal } from '../../src/shared/old-shaper-card.mjs';
 import { setupFromBody } from '../../src/shared/run-presets.mjs';
 import { normaliseLabels } from '../../src/shared/run-labels.mjs';
@@ -60,6 +60,15 @@ export function originFrom(caller, given) {
   return { ...origin, caller };
 }
 
+const isPlanned = (body) => body.scheduledFor != null || body.repeat != null || body.after != null;
+
+function bodyOfScan(body, workflowId) {
+  const dir = normalizeProjectPath(body.projectDir);
+  return { ...body, workflowId, promptMarkdown: undefined, source: undefined, extras: undefined, requirements: undefined, sameAsSource: undefined,
+    prompt: scanTask(getProjectByPath(dir)?.name ?? path.basename(dir ?? '')),
+    title: (isPlanned(body) && body.title) || HINDSIGHT_NAME };
+}
+
 export function createRunStart(ctx, deps) {
 const targets = createRunTargets(ctx);
 
@@ -76,12 +85,17 @@ async function startRun(body, origin) {
   } catch (err) {
     return errorResponse(err);
   } finally {
-    start?.releaseScope?.();
+    start?.releaseScan?.();
     if (!started && start?.continued) releaseRound(start.continued.pipelineId, start.continued.round);
   }
 }
 
-async function readStart(body, origin) {
+async function readStart(asked, origin) {
+  const workflowId = (typeof asked.workflowId === 'string' && asked.workflowId.trim()) || DEFAULT_WORKFLOW_ID;
+  const goneText = goneWorkflowText(workflowId);
+  if (goneText) return bad(goneText);
+  const scans = capabilitiesOf(workflowId).scansRuns;
+  const body = scans ? bodyOfScan(asked, workflowId) : asked;
   const internal = objectOr(origin.scheduled);
   const scanTarget = objectOr(origin.scan);
   const workflowTest = workflowTestOf({ _workflowTest: origin.workflowTest }), tryRefusal = tryStartRefusal(workflowTest, body);
@@ -95,6 +109,8 @@ async function readStart(body, origin) {
   const noProject = body.noProject === true;
   const hasWorkspace = typeof body.workspaceId === 'string' && body.workspaceId.trim();
   const hasProjectDir = typeof body.projectDir === 'string' && body.projectDir.trim();
+  if (scans && (noProject || hasWorkspace || !hasProjectDir)) return answer(400, { error: SCAN_WORDS.NO_PROJECT, code: 'NO_PROJECT' });
+  if (scans && body.scanRuns != null && !isScanSize(body.scanRuns)) return answer(400, { error: SCAN_WORDS.BAD_SIZE, code: 'BAD_SIZE' });
   if (noProject && (hasWorkspace || hasProjectDir)) return bad(NO_PROJECT_ERRORS.target);
   if (hasWorkspace && hasProjectDir) {
     return bad('provide workspaceId OR projectDir, not both');
@@ -176,7 +192,7 @@ async function readStart(body, origin) {
   }
 
   const given = { sourceBranch: body.sourceBranch, sourceBranchByKey: body.sourceBranchByKey };
-  const refused = askLink && !internal && !sched?.sourceFromPrevious && !body.sourceFromPrevious
+  const refused = askLink && !internal && !scans && !sched?.sourceFromPrevious && !body.sourceFromPrevious
     ? await chatCardBranchGate(body, { workspace: !!hasWorkspace, resolveRef: fixedBranchRef }) : null;
   if (refused) return answer(400, refused);
   const givenByKey = given.sourceBranchByKey && typeof given.sourceBranchByKey === 'object' ? given.sourceBranchByKey : {};
@@ -225,7 +241,6 @@ async function readStart(body, origin) {
 
   const mock = !!body.mock || ctx.serverMockMode();
 
-  const workflowId = (typeof body.workflowId === 'string' && body.workflowId.trim()) || DEFAULT_WORKFLOW_ID;
   let workflowRow;
   try {
     workflowRow = await assertRunnableWorkflow(workflowId, workflowTest ? { use: workflowTest.use } : {});
@@ -241,27 +256,15 @@ async function readStart(body, origin) {
     const refusal = await deps.brokerRefusalFor(() => sharedNameOf(origin.caller), [body.model.trim()]);
     if (refusal) return answer(409, { error: refusal, code: 'credential-missing' });
   }
-  if (body.memoryScope != null && typeof body.memoryScope !== 'string') return bad('memoryScope must be "global" or "project"');
-  const memoryScope = typeof body.memoryScope === 'string' && body.memoryScope.trim() ? body.memoryScope.trim() : null;
-  const scopeReason = validateMemoryScope({ workflowId, memoryScope, isWorkspace: !!hasWorkspace });
-  if (scopeReason) return bad(scopeReason);
-  if (noProject && memoryScope === 'project') return bad(NO_PROJECT_ERRORS.memory);
   if (body.noMemory != null && typeof body.noMemory !== 'boolean') return bad('noMemory must be true or false');
   const noMemory = body.noMemory === true;
-  if (noMemory && memoryScope) return bad('noMemory cannot be set on a Memory defragment run');
   const prBody = checkRunPrBody(body.pr);
   if (!prBody.ok) return bad(prBody.error);
-  let startPair = null;
-  if (memoryScope) {
-    const shape = checkStartPair(body, null);
-    if (shape.error) return bad(shape.error);
-    startPair = shape.pair;
-  }
   const bodyHumanInLoop = typeof body.humanInLoop === 'boolean' ? body.humanInLoop : null;
   if (body.nightMode !== undefined && typeof body.nightMode !== 'boolean') return bad('nightMode must be true or false');
   const nightMode = body.nightMode === true;
   const tagExempt = !!internal?.ticket || !!scanTarget || !!origin.resolveOf || !!origin.prWatchRunId || !!origin.workflowTest
-    || origin.startedBy === 'pr-watch' || !!origin.automation || capabilitiesOf(body.workflowId).takesMemoryScope
+    || origin.startedBy === 'pr-watch' || !!origin.automation || scans
     || origin.cardStart === true;
   if (body.tags !== undefined) {
     const t = normaliseTags(body.tags, tagExempt ? {} : { strict: true, keep: storedDefaultTags(body.projectDir) });
@@ -338,14 +341,14 @@ async function readStart(body, origin) {
   const resolveOf = typeof objectOr(origin.resolveOf)?.runId === 'string' ? origin.resolveOf : null;
   const givenRound = typeof objectOr(origin.roundOf)?.pipelineId === 'string' ? origin.roundOf : null;
   const continues = execProjectDir && !givenRound && !resolveOf && !sched && !internal?.ticket?.resumePipelineId && typeof body.rerunOf !== 'string'
-    && !origin.automation && !origin.prWatchRunId && startedBy !== 'pr-watch' && !workflowTest && !scanTarget && !memoryScope;
+    && !origin.automation && !origin.prWatchRunId && startedBy !== 'pr-watch' && !workflowTest && !scanTarget && !scans;
   const continued = continues ? await continuedRound(body, execProjectDir) : null;
   const roundOf = givenRound || continued;
   const reportTo = typeof objectOr(origin.reportTo)?.plugin === 'string' && typeof origin.reportTo.taskId === 'string' ? origin.reportTo : null;
-  const sameAsSource = body.sameAsSource === true && !scanTarget && !memoryScope;
-  const prExempt = workflowTest ? 'workflow-test' : origin.automation ? 'automation' : origin.prWatchRunId || origin.startedBy === 'pr-watch' ? 'pr-watch' : resolveOf ? 'resolve' : givenRound ? 'round' : scanTarget || memoryScope || capabilitiesOf(workflowId).runsAlone ? 'no-work' : sameAsSource ? 'same-as-source' : null;
+  const sameAsSource = body.sameAsSource === true && !scanTarget;
+  const prExempt = workflowTest ? 'workflow-test' : origin.automation ? 'automation' : origin.prWatchRunId || origin.startedBy === 'pr-watch' ? 'pr-watch' : resolveOf ? 'resolve' : givenRound ? 'round' : scanTarget || capabilitiesOf(workflowId).runsAlone ? 'no-work' : sameAsSource ? 'same-as-source' : null;
   const smartNamingOn = flagEnabled('smartRunNaming');
-  const titleLocked = (smartNamingOn && typeof body.title === 'string' && !!body.title.trim()) || !!planStart.plan;
+  const titleLocked = (smartNamingOn && typeof body.title === 'string' && !!body.title.trim()) || !!planStart.plan || scans;
   const branch = {
     source: typeof body.sourceBranch === 'string' && body.sourceBranch.trim()
       ? body.sourceBranch.trim() : null,
@@ -362,13 +365,13 @@ async function readStart(body, origin) {
     policy: body.syncPolicy === 'origin' || body.syncPolicy === 'last-fetch' ? body.syncPolicy : null,
     onDiverged: body.syncOnDiverged === 'origin' || body.syncOnDiverged === 'fail' ? body.syncOnDiverged : null,
   };
-  const syncAllowed = !scanTarget && !memoryScope && !workflowTest;
+  const syncAllowed = !scanTarget && !scans && !workflowTest;
 
   return {
     body, origin, internal, stored, scanTarget, workflowTest, noProject, hasWorkspace, startedBy, startedBySource, presetRow,
     presetOwner, askLink, sched, budget, runId, planStart, title, extras, effectivePrompt, effectiveSource, attachedRequirements, mock,
-    workflowId, guardrailsId, guardrailsNote, runEngine, execEnv: execEnvShape.opts, runOverlay, mcpOptOutList: optOut.list, memoryScope,
-    noMemory, startPair, bodyHumanInLoop, nightMode, tagExempt, labels, reportTo, branch, titleLocked, prBody, prExempt, syncBody,
+    workflowId, guardrailsId, guardrailsNote, runEngine, execEnv: execEnvShape.opts, runOverlay, mcpOptOutList: optOut.list, scans,
+    noMemory, bodyHumanInLoop, nightMode, tagExempt, labels, reportTo, branch, titleLocked, prBody, prExempt, syncBody,
     syncAllowed, continued,
   };
 }

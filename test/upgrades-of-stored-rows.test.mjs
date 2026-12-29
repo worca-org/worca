@@ -30,6 +30,7 @@ const BUILD_ONLY = { nodes: [TASK, BUILD, { id: 'n_end', kind: 'end', x: 560, y:
 const BUILD_AND_DISCARD = { nodes: [TASK, BUILD, { id: 'n_discard', kind: 'script', key: 'discardTests', x: 560, y: 5, config: {} }, { ...BUILD_ONLY.nodes[2], x: 840 }],
   wires: [BUILD_ONLY.wires[0], { ...BUILD_ONLY.wires[1], to: at('n_discard', 'done') }, { id: 'w_discard', from: at('n_discard', 'pass'), to: at('n_end', 'result') }] };
 const GUARDRAILS = 'new store_meta guardrails:default "permissive"';
+const MEMORY = `new store_meta memory-fresh-start ${json({ state: 'removed', rows: 'closed', projects: [], ids: [], left: [] })}`;
 
 const UPGRADES = [
   { from: '1.2.0', fill: (db) => {
@@ -64,15 +65,15 @@ const UPGRADES = [
     `workflows wf_mine graph: ${json(pins('claude-opus-5-5'))}`,
     `workflows wf_presentation graph: ${json({ nodes: ownModel(DECK.nodes), wires: DECK.wires, canvas: { x: 4 } })}`,
     'workflows wf_presentation updated_at: now',
-    'new pipeline_member_prs members m1 pull/3', GUARDRAILS, ...LATE,
+    'new pipeline_member_prs members m1 pull/3', GUARDRAILS, MEMORY, ...LATE,
   ] },
   { from: '1.4.0', fill: (db) => putRows(db, 'schedules', [{ id: 's1', request: { internal: { startedBy: 'ana' } } }, { id: 's2', request: { prompt: 'x' } }]),
-    want: ['new schedules s1 created_by: ana', GUARDRAILS, ...shippedBut()] },
+    want: ['new schedules s1 created_by: ana', GUARDRAILS, MEMORY, ...shippedBut()] },
   { from: '1.19.0', fill: (db) => {
     putRows(db, 'ask_threads', [{ id: 'c1', mode: 'design' }, { id: 'c2', mode: 'plan' }]);
     putRows(db, 'workflows', [{ id: 'wf_auto_made', origin: 'auto', updated_at: 'then' }, { id: 'wf_edited', origin: 'auto', updated_at: 'later' }, { id: 'wf_own', origin: null, updated_at: 'then' }]
       .map((row) => ({ version: 2, created_at: 'then', archived_at: null, graph: BUILD_ONLY, ...row })));
-  }, want: ['ask_threads c1 mode: null', `workflows wf_auto_made graph: ${json(BUILD_AND_DISCARD)}`, ...LATE] },
+  }, want: ['ask_threads c1 mode: null', `workflows wf_auto_made graph: ${json(BUILD_AND_DISCARD)}`, MEMORY, ...LATE] },
 ];
 
 test('an upgrade changes the stored rows it is meant to change, once, and no other', async () => {

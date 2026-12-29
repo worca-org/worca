@@ -29,7 +29,7 @@ The built-in agents, by group:
 - **Video**: Promo: setup, explore, brand, script, voice, capture, mascot, scenes and review.
 - **Planning**: Split, Plan and Sweep. Split sizes a task into plans and writes a brief per plan; Plan writes one
   plan per brief, side by side; Sweep reads them together and writes the plan index.
-- **Memory defragment**: restructures one memory scope.
+- **Hindsight**: scans the finished runs of one project and keeps its [memory](memory.md#hindsight) right.
 
 An agent may say `"writesProject": false` in its sidecar. A run whose agent steps all say so, and that has no script
 step, commits nothing: if a file in the project changed anyway, it is left uncommitted in the kept checkout and the

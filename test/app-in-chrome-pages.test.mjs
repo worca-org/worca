@@ -10,7 +10,7 @@ import { TABS as MARKETPLACE_TABS } from '../ui/public/marketplace/page.mjs';
 import { MODELS_PAGE_TABS } from '../ui/public/models/page-tabs.mjs';
 import { CX_TABS } from '../ui/public/mcp-servers/connectors-shell.mjs';
 import { GROUP_TABS } from '../ui/public/group-page.mjs';
-import { GLOBAL_SCOPE, memoryRoot, writeMemory } from '../src/core/memory-store.mjs';
+import { addLine } from '../src/core/memory/list.mjs';
 
 const app = useAppInChrome();
 const { home, get, call, addProject, skipSetupGuide } = app;
@@ -21,21 +21,20 @@ test('every Delete and Remove asks first, Cancel leaves everything, and yes take
   const mine = await addProject('my own folder');
   const { project: made } = await call('POST', '/api/projects/create', { name: 'made by worca' });
   writeFileSync(join(made.path, 'work.txt'), 'hours of it');
-  for (const name of ['habits', 'other']) await writeMemory(memoryRoot(), GLOBAL_SCOPE, name, 'Be brief.\n', { source: 'user', now: new Date().toISOString() });
+  for (const text of ['Be brief.', 'Use pnpm.']) await addLine('everywhere', { text });
   for (const name of ['Tight', 'Loose']) await call('POST', '/api/guardrails', { name, settings: { deny: ['Bash(rm *)'] } });
   const chats = [];
   for (const title of ['Old talk', 'Other talk']) chats.push((await call('POST', '/api/ask/threads', { title })).thread.id);
   const run = await seedPipeline(mine.path, { title: 'Finished work', status: 'done', phase: 'done' });
   await seedPipeline(mine.path, { title: 'Other work', status: 'done', phase: 'done' });
   const everything = async () => [
-    ...(await get('/api/projects')).projects.map((p) => p.key), ...(await get('/api/memory/global')).files.map((f) => f.name),
+    ...(await get('/api/projects')).projects.map((p) => p.key), ...(await get('/api/memory')).lists.everywhere.lines.map((line) => line.text),
     ...(await get('/api/guardrails')).guardrails.map((g) => g.id), ...(await get('/api/ask/threads')).threads.map((c) => c.id),
     ...(await get('/api/history')).pipelines.map((p) => p.id), ...[mine.path, made.path, run.dir].filter(existsSync)].sort();
   const dialog = () => page.run(() => [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')].filter((d) => d.getClientRects().length).map((d) => d.innerText).join());
 
   await page.open();
   for (const { at, first = [], ask, names, yes, gone } of [
-    { at: 'settings/memory', first: ['button', 'Open habits.md'], ask: ['button', 'Delete'], names: 'habits', yes: 'Delete', gone: ['habits'] },
     { at: 'settings/guardrails', ask: ['button', 'Delete', ['StaticText', 'Tight']], names: 'Tight', yes: 'Delete', gone: ['gr_tight'] },
     { at: `chat/${chats[0]}`, first: ['button', 'More for Old talk'], ask: ['menuitem', /^Delete/], names: 'Old talk', yes: 'Delete', gone: [chats[0]] },
     { at: 'running', first: ['button', 'More for Finished work'], ask: ['menuitem', /^Delete/], names: '1 run', yes: 'Delete', gone: [run.id, run.dir] },
@@ -74,7 +73,7 @@ test('every page and every settings tab opens without an error, also when saved 
   await start({ scheduledFor: new Date(Date.now() + 864e5).toISOString() });
   const { nodes, wires } = await get('/api/workflows/wf_default');
   const { workflow } = await call('POST', '/api/workflows', { name: NAME, version: 2, domain: 'general', nodes, wires });
-  await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'marked', `${NAME}\n`, { source: 'user', now: new Date().toISOString() });
+  for (const where of ['everywhere', one.key]) await addLine(where, { text: NAME });
   await call('POST', '/api/models', { id: 'marked', label: NAME, upstream: { provider: 'openai', api: 'openai-chat', model: 'x', baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'k' } });
   const source = join(home, 'marked-source');
   commit(source, { 'worca-cc-marketplace.json': { name: NAME, plugins: ['p'] }, 'p/worca-cc-plugin.json': { name: 'marked-kit', description: NAME, version: '1.0.0', engines: { 'worca-cc-api': '>=5 <6' } } });
@@ -82,7 +81,7 @@ test('every page and every settings tab opens without an error, also when saved 
   const { group } = await call('POST', '/api/run-groups', { name: NAME, pipelineIds: [done.id] });
 
   const project = `projects/${one.key}`; const space = `workspaces/${workspace.id}`;
-  const named = [project, space, 'projects', 'workspaces', 'running', 'schedules', 'marketplace/marketplaces', 'settings/memory', 'models/model/marked',
+  const named = [project, space, 'projects', 'workspaces', 'running', 'schedules', 'marketplace/marketplaces', 'settings/memory', `${project}/memory`, 'models/model/marked',
     `workflows/${workflow.id}`, `chat/${thread.id}`, `history/${done.key}/${done.id}`, `running/${live.runId}`, `group/${group.id}`];
   const under = (parent, tabs) => tabs.map((tab) => `${parent}/${tab}`);
   const all = new Set([...named, ...VIEW_NAMES, ...under('settings', SETTINGS_TABS), ...under('marketplace', MARKETPLACE_TABS), ...under('models', MODELS_PAGE_TABS), ...under(`group/${group.id}`, GROUP_TABS.map(([x]) => x)),

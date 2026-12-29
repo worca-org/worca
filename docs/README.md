@@ -43,7 +43,7 @@ Start with the [project README](../README.md) for what Worca is and a quick star
 
 - [Chat](chat.md): Ask Worca: scope, cards you confirm, agent mode, Pinpoint, memory and voice
 - [Chat basics](chat-basics.md): queueing messages while a reply runs, reusing a message, the context ring, copy buttons, finding the run behind a pull request and moving through a long chat
-- [Memory](memory.md): the notes Worca remembers across runs and chats: Global, Project and Team, what runs write, and how to restore an earlier snapshot
+- [Memory](memory.md): the two short lists every agent gets at its start, how a line gets in or is corrected, and Hindsight, the weekly scan of your finished runs
 - [Chat home](chat-home.md): the composer and the feature tabs Chat opens on
 - [Files in the chat](show-files.md): the files card and its viewer
 - [Voice mode](speech.md): hands-free Chat: Whisper and Kokoro in the browser, or your own speech servers

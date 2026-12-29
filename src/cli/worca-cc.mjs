@@ -15,8 +15,10 @@ import {
   listProjects,
   normalizeProjectPath,
   getProjectByPath,
+  worcaHome,
 } from '../core/projects.mjs';
 import { projectKey } from '../core/store.mjs';
+import { getDb } from '../core/db.mjs';
 import { effectiveDebugSpawn, migrateCorporateProxyFlag, migrateSecretVaultFlag, readinessIgnore, tightenSettingsFileMode, warnSettingsProblem } from '../core/settings.mjs';
 import { flagArgs } from './args.mjs';
 import { resumeRun } from './resume.mjs';
@@ -285,15 +287,6 @@ function parseAddArgs(argv) {
   return { name: positionals[0], path: pathArg, clone: clone.url ? clone : null };
 }
 
-async function teamMemoryHint(dir) {
-  try {
-    const { detectTeamMemory } = await import('../core/memory-team.mjs');
-    if (await detectTeamMemory(dir) !== true) return;
-    const here = resolve(process.cwd()) === resolve(dir);
-    out(`team memory is available for this repo: \`worca memory team on${here ? '' : ` --project ${JSON.stringify(dir)}`}\``);
-  } catch {}
-}
-
 async function cmdAddClone(clone, positionalName) {
   const { cloneProject } = await import('../core/clone-project.mjs');
   const { getProjectsRoot } = await import('../core/settings.mjs');
@@ -304,7 +297,6 @@ async function cmdAddClone(clone, positionalName) {
     out(`Added project "${project.name}" -> ${project.path}`);
     const { projectAddedWork } = await import('../core/project-added.mjs');
     await projectAddedWork(project.path, { vcs: getProjectByPath(project.path)?.vcs });
-    await teamMemoryHint(project.path);
     return 0;
   } catch (err) {
     process.stderr.write(`worca: ${err?.message || err}${err?.code ? ` (${err.code})` : ''}\n`);
@@ -323,7 +315,6 @@ async function cmdAdd(argv) {
     out(`Added project "${name}" -> ${target}`);
     const { projectAddedWork } = await import('../core/project-added.mjs');
     await projectAddedWork(target, { vcs: getProjectByPath(target)?.vcs });
-    await teamMemoryHint(target);
     return 0;
   } catch (err) {
     const nameTaken = !typedName && /already exists$/.test(err?.message || '')
@@ -496,6 +487,15 @@ async function cmdDoctor() {
     process.stderr.write(`worca doctor: old Shaper check failed: ${err?.message || err}\n`);
   }
   try {
+    const { tryLeftAgain } = await import('../core/memory/fresh-start.mjs');
+    const { left, rowsWhy } = tryLeftAgain(getDb());
+    if (left.length) out(c('yellow', `Old memory: ${left.length} folder${left.length === 1 ? '' : 's'} could not be removed`));
+    for (const { path, why } of left) out(c('yellow', `  ! ${path} (${why})`));
+    if (rowsWhy) out(c('yellow', `Old memory: Memory defragment could not be closed (${rowsWhy})`));
+  } catch (err) {
+    process.stderr.write(`worca doctor: old memory check failed: ${err?.message || err}\n`);
+  }
+  try {
     const res = await sweepRunRoots({
       worcaHome: worcaHome(),
       ...runRootSweepLookups(),
@@ -603,6 +603,10 @@ async function main() {
   const command = COMMANDS.get(name);
   const run = async () => (HERE[name] || await command.load())(rest, { out, c, fail });
   if (command.standalone) return run();
+  try { worcaHome(); } catch (err) {
+    if (err?.code === 'REAL_DATA_REFUSED') { process.stderr.write(`${err.message}\n`); return 1; }
+  }
+  try { getDb(); } catch {}
   sealEgressSecret();
   tightenSettingsFileMode();
   warnSettingsProblem();

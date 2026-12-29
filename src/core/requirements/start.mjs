@@ -13,6 +13,7 @@ import { readiness } from './ready.mjs';
 import { renderTaskMarkdown } from './markdown.mjs';
 import { NOTE_MAX } from './note-check.mjs';
 import { DRAIN_ACTIVE_STATUSES } from '../drain.mjs';
+import { HINDSIGHT_NAME } from '../../shared/hindsight.mjs';
 
 export const REASON_MAX = 500;
 const WORKFLOW_ID = /^wf_[a-z0-9_-]+$/i;
@@ -97,6 +98,7 @@ export async function startFeature(seq, { reason, workflowId, sourceBranch, repo
     let wf = AUTO_WORKFLOW_ID;
     if (workflowId !== undefined && workflowId !== null && workflowId !== '') {
       if (typeof workflowId !== 'string' || !WORKFLOW_ID.test(workflowId)) throw new RequirementsError('BAD_REQUEST', 'workflowId is not a workflow id');
+      if (capabilitiesOf(workflowId).scansRuns) throw new RequirementsError('BAD_REQUEST', `${HINDSIGHT_NAME} scans finished runs and builds nothing. Pick another workflow.`);
       wf = workflowId;
     }
     const runOverlay = overlayOf(overlay, wf);

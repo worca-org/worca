@@ -71,13 +71,16 @@ checkout still holds `X`, so take its commit detached:
 ```bash
 git worktree add --detach ../try-X X
 cd ../try-X && npm install
-HOME=/tmp/worca-try WORCA_HOME=/tmp/worca-try PORT=4400 npm start
+HOME=/tmp/worca-try WORCA_HOME=/tmp/worca-try WORCA_SETTINGS_FILE=/tmp/worca-try/.worca-cc/settings.json PORT=4400 npm start
 ```
 
-Use a separate `HOME` as well as `WORCA_HOME`: settings live under
-`$HOME/.worca-cc`, and a second server on your real home shares the live UI's
-database and runs its startup sweeps against your real runs. To commit fixes on
-`X` itself, discard the run's checkout first, then `git worktree add ../try-X X`.
+Set all three: `HOME`, `WORCA_HOME` and `WORCA_SETTINGS_FILE`. A linked worktree
+such as `../try-X` refuses to open your real home and ends with one sentence that
+says so. An ordinary second clone does not refuse: started without the three, it
+shares the live UI's database and runs its startup sweeps against your real runs.
+See [Which copies of Worca may open your data](docs/storage.md#which-copies-of-worca-may-open-your-data).
+To commit fixes on `X` itself, discard the run's checkout first, then
+`git worktree add ../try-X X`.
 
 ## Mock mode
 
