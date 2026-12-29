@@ -1,15 +1,16 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { basename, join } from 'node:path';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { writeFileAtomic, writeFileAtomicSync } from '../src/core/fs-atomic.mjs';
 import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
-import { mountDirs, refreshMount } from '../src/core/memory-sync.mjs';
-import { writeTeamDir } from '../src/core/memory-team.mjs';
-import { RunHarness } from '../src/core/run-harness.mjs';
+import { addLine } from '../src/core/memory/list.mjs';
+import { persistResults } from '../src/core/results.mjs';
 
+const home = useTempHome(after);
 const POSIX = { skip: process.platform === 'win32' ? 'POSIX file modes and links' : false };
 const FORMS = [['sync', async (...a) => writeFileAtomicSync(...a)], ['async', writeFileAtomic]];
 const failing = (code) => Object.assign(new Error(`${code}: injected`), { code });
@@ -79,30 +80,18 @@ async function withPlantedTemps(file, victim, fn) {
   return planted;
 }
 
-test('an engine\'s config, the memory ledger and a team note are never written through a link planted at their temp name', POSIX, async () => {
+test('an engine\'s config, the results of a run and the memory are never written through a link planted at their temp name', POSIX, async () => {
   const dir = tmpDir('worca-fs-atomic-');
   const victim = join(tmpDir('worca-fs-atomic-victim-'), 'victim');
   writeFileSync(victim, 'mine');
-  const run = {
-    pipeline: { dir }, memory: { mount: dir, rules: null, dirs: [], baseline: {} }, memoryChanges: [],
-    _memoryLedgerPath: RunHarness.prototype._memoryLedgerPath, _log: () => {},
-  };
   const writers = [
-    ['.agents/mcp_config.json', async () => {
-      assert.throws(() => writeProjectFiles('gemini', dir, { '.agents/mcp_config.json': '{}' }, { git: false }), { code: 'EEXIST' });
-    }],
-    ['memory.json', () => RunHarness.prototype._writeMemoryLedger.call(run)],
-    ['note.md', () => writeTeamDir(dir, [{ name: 'note', text: 'theirs' }])],
-    ['global/own.md', async () => {
-      const root = tmpDir('worca-fs-atomic-store-');
-      mkdirSync(join(root, 'global'));
-      writeFileSync(join(root, 'global', 'own.md'), 'Migrate first.\n');
-      assert.deepEqual((await refreshMount({ root, mount: dir, dirs: mountDirs({ members: [], isWorkspace: false }) })).failed, ['own']);
-    }],
+    [join(dir, '.agents/mcp_config.json'), async () => writeProjectFiles('gemini', dir, { '.agents/mcp_config.json': '{}' }, { git: false })],
+    [join(dir, 'results.json'), () => persistResults(dir, { summary: {} })],
+    ...['everywhere.json', 'everywhere.md'].map((name) => [join(home, 'memory', name), () => addLine('everywhere', { text: 'theirs' })]),
   ];
-  for (const [name, write] of writers) {
-    const file = join(dir, name);
-    assert.equal(await withPlantedTemps(file, victim, write), 1, `${name}: a temp was planted`);
+  for (const [file, write] of writers) {
+    const name = basename(file);
+    assert.equal(await withPlantedTemps(file, victim, () => assert.rejects(write(), { code: 'EEXIST' }, name)), 1, `${name}: a temp was planted`);
     assert.equal(readFileSync(victim, 'utf8'), 'mine', name);
     assert.equal(existsSync(file), false, name);
   }

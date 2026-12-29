@@ -10,7 +10,7 @@ export const MANAGE_GUIDES = {
         'Press Add project. The New tab starts a fresh project. The Folder tab picks one you already have.',
       ] },
       { id: 'page', title: 'A project’s page', paras: [
-        'Open a project for its details and memory. Its tabs hold the settings that belong to that project alone.',
+        'Open a project for its details and settings. Its Memory tab holds the short list of lines that every agent gets in this project.',
       ] },
     ],
     controls: [
@@ -47,7 +47,7 @@ export const MANAGE_GUIDES = {
     tour: null,
     steps: [
       { id: 'tabs', title: 'The tabs', paras: [
-        'General holds the look, alerts, folders and the interface mode. Runs holds how runs behave. Chat, Guardrails and Memory shape what the agents do.',
+        'General holds the look, alerts, folders and the interface mode. Runs holds how runs behave. Chat and Guardrails shape what the agents do. Memory holds the lines that every agent gets in every project.',
         'Some tabs show only at higher levels.',
       ] },
       { id: 'labs', title: 'Labs', paras: [

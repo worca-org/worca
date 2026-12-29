@@ -11,6 +11,7 @@ import { sourceRefNote } from '../branch-sync.mjs';
 import { execEnvLabel } from '../exec-envs.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
 import { cardTarget, namedOf, runBodyFromCard, scheduleFieldsOf, workflowIdOf } from '../../../src/shared/run-card-body.mjs';
+import { SCAN_SIZES } from '../../../src/shared/hindsight.mjs';
 import { planInputOfCard } from '../../../src/shared/plan-input.mjs';
 import { proposalChips, shownChips } from '../../../src/shared/run-card-chips.mjs';
 import { scheduleShortText, workflowStepNames, splitBranchTail } from '../../../src/shared/run-card-words.mjs';
@@ -19,6 +20,7 @@ import { NO_PROJECT_KEY, NO_PROJECT_NAME, NEEDS_REPO_NOTE } from '../../../src/s
 import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
 import { tagsProblemText } from '../../../src/shared/tag-dimensions.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
+import { capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
 import { andList } from '../../../src/shared/text.mjs';
 
@@ -52,6 +54,7 @@ export function lineKindOf(block) {
   return null;
 }
 const isScheduled = (card) => Boolean(card.schedule && ['once', 'repeat', 'after'].includes(card.schedule.kind));
+const scansRuns = (card) => capabilitiesOf(workflowIdOf(card)).scansRuns;
 const chainsOnPrevious = (card) => Boolean(card.schedule && card.schedule.kind === 'after' && card.schedule.sourceFromPrevious);
 
 function targetQuery(card) {
@@ -160,10 +163,11 @@ function createBranchBlock({ doc, ctx, projectDir, isIdle, onPick }) {
   };
 }
 
-export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}) {
+export async function prefillFromProposal(block, ctx, { sourceBranch = '', scanRuns = null } = {}) {
   const card = (block && block.card) || {};
+  const scans = scansRuns(card);
   const threadId = typeof ctx.threadId === 'function' ? ctx.threadId() : undefined;
-  const reqs = !card.source && typeof ctx.requirementsFor === 'function' ? (ctx.requirementsFor(block.id) || []) : [];
+  const reqs = !card.source && !scans && typeof ctx.requirementsFor === 'function' ? (ctx.requirementsFor(block.id) || []) : [];
   const target = cardTarget(card) || 'project';
   const p = { target, workflowId: workflowIdOf(card) };
   if (namedOf(card).includes('guardrails') && card.guardrailsId) p.guardrailsId = card.guardrailsId;
@@ -171,10 +175,10 @@ export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}
     const d = typeof ctx.runDefaults === 'function' ? await ctx.runDefaults(targetQuery(card)) : null;
     if (d && d.guardrails) p.guardrailsId = d.guardrails;
   }
-  p.prompt = String(card.brief || '');
+  p.prompt = scans ? '' : String(card.brief || '');
   p.title = card.title || '';
   if (target !== 'none') p.featureBranch = card.featureBranch || '';
-  p.memoryScope = card.memoryScope || null;
+  if (scans) p.scanRuns = scanRuns ?? card.scanRuns;
   p.engine = card.engine || null;
   p.execEnv = card.execEnv || null;
   if (card.sameAsSource === true) p.sameAsSource = true;
@@ -537,11 +541,12 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
   const card = (block && block.card) || {};
   const target = cardTarget(card);
   const scheduled = isScheduled(card);
+  const scans = scansRuns(card);
   const make = (tag, cls, text) => h(doc, tag, cls, text);
   const idleLabel = scheduled ? `Schedule · ${scheduleShortText(card.schedule, (card.schedule.rule && card.schedule.rule.tz) || browserZone())}` : 'Start';
   const shell = createProposalShell({ block, ctx, controls, cls: 'rpc-card', label: `Run proposal: ${card.title || ''}`,
     state: { options: null, tags: null, folder: false },
-    kindOf: lineKindOf, titleText, paintBranch, extraLine, replaced, chipsOf, blocked,
+    kindOf: lineKindOf, titleText, paintBranch: scans ? paintScanRuns : paintBranch, extraLine, replaced, chipsOf, blocked,
     startLabel: () => (st.starting ? (scheduled ? 'Scheduling…' : 'Starting…') : idleLabel),
     startSaid: scheduled ? 'Scheduling the run' : 'Starting the run', send,
     forced: (r) => (Array.isArray(r.members) ? r.members : []),
@@ -558,6 +563,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
 
   let brief = null;
   let more = null;
+  let sizes = null;
   const plan = isObj(card.plan) ? card.plan : null;
   if (card.source && card.source.type === 'plugin') {
     const line = make('p', 'rpc-issue');
@@ -577,6 +583,8 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     full.appendChild(line);
   } else if (plan) {
     full.appendChild(planLine());
+  } else if (scans) {
+    full.appendChild(scanRow());
   } else if (card.brief) {
     const wrap = make('div', 'rpc-brief-wrap');
     brief = make('p', 'rpc-brief', String(card.brief));
@@ -584,6 +592,26 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     wrap.appendChild(brief);
     if (String(card.brief).length > BRIEF_MORE_CHARS || /\n/.test(card.brief)) wrap.appendChild(makeMore(brief));
     full.appendChild(wrap);
+  }
+  function scanRow() {
+    const row = make('div', 'rpc-scan');
+    const name = make('span', null, 'Runs to scan');
+    name.id = `${block.id}-scan`;
+    sizes = make('div', 'seg');
+    sizes.setAttribute('role', 'group');
+    sizes.setAttribute('aria-labelledby', name.id);
+    for (const size of SCAN_SIZES) {
+      const pick = make('button', null, size);
+      pick.type = 'button';
+      pick.addEventListener('click', () => { if (!st.starting) setPick({ scanRuns: size }); });
+      sizes.appendChild(pick);
+    }
+    row.append(name, sizes);
+    return row;
+  }
+  function scanRunsNow() { return st.pick?.scanRuns ?? card.scanRuns; }
+  function paintScanRuns() {
+    for (const pick of sizes.children) pick.setAttribute('aria-pressed', String(Number(pick.textContent) === scanRunsNow()));
   }
   function makeMore(target, onToggle = null) {
     more = button(doc, 'More', { cls: 'link-btn rpc-more' });
@@ -675,7 +703,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     paintSteps();
     paint();
   });
-  if (target === 'project' || target === 'workspace') {
+  if (!scans && (target === 'project' || target === 'workspace')) {
     need('tagRules', targetQuery(card)).then((t) => { if (st.dead) return; st.tags = t || null; paint(); });
   }
 
@@ -691,6 +719,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
   }
 
   function branchShown() {
+    if (scans) return false;
     if (target === 'project') return Boolean(card.projectDir) && gitOn(doc) && !st.folder;
     return target === 'workspace' && gitOn(doc);
   }
@@ -738,7 +767,6 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
       to.append(make('span', 'rpc-branch-head', head), make('span', 'rpc-branch-tail', tail));
       return { node: to, text: feature };
     }
-    if (card.memoryScope) return null;
     return words(target === 'workspace' ? 'a new branch in each repo' : 'a new branch');
   }
   function paintBranch() {
@@ -824,6 +852,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     const threadId = ctx.threadId();
     const body = runBodyFromCard(card, { threadId, cardId: block.id });
     if (!body) return { ok: false, error: 'This proposal names no project folder.' };
+    if (scans) return startRun({ ...body, scanRuns: scanRunsNow() });
     const reqs = !card.source && typeof ctx.requirementsFor === 'function' ? (ctx.requirementsFor(block.id) || []) : [];
     const files = Array.isArray(card.attachments) ? card.attachments.filter((a) => a && a.id) : [];
     if (files.length) {
@@ -833,6 +862,9 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     }
     if (reqs.length) body.requirements = reqs;
     if (st.pick && changeable() && !body.sourceFromPrevious) Object.assign(body, pickStart(st.pick));
+    return startRun(body);
+  }
+  async function startRun(body) {
     try { return await ctx.startRun(body); } catch (err) { return { ok: false, error: 'network error', cause: err }; }
   }
 
@@ -840,7 +872,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     if (st.dead || st.starting || st.declining || st.opening) return;
     st.opening = true;
     try {
-      const p = await prefillFromProposal(block, ctx, { sourceBranch: st.pick && changeable() ? st.pick.name : '' });
+      const p = await prefillFromProposal(block, ctx, { sourceBranch: st.pick && changeable() ? st.pick.name : '', scanRuns: st.pick?.scanRuns ?? null });
       if (p && !st.dead) ctx.openNewRun(p);
     } catch (err) {
       if (!st.dead) { st.refusal = String((err && err.message) || err); paint(); }

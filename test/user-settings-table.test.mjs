@@ -62,7 +62,6 @@ const ROWS = {
   flags: { good: { smartRunNaming: null }, bad: { noSuchFlag: true }, frame: null, writeField: true },
   autoWorkflowModel: { good: MODEL, bad: 'no-such-model', frame: 'settings-changed' },
   prDescriptionModel: { good: MODEL, bad: 'no-such-model', frame: 'settings-changed' },
-  memoryDefrag: { good: { model: MODEL, effort: 'high' }, bad: { effort: 'high' }, frame: 'settings-changed' },
   agentGenModel: { good: { model: MODEL, effort: 'high' }, bad: { effort: 'high' }, frame: 'settings-changed' },
   namingModel: { good: { model: MODEL, effort: 'high' }, bad: { effort: 'high' }, frame: 'settings-changed' },
   commandSummaryModel: { good: { model: MODEL, effort: 'high' }, bad: { effort: 'high' }, frame: 'settings-changed' },

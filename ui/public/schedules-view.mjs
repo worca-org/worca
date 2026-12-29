@@ -6,7 +6,7 @@ import { hx } from './dom.mjs';
 import { setRunButton, strokeSvg } from './icons.mjs';
 import { makeButton } from './button.mjs';
 import { pageModel, calendarRange } from './scheduled-runs/schedule-model.mjs';
-import { inWords, dayTitle, timeOf, headline, runningWords, SCHEDULE_EXAMPLES } from './scheduled-runs/schedule-words.mjs';
+import { inWords, dayTitle, timeOf, headline, runningWords, scanNotStarted, SCHEDULE_EXAMPLES } from './scheduled-runs/schedule-words.mjs';
 import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
 import { paintCalendar, focusCalendar } from './scheduled-runs/schedule-calendar.mjs';
 
@@ -71,7 +71,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   async function act(fn, okText = '', what = '', lost = undefined) {
     say('');
     let ok = false;
-    try { await fn(); ok = true; if (okText) say(okText, 'ok'); }
+    try { ok = (await fn()) !== false; if (ok && okText) say(okText, 'ok'); }
     catch (err) {
       if (what && deps.notify) deps.notify(actionError(what, err, { lost }));
       else say(err.message, 'err');
@@ -91,15 +91,18 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   const itemBusy = (id) => [...busy].some((k) => k.slice(k.indexOf(':') + 1) === id);
 
   const didNotStart = (out) => !!out && (out.status === 'failed' || out.status === 'skipped');
+  function started(out) {
+    if (scanNotStarted(out)) { say(out.failReason, 'info'); return false; }
+    if (didNotStart(out)) throw new Error(out.failReason || 'The run could not be started.');
+    return true;
+  }
   async function runTicket(t) {
     const out = await api('POST', `/api/schedules/${t.id}/run-now`);
-    if (didNotStart(out)) throw new Error(out.failReason || 'The run could not be started.');
+    if (!started(out)) return false;
     if (out.status === 'fired' && deps.openRun) deps.openRun(out.resume ? { runId: out.runId, pipelineId: out.pipelineId } : { runId: out.runId });
+    return true;
   }
-  async function runSeries(id) {
-    const out = await api('POST', `/api/schedules/${id}/run-now`);
-    if (didNotStart(out)) throw new Error(out.failReason || 'The run could not be started.');
-  }
+  const runSeries = async (id) => started(await api('POST', `/api/schedules/${id}/run-now`));
 
   async function confirmCancel(t) {
     let note = '';
@@ -148,6 +151,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   async function rowAction(row, a) {
     const item = row.item;
     const series = row.kind === 'series';
+    if (notes.delete(row.key)) paint();
     if (a.act === 'run' && series) {
       if (await act(() => runSeries(item.id), '', 'start the run now', MAY_RUN)) { setNote(row.key, 'Extra run started.'); paint(); }
     } else if (a.act === 'run' || a.act === 'resume') {
@@ -179,7 +183,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   async function needAction(card, b) {
     const ref = card.ref || {};
     const t = ref.item && ref.kind === 'ticket' ? ref.item : (ref.ticketId ? data.tickets.find((x) => x.id === ref.ticketId) : null);
-    const done = (fn, okText = '', what = '', lost = undefined, strict = false) => act(async () => { await fn(); await resolveNotices(card.noticeIds, { strict }); }, okText, what, lost);
+    const done = (fn, okText = '', what = '', lost = undefined, strict = false) => act(async () => { const began = await fn(); await resolveNotices(card.noticeIds, { strict }); return began; }, okText, what, lost);
     switch (b.act) {
       case 'run': case 'resume':
         return done(() => runTicket(t || { id: ref.ticketId }), '', 'start the run now', MAY_RUN);
@@ -200,8 +204,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
       case 'start-anyway':
         return done(async () => {
           if (ref.sequenceId) { await api('POST', `/api/run-sequences/${encodeURIComponent(ref.sequenceId)}/skip`, {}); return; }
-          const out = await api('POST', '/api/schedules/chains/start-anyway', { chainId: ref.chainId });
-          if (didNotStart(out)) throw new Error(out.failReason || 'The run could not be started.');
+          started(await api('POST', '/api/schedules/chains/start-anyway', { chainId: ref.chainId }));
         }, '', 'start the run', MAY_RUN);
       case 'cancel-waiting': {
         if (!(await confirmCancelWaiting(ref.waiting))) return false;
@@ -250,9 +253,9 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     if (row.rule) meta.append(h('span', { class: 'sx-rule', text: row.rule }));
     if (row.rule && row.project) meta.append(h('span', { 'aria-hidden': 'true', text: '·' }));
     if (row.project) meta.append(h('span', { class: 'sx-project', text: row.project }));
-    if (row.defrag) {
+    if (row.emptyScan) {
       if (row.rule || row.project) meta.append(h('span', { 'aria-hidden': 'true', text: '·' }));
-      meta.append(h('span', { class: 'sx-defrag', text: row.defrag }));
+      meta.append(h('span', { text: row.emptyScan }));
     }
     return meta;
   }

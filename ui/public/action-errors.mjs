@@ -32,6 +32,7 @@ export function actionError(what, err, { lost = 'No answer from Worca', next = '
   if (lostAnswer(err)) return { tone: 'err', title: lost, detail: lostNext ? `${UNREACHABLE}. ${lostNext}` : UNREACHABLE_DETAIL };
   const title = `Could not ${what}`;
   if (isNetwork(err)) return { tone: 'err', title, detail: UNREACHABLE_READ };
+  if (err?.code === 'GONE_STEP') return { tone: 'err', title, detail: err.message };
   const msg = String((err && err.message) || err || '').trim().replace(/\.+$/, '');
   const status = err && typeof err === 'object' ? err.status : undefined;
   return { tone: 'err', title, detail: `${msg || 'Unknown error'}. ${next || NEXT[status] || 'Nothing was changed; try again.'}` };

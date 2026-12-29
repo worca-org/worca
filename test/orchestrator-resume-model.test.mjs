@@ -100,7 +100,7 @@ test('what a person set for a run is in its saved point at each step, and still 
 
   const told = {
     version: 2, workflowId: 'wf_told', claude: { model: 'claude-sonnet-5', effort: 'high' }, mock: true, runAuto: true, auto: null, night: { optIn: true, override: 'auto' },
-    guardrailsId: 'normal', mcpOptOut: ['figma'], noMemory: true, memoryScope: null, attachedRequirements: [{ seq: 7, title: 'Login', agreed: true }], planVersion: 1, workspace: null,
+    guardrailsId: 'normal', mcpOptOut: ['figma'], noMemory: true, attachedRequirements: [{ seq: 7, title: 'Login', agreed: true }], planVersion: 1, workspace: null,
   };
   const setOf = (point) => Object.fromEntries(Object.keys({ ...told, confirmedModels: 0 }).filter((k) => k in point).map((k) => [k, point[k]]));
   const planStep = (point) => { const { model, effort, config } = point.manifest.graph.nodes.find((n) => n.id === 'n_plan'); return { model, effort: effort || null, config }; };

@@ -31,7 +31,7 @@ async function reply(engine, play, { limits = LIMITS, deps = {} } = {}) {
   await createAskTurn({
     threadId: thread.id, assistantMessageId: row.id, userMessageId: user.id, prompt: 'P', systemPrompt: 'S', restoredPrompt: 'R',
     model: 'some-provider/some-model', effort: 'low', engine, firstTurn: false, firstText: 'hello',
-    deps: { onFrame: () => {}, generateTitle: async () => '', memoryMount: async () => null, askLimits: () => limits, [`${engine}Lockdown`]: () => ['--locked'], ...ready, ...deps, runClaudeImpl },
+    deps: { onFrame: () => {}, generateTitle: async () => '', askLimits: () => limits, [`${engine}Lockdown`]: () => ['--locked'], ...ready, ...deps, runClaudeImpl },
   }).run();
   return { starts, row: getMessage(row.id), thread: getThread(thread.id) };
 }

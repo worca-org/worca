@@ -1,4 +1,8 @@
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { GONE_AGENT_KEY, goneStepText, goneWorkflowText } from '../shared/workflow-capabilities.mjs';
+import { loadAgentRegistry } from './agent-registry.mjs';
+import { parseJsonOr } from './json-file.mjs';
 import { listProjects, runOnboarded } from './projects.mjs';
 import { projectKey, runProjectDir } from './store.mjs';
 
@@ -15,6 +19,18 @@ export async function projectDirForKey(key) {
   for (const p of list) if (p.key === key) return p.path;
   for (const p of list) if (projectKey(p.path) === key) return p.path;
   return null;
+}
+
+export function goneTextOfPoint({ workflowId, manifest }) {
+  const holdsStep = (manifest?.graph?.nodes ?? []).some(({ kind, key }) => kind === 'agent' && key === GONE_AGENT_KEY);
+  const standsForStep = holdsStep && !Object.hasOwn(loadAgentRegistry(), GONE_AGENT_KEY);
+  return goneWorkflowText(workflowId) ?? (standsForStep ? goneStepText(GONE_AGENT_KEY) : null);
+}
+
+export function missingCheckout({ branch }) {
+  const { worktreeDir, workMode, copyDir } = parseJsonOr(branch, null) ?? {};
+  if (worktreeDir && !existsSync(worktreeDir)) return `worktree missing: ${worktreeDir}`;
+  return workMode === 'folder' && copyDir && !existsSync(copyDir) ? `copy missing: ${copyDir}` : null;
 }
 
 export async function resumeTargetDirs(saved, { cwdFallback = false, cwd = process.cwd() } = {}) {

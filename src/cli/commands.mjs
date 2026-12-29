@@ -3,10 +3,10 @@ import process from 'node:process';
 export const SUBCOMMANDS = Object.freeze([
   'add', 'list', 'remove', 'resume', 'run', 'runs', 'logs', 'stop', 'pause', 'doctor', 'plugin', 'marketplace',
   'config', 'flags', 'ui', 'workflow', 'metrics', 'script', 'policy', 'schedule', 'models', 'container', 'broker',
-  'egress', 'extension', 'proxy', 'secrets', 'memory', 'setup', 'sessions', 'readiness', 'e2b', 'exec-env',
+  'egress', 'extension', 'proxy', 'secrets', 'memory', 'hindsight', 'setup', 'sessions', 'readiness', 'e2b', 'exec-env',
 ]);
 
-export const CLI_PRIME_COMMANDS = Object.freeze(['', 'resume', 'models', 'proxy', 'container']);
+export const CLI_PRIME_COMMANDS = Object.freeze(['', 'resume', 'hindsight', 'models', 'proxy', 'container']);
 
 export const HELP = `worca: node-graph multi-agent pipelines
 
@@ -52,7 +52,10 @@ Subcommands:
   metrics push [--project <path>]   Push pending team-metrics run records (headless flush)
   metrics pr-workflow [--project <path>]   Add the GitHub Action that records PR merges for the Timeline
   policy <cmd> [...]          Team policy from the worca-policy branch: show|pull|init|setup. See: worca policy help
-  memory team <cmd> [...]    Team memory on the worca-memory branch: status|on|off|sync|rm. See: worca memory help
+  memory [forget|back <id>]   What every agent gets at its start: the lines of this project and of Everywhere
+                              (--project <dir>, --everywhere, --json). See: worca memory help
+  hindsight [--project <dir>] [--scan-runs 10|20|50|100] [--yes] [--json]
+                              Scan this project's finished runs and update its memory. See: worca hindsight help
   schedule <cmd> [...]        Manage scheduled runs: list|show|run-now|move|cancel|skip|pause|resume|log.
                               See: worca schedule help
   models <cmd> [...]          Model catalog + providers: list|providers|login|logout|import|test|set.
@@ -103,9 +106,9 @@ Options:
   --workflow <id>          Saved pipeline template to run (default: wf_default, the built-in graph)
                            auto (= wf_auto) lets worca pick the workflow per task
   --no-human               Auto workflow only: no proposal, no clarify, no agent questions (loop-budget, recovery, cost and error pauses still apply)
-  --memory-scope <s>       Memory defragment workflow only: global | project: the scope the
-                           run restructures (--workflow wf_memory_defrag needs it; no --prompt needed)
-  --no-memory              Run without worca memory: no notes load and none are written (to measure what memory is worth)
+  --scan-runs <n>          Hindsight workflow only (--workflow wf_hindsight; no --prompt needed): how many finished
+                           runs to scan, 10, 20, 50 or 100 (default 50, at the first scan 100)
+  --no-memory              Run without worca memory: agents get no lines (to measure what memory is worth)
   --source-branch <name>   Branch to fork the per-run worktree from (default: current HEAD)
   --branch <name>          Feature branch name (default: claude proposes one)
   --on-source-branch       Commit onto the source branch itself: the run works on a hidden branch and
@@ -166,7 +169,8 @@ export const COMMANDS = new Map([
   row('extension', () => import('./extension.mjs').then((m) => m.cmdExtension)),
   row('proxy', () => import('./proxy.mjs').then((m) => m.cmdProxy), { egress: false }),
   row('secrets', () => import('./secrets.mjs').then((m) => m.cmdSecrets)),
-  row('memory', () => import('./memory.mjs').then((m) => m.cmdMemory)),
+  row('memory', () => import('./memory.mjs').then((m) => m.cmdMemory), { flushBeforeExit: true }),
+  row('hindsight', () => import('./hindsight.mjs').then((m) => m.cmdHindsight), { flushBeforeExit: true }),
   row('setup', () => import('./setup.mjs').then((m) => m.cmdSetup), { egress: false }),
   row('sessions', () => import('./sessions.mjs').then((m) => m.cmdSessions), { flushBeforeExit: true }),
   row('readiness', null),

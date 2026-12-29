@@ -88,7 +88,7 @@ async function startCardEventTurn(threadId, block) {
   return startEventTurn(threadId, { text: prompt(said), notice: notice(said) });
 }
 
-async function startScopeEventTurn(threadId, { scope = null, text, notice, onDeferredStart = null, beforeStart = null, turnOrigin = null }) {
+async function startScopeEventTurn(threadId, { scope = null, text, notice, onDeferredStart = null, beforeStart = null, turnOrigin = null, answered = false }) {
   const thread = askGetThread(threadId);
   if (!thread) return null;
   const mv = await ctx.askEventPick(threadId, thread);
@@ -102,7 +102,7 @@ async function startScopeEventTurn(threadId, { scope = null, text, notice, onDef
     beforeStart?.();
     const t = askGetThread(threadId) || thread;
     return ctx.startAskTurn({ threadId, thread: t, ctx: t.context || {}, model: mv.model, effort: mv.effort, text, synthetic: { notice, quiet: true },
-      ...(turnOrigin ? { turnOrigin } : {}) });
+      ...(turnOrigin ? { turnOrigin } : {}), ...(answered ? { answered: true } : {}) });
   };
   return startOrDefer(threadId, start, onDeferredStart ? async () => {
     let r;

@@ -3,7 +3,8 @@ import { planForTicket as stagePlan } from './run-plan-start.mjs';
 import { newSequenceId, removeSequenceFiles, sequenceFilesDir, SEQUENCE_LIMITS } from './run-sequences.mjs';
 import { workflowPlanRefusal as planRefusalOf } from '../shared/plan-input.mjs';
 import { capabilitiesOf } from './graph/builtin-workflows.mjs';
-import { validateMemoryScope } from './memory-sync.mjs';
+import { goneWorkflowText } from '../shared/workflow-capabilities.mjs';
+import { HINDSIGHT_NAME } from '../shared/hindsight.mjs';
 import { proseHead } from './ask/redact.mjs';
 
 const PR_OPEN = ['none', 'draft', 'ready'];
@@ -55,9 +56,24 @@ function shapeRefusal(input) {
   return null;
 }
 
-export function firedWorkflowRefusal(workflowId) {
-  if (capabilitiesOf(workflowId).needsWorkspace) return 'the workspace scan starts from the Workspaces view';
-  return validateMemoryScope({ workflowId, memoryScope: null });
+const cannotRun = (workflowId, why) => `The workflow "${workflowId}" cannot run in a run sequence: ${why}.`;
+
+export function sequenceWorkflowRefusal(workflowId) {
+  if (capabilitiesOf(workflowId).needsWorkspace) return cannotRun(workflowId, 'the workspace scan starts from the Workspaces view');
+  if (capabilitiesOf(workflowId).scansRuns) return cannotRun(workflowId, `${HINDSIGHT_NAME} scans finished runs and builds nothing`);
+  return goneWorkflowText(workflowId);
+}
+
+const WHOLE_SENTENCES = new Set(['NOT_FOUND', 'GONE', 'GONE_STEP']);
+
+export async function sequenceTemplate(workflowId, { readWorkflow, runnableRefusal }) {
+  const refused = sequenceWorkflowRefusal(workflowId);
+  if (refused) return { error: refused };
+  const tpl = typeof workflowId === 'string' && workflowId ? await readWorkflow(workflowId) : null;
+  if (!tpl) return { error: `The workflow "${workflowId ?? ''}" no longer exists. Pick another one.` };
+  const why = typeof runnableRefusal === 'function' ? await runnableRefusal(workflowId) : null;
+  if (!why) return { tpl };
+  return { error: WHOLE_SENTENCES.has(why.code) ? why.error : cannotRun(workflowId, why.error || why) };
 }
 
 export function leavesNoPlansRefusal(template, workflowId) {
@@ -102,10 +118,8 @@ export async function prepareRunSequence(input, deps) {
   const templates = new Map();
   for (const workflowId of workflowIds) {
     if (templates.has(workflowId)) continue;
-    const tpl = typeof workflowId === 'string' && workflowId ? await deps.readWorkflow(workflowId) : null;
-    if (!tpl) return fail(`The workflow "${workflowId ?? ''}" no longer exists. Pick another one.`);
-    const why = firedWorkflowRefusal(workflowId) || (typeof deps.runnableRefusal === 'function' ? await deps.runnableRefusal(workflowId) : null);
-    if (why) return fail(why.code === 'NOT_FOUND' ? why.error : `The workflow "${workflowId}" cannot run in a run sequence: ${why.error || why}.`);
+    const { tpl, error } = await sequenceTemplate(workflowId, deps);
+    if (error) return fail(error);
     templates.set(workflowId, tpl);
   }
   for (const { k, m, workflowId } of members) {

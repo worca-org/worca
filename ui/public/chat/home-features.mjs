@@ -5,7 +5,6 @@ import { homeIcon } from './home-icons.mjs';
 import { KIND_ICONS } from '../design/library.mjs';
 import { createDesignsGrid } from '../design/designs-grid.mjs';
 import { DEFAULT_HOME_PINS, visiblePins } from '../../../src/shared/home-pins.mjs';
-import { MEMORY_DEFRAG_WORKFLOW_NAME } from '../../../src/shared/workflow-capabilities.mjs';
 import { h as make } from '../dom.mjs';
 
 export const FEATURE_TABS = Object.freeze(['build', 'review', 'design', 'automate']);
@@ -91,17 +90,13 @@ export function readFeatureTab(storage, { designOn = true } = {}) {
   return v;
 }
 
-export function moreActionItems({ level = 'expert', flags = {}, pins = [...DEFAULT_HOME_PINS], workflows = null, project = '', scriptCard = false, deps }) {
+export function moreActionItems({ level = 'expert', flags = {}, pins = [...DEFAULT_HOME_PINS], workflows = null, scriptCard = false, deps }) {
   const f = { ...DEFAULT_FLAGS, ...(flags || {}) };
   const arm = (id) => () => deps.setIntent(id);
   const items = [];
   if (f.scripts === true && !scriptCard) items.push({ label: INTENTS.script.label, onSelect: arm('script') });
   items.push({ label: 'Add project', onSelect: () => { if (deps.addProject) deps.addProject(); } });
   items.push({ label: 'Readiness check', onSelect: () => { if (deps.readinessCheck) deps.readinessCheck(); } });
-  items.push({ label: 'Tidy memory', onSelect: () => {
-    deps.setIntent('run');
-    deps.prefill(project ? `Run ${MEMORY_DEFRAG_WORKFLOW_NAME} on ${project}` : `Run ${MEMORY_DEFRAG_WORKFLOW_NAME}`);
-  } });
   for (const id of Object.keys(MORE_LEVEL)) {
     if (!levelShows(level, MORE_LEVEL[id])) continue;
     if (MORE_FLAG[id] && f[MORE_FLAG[id]] !== true) continue;
@@ -291,7 +286,7 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
   more.addEventListener('click', () => {
     const scriptCard = tab === 'build' && shownCards('build', { flags }).some((c) => c.id === 'script');
     menu = toggleMenu({ doc, anchor: more, align: 'end', label: 'More actions',
-      items: moreActionItems({ level: level(), flags, pins, workflows, scriptCard, project: typeof deps.project === 'function' ? deps.project() || '' : '', deps }) });
+      items: moreActionItems({ level: level(), flags, pins, workflows, scriptCard, deps }) });
   });
   designsBtn.addEventListener('click', () => {
     designsOpen = !designsOpen;

@@ -129,7 +129,7 @@ export function createRunEvents({ deps }) {
     if (r.status === 'paused' && typeof msg.pauseDetail === 'string') r.pauseDetail = msg.pauseDetail;
     if (msg.networkWait !== undefined) r.networkWait = msg.networkWait || null;
     r.subAgents = msg.subAgents || r.subAgents;
-    for (const k of ['active', 'endReached', 'result', 'warnings', 'scopeNotices', 'wireDeliveries', 'tokens', 'gate', 'progressFacts', 'roleReviews', 'sessionHosts', 'memory']) {
+    for (const k of ['active', 'endReached', 'result', 'warnings', 'scopeNotices', 'wireDeliveries', 'tokens', 'gate', 'progressFacts', 'roleReviews', 'sessionHosts']) {
       if (msg[k] !== undefined) r[k] = msg[k];
     }
     if (msg.skillMount !== undefined) r.skillMount = msg.skillMount;

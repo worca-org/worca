@@ -1,4 +1,5 @@
 import { fmtUsd } from '../../../src/shared/format.mjs';
+import { HINDSIGHT_NAME } from '../../../src/shared/hindsight.mjs';
 import { normaliseTags } from '../../../src/shared/run-tags.mjs';
 import { capabilitiesOf, DEFAULT_WORKFLOW_ID } from '../../../src/shared/workflow-capabilities.mjs';
 import { cardAlert, clearFieldErrors, fieldError, notify, withButton } from '../feedback.mjs';
@@ -10,7 +11,6 @@ import { suggestTitle } from '../requirements-attach/title.mjs';
 import { appendLog } from '../runs/log-pane.mjs';
 import { NO_ANSWER, postJson, postWithAsks } from '../runs/refusal-retry.mjs';
 import { scheduleHref } from '../scheduled-runs/schedule-links.mjs';
-import { defragRunText } from '../scheduled-runs/schedule-words.mjs';
 import { collectSourcePane } from '../source-pane.mjs';
 import { fmtResetAt } from '../stats-view.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
@@ -20,6 +20,8 @@ import { scheduleWhenText } from './form-schedule.mjs';
 const BRANCH_KEYS = ['sourceBranch', 'sourceBranchByKey', 'featureBranch', 'featureBranchSuggested', 'featureBranchFallback',
   'sameAsSource', 'sourceFromPrevious', 'syncBeforeStart', 'syncOnDiverged'];
 
+const dropBranches = (body) => { for (const k of BRANCH_KEYS) delete body[k]; };
+
 export function createStartRun({ host: el, deps, form }) {
   const {
     runs, state, presetBlockReason, showView, upsertRun, gs, hideViewer, renderRunningView, rdHash, updateNavCounts, parseHash, startAsks,
@@ -27,6 +29,7 @@ export function createStartRun({ host: el, deps, form }) {
   } = deps;
 
   let startSubmitInFlight = false;
+  const scansRuns = () => capabilitiesOf(state.workflowId).scansRuns;
 
   function applyFreeDailyToNewView() {
     const note = document.getElementById('newFreeNote');
@@ -70,23 +73,23 @@ export function createStartRun({ host: el, deps, form }) {
     const target = state.runTarget === 'workspace' || state.runTarget === 'none' ? state.runTarget : 'project';
     const workspaceId = target === 'workspace' ? ((el.workspaceSelect && el.workspaceSelect.value) || '') : '';
     const projectDir = target === 'project' ? form.selectedProjectPath() : '';
-    const title = el.title.value.trim();
-    const isDefragRun = capabilitiesOf(state.workflowId).takesMemoryScope;
-    form.autoSameAsSource();
+    const scans = scansRuns();
+    const title = scans ? '' : el.title.value.trim();
+    if (!scans) form.autoSameAsSource();
     const body = {
       title: title || undefined,
       workflowId: state.workflowId || DEFAULT_WORKFLOW_ID,
-      guardrailsId: isDefragRun && state.guardrailsId === 'permissive' ? 'normal' : (state.guardrailsId || undefined),
-      mcpOptOut: state.mcpOptOut.length && !isDefragRun ? [...state.mcpOptOut] : undefined,
+      guardrailsId: state.guardrailsId || undefined,
+      mcpOptOut: state.mcpOptOut.length && !scans ? [...state.mcpOptOut] : undefined,
       mock: el.mock.checked,
       sourceBranch: (el.sourceBranch && el.sourceBranch.value) || undefined,
       featureBranch: (el.featureBranch && el.featureBranch.value.trim()) || undefined,
       humanInLoop: capabilitiesOf(state.workflowId).decidesTopology ? !!(el.humanInLoop && el.humanInLoop.checked) : undefined,
-      memoryScope: isDefragRun ? state.memoryScope : undefined,
+      scanRuns: scans ? state.scanRuns : undefined,
       nightMode: el.nightMode && el.nightMode.checked ? true : undefined,
-      noMemory: !isDefragRun && el.noMemory && el.noMemory.checked ? true : undefined,
+      noMemory: !scans && el.noMemory && el.noMemory.checked ? true : undefined,
       engine: state.engine !== 'claude' ? state.engine : (state.runDefaults?.engine?.value === 'claude' ? undefined : 'claude'),
-      pr: form.runPrFields().body(),
+      pr: scans ? undefined : form.runPrFields().body(),
       allowUnguardedEngine: el.engineAllowUnguarded && el.engineAllowUnguarded.checked ? true : undefined,
       tags: (() => {
         const all = normaliseTags([...form.runTagInput.get(), ...form.runTagDims.get()]).tags;
@@ -119,6 +122,7 @@ export function createStartRun({ host: el, deps, form }) {
     }
 
     if (state.sync.autoSync !== null && form.syncApplies() && levelAtLeast('advanced')) body.syncBeforeStart = state.sync.autoSync;
+    if (scans) dropBranches(body);
     return body;
   }
 
@@ -176,22 +180,17 @@ export function createStartRun({ host: el, deps, form }) {
         if (!projectDir) return fieldError(el.projectSelect, 'Select a project first (or add one).');
       }
 
-      const source = (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
+      const scans = scansRuns();
+      const source = scans ? '' : (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
       const promptText = el.prompt.value.trim();
       const mdText = el.promptMarkdown.value.trim();
-      const title = el.title.value.trim();
-
-      const isDefragRun = capabilitiesOf(state.workflowId).takesMemoryScope;
+      const title = scans ? HINDSIGHT_NAME : el.title.value.trim();
 
       const body = buildRunBody();
 
-      const psrc = state.activePluginSource;
-      const attachedItems = flagOn('requirements') && !psrc ? form.newRunAttachStore.get().items : [];
-      if (isDefragRun) {
-        const { prompt: dp, title: dt } = defragRunText(state.memoryScope, form.selectedProjectName());
-        body.prompt = promptText || dp;
-        if (!title) body.title = dt;
-      } else if (psrc) {
+      const psrc = scans ? null : state.activePluginSource;
+      const attachedItems = flagOn('requirements') && !psrc && !scans ? form.newRunAttachStore.get().items : [];
+      if (psrc) {
         const picked = collectSourcePane(el.pluginSourcePane);
         if (picked.error) return cardAlert(newFormCard(), { title: 'Run not started', detail: picked.error });
         body.source = {
@@ -208,7 +207,7 @@ export function createStartRun({ host: el, deps, form }) {
         body.plan = form.planPane.value();
         const request = form.planPane.request();
         if (request) body.prompt = request;
-      } else {
+      } else if (!scans) {
         if (!promptText && !attachedItems.length) return fieldError(el.prompt, 'Provide a prompt describing the task.');
         if (promptText) body.prompt = promptText;
       }
@@ -220,7 +219,7 @@ export function createStartRun({ host: el, deps, form }) {
       }
 
       const scheduling = !!form.pendingSchedule;
-      if (state.sync.blocked && levelAtLeast('advanced')) return cardAlert(newFormCard(), { title: 'Run not started', detail: `${state.sync.blocked} can’t start from origin yet. Push its commits, or use Local copy.` });
+      if (!scans && state.sync.blocked && levelAtLeast('advanced')) return cardAlert(newFormCard(), { title: 'Run not started', detail: `${state.sync.blocked} can’t start from origin yet. Push its commits, or use Local copy.` });
       if (scheduling) {
         const { sync: schedSync, ...schedRest } = form.pendingSchedule;
         Object.assign(body, schedRest);
@@ -228,7 +227,7 @@ export function createStartRun({ host: el, deps, form }) {
         if (schedSync && typeof schedSync.beforeRun === 'boolean') body.syncBeforeStart = schedSync.beforeRun;
         if (schedSync && (schedSync.onDiverged === 'origin' || schedSync.onDiverged === 'fail')) body.syncOnDiverged = schedSync.onDiverged;
       }
-      if (!gitOn() || target === 'none' || el.form.dataset.workMode === 'folder') for (const k of BRANCH_KEYS) delete body[k];
+      if (scans || !gitOn() || target === 'none' || el.form.dataset.workMode === 'folder') dropBranches(body);
       if (state.preset) {
         const s = state.preset.setup;
         body.presetId = state.preset.id;
@@ -256,10 +255,12 @@ export function createStartRun({ host: el, deps, form }) {
       let submittedTask = form.snapshotTask();
       const askedBranches = form.wantedBranches;
       const afterAccepted = () => {
-        form.spendWanted(askedBranches);
-        form.resetSyncChoice();
+        if (!scans) {
+          form.spendWanted(askedBranches);
+          form.resetSyncChoice();
+          form.clearTask(submittedTask);
+        }
         form.showEngineRefusal(null);
-        form.clearTask(submittedTask);
         clearRerun();
         dropAskLink();
         if (attachedItems.length) form.newRunAttachStore.clear();
@@ -270,17 +271,23 @@ export function createStartRun({ host: el, deps, form }) {
         startSubmitInFlight = true;
         if (el.startMore) el.startMore.disabled = true;
         try {
-          await form.extrasAdding;
-          if (form.extrasFailure) {
-            const failed = form.extrasFailure;
-            form.extrasFailure = null;
-            throw failed;
+          let extras = [];
+          if (scans) {
+            await form.scanSizeRead;
+            body.scanRuns = state.scanRuns;
+          } else {
+            await form.extrasAdding;
+            if (form.extrasFailure) {
+              const failed = form.extrasFailure;
+              form.extrasFailure = null;
+              throw failed;
+            }
+            submittedTask = { ...submittedTask, extras: [...form.extrasFiles] };
+            const collected = await form.collectExtras();
+            if (collected.unreadable) return notStarted(`Could not read the attached file "${collected.unreadable}". Attach it again or remove it.`);
+            extras = collected.extras;
+            if (extras.length) body.extras = extras;
           }
-          submittedTask = { ...submittedTask, extras: [...form.extrasFiles] };
-          const collected = await form.collectExtras();
-          if (collected.unreadable) return notStarted(`Could not read the attached file "${collected.unreadable}". Attach it again or remove it.`);
-          const extras = collected.extras;
-          if (extras.length) body.extras = extras;
 
           const out = await postWithAsks({ post: (b) => postJson('/api/run', b), body, handlers: startAsks });
           if (out.stopped) {
@@ -309,7 +316,7 @@ export function createStartRun({ host: el, deps, form }) {
             applyBudgetToNewView();
             return notStarted(data.error);
           }
-          if (out.status === 422 && data.fields?.tags) {
+          if (!scans && out.status === 422 && data.fields?.tags) {
             form.paintRunTagDimsWarn(data.fields.tags);
             return { ok: false };
           }

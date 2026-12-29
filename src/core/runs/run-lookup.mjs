@@ -8,7 +8,6 @@ import { runOnboarded } from '../project-registry.mjs';
 import { getDb } from '../db.mjs';
 import { readRunLedger } from '../metrics/ledger.mjs';
 import { readPolicyState } from '../policy/state.mjs';
-import { memoryTotals } from '../memory-sync.mjs';
 import { j, lookupPipelineRow, findPipelineRowById, readJsonFile, runDirForRow } from './run-rows.mjs';
 import { listPhases, listTasks } from './run-parts.mjs';
 import { retainedWorkFor, folderApplyRetainFor, checkoutRecordsFor, cameBackFor, rowToState } from './run-state.mjs';
@@ -125,16 +124,9 @@ export async function readPipelineByKey(key, id) {
     overview,
     teamMetrics: readRunLedger(row.id),
     policy: readPolicyState(row.id),
-    memory: await readMemoryLedger(dir),
     skillMount: (await readJsonFile(join(dir, 'run.json')))?.skillMount ?? null,
     ...readPipelineExtras(row.id),
   };
-}
-
-export async function readMemoryLedger(dir) {
-  const ledger = await readJsonFile(join(dir, 'memory.json'));
-  if (!ledger || !Array.isArray(ledger.changes)) return null;
-  return { mount: ledger.mount || null, changes: ledger.changes, totals: memoryTotals(ledger.changes), loaded: ledger.loaded || null };
 }
 
 export async function listWorkspacePipelines(workspaceKey, primaryDir = null, opts = {}) {

@@ -5,7 +5,7 @@ const SIZES = Object.freeze({ medium: '', 'small-input': 'input-sm', 'small-sele
 
 export const FIELD_OPTIONS = Object.freeze({ kind: KINDS, size: Object.freeze(Object.keys(SIZES)) });
 
-export const FIELD_CLASSES = Object.freeze(new Set(['input', 'select', 'textarea', 'select-wrap', 'select-fit', 'input-sm', 'select-sm', 'field-invalid', 'field-clear', 'input-strong', 'select-strong', 'textarea-lg', 'hint-box']));
+export const FIELD_CLASSES = Object.freeze(new Set(['input', 'select', 'textarea', 'select-wrap', 'select-fit', 'input-sm', 'select-sm', 'field-invalid', 'field-clear', 'input-strong', 'select-strong', 'textarea-lg', 'textarea-line', 'hint-box']));
 
 let seq = 0;
 

@@ -14,7 +14,7 @@ const ticket = (id, o = {}) => ({ id, kind: 'once', scheduleId: null, title: `Ru
 const series = (id, o = {}) => ({ id, kind: 'recurring', title: `Series ${id}`, projectDir: '/a/svc-iam', workspaceId: null,
   rule: { freq: 'daily', interval: 1, time: '02:00', tz, anchor: '2026-01-01', end: { type: 'never' } }, overlap: 'skip', maxFailures: 3, failureStreak: 0,
   ifMissed: 'run', graceMin: 360, status: 'active', pauseReason: null, runsCount: 4, nextRunAt: iso(Date.now() + 5 * 3600_000), lastRun: null, summary: summary(), ...o });
-const WORKFLOWS = [{ id: 'wf_default', name: 'Default' }, { id: 'wf_memory_defrag', name: 'Memory defragment' }, { id: 'wf_saved', name: 'Saved by Chat', origin: 'auto' },
+const WORKFLOWS = [{ id: 'wf_default', name: 'Default' }, { id: 'wf_hindsight', name: 'Hindsight' }, { id: 'wf_saved', name: 'Saved by Chat', origin: 'auto' },
   { id: 'wf_plain', name: 'Plain saved' }];
 
 const box = {};

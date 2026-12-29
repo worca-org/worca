@@ -3,7 +3,8 @@ import { failureText, lostAnswer, failedTitle, actionError } from '../action-err
 import { safeJson, jsonFetch } from '../http.mjs';
 import { logTailUrl, parseLogRecs } from '../run-page/saved-log.mjs';
 import { isBaseRefusal } from '../team-policy/policy-line.mjs';
-import { notify, cardAlert, announce } from '../feedback.mjs';
+import { notify, cardAlert, announce, splitMessage } from '../feedback.mjs';
+import { scanNotStarted } from '../scheduled-runs/schedule-words.mjs';
 import { guardModal } from '../modal-guard.mjs';
 import { groupRow } from '../runs-list.mjs';
 import { rowTarget } from '../runs-selection.mjs';
@@ -57,7 +58,9 @@ function focusQuestionOf(btn, ref = {}) {
 
 async function scheduleCall(method, url, ok, what, lost) {
   try {
-    await jsonFetch(method, url);
+    const answer = await jsonFetch(method, url);
+    if (scanNotStarted(answer)) { notify({ tone: 'info', ...splitMessage(answer.failReason) }); return; }
+    if (['failed', 'skipped'].includes(answer?.status)) throw new Error(answer.failReason || 'The run could not be started.');
     announce(ok);
   } catch (e) { notify(actionError(what, e, { lost })); }
 }

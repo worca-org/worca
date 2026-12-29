@@ -88,7 +88,7 @@
 .sx-out-dot.is-red{background:var(--red-ink);}
 .sx-out-dot.is-amber{background:var(--peach-ink);}
 .sx-out-dot.is-ink{background:var(--ink);}
-.sx-end{flex:0 0 auto;margin-left:auto;display:flex;align-items:center;gap:10px;}
+.sx-end{flex:0 0 auto;max-width:100%;margin-left:auto;display:flex;align-items:center;gap:10px;}
 .sx-eta{font-size:var(--fs-body);font-weight:500;color:var(--ink);}
 .sx-eta:empty{display:none;}
 .sx-eta.is-muted,.sx-eta.is-quiet{color:var(--ink-2);}

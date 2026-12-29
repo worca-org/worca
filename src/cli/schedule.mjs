@@ -19,9 +19,10 @@ import { getDb } from '../core/db.mjs';
 import { SEQUENCE_TICKET_REFUSAL, sequenceOfTicket } from '../core/run-sequences.mjs';
 import { planForTicket } from '../core/run-plan-start.mjs';
 import { projectKey } from '../core/store.mjs';
+import { SCAN_DEFAULT } from '../shared/hindsight.mjs';
 import { RUN_PLAN_ERRORS, planTitle } from '../shared/plan-input.mjs';
 import { uniqueExtrasNames } from '../shared/extras-names.mjs';
-import { DEFAULT_WORKFLOW_ID } from '../shared/workflow-capabilities.mjs';
+import { DEFAULT_WORKFLOW_ID, capabilitiesOf, DEFRAGMENT_GONE_KIND, GONE_STEP_REASON, GONE_STEP_ROW, GONE_STEP_TEXT } from '../shared/workflow-capabilities.mjs';
 import { planFromFlags } from './run-plan-flags.mjs';
 import { pauseReasonWords } from './render.mjs';
 import { listNotifications, markAllRead, unreadCount, addNotification, resolveEndedPauses } from '../core/notifications.mjs';
@@ -232,7 +233,7 @@ async function requestFromFlags(flags, { projectDir, extras, promptText, stageId
     ...(flags.sourceBranch ? { sourceBranch: flags.sourceBranch } : {}),
     ...(flags.featureBranch ? { featureBranch: flags.featureBranch } : {}),
     ...(flags.onSourceBranch ? { sameAsSource: true } : {}),
-    ...(flags.memoryScope ? { memoryScope: flags.memoryScope } : {}),
+    ...(flags.scanRuns ? { scanRuns: flags.scanRuns } : {}),
     ...(flags.noMemory ? { noMemory: true } : {}),
     ...(flags.humanInLoop === false ? { humanInLoop: false } : {}),
     ...(flags.nightMode ? { nightMode: true } : {}),
@@ -326,9 +327,11 @@ export async function waitAndRun({
   ticketId, tz, out, c, drive, pollMs = 5000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   checkTags = (t) => {
     const full = getTicket(t.id, { withRequest: true });
+    if (capabilitiesOf(full?.request?.workflowId).scansRuns) return { error: null, enforced: false };
     return applyTagRules({ projectDir: t.projectDir, tags: Array.isArray(full?.request?.tags) ? full.request.tags : [], person: null });
   },
   retag = () => {},
+  refuse = () => null,
 }) {
   let released = false;
   const onSigint = () => {
@@ -372,6 +375,8 @@ export async function waitAndRun({
   const tagGate = await checkTags(t);
   if (tagGate.error) { skipTicket(t, tagGate.error); out(c('red', `worca: ${tagGate.error}`)); return 2; }
   if (tagGate.enforced) retag(tagGate.tags);
+  const refused = refuse();
+  if (refused) { skipTicket(t, refused.say, { quiet: refused.isEmpty }); return refused.exitCode; }
   const late = Date.now() - Date.parse(t.runAt);
   markTicketFired(ticketId);
   if (!t.forced && late > 5 * 60_000) {
@@ -406,6 +411,18 @@ const where = (x) => (x.workspaceId ? `workspace ${x.workspaceId}` : (x.projectD
 
 const afterLabel = (t, { withStatus = true } = {}) => { const r = afterRefOf(t.after.id); return `‘${(r && r.title) || t.after.id.slice(0, 8)}’${withStatus && r ? ` (${r.status})` : ''}`; };
 
+const pausedWords = (s) => (s.pauseReason === GONE_STEP_REASON ? GONE_STEP_ROW
+  : s.pauseReason === 'failure_streak' ? `paused after ${s.failureStreak} failures` : 'paused');
+const statusWords = (s) => (s.pauseReason === GONE_STEP_REASON ? GONE_STEP_ROW
+  : `${s.status}${s.pauseReason ? ` (${s.pauseReason.replace(/_/g, ' ')})` : ''}`);
+
+function unlessGoneStep(ask, fail) {
+  try { return ask(); } catch (err) {
+    if (err?.code !== 'GONE_STEP') throw err;
+    return fail(err.message);
+  }
+}
+
 export async function cmdSchedule(argv, { out, c, fail }) {
   const verb = argv[0];
   const rest = argv.slice(1);
@@ -425,7 +442,7 @@ export async function cmdSchedule(argv, { out, c, fail }) {
     if (series.length) {
       out(c('bold', 'Repeating'));
       for (const s of series) {
-        const state = s.status === 'active' ? `next ${when(s.nextRunAt)}` : s.status === 'paused' ? c('yellow', s.pauseReason === 'failure_streak' ? `paused after ${s.failureStreak} failures` : 'paused') : 'ended';
+        const state = s.status === 'active' ? `next ${when(s.nextRunAt)}` : s.status === 'paused' ? c('yellow', pausedWords(s)) : 'ended';
         out(`  ${s.id}  ${s.sentence}  ·  ${state}  ·  ${where(s)}  ·  ${s.title || ''}${byCol(s)}`);
       }
     }
@@ -448,7 +465,8 @@ export async function cmdSchedule(argv, { out, c, fail }) {
     for (const n of rows) {
       const mark = n.unread ? c('yellow', '●') : ' ';
       const said = String(n.message ?? '').replace(/^paused \(([^)]+)\)/, (_, code) => `paused (${pauseReasonWords(code.replace(/ /g, '_'))})`);
-      out(`${mark} ${when(n.createdAt)}  ${(n.kind || '').padEnd(10)} ${n.title || 'Scheduled run'} ${said}`);
+      const [kind, title] = n.kind === DEFRAGMENT_GONE_KIND ? ['gone', `${n.title}.`] : [n.kind || '', n.title || 'Scheduled run'];
+      out(`${mark} ${when(n.createdAt)}  ${kind.padEnd(10)} ${title} ${said}`);
     }
     if (rest.includes('--mark-read')) { markAllRead('schedule'); out(c('gray', 'Marked all as read.')); }
     return 0;
@@ -469,7 +487,8 @@ export async function cmdSchedule(argv, { out, c, fail }) {
     if (person(item.updatedBy) && item.updatedBy !== item.createdBy) out(`  changed by ${person(item.updatedBy)}`);
     if (kind === 'recurring') {
       out(`  repeats    ${item.sentence} (${item.tz})`);
-      out(`  status     ${item.status}${item.pauseReason ? ` (${item.pauseReason.replace(/_/g, ' ')})` : ''}`);
+      out(`  status     ${statusWords(item)}`);
+      if (item.pauseReason === GONE_STEP_REASON) out(`  why        ${GONE_STEP_TEXT}`);
       out(`  next run   ${when(item.nextRunAt)}`);
       out(`  runs       ${item.runsCount}${item.lastResult ? `, last: ${item.lastResult}` : ''}`);
       out(`  overlap    ${item.overlap}   pause after ${item.maxFailures || 'no'} failures (streak ${item.failureStreak})`);
@@ -483,6 +502,7 @@ export async function cmdSchedule(argv, { out, c, fail }) {
     }
     if (!(kind === 'once' && item.after)) out(`  if missed  ${item.ifMissed === 'skip' ? 'skip' : `start late, within ${item.graceMin} min`}`);
     out(`  workflow   ${item.summary.workflowId}${item.summary.mock ? '  (mock)' : ''}`);
+    if (capabilitiesOf(item.summary.workflowId).scansRuns) out(`  scans      ${item.summary.scanRuns ?? SCAN_DEFAULT} runs`);
     if (item.summary.prompt) out(`  task       ${item.summary.prompt.split('\n')[0].slice(0, 100)}`);
     return 0;
   }
@@ -493,7 +513,7 @@ export async function cmdSchedule(argv, { out, c, fail }) {
       const p = predecessorState(item.after, { policy: item.after.policy });
       if (!p.pipelineId || !previousBranchesOf(p.pipelineId)) fail(`Start ‘${p.title || 'the run before it'}’ first, or change its source branch`);
     }
-    const t = kind === 'recurring' ? runScheduleNow(item.id, { by: CLI_ACTOR }) : requestRunNow(item.id, { by: CLI_ACTOR });
+    const t = unlessGoneStep(() => (kind === 'recurring' ? runScheduleNow(item.id, { by: CLI_ACTOR }) : requestRunNow(item.id, { by: CLI_ACTOR })), fail);
     if (!t) fail(`${label} is ${item.status} and cannot be started`);
     out(`Asked ${c('bold', label)} to start now.`);
     if (!(await serverIsUp()) && t.ownerPid == null) out(c('yellow', 'Note: no Worca server is up; it starts as soon as `worca ui` runs.'));
@@ -535,7 +555,8 @@ export async function cmdSchedule(argv, { out, c, fail }) {
   }
   if (kind !== 'recurring') fail(`${verb} applies to a repeating schedule; ${label} runs once`);
   const opt = { by: CLI_ACTOR };
-  const s = verb === 'skip' ? skipNext(item.id, opt) : verb === 'pause' ? pauseSchedule(item.id, opt) : resumeSchedule(item.id, opt);
+  const s = verb === 'skip' ? skipNext(item.id, opt) : verb === 'pause' ? pauseSchedule(item.id, opt)
+    : unlessGoneStep(() => resumeSchedule(item.id, opt), fail);
   if (!s) fail(`${label} is ${item.status}`);
   out(verb === 'skip' ? `Skipped. Next run: ${when(s.nextRunAt)}.` : verb === 'pause' ? `Paused ${c('bold', label)}.` : `Resumed ${c('bold', label)}. Next run: ${when(s.nextRunAt)}.`);
   return 0;

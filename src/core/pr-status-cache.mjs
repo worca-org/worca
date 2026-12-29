@@ -64,13 +64,14 @@ function loadEntries(path) {
 }
 
 const urlOf = (key) => key.slice(key.lastIndexOf('#') + 1);
-const branchPartOf = (key) => key.slice(0, key.lastIndexOf('#'));
+const branchPartOf = (key) => key.slice(0, key.lastIndexOf('#')).split('\0')[0];
 const branchPart = (projectDir, head) => `${resolve(projectDir)}#${head}`;
 const dated = (e) => e.checkedAt ?? e.unreadSince;
 
-export function prStatusKey({ projectDir, head, prUrl = null } = {}) {
+export function prStatusKey({ projectDir, head, prUrl = null, published = null } = {}) {
   if (!projectDir || !head) return null;
-  return `${branchPart(projectDir, head)}#${prUrl || ''}`;
+  const renamed = published && published !== head ? `\0${published}` : '';
+  return `${branchPart(projectDir, head)}${renamed}#${prUrl || ''}`;
 }
 
 export function readPrStatus(key) {
@@ -78,6 +79,18 @@ export function readPrStatus(key) {
   if (!path) return null;
   const e = loadEntries(path)[key];
   return isMap(e) && Number.isFinite(dated(e)) ? e : null;
+}
+
+export function readPrStatusOfHead({ projectDir, head } = {}) {
+  const path = projectDir && head ? activePath() : null;
+  if (!path) return null;
+  const branch = branchPart(projectDir, head);
+  let newest = null;
+  for (const [key, e] of Object.entries(loadEntries(path))) {
+    if (!isMap(e) || !Number.isFinite(dated(e)) || urlOf(key) !== '' || branchPartOf(key) !== branch) continue;
+    if (!newest || dated(e) > dated(newest)) newest = e;
+  }
+  return newest;
 }
 
 function locked(path, fn, { skippable = true } = {}) {

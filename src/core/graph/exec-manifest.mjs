@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -13,39 +13,9 @@ export const EXEC_MANIFEST_FILE = 'executions.ndjson';
 const MAX_OUTSIDE = 200;
 const MAX_SEEN = 1000;
 const MAX_RECORD_PATHS = 50;
-const MAX_MEMORY_FILES = 500;
 
 const sha = (text) => (text == null ? null : createHash('sha256').update(String(text)).digest('hex'));
 const fileSha = (p) => { try { return sha(readRegularTextSync(p, { follow: true })); } catch { return null; } };
-
-function treeHashes(dir) {
-  const out = {};
-  if (typeof dir !== 'string' || !dir) return out;
-  const walk = (d) => {
-    let names = [];
-    try { names = readdirSync(d); } catch { return; }
-    for (const n of names.sort()) {
-      if (Object.keys(out).length >= MAX_MEMORY_FILES) return;
-      const p = join(d, n);
-      let st; try { st = statSync(p); } catch { continue; }
-      if (st.isDirectory()) walk(p);
-      else if (st.isFile()) out[relative(dir, p).split('\\').join('/')] = fileSha(p);
-    }
-  };
-  walk(dir);
-  return out;
-}
-
-function memoryRecord(ctx) {
-  const mode = typeof ctx?.memoryMode === 'string' ? ctx.memoryMode : (ctx?.memoryRules ? 'frozen' : 'off');
-  const m = ctx?.memoryManifest;
-  if (m && Array.isArray(m.files)) {
-    return { mode, set: m.set ?? null, files: m.files.map(({ path, sha256 }) => ({ path, sha256 })) };
-  }
-  const tree = treeHashes(ctx?.memoryRules);
-  const files = Object.keys(tree).sort().map((path) => ({ path, sha256: tree[path] }));
-  return { mode, set: sha(files.map((f) => `${f.path} ${f.sha256}\n`).join('')), files };
-}
 
 const SYSTEM_PREFIXES = ['/dev/', '/usr/', '/bin/', '/sbin/', '/opt/homebrew/', '/System/', '/proc/', '/Library/Developer/'];
 const ABS_IN_COMMAND = /(?:^|[\s'"=(:])(\/(?:[\w.@+~-]+\/)*[\w.@+~-]+)/g;
@@ -98,7 +68,10 @@ function runIds(ctx) {
 }
 
 function safeWorcaHome() {
-  try { return worcaHome(); } catch { return join(homedir(), '.worca-cc'); }
+  try { return worcaHome(); } catch (err) {
+    if (err?.code === 'REAL_DATA_REFUSED') throw err;
+    return join(homedir(), '.worca-cc');
+  }
 }
 
 function homeAsGiven() {
@@ -161,7 +134,7 @@ function ancestorsOf(paths) {
 export function createScopeWatch(ctx) {
   const cwd = ctx?.runRoot || ctx?.projectDir || process.cwd();
   const asOurs = homeAsGiven();
-  const roots = [ctx?.projectDir, ctx?.runRoot, ctx?.pipelineDir, ctx?.runCtx?.pipelineDir, ctx?.memoryMount,
+  const roots = [ctx?.projectDir, ctx?.runRoot, ctx?.pipelineDir, ctx?.runCtx?.pipelineDir,
     ...(Array.isArray(ctx?.repos) ? ctx.repos.map((r) => r?.dir || r?.path) : [])]
     .filter((r) => typeof r === 'string' && r)
     .flatMap(ownSpellingsOf).map(asOurs);
@@ -212,6 +185,8 @@ export function outsideWarning(ctx, paths) {
   return `${ctx?.nodeId || ctx?.node?.id || '?'} read or wrote ${paths.length} path${paths.length === 1 ? '' : 's'} outside its checkout ` +
     `(see ${EXEC_MANIFEST_FILE})`;
 }
+
+const memoryRecord = (ctx) => ctx?.memoryGiven ?? { lines: 0 };
 
 export async function writeExecManifest(ctx, { opts = {}, prompt, systemPrompt, sessionId = null, initModel = null,
   startedAt, outcome = 'ok', error = null, outside = [], outsideExpected = [] } = {}) {

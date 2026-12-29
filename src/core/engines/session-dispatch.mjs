@@ -32,8 +32,8 @@ export const HOST_CONTRACT = [
 
 const HOST_DISPATCH_TOOLS = Object.freeze(['Agent', 'Task']);
 const RUN_LEVEL_FIELDS = Object.freeze(['cwd', 'mcpConfigPath', 'mcpServerGrants', 'mcpjsonProjectDir', 'noGit', 'workspaceWriteTargets',
-  'permissionMode', 'addDirs', 'writableDirs', 'modelEnv', 'redactValues', 'disallowedTools', 'appendSubagentSystemPrompt', 'pluginDirs',
-  'memoryLoadLog', 'permissionRules', 'envScrub', 'envAllowlist', 'asAgent', 'bin', 'engine', 'mock',
+  'permissionMode', 'addDirs', 'writableDirs', 'modelEnv', 'redactValues', 'disallowedTools', 'pluginDirs',
+  'permissionRules', 'envScrub', 'envAllowlist', 'asAgent', 'bin', 'engine', 'mock',
   'pluginsOff', 'runLoadsUserSettings', 'tryGuard',
   'thinkingDisplay',
   'subagentPromptFile']);

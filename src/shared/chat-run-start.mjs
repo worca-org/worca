@@ -1,5 +1,6 @@
-import { cardTarget } from './run-card-body.mjs';
+import { cardTarget, namedOf, workflowIdOf } from './run-card-body.mjs';
 import { isObj } from './is.mjs';
+import { capabilitiesOf } from './workflow-capabilities.mjs';
 
 export const RUN_START_MODES = Object.freeze(['auto', 'ask']);
 
@@ -144,6 +145,7 @@ export function cardNeedsPerson(card) {
   if (isObj(c.schedule)) return { code: 'schedule' };
   const target = cardTarget(c);
   if (target !== 'none' && target !== 'workspace' && !c.projectDir) return { code: 'folder' };
+  if (capabilitiesOf(workflowIdOf(c)).scansRuns && !namedOf(c).includes('scanRuns')) return { code: 'scan' };
   return null;
 }
 

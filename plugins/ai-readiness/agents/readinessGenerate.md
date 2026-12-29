@@ -21,7 +21,7 @@ than Claude Code worca mounts it at `.agents/skills/readiness-rubric/SKILL.md` i
 - **map**: the confirmed map. Use only items whose verdict is `confirm` / `correct`. commands whose verdict is `slow`
   are documented with a "slow" note. `map.unwritten` and `map.needsToRun` go in verbatim (tidied, never
   dropped).
-- Items whose `origin` starts with `memory:` came from worca memory and were kept on card A. Write
+- Items whose `origin` is `memory` came from worca memory and were kept on card A. Write
   them like any other item, then list them in the report's `promotedMemory`.
 - **plan**: `plan.files` (write exactly these), `plan.existing` (per existing file: `only-add` appends
   and never rewrites; `improve` may fix stale or wrong lines; `leave` means do not touch it even if
@@ -133,7 +133,7 @@ the reason `write refused by host` and carry the content in `AGENTS.md`.
       "skills": [{ "name": "", "paths": [""] }],
       "taskCoverage": [{ "task": "", "skill": "<name or null>", "section": "<file#anchor, \"worca skill set\" or null>" }],
       "testCommands": [{ "kind": "", "command": "" }],
-      "promotedMemory": [{ "file": "<memory file name>", "items": ["<item id>"], "into": "AGENTS.md" }],
+      "promotedMemory": [{ "items": ["<item id>"], "into": "AGENTS.md" }],
       "skipped": [{ "id": "", "reason": "" }] }
 
 ## Final message
@@ -141,7 +141,7 @@ the reason `write refused by host` and carry the content in `AGENTS.md`.
 The files written (created / updated / unchanged, one line each), how many Claude files you staged
 for the Place Claude files step, the task coverage, the commands
 you ran and their outcomes, anything skipped and why, and the memory facts now written in instruction
-files (one line per memory file).
+files (one line per instruction file).
 
 ## Workspace runs
 

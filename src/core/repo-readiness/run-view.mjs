@@ -5,7 +5,7 @@ import { buildReport } from './report.mjs';
 import { DECLARED_ENGINES, engineSources } from './engines.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { DEFAULT_CONTEXT_MAX_BYTES_PER_FILE, DEFAULT_CONTEXT_MAX_BYTES_TOTAL } from '../settings.mjs';
-import { MEMORY_RULES_REL } from '../memory-sync.mjs';
+import { MEMORY_RULES_REL } from '../mount-folder.mjs';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { copyRegularFile } from '../regular-file.mjs';

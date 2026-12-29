@@ -12,7 +12,7 @@ import { hitRoute } from '../../../src/shared/graph/route.mjs';
 import { PARAMS_PORT, SESSION_ID_RE } from '../../../src/shared/graph/constants.mjs';
 import { canWire, newNode, newWire, normalizeTemplate, serializeTemplate, mintId, normalizeSessions }
   from '../../../src/shared/graph/template.mjs';
-import { validateGraph, shellWarningIssue, CANVAS_WARNING_CODES } from '../../../src/shared/graph/validate.mjs';
+import { validateGraph, blocksSaving, shellWarningIssue, CANVAS_WARNING_CODES } from '../../../src/shared/graph/validate.mjs';
 import { autoLayout } from '../../../src/shared/graph/layout.mjs';
 import { applyCanvasOps, newRealErrors } from '../../../src/shared/graph/canvas-ops.mjs';
 import { sessionsOf, sessionCandidates, sessionLegal, sessionIdOf, pruneSessions, SESSION_DEFAULT_LABEL }
@@ -20,11 +20,12 @@ import { sessionsOf, sessionCandidates, sessionLegal, sessionIdOf, pruneSessions
 import { flagOn } from '../flags.mjs';
 import { SESSION_SUBAGENTS_VERIFIED } from '../../../src/shared/engine-switch.mjs';
 import { pickEffortsOn } from '../../../src/shared/connections.mjs';
-import { DEFAULT_WORKFLOW_ID, LEAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID } from '../../../src/shared/workflow-capabilities.mjs';
+import { HINDSIGHT_WORKFLOW_ID } from '../../../src/shared/hindsight.mjs';
+import { DEFAULT_WORKFLOW_ID, GONE_WORKFLOWS, LEAN_WORKFLOW_ID } from '../../../src/shared/workflow-capabilities.mjs';
 import { columnsValue, nodeModelPatch } from '../models/model-columns.mjs';
 
 export const UNDO_LIMIT = 50;
-export const RESERVED_WORKFLOW_IDS = new Set([DEFAULT_WORKFLOW_ID, LEAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID]);
+export const RESERVED_WORKFLOW_IDS = new Set([DEFAULT_WORKFLOW_ID, LEAN_WORKFLOW_ID, HINDSIGHT_WORKFLOW_ID, ...Object.keys(GONE_WORKFLOWS)]);
 export const isReservedWorkflowId = (id) => RESERVED_WORKFLOW_IDS.has(id);
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -203,9 +204,10 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
     const real = lastReport.errors.filter((e) => !e.incomplete).length;
     const todo = n - real;
     const warn = (lastReport.warnings || []).filter((w) => w.sessionId || (CANVAS_WARNING_CODES.includes(w.code) && warnNode(w))).length;
-    const tip = real ? 'Fix the errors to save' : todo ? 'Wire Task → … → End to save' : '';
+    const stops = lastReport.errors.filter(blocksSaving);
+    const tip = stops.some((e) => !e.incomplete) ? 'Fix the errors to save' : stops.length ? 'Wire Task → … → End to save' : '';
     if (hostEls.saveBtn) {
-      hostEls.saveBtn.disabled = n > 0 || !ready;
+      hostEls.saveBtn.disabled = stops.length > 0 || !ready;
       hostEls.saveBtn.title = tip;
     }
     if (hostEls.saveWrap) hostEls.saveWrap.title = tip;

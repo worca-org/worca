@@ -111,8 +111,8 @@ pre-filled from what was detected:
 - **Gotchas**: keep or wrong.
 - **Unwritten rules** the team follows.
 
-An item that came from worca memory says so: a command or gotcha shows its memory file, and a
-recurring task's reason starts with "From worca memory (<file>)." The summary also names every
+An item that came from worca memory says so: a command or gotcha shows "memory", and a
+recurring task's reason starts with "From worca memory." The summary also names every
 memory item, so "Yes, keep what you found" keeps them knowingly.
 
 **Card B (Plan, setup only)**:
@@ -136,20 +136,19 @@ default to the repository on card B.
 
 ## Project memory
 
-Every agent in the run can see global and project memory. Only Map turns project notes into
-candidates: it reads the folder its system prompt names under `## Worca memory` (one folder per
-member on a workspace run). A fact becomes
+Every agent in the run gets both memory lists, Everywhere and This project. Only Map turns lines
+into candidates, and only the project's own (each member's on a workspace run). A line becomes
 a candidate on card A only when an agent working in the repository needs it and the repository's
-instruction files do not already say it: a command, a gotcha or a recurring task. A fact the code
+instruction files do not already say it: a command, a gotcha or a recurring task. A line the code
 contradicts is dropped and mentioned in the report's gotchas.
 
 Commands that came from worca memory run in the probe only when a person answered card A. On an
 unattended run, or when Away mode answered the card, the probe skips them and marks them
 `skipped-memory`: they are neither run nor counted as failures.
 
-Memory is a source of candidate facts, never evidence of readiness. Setup never edits or deletes a
-memory file. A memory fact reaches an instruction file only when card A keeps it, and Generate
-lists the facts it wrote (`promotedMemory` in its report, one line per memory file in its final
+Memory is a source of candidate facts, never evidence of readiness. Agents here may correct a wrong
+memory line, as in any run; nothing is added to memory. A memory fact reaches an instruction file only when card A keeps it, and Generate
+lists the facts it wrote (`promotedMemory` in its report, one line per instruction file in its final
 message).
 
 ## What worca keeps after a run

@@ -13,7 +13,7 @@ export const TABS = Object.freeze([
   tab('experimental', 'Labs', { alts: ['experimental', 'beta', 'feature flags', 'flags', 'early access', 'features'] }),
   tab('ask', 'Chat', { min: 'advanced', alts: ['ask', 'assistant', 'conversation'] }),
   tab('guardrails', 'Guardrails', { min: 'advanced', alts: ['guardrail', 'permissions', 'safety', 'rules', 'allow', 'deny', 'sets'] }),
-  tab('memory', 'Memory', { min: 'advanced', alts: ['remember', 'notes', 'defragment', 'context'] }),
+  tab('memory', 'Memory', { alts: ['remember', 'context'] }),
 ]);
 
 export const CARDS = Object.freeze([
@@ -87,7 +87,7 @@ export const ADDON_ENTRIES = Object.freeze([
   addon('models', 'roles', 'Roles', '#models/jobs/roles', { alts: ['model roles', 'default model', 'fallback model', 'llm'] }),
   addon('models', 'engines', 'Step models', '#models/jobs/steps', { min: 'advanced', alts: ['engine', 'default engine', 'step models', 'models per engine', 'claude', 'codex'] }),
   addon('models', 'helper-jobs', 'Helper job models', '#models/jobs/helpers', { min: 'advanced',
-    alts: ['helper model', 'helper jobs', 'utility model', 'titles', 'title model', 'classifier', 'auto workflow model', 'pr description', 'memory defragment', 'workspace scan'] }),
+    alts: ['helper model', 'helper jobs', 'utility model', 'titles', 'title model', 'classifier', 'auto workflow model', 'pr description', 'workspace scan'] }),
   provider('copilot', 'GitHub Copilot', 'copilot', ['copilot', 'sign in', 'github', 'account', 'quota', 'premium requests', 'providers']),
   provider('openai', 'OpenAI-compatible', 'openai', ['openai', 'api key', 'key', 'base url', 'endpoint', 'gpt', 'local models', 'ollama', 'lm studio', 'providers']),
   provider('openrouter', 'OpenRouter', 'openrouter', ['openrouter', 'api key', 'key', 'free models', 'openai-compatible', 'providers']),

@@ -104,7 +104,7 @@ export async function unbornBranch(projectDir) {
   return name || null;
 }
 
-export async function defaultBranchRef(projectDir, { timeout, checkedOut = true } = {}) {
+export async function defaultBranchRef(projectDir, { timeout } = {}) {
   try {
     if (!projectDir) return null;
     const o = { timeout };
@@ -118,18 +118,10 @@ export async function defaultBranchRef(projectDir, { timeout, checkedOut = true 
     const cfg = await git(projectDir, ['config', '--get', 'init.defaultBranch'], o);
     const c = cfg.ok ? cfg.stdout.trim() : '';
     if (c && await commitOf(projectDir, `refs/heads/${c}`, o)) return { branch: c, ref: `refs/heads/${c}` };
-    if (checkedOut === false) {
-      if (await commitOf(projectDir, 'refs/heads/main', o)) return { branch: 'main', ref: 'refs/heads/main' };
-      return null;
-    }
     const cur = await currentBranch(projectDir, o);
     if (cur && await commitOf(projectDir, `refs/heads/${cur}`, o)) return { branch: cur, ref: `refs/heads/${cur}` };
     return null;
   } catch { return null; }
-}
-
-export function baseBranchRef(projectDir, { timeout } = {}) {
-  return defaultBranchRef(projectDir, { timeout, checkedOut: false });
 }
 
 export async function resolveDefaultBranch(projectDir) {

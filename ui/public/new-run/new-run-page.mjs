@@ -57,6 +57,7 @@ export function createNewRunPage({ host: el, deps }) {
     if (!state.awayMode) void fetchAwayMode().then((d) => { if (d) { state.awayMode = d; paintNewRunAwayHint(); } });
     schedulePolicyLine();
     state.workflowCache = {};
+    if (form.newPipelinePrefill || prevView !== 'new') form.forgetScan();
     if (param === 'schedule') {
       try { window.history.replaceState(null, '', '#new'); } catch {}
       document.querySelector('.view[data-view="new"]')?.classList.add('sched-first');

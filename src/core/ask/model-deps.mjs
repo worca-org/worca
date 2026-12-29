@@ -72,7 +72,7 @@ export async function applyModelChange(card, io = {}) {
     case 'remove_model': {
       const r = await (io.removeModel ?? removeGlobalModelAndRefs)(c.id);
       const n = (r?.clearedSteps || 0) + (r?.clearedNodes || 0);
-      return { ok: true, detail: `${c.id} removed${n ? ` · ${n} workflow selection${n === 1 ? '' : 's'} cleared` : ''}${r?.clearedMemoryDefrag ? ' · Settings › Memory defragment model cleared' : ''}` };
+      return { ok: true, detail: `${c.id} removed${n ? ` · ${n} workflow selection${n === 1 ? '' : 's'} cleared` : ''}` };
     }
     case 'provider': {
       if (c.provider === 'openrouter') {

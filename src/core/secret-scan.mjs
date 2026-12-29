@@ -2,6 +2,7 @@ import { CREDENTIAL_SHAPES } from '../shared/workspace-map/redact.mjs';
 import { ASK_EXTRA_PATTERNS } from './ask/redact.mjs';
 import { CHAT_TOKEN_SHAPES } from './chat/redact.mjs';
 import { BROKER_TOKEN_RE } from './redact.mjs';
+import { redactSecrets } from '../shared/secret-redact.mjs';
 
 export const SECRET_SCAN_MAX_CHARS = 1024 * 1024;
 
@@ -157,9 +158,15 @@ export function scanSecrets(text) {
   return out;
 }
 
-export function describeFindings(findings) {
-  const list = Array.isArray(findings) ? findings : [];
-  const where = (f) => (f.field && f.field !== 'body' ? `the ${f.field}` : f.line ? `line ${f.line}` : 'the note');
-  const parts = list.slice(0, 3).map((f) => `${where(f)}: ${f.label}`);
-  return parts.length ? `${parts.join('; ')}${list.length > 3 ? `; +${list.length - 3} more` : ''}` : '';
+export const holdsKey = (text) => scanSecrets(text).some(({ kind }) => kind === 'secret');
+
+const OPENS_KEY = /^-----BEGIN ([A-Z0-9 ]{0,64}PRIVATE KEY(?: BLOCK)?)-----(?=[^]{0,200}?[A-Za-z0-9+/=]{40})/;
+
+const withoutUnclosedKeys = (text) => text.split(/(?=-----BEGIN )/).map((part) => {
+  const name = OPENS_KEY.exec(part)?.[1];
+  return name && !part.includes(`-----END ${name}-----`) ? '***' : part;
+}).join('');
+
+export function maskKeys(text) {
+  return redactSecrets(withoutUnclosedKeys(text)).split('\n').map((line) => (holdsKey(line) ? '***' : line)).join('\n');
 }

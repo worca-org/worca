@@ -321,7 +321,7 @@ export function createAskTools(deps) {
         noProject: SCHEMA.b('true = a run with no project, in its own empty folder (never with projectKey / workspaceId)'),
         workflowId: SCHEMA.s('workflow id (default wf_default; "wf_auto" = Auto)'),
         presetId: SCHEMA.s('a run preset id (rp_…) from list_presets: its workflow, engine, guardrails, agent models, branches and tags fill the card; any field you also pass wins. A preset on Permissive guardrails is refused unless you pass guardrailsId'),
-        brief: SCHEMA.s(`the full task description for the run (≤ ${L.briefMaxChars} chars); omit when you give source`),
+        brief: SCHEMA.s(`the full task description for the run (≤ ${L.briefMaxChars} chars); omit when you give source, and leave it empty for wf_hindsight`),
         source: { type: 'object', additionalProperties: false, required: ['plugin', 'sourceId', 'taskId'],
           description: 'a task in an installed task source (list_task_sources) — the run reads it at start',
           properties: { plugin: SCHEMA.s('plugin name'), sourceId: SCHEMA.s('task source id'), taskId: SCHEMA.s('the task id as find_tasks / get_task return it'),
@@ -332,7 +332,8 @@ export function createAskTools(deps) {
         title: SCHEMA.s('run title, at most 5 words'), guardrailsId: SCHEMA.s('guardrail set id, only when the user names one; omitted, the run takes the install\'s default'),
         tags: { type: 'array', items: { type: 'string' },
           description: 'run tags for cost allocation, always "key:value" (client:acme, team:web). Only when the user names them.' },
-        memoryScope: SCHEMA.s('Memory defragment workflow only: "global" | "project"'),
+        scanRuns: SCHEMA.i('wf_hindsight only: how many finished runs to scan, 10, 20, 50 or 100. Leave it out unless the user said the number', 10, 100),
+        scanRunsNamed: SCHEMA.b('wf_hindsight only: true = the user said the number in scanRuns themselves; without it the card waits for the user'),
         engine: SCHEMA.s('claude | codex | copilot | cursor | gemini | goose | opencode | qwen — only when the user asked for that engine; omit for the default. Every engine but claude is beta: never pick one on your own'),
         execEnv: SCHEMA.s(`${(Array.isArray(deps.execEnvNames) && deps.execEnvNames.length ? deps.execEnvNames : ['local', 'e2b', 'docker']).join(' | ')} — where the run's agents and scripts execute (get_execution_environments lists them, ready or not); every name but local is a sandbox: one container or VM per run, while commits, pushes and PRs stay on this machine; a sandbox needs a project target (one git project)` + (deps.remoteEngines?.length ? ` on the ${deps.remoteEngines.length > 1 ? `${deps.remoteEngines.slice(0, -1).join(', ')} or ${deps.remoteEngines.at(-1)}` : deps.remoteEngines[0]} engine` : '') + '. Only when the user asks for it; omit for the default'),
         sourceBranch: SCHEMA.s('branch to start from. With the project\'s "Chat runs: source branch" setting (set per project in its Settings › Chat; the context\'s source branch line shows it): Auto (HEAD) (default) = omitted means the checked-out branch; Chat asks me = omitted is refused, so ask the user which branch first; Chat decides = you may choose a branch from the conversation, and with nothing to go on omit it (the checked-out branch is used); Fixed branch = omitted means the project\'s fixed branch (refused if that branch is gone). A branch you name always wins'), featureBranch: SCHEMA.s('feature branch name'),
@@ -817,13 +818,12 @@ export function createAskTools(deps) {
     async get_run(input) {
       const row = await resolveRow(input, 'get_run');
       const run = shapeRun(row);
-      const memory = typeof deps.readRunMemory === 'function' ? await deps.readRunMemory(row) : null;
       const policy = runPolicy(row);
       const actions = typeof deps.readRunActions === 'function' ? await deps.readRunActions(row) : [];
       const baseMoved = await baseMovedOf(row, run.baseSha, run.sourceBranch);
       const prs = typeof deps.readRunPrs === 'function' ? await deps.readRunPrs(row) : null;
       const execEnv = typeof deps.runExecEnvOf === 'function' ? await deps.runExecEnvOf(row, deps).catch(() => null) : null;
-      return { ...run, hasDiff: !run.archived && await deps.hasDiffPatch(row), ...(memory ? { memory } : {}), ...(policy ? { policy } : {}),
+      return { ...run, hasDiff: !run.archived && await deps.hasDiffPatch(row), ...(policy ? { policy } : {}),
         ...(execEnv ? { execEnv } : {}),
         ...(baseMoved ? { baseMoved } : {}),
         ...prFieldsOf(prs),

@@ -17,7 +17,6 @@ import { HOUSE_BRIEF_PINS_FILE, writeHouseBriefPins } from '../src/core/house-br
 import { seedPolicyMarketplaces } from '../src/core/policy/local.mjs';
 import { normalizePolicyDoc } from '../src/core/policy/registry.mjs';
 import { addMarketplace, checkMarketplaceAdd, marketplacesFile, removeMarketplace, writeMarketplaces } from '../src/core/marketplaces.mjs';
-import { memoryUsageRoot, recordMemoryUsage } from '../src/core/memory-usage.mjs';
 import {
   createProfile, deleteProfile, writePluginConfig, writePluginState, writeTicketUpdates,
 } from '../src/core/plugin-config.mjs';
@@ -49,7 +48,6 @@ const flag = async (patch) => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try { return await setFlags(patch); } finally { delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; }
 };
-const used = (file, note) => recordMemoryUsage([{ file, note, signal: 'read' }]);
 
 const STORES = [
   ['the settings', settingsFile, () => setTheme('dark'), [
@@ -106,9 +104,6 @@ const STORES = [
   ]],
   ['a project\'s pinned lines', () => join(projectStorePath('p-1'), HOUSE_BRIEF_PINS_FILE), () => writeHouseBriefPins('p-1', ['keep me']), [
     ['new pins', () => writeHouseBriefPins('p-1', ['new'])],
-  ]],
-  ['how often notes are used', () => join(memoryUsageRoot(), 'global.json'), () => used('global', 'global:a'), [
-    ['the next count', () => used('global', 'global:b')],
   ]],
   ['the sidecar\'s proxy', () => join(sidecar, 'proxy-settings.json'), () => writeSidecarSettings(sidecar, { upstream: 'http://proxy.acme.example:8080' }), [
     ['a new proxy', () => writeSidecarSettings(sidecar, { auth: 'ntlm' })],

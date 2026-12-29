@@ -5,6 +5,7 @@ import { isNormalized } from '../engines/events.mjs';
 import { createClaudeNormalizer } from '../engines/claude-events.mjs';
 import { parseMcpToolName } from '../../shared/mcp-tool-name.mjs';
 import { PROPOSAL_KINDS } from './proposal-kinds.mjs';
+import { holdsKey, maskKeys } from '../secret-scan.mjs';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const ZERO = () => ({ input: 0, output: 0, cacheRead: 0, cacheCreation: 0 });
@@ -22,6 +23,9 @@ const KIND_BY_TOOL = new Map(PROPOSAL_KINDS.flatMap((kind) => kind.tools.map((to
 const PROPOSAL_NAMES = new Set(['mcp__worca__propose_run', 'mcp__worca__propose_run_sequence']);
 const GIT_NAV_SUBCOMMANDS = new Set(['checkout', 'switch', 'fetch']);
 const MEMORY_WRITE_TOOLS = new Set(['mcp__worca__remember', 'mcp__worca__forget']);
+const withoutKeys = (value) => (typeof value === 'string' ? (holdsKey(value) ? maskKeys(value) : value) : Array.isArray(value) ? value.map(withoutKeys) : value);
+const shownInput = (name, input) => (MEMORY_WRITE_TOOLS.has(name)
+  ? Object.fromEntries(Object.entries(input).map(([field, value]) => [field, withoutKeys(value)])) : input);
 const SCRIPT_WRITE_TOOLS = new Set(['mcp__worca__save_script']);
 export const WIDGET_WRITE_TOOLS = new Set(['mcp__worca__set_widgets']);
 const waitsForCard = (text, isError) => {
@@ -175,10 +179,8 @@ export function labelForTool(name, input = {}, attachmentNames = {}) {
     case 'reply_to_diff_comment': return 'Replying to a diff comment';
     case 'resolve_diff_comment': return 'Updating a diff comment';
     case 'delete_diff_comment': return 'Deleting a diff comment';
-    case 'list_memory': return 'Reading memory';
-    case 'read_memory': return input?.name ? `Reading memory: ${input.name}` : 'Reading memory';
-    case 'remember': return input?.name ? `Saving memory: ${input.name}` : 'Saving memory';
-    case 'forget': return input?.name ? `Removing memory: ${input.name}` : 'Removing memory';
+    case 'remember': return 'Saving memory';
+    case 'forget': return 'Removing memory';
     case 'list_scripts': return 'Looking at scripts';
     case 'get_script': return input?.key ? `Reading script: ${input.key}` : 'Reading a script';
     case 'save_script': return input?.key ? `Saving script: ${input.key}` : 'Saving a script';
@@ -296,8 +298,7 @@ export function createTurnReducer({
   onChatAction = null,
   onCommentMutation = null,
   onWorktreeMutation = null,
-  onMemoryMutation = null,
-  onMemoryRead = null,
+  onMemoryAnswer = null,
   onScriptMutation = null,
   onWidgetMutation = null,
   onComposerResult = null,
@@ -563,7 +564,7 @@ export function createTurnReducer({
         fullInputs.set(c.toolUseId, input);
         label(labelForTool(c.name, input, attachmentNames));
         const scriptKey = scriptToolKey(c.name, input);
-        upsertBlock({ kind: 'tool', id: c.toolUseId, name: c.name, input: clipJson(input, limits.blockIoMaxChars), status: 'running', durationMs: null,
+        upsertBlock({ kind: 'tool', id: c.toolUseId, name: c.name, input: clipJson(shownInput(c.name, input), limits.blockIoMaxChars), status: 'running', durationMs: null,
           ...(scriptKey === null ? {} : { script: { key: scriptKey } }) });
         if (c.name === 'mcp__worca__propose_workflow' && typeof onWorkflowStart === 'function') {
           try { onWorkflowStart({ toolUseId: c.toolUseId, input }); } catch { reducerErrors += 1; }
@@ -572,7 +573,7 @@ export function createTurnReducer({
         const agent = byId.get(evt.parentId);
         if (!agent || agent.kind !== 'agent') continue;
         childTools.set(c.toolUseId, { agentId: evt.parentId, t0: now(), name: c.name, input });
-        appendLog(agent, isAgentTool(c.name) ? `→ Task ${clipStr(redact(String(input.description || '')), 60)}` : `→ ${short(c.name)} ${clipStr(redact(safeJson(input)), 120)}`);
+        appendLog(agent, isAgentTool(c.name) ? `→ Task ${clipStr(redact(String(input.description || '')), 60)}` : `→ ${short(c.name)} ${clipStr(redact(safeJson(shownInput(c.name, input))), 120)}`);
       }
     }
   }
@@ -621,22 +622,9 @@ export function createTurnReducer({
     try { onWorktreeMutation({ tool: short(name) }); } catch {}
   }
 
-  function pokeMemoryWrite(name, text, isError) {
-    if (isError || !MEMORY_WRITE_TOOLS.has(name) || typeof onMemoryMutation !== 'function') return;
-    try {
-      const parsed = JSON.parse(text);
-      const scope = typeof parsed?.scopeKey === 'string' ? parsed.scopeKey : null;
-      const note = typeof parsed?.name === 'string' ? parsed.name : null;
-      if (scope) onMemoryMutation({ scope, tool: short(name), ...(note ? { name: note } : {}) });
-    } catch {}
-  }
-
-  function pokeMemoryRead(name, text, isError) {
-    if (isError || name !== 'mcp__worca__read_memory' || typeof onMemoryRead !== 'function') return;
-    try {
-      const p = JSON.parse(text);
-      if (p && typeof p.name === 'string') onMemoryRead({ scope: p.scope, projectKey: p.projectKey ?? null, name: p.name, layer: p.layer ?? null });
-    } catch {}
+  function pokeMemoryAnswer(name, text, isError) {
+    if (isError || !MEMORY_WRITE_TOOLS.has(name) || typeof onMemoryAnswer !== 'function') return;
+    try { onMemoryAnswer(JSON.parse(text)); } catch {}
   }
 
   function pokeScriptWrite(name, text, isError) {
@@ -675,8 +663,7 @@ export function createTurnReducer({
         if (agent) appendLog(agent, c.is_error ? `← error: ${clipStr(redact(String(text ?? '')), 120)}` : `← ok ${((now() - ct.t0) / 1000).toFixed(1)}s`);
         pokeCommentWrite(ct.name, text, c.is_error);
         pokeWorktreeMutation(ct.name, ct.input, c.is_error);
-        pokeMemoryWrite(ct.name, text, c.is_error);
-        pokeMemoryRead(ct.name, text, c.is_error);
+        pokeMemoryAnswer(ct.name, text, c.is_error);
         pokeScriptWrite(ct.name, text, c.is_error);
         pokeWidgetWrite(ct.name, text, c.is_error);
         pokeScheduleWrite(ct.name, c.is_error);
@@ -739,8 +726,7 @@ export function createTurnReducer({
       }
       pokeCommentWrite(b.name, text, c.is_error);
       pokeWorktreeMutation(b.name, fullInputs.get(b.id), c.is_error);
-      pokeMemoryWrite(b.name, text, c.is_error);
-      pokeMemoryRead(b.name, text, c.is_error);
+      pokeMemoryAnswer(b.name, text, c.is_error);
       pokeScriptWrite(b.name, text, c.is_error);
       pokeWidgetWrite(b.name, text, c.is_error);
       pokeScheduleWrite(b.name, c.is_error);

@@ -69,10 +69,12 @@ setup would change to close it. In a workspace judgement, `location` is relative
 
 ## Paths worca mounted for this run
 
-worca mounts `.claude/rules/worca/` and this rubric (`.claude/skills/readiness-rubric/` on Claude Code,
-`.agents/skills/readiness-rubric/` on every other engine) into the checkout for the run. They are not part of the repository: never count them, copy them or edit them,
-and never treat them as evidence that the repository is ready. The probe already leaves them out.
-The one use allowed is the Map step's: it reads the PROJECT memory (never global memory) as a
+worca mounts this rubric (`.claude/skills/readiness-rubric/` on Claude Code,
+`.agents/skills/readiness-rubric/` on every other engine) into the checkout for the run. It is not part of the repository: never count it, copy it or edit it,
+and never treat it as evidence that the repository is ready. The probe already leaves it out.
+
+The `## Memory` lines in your system prompt are not part of the repository either, and never evidence.
+Only the Map step uses them: the project's own lines (never the ones under Everywhere) are a
 source of candidate facts that the user confirms on card A.
 
 ## The knowledge graph

@@ -218,7 +218,7 @@ model {
       technology 'Browser SPA (ui/public)'
     }
     cli = client 'CLI' {
-      description '`worca`: a run from flags (--prompt, --workflow), resume, runs, logs, schedule, workflow, script, models, plugin, marketplace, policy, metrics, container, broker, ui. `worca ui` spawns ui/server.mjs as a child. A run started here builds its own orchestrator in-process; it does not go through the HTTP server. The CLI and the UI server share one SQLite database and coordinate through it.'
+      description '`worca`: a run from flags (--prompt, --workflow), resume, runs, logs, schedule, workflow, script, models, plugin, marketplace, policy, metrics, memory, hindsight, container, broker, ui. `worca ui` spawns ui/server.mjs as a child. A run started here builds its own orchestrator in-process; it does not go through the HTTP server. The CLI and the UI server share one SQLite database and coordinate through it.'
       technology 'Node.js (src/cli/worca-cc.mjs)'
       style {
         shape rectangle
@@ -256,7 +256,7 @@ model {
 
       harness = module 'Run harness' {
         description 'Engine-agnostic run shell: run() and resume(), run root and worktrees, guardrails, run context, cost limits, recovery, questions, git checkpoints, step ledger, logs, artifacts, heartbeat.'
-        technology 'src/core/run-harness.mjs, run-git-setup.mjs, run-memory.mjs, run-engine-gate.mjs, run-teardown.mjs'
+        technology 'src/core/run-harness.mjs, run-git-setup.mjs, run-engine-config.mjs, run-engine-gate.mjs, run-teardown.mjs'
       }
 
       orchestrator = module 'Graph orchestrator' {
@@ -358,8 +358,8 @@ model {
       }
 
       memory = module 'Agent memory' {
-        description 'Global and per-project memory files that pipeline agents and Chat both load; mounted into each run and synced back.'
-        technology 'src/core/memory-store.mjs, memory-sync.mjs'
+        description 'Two short lists of lines, one for every project and one per project. Every agent and Chat get them at their start; an agent can correct a wrong line, and the Hindsight workflow scans finished runs once a week.'
+        technology 'src/core/memory/list.mjs, fixes.mjs, hindsight.mjs'
       }
 
       metrics = module 'Team metrics' {
@@ -428,7 +428,7 @@ model {
         technology 'git worktree'
       }
       memoryFiles = store 'Memory' {
-        description 'Global and per-project memory files.'
+        description 'everywhere.md and one .md per project, at most 40 lines each, with a .json beside it for earlier texts, reasons and removed lines.'
         technology 'memory/'
       }
       mcpFiles = store 'MCP registry files' {
@@ -476,7 +476,7 @@ model {
       }
 
       workspace = catalog 'Shared' {
-        description 'Domain shared: the workspace agents and the memory defragmenter.'
+        description 'Domain shared: the workspace agents and Hindsight.'
         workspaceReviewer = agent 'Workspace Review' {
           description 'One review per changed or consuming project, one cross-project verdict.'
         }
@@ -487,8 +487,8 @@ model {
           #fanout
         }
         workspaceSynthesizer = agent 'Workspace Synthesis'
-        memoryDefragmenter = agent 'Memory defragment' {
-          description 'Restructures one memory scope.'
+        hindsight = agent 'Hindsight' {
+          description 'Reads what finished runs show and says which lines of a project\'s memory are wrong and which one is missing. Worca checks its answer with code.'
         }
       }
 
@@ -610,7 +610,7 @@ model {
   worca.app.ask -> worca.app.orchestrator 'run card, once confirmed'
   worca.app.ask -> worca.app.auto 'propose_workflow'
   worca.app.ask -> worca.app.engines 'one turn = one spawn'
-  worca.app.ask -> worca.app.memory 'remember …'
+  worca.app.ask -> worca.app.memory 'the lines for each message, remember, forget'
 
   worca.app.orchestrator -> worca.app.harness 'extends RunHarness'
   worca.app.orchestrator -> worca.app.auto 'decides topology for an Auto run'
@@ -626,7 +626,7 @@ model {
   worca.app.harness -[guards]-> worca.app.budget 'checks the cap before each step'
   worca.app.harness -> worca.app.policy 'effective team policy'
   worca.app.harness -> worca.app.metrics 'records the finished run'
-  worca.app.harness -> worca.app.memory 'mounts memory into the run'
+  worca.app.harness -> worca.app.memory 'gives each agent the lines, collects its corrections'
   worca.app.harness -> worca.app.mcp 'per-run MCP config'
   worca.app.harness -> worca.app.skills 'mounts the set\'s skills'
   worca.app.harness -> worca.app.sources 'resolves the task input'

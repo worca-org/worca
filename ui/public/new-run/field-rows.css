@@ -34,3 +34,5 @@
 .field-compact .file .state{font-size:12px;}
 .field-compact .hint{margin-top:5px;font-size:var(--fs-meta);}
 
+#run-form[data-scan] :is(#title-field,#source-field,#pull-field,#task-field,#extras-field,#branch-fields,#pr-open-row,#no-memory-row,#noMemoryHint,#runTagDimsWarn){display:none!important;}
+

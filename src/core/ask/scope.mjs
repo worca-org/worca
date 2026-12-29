@@ -89,17 +89,27 @@ export function scopeEventPrompt({ cardId, state, projectKey, name, keys = [], u
   return `[worca event] scope card ${cardId} declined: the chat stays in No project. Continue the user's message that led to the card${begins} now, without a project, and never ask about ${(Array.isArray(keys) ? keys : []).join(', ')} again in this chat.`;
 }
 
-export function scopeCardTurnOrigin(messages, cardMessage) {
+function messageBehindCard(messages, cardMessage) {
   const seq = isObj(cardMessage) && Number.isFinite(cardMessage.seq) ? cardMessage.seq : null;
-  if (seq === null) return 'event';
+  if (seq === null) return null;
   let asked = null;
   for (const m of Array.isArray(messages) ? messages : []) {
     if (!isObj(m) || m.role !== 'user' || !Number.isFinite(m.seq) || m.seq >= seq) continue;
     if (!asked || m.seq > asked.seq) asked = m;
   }
-  if (!asked) return 'event';
-  const synthetic = Array.isArray(asked.blocks) && asked.blocks.some((b) => isObj(b) && b.synthetic);
-  return synthetic ? 'event' : 'person';
+  return asked;
+}
+
+const syntheticBlock = (message) => (Array.isArray(message.blocks) ? message.blocks.find((b) => isObj(b) && b.synthetic) : null);
+
+export function scopeCardTurnOrigin(messages, cardMessage) {
+  const asked = messageBehindCard(messages, cardMessage);
+  return !asked || syntheticBlock(asked) ? 'event' : 'person';
+}
+
+export function scopeCardAnswered(messages, cardMessage) {
+  const asked = messageBehindCard(messages, cardMessage);
+  return !!asked && syntheticBlock(asked)?.answered === true;
 }
 
 export function scopeNoticeText({ state, name } = {}) {

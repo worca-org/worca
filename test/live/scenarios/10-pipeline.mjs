@@ -124,13 +124,13 @@ export default [
     },
   },
   {
-    id: 'pipeline.memory-defrag',
-    title: 'wf_memory_defrag (project scope) after a coding run left memory behind',
+    id: 'pipeline.hindsight',
+    title: 'wf_hindsight scans the coding run that just finished',
     tier: 'full', models: 'cheap',
     async run(t) {
       const { proj } = await codingRun(t);
-      const res = await t.sb.cli(['--project', proj, '--workflow', 'wf_memory_defrag', '--memory-scope', 'project', '--yes', '--model', t.model]);
-      t.check('defrag: exit 0', res.code === 0, `${res.stderr.slice(-500)} ${res.stdout.slice(-700)}`);
+      const res = await t.sb.cli(['--project', proj, '--workflow', 'wf_hindsight', '--scan-runs', '10', '--yes', '--model', t.model]);
+      t.check('scan: exit 0', res.code === 0, `${res.stderr.slice(-500)} ${res.stdout.slice(-700)}`);
       const id = runIdFrom(t.sb, res);
       if (id) checkRunDone(t, t.sb, id);
       checkWire(t, t.sb.agentTaps(), { expectModel: true });

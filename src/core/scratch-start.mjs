@@ -12,8 +12,10 @@ export function scratchEnv({ env = process.env, mkdtemp = (p) => fs.mkdtempSync(
   const out = {};
   if (!(env.WORCA_HOME && env.WORCA_HOME.trim())) {
     Object.assign(out, isolatedHomeEnv(mkdtemp(path.join(os.tmpdir(), 'worca-scratch-')), { keepHome: true }));
-    if (env[SETTINGS_FILE_VAR] && env[SETTINGS_FILE_VAR].trim()) delete out[SETTINGS_FILE_VAR];
+  } else {
+    out[SETTINGS_FILE_VAR] = isolatedHomeEnv(env.WORCA_HOME, { keepHome: true })[SETTINGS_FILE_VAR];
   }
+  if (env[SETTINGS_FILE_VAR] && env[SETTINGS_FILE_VAR].trim()) delete out[SETTINGS_FILE_VAR];
   if (!env.PORT) out.PORT = '0';
   return out;
 }

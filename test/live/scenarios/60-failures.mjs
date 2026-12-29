@@ -113,16 +113,16 @@ export default [
       try {
         await registerProject(srv, r.proj);
         const before = new Set(t.sb.runs().map((x) => x.id));
-        const start = await srv.api('POST', '/api/run', { projectDir: r.proj, workflowId: 'wf_memory_defrag', memoryScope: 'project', model: 'gpt-5.5', prompt: 'Defragment project memory.', title: 'live defrag gpt' });
-        t.note(`API defrag start with model gpt-5.5: ${start.status} ${start.text.slice(0, 200)}`);
+        const start = await srv.api('POST', '/api/run', { projectDir: r.proj, workflowId: r.wf, model: 'gpt-5.5', prompt: NOOP_PROMPT, title: 'live api gpt' });
+        t.note(`API start with model gpt-5.5: ${start.status} ${start.text.slice(0, 200)}`);
         if (start.status >= 200 && start.status < 300) {
           const row = await waitTerminal(t.sb, null, { timeoutMs: 15 * 60 * 1000 });
           const fresh = t.sb.runs().find((x) => !before.has(x.id));
           const seen = new Set(taps.map((x) => x.seq));
-          const dtaps = t.sb.agentTaps().filter((tp) => !seen.has(tp.seq) && /\| task: /.test(tp.site));
-          const dused = dtaps.map((tp) => flagOf(tp, '--model'));
-          t.note(`API defrag run ${fresh?.id} → ${row?.status}; node --model: ${dused.join(',') || '(no agent spawn)'}`);
-          t.check('API: accepted defrag run does not silently run another model', !(fresh?.status === 'done' && dused.some((m) => m && m !== 'gpt-5.5')), dused.join(','));
+          const apiTaps = t.sb.agentTaps().filter((tp) => !seen.has(tp.seq) && /\| task: /.test(tp.site));
+          const apiUsed = apiTaps.map((tp) => flagOf(tp, '--model'));
+          t.note(`API run ${fresh?.id} → ${row?.status}; node --model: ${apiUsed.join(',') || '(no agent spawn)'}`);
+          t.check('API: an accepted run does not silently run another model', !(fresh?.status === 'done' && apiUsed.some((m) => m && m !== 'gpt-5.5')), apiUsed.join(','));
         } else {
           t.check('API: refusal names the model', /gpt-5\.5|model|codex/i.test(start.text), start.text.slice(0, 300));
         }

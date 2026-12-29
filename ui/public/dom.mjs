@@ -64,3 +64,5 @@ export function setHidden(node, hidden) {
   const v = !!hidden;
   if (node.hidden !== v) node.hidden = v;
 }
+
+export const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return String(s); } };

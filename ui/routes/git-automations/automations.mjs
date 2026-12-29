@@ -5,12 +5,18 @@ import { actorOf } from '../../../src/core/identity.mjs';
 import { projectKey } from '../../../src/core/store.mjs';
 import { assertRunnableWorkflow } from '../../../src/core/workflows.mjs';
 import { WORKSPACE_KEY_RE, readWorkspace } from '../../../src/core/workspaces.mjs';
+import { SCAN_WORDS } from '../../../src/shared/hindsight.mjs';
+import { capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
 import process from 'node:process';
 import { badRequest } from '../http.mjs';
 
 export function register(app, ctx) {
 const NO_FORGE_REMOTE = 'this project has no GitHub or Azure DevOps remote: automations watch a repository on one of them';
 const NO_MEMBER_REMOTE = 'no project in this workspace has a GitHub or Azure DevOps remote: automations watch repositories on them';
+async function workflowRefusal({ workflowId, event }, scope) {
+  if (scope === 'workspace' && event === 'issue.opened' && capabilitiesOf(workflowId).scansRuns) return SCAN_WORDS.NO_PROJECT;
+  try { await assertRunnableWorkflow(workflowId); return null; } catch (err) { return err.message; }
+}
 async function automationOverrides(repo) {
   if (!repo) return [];
   const by = new Map();
@@ -71,7 +77,8 @@ app.post('/api/automations/rules', async (req, res) => {
   if (scope.scope === 'workspace' ? !scope.hasRepo : !scope.repo) return res.status(409).json({ error: scope.scope === 'workspace' ? NO_MEMBER_REMOTE : NO_FORGE_REMOTE });
   const v = validateAutomationRule(body, { scope: scope.scope });
   if (!v.ok) return badRequest(res, v.error);
-  if (v.rule.workflowId) { try { await assertRunnableWorkflow(v.rule.workflowId); } catch (err) { return badRequest(res, err.message); } }
+  const refused = v.rule.workflowId ? await workflowRefusal(v.rule, scope.scope) : null;
+  if (refused) return badRequest(res, refused);
   if (!(await readGuardrailSet(v.rule.guardrailsId))) return badRequest(res, `unknown guardrailsId "${v.rule.guardrailsId}"`);
   const rule = createAutomationRule({ ...v.rule, projectKey: scope.projectKey, projectDir: scope.projectDir, repo: scope.repo || null,
     workspaceId: scope.workspaceId || null, createdBy: actorOf(req) });
@@ -94,7 +101,8 @@ app.patch('/api/automations/rules/:id', async (req, res) => {
   }
   if (b.workflowId !== undefined) {
     if (cur.action !== 'run' && cur.action !== 'triage') return badRequest(res, 'only a "run" or "triage" rule names its workflow');
-    try { await assertRunnableWorkflow(b.workflowId); } catch (err) { return badRequest(res, err.message); }
+    const refused = await workflowRefusal({ workflowId: b.workflowId, event: cur.event }, cur.scope);
+    if (refused) return badRequest(res, refused);
     patch.workflowId = b.workflowId;
   }
   if (b.guardrailsId !== undefined) {

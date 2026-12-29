@@ -1,0 +1,26 @@
+{
+  "key": "hindsight",
+  "metaVersion": 2,
+  "humanEffort": { "factor": 0 },
+  "mockRole": "hindsight",
+  "placeable": false,
+  "writesProject": false,
+  "inputs": [
+    { "id": "task", "type": "md", "required": true,
+      "directive": "Judge the evidence in finished-runs.md. Change nothing in the project." }
+  ],
+  "outputs": [
+    { "id": "answer", "type": "json", "filename": "hindsight-answer.json" },
+    { "id": "report", "type": "md", "filename": "hindsight-report.md" }
+  ],
+  "domain": "shared",
+  "displayName": "Hindsight",
+  "description": "Reads what finished runs show and says which lines of the project's memory are wrong and which one is missing.",
+  "color": "violet",
+  "icon": "<path d=\"M4 12a8 8 0 1 0 2.6-5.9\" stroke-linecap=\"round\"/><path d=\"M4 4v4h4M12 8v4l3 2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "agentFile": "worca-cc-hindsight.md",
+  "runnerType": "producer",
+  "fanOut": false,
+  "asksQuestions": false,
+  "order": 8
+}

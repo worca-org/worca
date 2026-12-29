@@ -16,7 +16,7 @@ const marks = (n) => Array.from({ length: n }, () => '?').join(', ');
 function startsCte({ now, where = [], args = [] }) {
   return {
     sql: `WITH s AS (
-      SELECT t.id, t.schedule_id, t.title, t.project_key, t.project_dir, t.workspace_id, t.pipeline_id, t.status, t.updated_by,
+      SELECT t.id, t.schedule_id, t.title, t.project_key, t.project_dir, t.workspace_id, t.pipeline_id, t.status, t.updated_by, t.fail_reason,
         CASE WHEN t.schedule_id IS NOT NULL AND json_valid(t.request) AND json_extract(t.request, '$.internal.extraRun') = 1 THEN 1 ELSE 0 END AS extra_run,
         CASE WHEN t.run_at = ? THEN COALESCE(CASE WHEN t.resume_pipeline_id IS NULL THEN p.started_at END, t.updated_at)
           WHEN t.status = 'fired' AND t.resume_pipeline_id IS NULL AND p.started_at IS NOT NULL AND p.started_at < t.run_at THEN p.started_at
@@ -91,6 +91,7 @@ export function listScheduleStarts({ limit = LIMIT_DEFAULT, offset = 0, fromMs =
       at: r.at,
       startedAt: r.p_started_at || null,
       outcome,
+      skipReason: outcome === 'skipped' ? r.fail_reason || null : null,
       durationMs: durationOf(r, outcome),
       late: r.started_message == null ? null : { byPerson: r.started_message === STARTED_BY_PERSON, by: r.updated_by || null },
       resolved: problems > 0 ? (Number(r.open_problems) || 0) === 0 : outcome !== 'missed',

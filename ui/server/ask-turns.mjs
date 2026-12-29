@@ -43,12 +43,21 @@ import { widgetHeaderFacts } from '../../src/core/chat-widgets/store.mjs';
 import { chatContextBlock } from '../../src/core/chat/inbound-context.mjs';
 import { conversationForThread } from '../../src/core/chat/conversations.mjs';
 import { chatScopeOf } from '../../src/core/ask/scope.mjs';
+import { listProjects } from '../../src/core/projects.mjs';
+import { readWorkspace } from '../../src/core/workspaces.mjs';
 import { getDesign } from '../../src/core/design/store.mjs';
 import { designIdForThread, designIdsForThread } from '../../src/core/design/chat-thread.mjs';
 import { turnStartDeps } from '../../src/core/ask/auto-start.mjs';
 import { chatReadOutside } from '../../src/core/ask/outside-runs.mjs';
 import { whereOf } from '../../src/shared/ask-where.mjs';
 import { errorResponse } from '../routes/http.mjs';
+
+async function projectsOfScope(scope) {
+  if (!scope) return [];
+  const keys = scope.projectKey ? [scope.projectKey] : (await readWorkspace(scope.workspaceId).catch(() => null))?.projectKeys ?? [];
+  const known = await listProjects().catch(() => []);
+  return keys.map((key) => ({ key, name: known.find((project) => project.key === key)?.name || key }));
+}
 
 export function createAskTurns(ctx) {
 function askChatEngine(threadId, thread) {
@@ -100,7 +109,7 @@ function askSignedIn(req) {
   return who.source === 'local' ? null : who.name;
 }
 
-async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null, turnOrigin = null, limitsCap = null, noMcp = false }, { features = [] } = {}) {
+async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null, turnOrigin = null, answered = false, limitsCap = null, noMcp = false }, { features = [] } = {}) {
   const supersedeAt = Date.now();
   const busy = ctx.askDeleting.has(id) ? { error: 'thread is being deleted' } : ctx.askInFlight(id) ? { error: 'turn in flight' } : supersedes ? ctx.askSupersedePrecheck(id, supersedes, { now: supersedeAt }) : null;
   if (busy) return { ok: false, status: 409, error: busy.error, ...(busy.code ? { code: busy.code } : {}) };
@@ -141,7 +150,7 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
     const where = synthetic ? null : whereOf(pageCtx);
     const whereBlocks = where ? [{ kind: 'where', label: where.label, icon: where.icon }] : [];
     ({ message: userMsg, superseded } = askAppendSupersedingMessage(id, synthetic
-      ? { role: 'user', text, blocks: [{ kind: 'notice', synthetic: true, ...(synthetic.quiet ? { quiet: true } : {}), ...(synthetic.event ? { event: synthetic.event } : {}), text: synthetic.notice }] }
+      ? { role: 'user', text, blocks: [{ kind: 'notice', synthetic: true, ...(synthetic.quiet ? { quiet: true } : {}), ...(synthetic.event ? { event: synthetic.event } : {}), ...(answered ? { answered: true } : {}), text: synthetic.notice }] }
       : { role: 'user', text, ...(whereBlocks.length ? { blocks: whereBlocks } : {}) }, supersedes, { now: supersedeAt }));
     askUpdateThread(id, { context: pageCtx, model, effort, engine: modelEngine || 'claude', ...(mcpOff !== undefined ? { mcpOff } : {}), ...(agentMode !== undefined ? { agentMode } : {}) });
     job.userMessageId = userMsg.id;
@@ -159,7 +168,7 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
       criteriaCount: f.criteriaCount, ready: f.ready, markdown: f.markdown }));
     if (attRows.length || chatBlock || featureBlocks.length) {
       askSetMessageBlocks(userMsg.id, [
-        ...(synthetic ? [{ kind: 'notice', synthetic: true, ...(synthetic.quiet ? { quiet: true } : {}), ...(synthetic.event ? { event: synthetic.event } : {}), text: synthetic.notice }] : []),
+        ...(synthetic ? [{ kind: 'notice', synthetic: true, ...(synthetic.quiet ? { quiet: true } : {}), ...(synthetic.event ? { event: synthetic.event } : {}), ...(answered ? { answered: true } : {}), text: synthetic.notice }] : []),
         ...whereBlocks,
         ...(chatBlock ? [chatBlock] : []),
         ...attRows.map((a, i) => ({ kind: 'attachment', id: a.id, name: a.name, bytes: a.bytes, attKind: a.kind, mime: a.mime,
@@ -217,6 +226,7 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
     const turnReader = reader || (thread.createdBy && ctx.askSharedOwner(thread) ? thread.createdBy : null);
     const turnWho = resolveIdentity(turnReader ? chatActorReq(turnReader) : { headers: {} });
     const origin = turnOrigin || (synthetic ? 'event' : 'person');
+    const memoryProjects = await projectsOfScope(pinned);
     const helpers = turnHelperFlags({ synthetic: !!synthetic, titleWasAuto });
     const noVisionEntry = findBridgedEntry(model);
     const imageNote = isTranslatedApi(noVisionEntry?.upstream?.api) && noVisionEntry.upstream.capabilities?.vision === false
@@ -239,15 +249,15 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
       composer: composerMode ? ((askGetThread(id) || {}).composer || null) : null,
       design: !!dChat,
       ...(designRoots ? { designRoots } : {}),
-      widgets: widgetsOn, turnOrigin: origin, limitsCap,
+      widgets: widgetsOn, turnOrigin: origin, answered, limitsCap,
       suggest: helpers.suggest,
       ...(lockedDown ? {
         engine,
         ...(ENGINES[engine].chat.images ? { images: attRows.filter((a) => a.kind === 'image').map((a) => askAttachmentPath(id, a.id)).filter(Boolean) } : {}),
       } : {}),
       timeZone: pageCtx.timeZone || (thread.context && thread.context.timeZone) || null,
-      memoryProject: headerCtx.project ? { key: headerCtx.project.key, name: headerCtx.project.name || '' } : null,
-      mock: mockEnabled({}) ? { card: ctx.mockAskCard(pageCtx, text, catalog) } : null,
+      memoryProjects,
+      mock: mockEnabled({}) ? { card: ctx.mockAskCard(pageCtx, text, catalog), memory: composerMode ? null : { turnOrigin: origin, answered, scope: pinned, projects: memoryProjects } } : null,
       attachmentNames,
       deps: {
         agentRelay: agentIdentity() ? (o) => ctx.askAgentRelay({ ...o, engine }) : null,
@@ -259,7 +269,7 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
         onCommentMutation: ({ runId }) => { ctx.emitDiffCommentsChanged(runId); },
         onWorktreeMutation: () => { ctx.emitAskWorktrees(id); },
         mcpJoinNotice: surfaceMode || noMcp ? () => '' : () => askMcpJoinNotice({ before: { ...mcp, skills: skills.result }, ctx: pageCtx, threadId: id, off: askGetThread(id)?.mcpOff ?? null, model, engine }),
-        onMemoryMutation: (e) => ctx.askMemoryMutation({ ...e, threadId: id }),
+        onMemoryMutation: ctx.askMemoryMutation,
         onScriptMutation: () => { ctx.emitChanged('scripts-changed', 'updated'); },
         onWidgetMutation: ({ rev }) => { ctx.broadcast({ type: 'ask-widgets', threadId: id, rev }); },
         trackRun: (input, { pin } = {}) => ctx.askTrackRun(id, input, pin ?? null),

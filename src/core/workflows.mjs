@@ -24,20 +24,31 @@ import { MODEL_ENGINE_NAMES } from '../shared/engine-switch.mjs';
 import { roleReviewOf } from '../shared/graph/role-review-step.mjs';
 import { pickTemplateExtras } from '../shared/graph/template.mjs';
 import { scriptNodeCtx } from '../shared/graph/script-meta.mjs';
+import { HINDSIGHT_NAME, HINDSIGHT_WORKFLOW_ID } from '../shared/hindsight.mjs';
 import {
   GRAPH_DEFAULT_WORKFLOW, AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, AUTO_WORKFLOW_STUB,
   GRAPH_LEAN_WORKFLOW, LEAN_WORKFLOW_ID,
-  GRAPH_MEMORY_DEFRAG_WORKFLOW, MEMORY_DEFRAG_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_NAME, isReservedWorkflowId,
+  GRAPH_HINDSIGHT_WORKFLOW, isReservedWorkflowId,
   GRAPH_WORKSPACE_SCAN_WORKFLOW, WORKSPACE_SCAN_WORKFLOW_ID, GRAPH_PR_FIX_WORKFLOW, PR_FIX_WORKFLOW_ID,
   GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID, capabilitiesOf,
 } from './graph/builtin-workflows.mjs';
-export { GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, LEAN_WORKFLOW_ID, AUTO_WORKFLOW_ID, GRAPH_MEMORY_DEFRAG_WORKFLOW, MEMORY_DEFRAG_WORKFLOW_ID, WORKSPACE_SCAN_WORKFLOW_ID, GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID, isReservedWorkflowId, runnableOf, readRunnableWorkflow, readRunTemplate };
+export { GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, LEAN_WORKFLOW_ID, AUTO_WORKFLOW_ID, GRAPH_HINDSIGHT_WORKFLOW, WORKSPACE_SCAN_WORKFLOW_ID, GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID, isReservedWorkflowId, runnableOf, readRunnableWorkflow, readRunTemplate };
+import { GONE_WORKFLOW_NAMES, goneStepText, goneWorkflowText } from '../shared/workflow-capabilities.mjs';
 import { registryPortsFn } from './graph/registry-ports.mjs';
 import { roleOf, stepRolePick } from './model-roles.mjs';
 import { roleDefaultFor } from './role-defaults.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 
 const DEFAULT_MAX_CYCLES = 3;
+
+const GONE_NAMES = new Map(Object.values(GONE_WORKFLOW_NAMES).map((name) => [`wf_${slugify(name)}`, name]));
+
+const goneError = (message, code) => Object.assign(new Error(message), { code, expose: true, status: 400 });
+
+function refuseGoneWorkflow(id) {
+  const text = goneWorkflowText(id);
+  if (text) throw goneError(text, 'GONE');
+}
 
 const DOMAIN_RE = /^[a-z][a-z0-9-]{0,31}$/;
 function normDomain(raw) {
@@ -209,10 +220,12 @@ export async function writeGraphWorkflow(tpl, opts = {}) {
   const reserved = (id) => isReservedWorkflowId(id);
   const minted = !(asked && isSafeWorkflowId(asked) && !reserved(asked));
   const id = minted ? `wf_${slugify(name)}` : asked;
-  if (reserved(id)) {
-    const which = id === AUTO_WORKFLOW_ID ? AUTO_WORKFLOW_NAME
-      : id === MEMORY_DEFRAG_WORKFLOW_ID ? MEMORY_DEFRAG_WORKFLOW_NAME
-      : GRAPH_DEFAULT_WORKFLOW.name;
+  const goneName = minted ? GONE_NAMES.get(id) : undefined;
+  if (goneName || reserved(id)) {
+    const which = goneName
+      ?? (id === AUTO_WORKFLOW_ID ? AUTO_WORKFLOW_NAME
+        : id === HINDSIGHT_WORKFLOW_ID ? HINDSIGHT_NAME
+          : GRAPH_DEFAULT_WORKFLOW.name);
     throw Object.assign(
       new Error(`the name "${which}" is reserved; choose another name`),
       { code: 'RESERVED_NAME' });
@@ -255,7 +268,8 @@ export async function readWorkflow(id, opts = {}) {
   if (id === GRAPH_DEFAULT_WORKFLOW.id) return GRAPH_DEFAULT_WORKFLOW;
   if (id === LEAN_WORKFLOW_ID) return GRAPH_LEAN_WORKFLOW;
   if (id === AUTO_WORKFLOW_ID) return AUTO_WORKFLOW_STUB;
-  if (id === MEMORY_DEFRAG_WORKFLOW_ID) return GRAPH_MEMORY_DEFRAG_WORKFLOW;
+  if (goneWorkflowText(id)) return null;
+  if (id === HINDSIGHT_WORKFLOW_ID) return GRAPH_HINDSIGHT_WORKFLOW;
   if (id === WORKSPACE_SCAN_WORKFLOW_ID) return GRAPH_WORKSPACE_SCAN_WORKFLOW;
   if (id === WORKSPACE_RESYNTH_WORKFLOW_ID) return GRAPH_WORKSPACE_RESYNTH_WORKFLOW;
   if (id === PR_FIX_WORKFLOW_ID) return GRAPH_PR_FIX_WORKFLOW;
@@ -284,6 +298,8 @@ function assertValidGraph(tpl, registry, scripts) {
   const scr = scripts && typeof scripts === 'object' ? scripts : loadScriptRegistry({ agentKeys: Object.keys(reg) });
   const { ok, errors } = validateGraph(tpl, registryPortsFn(reg, scr), { allowUnplaceable: isReservedWorkflowId(tpl.id) });
   if (ok) return;
+  const gone = errors.find((e) => e.gone);
+  if (gone) throw goneError(gone.message, 'GONE_STEP');
   throw Object.assign(
     new Error(`workflow "${tpl.id}" no longer matches the agents it uses: `
       + `${errors.map(formatIssue).join('; ')}; open it in the Workflows view and re-wire it`),
@@ -294,6 +310,7 @@ function assertValidGraph(tpl, registry, scripts) {
 export async function assertRunnableWorkflow(id, { registry, scripts, checkGraph = true, use } = {}) {
   const wanted = typeof id === 'string' && id.trim() ? id.trim() : GRAPH_DEFAULT_WORKFLOW.id;
   if (wanted === AUTO_WORKFLOW_ID) return AUTO_WORKFLOW_STUB;
+  refuseGoneWorkflow(wanted);
   const live = await readRunnableWorkflow(wanted, { use: use ?? (checkGraph ? 'live' : 'draft') });
   if (live) {
     if (pluginDisabled(live.origin, readPluginsLock())) {
@@ -323,9 +340,8 @@ export async function setWorkflowNodeDefaults(id, map) {
   if (id === LEAN_WORKFLOW_ID) {
     throw new Error('the built-in Lean workflow cannot store defaults; save a copy in the Workflows view first');
   }
-  if (id === MEMORY_DEFRAG_WORKFLOW_ID) {
-    throw new Error('the built-in Memory defragment workflow cannot store defaults; save a copy in the Workflows view first');
-  }
+  refuseGoneWorkflow(id);
+  if (id === HINDSIGHT_WORKFLOW_ID) throw new Error('the built-in Hindsight workflow cannot store defaults');
   const tpl = readRaw(id);
   if (!tpl) throw new Error(`workflow not found: ${id}`);
   const patch = map && typeof map === 'object' ? map : {};
@@ -366,10 +382,11 @@ export async function setWorkflowNodeDefaults(id, map) {
 }
 
 export async function deleteWorkflow(id) {
+  refuseGoneWorkflow(id);
   if (id === GRAPH_DEFAULT_WORKFLOW.id) return false;
   if (id === AUTO_WORKFLOW_ID) return false;
   if (id === LEAN_WORKFLOW_ID) return false;
-  if (id === MEMORY_DEFRAG_WORKFLOW_ID) return false;
+  if (id === HINDSIGHT_WORKFLOW_ID) return false;
   if (id === PR_FIX_WORKFLOW_ID) return false;
   if (!isSafeWorkflowId(id)) return false;
   getDb();
@@ -425,6 +442,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
   if (capabilitiesOf(workflowId).decidesTopology) {
     throw new Error('the Auto workflow is decided per run; resolveGraph needs the adopted workflow id');
   }
+  refuseGoneWorkflow(workflowId);
   const stored = await readRunnableWorkflow(workflowId, { use: opts.use ?? 'live' });
   if (!stored) throw new Error(`The workflow "${workflowId}" no longer exists. Pick another one.`);
   if (stored.version !== 2) throw new Error('template is not a graph; runs on the v1 engine');
@@ -527,6 +545,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
     const key = variants[authored]?.key || authored;
     if (key !== authored) node.key = key;
     const meta = reg[key];
+    if (!meta && goneStepText(key)) throw goneError(goneStepText(key), 'GONE_STEP');
     if (!meta) throw new Error(`unknown agent "${key}"; no such key in the registry`);
     if (!Array.isArray(meta.inputs) || !Array.isArray(meta.outputs)) {
       throw new Error(`agent "${key}" has no v2 ports; port its sidecar to metaVersion 2`);

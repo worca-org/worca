@@ -65,7 +65,9 @@ the network. [Choose a setup](choose-a-setup.md) compares the setups that do thi
   and blocks publication commands
   (`git push`, `npm/yarn/pnpm publish`). It also protects Worca's own state
   (the DB, secrets, settings and MCP registry) from Read/Edit and blocks edits
-  to Worca's `plugins`, `scripts`, `agents`, `workflows` and `policy` dirs.
+  to Worca's `plugins`, `scripts`, `agents`, `workflows`, `policy` and `memory`
+  dirs. An agent corrects a line of Worca's [memory](memory.md#wrong-lines) through
+  Worca, never in the file.
   Worca's secret files are denied under any home, `~/.worca-cc` or a custom one
   (`//**/proxy-login.json*`, `//**/worca-vault*`: the saved proxy login, the
   vault, its wrapped key and their temp and moved-aside copies), and so are the
@@ -129,8 +131,7 @@ follows its `_w` rename. The original rule stays, and the run's `denyCount`
 counts the added ones.
 
 A workspace run enforces the run's ONE selected set uniformly on every member:
-nothing is unioned across member projects, and a workspace scan runs as a pipeline under the Normal set, like a memory
-defragment run. The scan's script stages (extract, catalog, join, render) are
+nothing is unioned across member projects, and a workspace scan runs as a pipeline under the Normal set. The scan's script stages (extract, catalog, join, render) are
 worca's own programs, not `claude` spawns: no deny rule reaches them. Extract
 reads the files its detectors claim in each member's checkout, `.env` and
 `.env.*` files such as `.env.example` included, which Normal protects from

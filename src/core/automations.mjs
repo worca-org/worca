@@ -2,7 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
 import { hasSqliteTable } from './sqlite.mjs';
 import { parseEnvFlags } from '../shared/flags/resolve.mjs';
-import { LIVE_SET } from '../shared/run-status.mjs';
+import { ENDED, LIVE_SET, sqlStatuses } from '../shared/run-status.mjs';
 import { fmtUsd } from '../shared/format.mjs';
 import { WATCH_MARKER } from './pr-watch.mjs';
 import { outerBraces } from './protocol.mjs';
@@ -468,6 +468,34 @@ export function liveRunsInProject(projectKey) {
     .get(projectKey).n;
 }
 
+const PENDING_WINDOW_MS = 3_600_000;
+const utcDayStart = (ms) => Math.floor(ms / 86_400_000) * 86_400_000;
+export function pendingWork({ now = Date.now() } = {}) {
+  const db = getDb();
+  const recent = nowIso(now - PENDING_WINDOW_MS);
+  const count = (where, ...args) => db.prepare(`SELECT COUNT(*) AS n FROM automation_events e WHERE ${where}`).get(...args).n;
+  const ruleOn = 'e.rule_id IN (SELECT id FROM automation_rules WHERE enabled = 1)';
+  let busy = count(`e.status = 'debouncing' AND e.due_at > ? AND ${ruleOn}`, recent)
+    + count("e.follow_up = 1 AND e.status IN ('done','failed','skipped') AND e.updated_at > ?", recent)
+    + count(`e.status = 'skipped' AND e.reason IN ('question','needs-info') AND e.posted = 0 AND e.action = 'propose'
+        AND e.comment_stopped IS NULL AND COALESCE(e.comment_retry_at, e.updated_at) > ? AND ${ruleOn}`, recent)
+    + count("e.status IN ('starting','running') AND e.pipeline_id IS NULL AND e.updated_at > ?", recent)
+    + count(`e.status IN ('starting','running') AND EXISTS (SELECT 1 FROM pipelines p WHERE p.id = e.pipeline_id
+        AND p.status IN (${sqlStatuses([...ENDED, 'failed', 'interrupted'])}) AND COALESCE(p.updated_at, p.started_at) > ?)`, recent);
+  let nextAt = null;
+  const today = utcDayStart(now);
+  const queued = db.prepare(`SELECT e.rule_id, COUNT(*) AS n FROM automation_events e WHERE e.status = 'queued' AND ${ruleOn} GROUP BY e.rule_id`).all();
+  for (const q of queued) {
+    const rule = getRule(q.rule_id);
+    const cap = limitDecision(rule, { startedToday: runsStartedSince(rule.id, today), liveInProject: liveRunsInProject(rule.projectKey) });
+    if (cap?.reason === 'daily-cap') { nextAt = Math.floor((today + 86_400_000) / 1000); continue; }
+    if (cap) continue;
+    const changedAt = db.prepare('SELECT MAX(updated_at) AS at FROM automation_events WHERE project_key = ?').get(rule.projectKey).at;
+    if (Math.max(Date.parse(changedAt) || 0, today) > now - PENDING_WINDOW_MS) busy += q.n;
+  }
+  return { busy, nextAt };
+}
+
 export function getCursor(projectKey, stream) {
   const r = getDb().prepare('SELECT * FROM automation_cursors WHERE project_key = ? AND stream = ?').get(projectKey, stream);
   return r ? { since: r.since || null, etag: r.etag || null } : null;
@@ -722,8 +750,10 @@ const SKIP_WORDS = Object.freeze({
   question: 'triage read it as a question. Worca commented and started no run',
   'needs-info': 'triage could not tell a bug from a feature. Worca asked for details and started no run',
   comment: 'a trusted comment asked for another round. It starts once the issue has been quiet for the rule\'s debounce time',
-  'rule-off': 'the rule was turned off',
+  'rule-off': 'the rule was turned off', 'nothing-new': 'there are no new finished runs to scan', 'no-runs': 'the project has no finished runs yet',
+  'scan-running': 'a scan of this project is already running or paused',
 });
+const NOTHING_TO_SCAN = new Map([['NOTHING_NEW', 'nothing-new'], ['NO_RUNS', 'no-runs'], ['SCAN_RUNNING', 'scan-running']]);
 export const skipWords = (reason) => SKIP_WORDS[reason] || reason || 'skipped';
 
 const quote = (s) => String(s || '').split(/\r?\n/).map((l) => `> ${l}`).join('\n');
@@ -1123,6 +1153,7 @@ export function createAutomationEngine(deps = {}) {
     }
     catch (err) { out = { status: 500, body: { error: err?.message || String(err) } }; }
     finally { try { await pics?.cleanup?.(); } catch {} }
+    if (NOTHING_TO_SCAN.has(out?.body?.code)) return skipScan(event, rule, out.body.code);
     if (out?.status !== 200 || !out.body?.runId) return fail(event, rule, 'start-refused', out?.body?.error || `HTTP ${out?.status}`);
     const startedAt = nowIso(now());
     const activityAt = nowIso(seenUpTo);
@@ -1218,6 +1249,13 @@ export function createAutomationEngine(deps = {}) {
     }
   }
 
+  function skipScan(event, rule, code) {
+    const reason = NOTHING_TO_SCAN.get(code);
+    const next = upd(event.id, { status: 'skipped', reason });
+    notify('skipped', next, rule, `Skipped ${event.kind === 'pr' ? 'PR' : 'issue'} #${event.number} · ${skipWords(reason)}.`);
+    changed();
+    return next;
+  }
   function fail(event, rule, reason, detail = null) {
     const said = redactAskText(detail);
     const next = upd(event.id, { status: 'failed', reason: said ? `${reason}: ${said.slice(0, 300)}` : reason });

@@ -4,9 +4,11 @@ import { listProjects as realListProjects } from '../projects.mjs';
 import { readWorkspace as realReadWorkspace, isGitRepo as realIsGitRepo, memberWorkMode as realMemberWorkMode, WORKSPACE_KEY_RE } from '../workspaces.mjs';
 import { readWorkflow as realReadWorkflow, assertRunnableWorkflow as realAssertRunnableWorkflow } from '../workflows.mjs';
 import { readGuardrailSet as realReadGuardrailSet } from '../guardrail-store.mjs';
-import { validateMemoryScope } from '../memory-sync.mjs';
 import { checkRunPrBody } from '../pr-auto.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../graph/builtin-workflows.mjs';
+import { goneWorkflowText } from '../../shared/workflow-capabilities.mjs';
+import { HINDSIGHT_NAME, HINDSIGHT_WORKFLOW_ID, SCAN_DEFAULT, SCAN_FIRST, SCAN_WORDS, isScanSize, scanTask } from '../../shared/hindsight.mjs';
+import { readMark } from '../memory/hindsight.mjs';
 import { sanitizeBranchName, isValidSourceRef } from '../worktree.mjs';
 import { deriveBranchName } from '../naming.mjs';
 import { flagEnabled } from '../flags.mjs';
@@ -92,14 +94,13 @@ export const PROPOSAL_ERRORS = Object.freeze({
   tooManyTargets: NO_PROJECT_ERRORS.proposalTarget,
   noProjectType: 'noProject must be true',
   noProjectSchedule: NO_PROJECT_ERRORS.schedule,
-  noProjectMemory: NO_PROJECT_ERRORS.memory,
   unknownProject: (key) => `unknown projectKey "${key}"`,
   projectPathMissing: (path) => `project path is missing: ${path}`,
   workspaceNotFound: 'workspace not found',
   memberPathMissing: 'workspace member path is missing',
   memberNotGit: (dir) => `workspace member is not a git repository: ${dir}`,
   unknownWorkflow: (id) => `The workflow "${id}" no longer exists. Pick another one.`,
-  memoryScopeType: 'memoryScope must be "global" or "project"',
+  scanRunsOnly: `scanRuns is only for ${HINDSIGHT_WORKFLOW_ID} (${HINDSIGHT_NAME}): omit it for another workflow`,
   guardrailsType: 'guardrailsId must be a string',
   unknownEngine: (e) => `unknown engine "${e}" — one of ${ENGINE_NAMES.join(', ')}, or omit it for the user's default`,
   unknownGuardrails: (id) => `unknown guardrailsId "${id}"`,
@@ -121,7 +122,6 @@ export const PROPOSAL_ERRORS = Object.freeze({
   fixedMissing: proposalFixedMissing,
   fixedMissingMembers: proposalFixedMissingMembers,
   nodesAuto: 'nodes needs a saved workflow — Auto (wf_auto) picks its agents and their models when the run starts',
-  nodesDefrag: 'the Memory defragment workflow takes its model from Settings › Memory — omit nodes',
   nodesEngine: (engine) => `nodes: the ${engineLabel(engine)} engine runs its own models — omit nodes for a run on it`,
   nodeNoModel: (id) => `node ${JSON.stringify(String(id).slice(0, 64))}: a pick needs a model`,
   signedOutPick: (id, model) => `node ${JSON.stringify(String(id).slice(0, 64))}: ${model} needs the Claude Code sign-in, which this install lacks — pick a model routed through an endpoint or provider`,
@@ -179,6 +179,15 @@ function safeIds(plugin) { try { return realListProfileIds(plugin); } catch { re
 
 const given = (v) => v !== undefined && v !== null && v !== '';
 
+const isFirstScan = (projectKey) => { try { return !readMark(projectKey)?.last; } catch { return false; } };
+
+const NOT_FOR_A_SCAN = Object.freeze(['source', 'plan', 'attachmentIds', 'pr', 'sourceBranch', 'sourceBranchByKey', 'featureBranch', 'sameAsSource', 'sourceFromPrevious']);
+
+function scanInput(inp, projectName) {
+  const kept = Object.entries(inp).filter(([field]) => !NOT_FOR_A_SCAN.includes(field));
+  return { ...Object.fromEntries(kept), brief: scanTask(projectName), title: HINDSIGHT_NAME };
+}
+
 export function createProposalValidator({
   listProjects = realListProjects,
   readWorkspace = realReadWorkspace,
@@ -212,6 +221,7 @@ export function createProposalValidator({
   readPlan = readRunPlan,
   runTitleOf = (id) => { try { return findPipelineRowById(id)?.title ?? null; } catch { return null; } },
   planning = null,
+  firstScan = isFirstScan,
 } = {}) {
   async function plansFirstFits(wf) {
     try { return !planning.leaves(wf) && (await planning.possible()) === true; } catch { return false; }
@@ -327,22 +337,18 @@ export function createProposalValidator({
     }
 
     const workflowId = str(inp.workflowId) || DEFAULT_WORKFLOW_ID;
+    const scans = capabilitiesOf(workflowId).scansRuns;
+    if (scans && target.target !== 'project') { errors.push(SCAN_WORDS.NO_PROJECT); return fail(); }
+    if (scans) inp = scanInput(inp, target.projectName);
     let wf = null;
-    try { wf = await assertRunnableWorkflow(workflowId); }
+    const goneText = goneWorkflowText(workflowId);
+    try { if (goneText) errors.push(goneText); else wf = await assertRunnableWorkflow(workflowId); }
     catch (err) { errors.push(err && err.message ? err.message : PROPOSAL_ERRORS.unknownWorkflow(workflowId)); }
     if (wf && capabilitiesOf(wf.id).needsWorkspace) { errors.push(PROPOSAL_ERRORS.scanWorkflow); wf = null; }
 
-    let memoryScope = null;
-    let scopeTypeBad = false;
-    if (inp.memoryScope !== undefined && inp.memoryScope !== null && inp.memoryScope !== '') {
-      if (typeof inp.memoryScope !== 'string') { errors.push(PROPOSAL_ERRORS.memoryScopeType); scopeTypeBad = true; }
-      else memoryScope = inp.memoryScope.trim() || null;
-    }
-    if (!scopeTypeBad && wf) {
-      const reason = validateMemoryScope({ workflowId: wf.id, memoryScope, isWorkspace: target.target === 'workspace' });
-      if (reason) errors.push(reason);
-      else if (none && memoryScope === 'project') errors.push(PROPOSAL_ERRORS.noProjectMemory);
-    }
+    const scanRunsGiven = given(inp.scanRuns);
+    if (scanRunsGiven && scans && !isScanSize(inp.scanRuns)) errors.push(SCAN_WORDS.BAD_SIZE);
+    else if (scanRunsGiven && !scans && wf) errors.push(PROPOSAL_ERRORS.scanRunsOnly);
 
     let guardrailsId = 'normal';
     if (inp.guardrailsId !== undefined && inp.guardrailsId !== null && inp.guardrailsId !== '') {
@@ -394,7 +400,6 @@ export function createProposalValidator({
       if (parsed.error) errors.push(...parsed.errors);
       else if (parsed.nodes && wf) {
         if (wf.auto === true || capabilitiesOf(wf.id).decidesTopology) errors.push(PROPOSAL_ERRORS.nodesAuto);
-        else if (capabilitiesOf(wf.id).takesMemoryScope) errors.push(PROPOSAL_ERRORS.nodesDefrag);
         else {
           const r = await checkNodes(parsed.nodes, { wf, target, engine, policyHome, auth: authAnswer });
           errors.push(...r.errors);
@@ -484,9 +489,10 @@ export function createProposalValidator({
       || (runSource ? sanitizeTitle(runSource.title || `${runSource.taskId}`) : '')
       || (planRead ? sanitizeTitle(planTitle(planRead.text, planRead.name)) : '')
       || 'Proposed run';
-    let featureBranch = none ? null : typeof inp.featureBranch === 'string' ? sanitizeBranchName(inp.featureBranch) : '';
+    const noBranch = none || scans;
+    let featureBranch = noBranch ? null : typeof inp.featureBranch === 'string' ? sanitizeBranchName(inp.featureBranch) : '';
     let featureBranchDerived = false;
-    if (!none && !featureBranch) {
+    if (!noBranch && !featureBranch) {
       const m = typeof cardId === 'string' ? CARD_HEX_RE.exec(cardId) : null;
       featureBranch = deriveBranchName({
         prompt: brief || title, title: written || title, pipelineId: m ? m[1] : '',
@@ -510,7 +516,7 @@ export function createProposalValidator({
     }
 
     const fromPrevious = spec.ok && spec.schedule && spec.schedule.kind === 'after' && spec.schedule.sourceFromPrevious;
-    if (typeof sourceBranchNeeds === 'function' && !none && !fromPrevious) {
+    if (typeof sourceBranchNeeds === 'function' && !noBranch && !fromPrevious) {
       let needs = [];
       try { needs = (await sourceBranchNeeds(target, { sourceBranch, sourceBranchByKey })) || []; } catch { needs = []; }
       if (needs.length) {
@@ -519,7 +525,7 @@ export function createProposalValidator({
       }
     }
 
-    if (typeof fixedSourceProblems === 'function' && !none && !fromPrevious) {
+    if (typeof fixedSourceProblems === 'function' && !noBranch && !fromPrevious) {
       let problems = [];
       try { problems = (await fixedSourceProblems(target, { sourceBranch, sourceBranchByKey })) || []; } catch { problems = []; }
       errors.push(...problems);
@@ -541,7 +547,7 @@ export function createProposalValidator({
     const tagCheck = normaliseTags(inp.tags, { strict: true });
     for (const e of tagCheck.errors) errors.push(`tags: ${e}`);
 
-    if (planning && size && size.person !== 'run' && taskSize(size) === 'large' && wf
+    if (planning && size && size.person !== 'run' && taskSize(size) === 'large' && wf && !scans
       && target.target === 'project' && target.workMode !== 'folder' && !given(inp.plan) && !scheduleAsked && !spec.schedule
       && await plansFirstFits(wf)) errors.push(PROPOSAL_ERRORS.largeTask(taskSizeWords(size)));
 
@@ -550,18 +556,20 @@ export function createProposalValidator({
     const named = [
       engine && 'engine', execEnv && 'execEnv', typeof inp.guardrailsId === 'string' && inp.guardrailsId.trim() && 'guardrails',
       cardNodes && Object.keys(cardNodes).length && 'models', cardPr && cardPr.open && 'pr', cardAttachments.length && 'attachments',
-      tagCheck.tags.length && 'tags', cardPreset && 'preset',
+      tagCheck.tags.length && 'tags', cardPreset && 'preset', scanRunsGiven && inp.scanRunsNamed === true && 'scanRuns',
     ].filter(Boolean);
     const warning = proposalWarning(cardPicks);
     const handed = AUTH_STATES.has(authAnswer) ? authAnswer : process.env.WORCA_ASK_CLAUDE_AUTH;
-    const { decidesTopology, takesMemoryScope } = capabilitiesOf(wf.id);
-    const plainSavedRun = handed === 'signed-out' && !cardNodes && wf.auto !== true && !decidesTopology && !takesMemoryScope;
+    const usualScanRuns = () => (spec.schedule?.kind !== 'repeat' && firstScan(target.projectKey) ? SCAN_FIRST : SCAN_DEFAULT);
+    const { decidesTopology } = capabilitiesOf(wf.id);
+    const plainSavedRun = handed === 'signed-out' && !cardNodes && wf.auto !== true && !decidesTopology;
     const signedOutNote = plainSavedRun
       && (engine || resolveEngine(target.target === 'workspace' ? { workspace: true } : { projectDir: target.projectDir })) === 'claude';
     return {
       ok: true,
       ...(signedOutNote ? { notes: [PROPOSAL_ERRORS.signedOutPlain] } : {}),
-      card: { ...target, workflowId: wf.id, workflowName: wf.name, guardrailsId, memoryScope, brief, title, sourceBranch, featureBranch, sourceBranchByKey,
+      card: { ...target, workflowId: wf.id, workflowName: wf.name, guardrailsId, brief, title, sourceBranch, featureBranch, sourceBranchByKey,
+        ...(scans ? { scanRuns: scanRunsGiven ? inp.scanRuns : usualScanRuns() } : {}),
         ...(featureBranchDerived ? { featureBranchDerived: true } : {}),
         note: cleanNote(inp.note), attachments: cardAttachments,
         ...(spec.schedule ? { schedule: spec.schedule } : {}),
