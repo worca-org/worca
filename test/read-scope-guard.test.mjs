@@ -187,8 +187,8 @@ test('the overview, the PR description and the comment triage send a mention as 
   const { id, key } = await seedPipeline(tmp(), { title: 'T', status: 'done' });
   const pickModel = async () => ({ model: '', source: 'default', stale: null, refusal: null });
   const seen = [];
-  const runClaudeImpl = async (o) => { seen.push(o); return { text: '{"what":"Bump \uff20acme/sdk"}' }; };
-  assert.doesNotMatch(JSON.stringify(await generateOverview(key, id, { runClaudeImpl, pickModel })), /\uff20/);
+  const runClaudeImpl = async (o) => { seen.push(o); return { text: '{"narrative":"Bump \uff20acme/sdk"}' }; };
+  assert.match(JSON.stringify(await generateOverview(key, id, { runClaudeImpl, pickModel })), /Bump @acme\/sdk/);
   assert.match(await generatePrDescription(key, id, { runClaudeImpl, pickModel }), /Bump @acme\/sdk/, 'and the result names it as it was');
   await triagePrComment({ body: 'see @/etc/hosts', author: 'ann', runClaudeImpl, pickModel }).catch(() => {});
   assert.deepEqual(seen.map((o) => o.mentionsAsText), [true, true, true]);

@@ -12,7 +12,7 @@ import { rmSync } from 'node:fs';
 import { join, resolve, isAbsolute } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { writeFilesMcpConfig } from '../engines/codex-files-mcp.mjs';
-import { readScopeHolds, readScopeOver } from '../file-read-guard.mjs';
+import { plainMentions, readScopeHolds, readScopeOver } from '../file-read-guard.mjs';
 
 export const CLASSIFIER_TIMEOUT_MS = 90_000;
 export const REPO_LOOK_TOOLS = Object.freeze(['Read', 'Grep', 'Glob']);
@@ -318,7 +318,7 @@ export async function classifyTask(input, deps = {}) {
           if (c != null) costUsd += c;
         }),
       });
-      text = res?.text || '';
+      text = plainMentions(res?.text);
     } catch (err) {
       const up = bridgeTag ? bridgeCostFor(bridgeTag) : null;
       if (up) { forgetBridgeTag(bridgeTag); costUsd += up.costUsd; }
