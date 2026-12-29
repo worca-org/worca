@@ -1,6 +1,3 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { passFirstVisit } from './first-visit.mjs';
 import { addProject, isStop, readEnv, results, steps, userLib, writeThenClean } from './lib.mjs';
@@ -8,7 +5,6 @@ import { addProject, isStop, readEnv, results, steps, userLib, writeThenClean } 
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 const env = readEnv();
 const r = results(env.out);
-const dir = mkdtempSync(join(tmpdir(), 'pr-review-mock-run-'));
 let page = null;
 const FINISHED = 'No blocking issues flagged';
 
@@ -16,10 +12,9 @@ try {
   const { openAsUser } = await userLib();
   const { step, troubles } = steps(r);
   const suffix = randomBytes(4).toString('hex');
-  const { path, added } = await addProject(env.base, dir, 'mock-run-check');
-  if (added.status !== 200) r.fail('start', 'Start a run from the New run form', `the project was refused (status ${added.status})`);
+  const project = await addProject(env.base, 'mock-run-check');
+  if (project.error) r.fail('start', 'Start a run from the New run form', project.error);
   else {
-    const projectName = added.json?.projects?.find((p) => p.path === path)?.name;
     page = await openAsUser({ chrome: env.chrome });
     try {
       await step('start', 'Start a run from the New run form', async () => {
@@ -27,7 +22,7 @@ try {
         await passFirstVisit(page);
         await page.click('button', /^Runs(:|$)/);
         await page.click('button', 'New run');
-        await page.choose('Project', projectName);
+        await page.choose('Project', project.name);
         await page.click('textbox', 'Describe the software task to build…');
         await page.type(`say hi ${suffix}`);
         await page.click('button', 'Start run');
@@ -55,5 +50,5 @@ try {
 } catch (e) {
   r.fail('error', 'The mock run check ran', e.message);
 } finally {
-  writeThenClean(r, () => page?.close(), () => rmSync(dir, { recursive: true, force: true }));
+  writeThenClean(r, () => page?.close());
 }

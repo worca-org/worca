@@ -1,6 +1,7 @@
 // Usage: node ci/setup-check.mjs --repo OWNER/NAME [--json]
 import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 export const WORKFLOW_FILES = Object.freeze([
   'pr-review.yml',
@@ -293,6 +294,10 @@ export async function main(argv, { gh = defaultGh, out = process.stdout, err = p
   return result.code;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+const isMain = () => {
+  try { return realpathSync(process.argv[1] ?? '') === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+};
+
+if (isMain()) {
   process.exit(await main(process.argv.slice(2)));
 }

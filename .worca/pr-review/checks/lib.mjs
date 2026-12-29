@@ -1,7 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -61,14 +59,12 @@ export async function waitFor(fn, ms = 20000) {
   return null;
 }
 
-export async function addProject(base, dir, label) {
-  const suffix = randomBytes(4).toString('hex');
-  const path = join(dir, `project-${suffix}`);
-  mkdirSync(path, { recursive: true });
-  execFileSync('git', ['init', '-q', path]);
-  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: path });
-  const added = await api(base, 'POST', '/api/projects', { name: `${label}-${suffix}`, path });
-  return { path, added };
+// Why: in CI the app runs as another user, so only a folder the app makes itself is one it can use.
+export async function addProject(base, label) {
+  const name = `${label}-${randomBytes(4).toString('hex')}`;
+  const added = await api(base, 'POST', '/api/projects/create', { name, useGit: true });
+  const path = added.json?.project?.path ?? null;
+  return { name, path, error: path ? null : `the project was refused (status ${added.status})` };
 }
 
 export async function finishRun(base, projectDir, prompt) {

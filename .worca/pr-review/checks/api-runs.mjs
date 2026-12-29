@@ -1,15 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { addProject, api, finishRun, readEnv, results, settledRead, shapeDiff, shapeOf, writeThenClean } from './lib.mjs';
 
 const env = readEnv();
 const r = results(env.out);
-const dir = mkdtempSync(join(tmpdir(), 'pr-review-api-runs-'));
 
 const seed = async (base, label) => {
-  const { path, added } = await addProject(base, dir, label);
-  if (added.status !== 200) return { error: `the project was refused (status ${added.status})` };
+  const { path, error } = await addProject(base, label);
+  if (error) return { error };
   const run = await finishRun(base, path, 'say hi');
   if (run.error) return { error: run.error };
   return { path, runId: run.runId };
@@ -69,5 +65,5 @@ try {
 } catch (e) {
   r.fail('error', 'The API check ran', e.message);
 } finally {
-  writeThenClean(r, () => rmSync(dir, { recursive: true, force: true }));
+  writeThenClean(r);
 }
