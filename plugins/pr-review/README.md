@@ -122,6 +122,7 @@ Repository variables and secrets, set in the repository settings. Only the three
 | `PR_REVIEW_APP_ID` | variable | no | not set | The reviewer app's Client ID or App ID. Set it together with PR_REVIEW_APP_PRIVATE_KEY. | `Iv1.0123456789abcdef` |
 | `PR_REVIEW_ENVIRONMENT` | variable | no | not set | The GitHub environment that holds the keys. Recommended; see Keep the keys in an environment. | `pr-review` |
 | `PR_REVIEW_ANTHROPIC_API_KEY` | secret | yes | not set | The model key, with a spend limit of its own. | a key from the Anthropic console |
+| `PR_REVIEW_ANTHROPIC_API_KEY_2` to `PR_REVIEW_ANTHROPIC_API_KEY_5` | secret | no | not set | Further model keys. The runs take turns with every key that is set; see More than one model key. | a key from the Anthropic console |
 | `PR_REVIEW_APP_PRIVATE_KEY` | secret | no | not set | The reviewer app's private key, the whole .pem text. | the text of the .pem file |
 
 To get the digest of the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the
@@ -134,6 +135,21 @@ options.
 Until a release holds this plugin, run it from `dev`: a maintainer of `worca-org/worca` starts the workflow "Container image
 from dev" (Actions, Run workflow, branch `dev`). It builds the current `dev` commit when its CI is green and prints both values
 in the run summary; set them by hand. The tag `dev` moves with every build, so always use the printed digest.
+
+## More than one model key (optional)
+
+1. Make a further key in the Anthropic console, with a spend limit of its own.
+2. Save it as the secret `PR_REVIEW_ANTHROPIC_API_KEY_2`, in the same place as the first key: the environment, if you use one.
+   Up to five keys work, with the names `_2` to `_5`. A number may be left out.
+3. Run the setup check. You should see `set` for each key.
+
+Each run of a review, a reply or a conflict fix takes the next key that is set, by the run's number. The summary of the job names
+its turn, such as "model key 2 of 3 (PR_REVIEW_ANTHROPIC_API_KEY_2)", never the key. When a key is refused or its limit is reached, the run stops
+as it does with one key. Run all jobs of that run again: the next key has its turn. To stop using a key, delete its secret.
+
+Anthropic sets its rate limits for the organization, not for a key, so several keys of one organization share the same limits
+([Rate limits](https://platform.claude.com/docs/en/api/rate-limits)). `PR_REVIEW_COST_LIMIT_USD` and
+`PR_REVIEW_MONTHLY_BUDGET_USD` hold for all keys together.
 
 ## Permissions
 
@@ -176,7 +192,7 @@ the environment named by the variable `PR_REVIEW_ENVIRONMENT`. Without that vari
    environment. You should see the environment's page.
 2. Under "Deployment branches and tags" choose "Selected branches and tags", then "Add deployment branch or tag rule", and
    type the exact name of the default branch. You should see one rule with that name.
-3. Under Environment secrets, "Add environment secret": `PR_REVIEW_ANTHROPIC_API_KEY`, and `PR_REVIEW_APP_PRIVATE_KEY` when
+3. Under Environment secrets, "Add environment secret": `PR_REVIEW_ANTHROPIC_API_KEY`, the further model keys if you have any, and `PR_REVIEW_APP_PRIVATE_KEY` when
    you use an app. You should see their names.
 4. Under Environment variables add `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and `PR_REVIEW_PLUGIN_REPO` (also when it is the
    default `worca-org/worca`) and, when you use them, `PR_REVIEW_EGRESS_ALLOW` and `PR_REVIEW_APP_ID`, with the same values

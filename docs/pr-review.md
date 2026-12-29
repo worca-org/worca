@@ -643,6 +643,7 @@ Repository secrets:
 | Name | Meaning |
 | --- | --- |
 | `PR_REVIEW_ANTHROPIC_API_KEY` | The model key. Give it a key of its own with a spend limit: the egress proxy covers programs that honour `HTTPS_PROXY`, not raw sockets. |
+| `PR_REVIEW_ANTHROPIC_API_KEY_2` to `_5` | Optional further model keys. Each run of the review, reply and conflict-fix workflows takes the next key that is set (`ci/pick-key.sh`: the run number plus the attempt, modulo the number of set keys). Only the step that starts the model has the keys, its container gets only the chosen one, and the job summary names the turn. A refused key or a reached limit stops the run as with one key; running all its jobs again takes the next key. Anthropic's rate limits are set for the organization, so keys of one organization share them. The cost limit and the monthly budget hold for all keys together. |
 | `PR_REVIEW_APP_PRIVATE_KEY` | The reviewer app's private key, the whole `.pem` text. Only the token step of the Post job gets it. |
 
 To pin the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the release you
