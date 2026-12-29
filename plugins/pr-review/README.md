@@ -275,8 +275,9 @@ shows it on each step as "inherit (Deep thinking)".
 ## Costs
 
 - With its steps on Everyday tasks, a review of a small pull request cost about 0.30 to 0.45 US dollars and took about 3
-  minutes. On Deep thinking, the default, a review costs more. A recheck costs less than a full review, because a specialist joins only when the changed files call for it. With `recheck.mode` set to `full`,
-  every reviewer that a full review needs joins again.
+  minutes. On Deep thinking, the default, a review costs more. A recheck costs less than a full review, because a specialist
+  joins only when the changed files call for it. With `recheck.mode` set to `full`, every reviewer that a full review needs
+  joins again.
 - A diff over 512,000 bytes goes on in further files, which the core reviewer reads in full: up to
   about 330,000 tokens more. Raise the cost limit before you review a pull request of that size.
 - `PR_REVIEW_COST_LIMIT_USD` limits one review. `PR_REVIEW_MONTHLY_BUDGET_USD` limits all reviews of a month. A budget
