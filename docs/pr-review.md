@@ -87,6 +87,7 @@ A review verdict may carry two optional fields besides its issues:
 
 - `verdict`: `comment` or `request_changes`.
 - `score`: a number from 0 to 100. It is a summary and never decides the event.
+- `openBefore`: a whole number, 0 or more. A recheck writes it: how many earlier critical or major points are still open or partly fixed. With `request_changes` and an `openBefore` of 1 or more, no stand-in issue is added, and the verdict still requests changes.
 
 For a rule that names its review workflow, a `request_changes` verdict posts the review as a GitHub review with "Request changes", or casts Worca's "Waiting for author" vote on Azure DevOps. When a host refuses it, the review is posted as a comment instead, with a line that says so. A rule that names none always posts a comment. Worca never approves.
 
@@ -417,8 +418,9 @@ from the base branch only: a PR's own copies are ignored.
 
 - **The verdict** (`impl-review`): `summary` (the rendered comment), `issues`, `verdict` (`comment` or
   `request_changes`) and `score`. Worca uses `verdict` and `score` only for a rule that names its review workflow; see
-  [The verdict and requesting changes](#the-verdict-and-requesting-changes). `request_changes` is only written
-  together with the critical or major issue that caused it.
+  [The verdict and requesting changes](#the-verdict-and-requesting-changes). `request_changes` is written
+  together with the critical or major issue that caused it; in a recheck it may stand on earlier open points instead,
+  which are then counted in `openBefore`.
 - **The review**, the End result a person reads in Worca: the comment, a "Points" section and an "Audit" section with
   every dropped issue and its reason, each lens's percentage, where the criteria came from and any warnings.
 - **`pr-issues-cycle<n>.json`**, kept with the run: the score, the band, the verdict, the lenses, the posted issues
@@ -633,7 +635,7 @@ Nothing has to run: when a person replies in a thread that the reviewer started,
 
 Who gets an answer: a thread is answered when the reviewer (the app, or `github-actions`) started it with a review point, it is not resolved, and the newest comment of a person with write access to the repository (the `permission` field: admin or write) is not named by a reply of the reviewer. Comments of others are left out of what the model reads. A chosen thread that could not be answered gets one sentence saying so, which counts toward the 10 a day; the Answer job fails when no thread was answered.
 
-Two workflow files do it. `pr-review-reply-signal.yml` runs on every new review comment and does nothing but wake the other: GitHub takes a `pull_request_review_comment` workflow from the pull request itself, so it cannot be trusted. `pr-review-reply.yml` runs on the default branch (a `workflow_run` of the signal) and reads the pull request, its threads and the permissions from GitHub, never from the signal run. It has three jobs: Decide picks the threads, Answer runs the reply workflow in the image, Post writes the replies.
+Two workflow files do it. `pr-review-reply-signal.yml` runs on every new review comment and does nothing but wake the other (it skips a comment written by a bot): GitHub takes a `pull_request_review_comment` workflow from the pull request itself, so it cannot be trusted. `pr-review-reply.yml` runs on the default branch (a `workflow_run` of the signal) and reads the pull request, its threads and the permissions from GitHub, never from the signal run. It has three jobs: Decide picks the threads, Answer runs the reply workflow in the image, Post writes the replies.
 
 A reply that says `fixed` or `withdrawn` also collapses the first comment of the thread as resolved or outdated, only when the pull request head is still the one that was read. Threads are never resolved, and a comment of anyone else is never edited or collapsed.
 
@@ -686,7 +688,7 @@ and nothing else changes. A file that cannot be used is named in the run (`::err
   name for each state (`waiting`, `changes`, `ready`, `done`). A state with no name is simply not set. A name may mean only one state.
 - `ready` gives the conditions for the ready label: `score`, `waitMinutes` (the wait for unfinished checks, up to 60),
   `checks` (names that must be there and succeed) and `approval` (`paths`: `"sensitive"` or globs, with the `roles` and/or `logins` whose approval of the latest commit is needed).
-- `quietAfter` (`roles` and/or `logins`): for the `others` set, a review is left to a maintainer who has already reviewed or commented. Setting the review label again asks for a review, unless another maintainer is already on it. The reviewer then posts nothing and the check "PR review" says "Left to a maintainer"; labels are left alone, except that "ready" still goes off after a push.
+- `quietAfter` (`roles` and/or `logins`): for the `others` set, a review is left to a maintainer who has already reviewed or commented. Setting the review label again asks for a review, unless another maintainer is already on it. The reviewer then posts nothing and the check "PR review" says "Left to a maintainer"; labels are left alone, except that "ready" still goes off after a push. In the review job the same rule applies at the end: when the person commented meanwhile, no label is changed and no "PR review state" check is written, and the log names the login.
 
 **When labels change.**
 
@@ -694,22 +696,25 @@ and nothing else changes. A file that cannot be used is named in the run (`::err
 |---|---|
 | opened, reopened, ready for review; the review label is set | `waiting` (for `from: asked` only once a review was asked for) |
 | new commits | the `ready` label goes at once, whether or not a review starts; `waiting` as above |
+| any event but close, on a head this reviewer has not reviewed (no review of its own with the Worca stamp on that commit) | the `ready` label goes |
 | review posted, a critical or major point is open, or the reviewer requests changes | `changes` |
 | review posted, nothing blocking, every condition holds | `ready` |
 | review posted, nothing blocking, a condition is missing | `waiting` |
 | merged or closed | `done`, only when a state label of the sets is on the pull request |
 
-One state label at a time: setting one takes off the others of all sets; every other label stays as it is. A review that was not posted (superseded, paused, over budget, broken, already there from another run) changes no label. Nothing here merges. A label set by hand stays until the next push, review or close. The labels are read again right before they are written, so a label added or a close during a wait is respected. A draft is never touched, not even on a push or a close, so a draft that had `ready` keeps it.
+One state label at a time: setting one takes off the others of all sets; every other label stays as it is. A review that was not posted (superseded, paused, over budget, broken, already there from another run) changes no label. Nothing here merges. A label set by hand stays until the next push, review or close, and a hand-set `ready` goes off when the head was not reviewed. The labels are read again right before they are written, so a label added or a close during a wait is respected: when they changed, the plan is made again, up to 3 times, and if they still keep changing only the ready labels come off (when the event drops ready). Label names are compared without regard to case, and a label is removed by the spelling the pull request has. After the wait and again right before ready is written, the review job reads the pull request, its reviews and the conflict state again; a missing condition then gives `waiting`, and a draft or closed pull request gets nothing, no label and no check. A draft is never touched, not even on a push or a close, so a draft that had `ready` keeps it.
 
 **Conditions for ready,** all on the reviewed head, read after the review is posted:
 - the score is at least `score` (no score: does not hold);
 - no critical or major point is open, and `checked.json` says fully checked with no check of the evidence failed as new;
 - nobody else's latest review requests changes (the reviewer's own earlier request does not count);
 - GitHub says there is no conflict (unknown: asked again a few times, then it does not hold);
-- every check run and commit status on the head is finished and is success, neutral or skipped, no check suite waits for approval (`action_required`), and each name in `checks` is there and succeeded;
-- when a changed file is under `approval.paths`, somebody with one of the `approval.roles` or `approval.logins`, not the author, has approved this head as their latest review.
+- every check run (the newest of each app and name) and commit status on the head is finished and is success, neutral or skipped, leaving out the runs of this plugin's own workflows (`pr-review.yml`, `pr-review-labels.yml`, `pr-review-reply.yml`, `pr-review-fix.yml`) except the names in `checks`, no check suite waits for approval (`action_required`), and each name in `checks` is there and succeeded;
+- when a changed file (a renamed file counts under both its names) is under `approval.paths`, somebody with one of the `approval.roles` or `approval.logins`, not the author, has approved this head as their latest review.
 
 Left out of the checks: the jobs of this workflow run, the check "PR review" and the check "PR review state". When only unfinished checks are missing, the job waits up to `waitMinutes`, asking every 30 seconds. More than 1000 check runs, changed files or reviews: does not hold.
+
+**Where the files are read.** `labels.json` and `areas.json` come from the folder in the repository variable `PR_REVIEW_CRITERIA_DIR` (default `.worca/pr-review`). It must be a plain relative folder (no `..`, at most 200 characters); anything else is refused with an error and nothing is changed.
 
 **The check "PR review state"** is on the head, written by the workflow's own token: the title is "Ready", "Waiting for review" or "Changes requested". The summary names the commit, the time (UTC), each condition that is missing in plain words, and each label that the repository does not have. It is `success` for ready and `neutral` otherwise, so it never blocks a merge.
 

@@ -25,7 +25,7 @@ permissions: {}
 
 # Why: a workflow_run event carries the pull request number only in the fix run's title, so both events share that title as the key.
 concurrency:
-  group: "pr-review-${{ (vars.PR_REVIEW_IMAGE != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || (github.event.action == 'synchronize' && vars.PR_REVIEW_RECHECK_LIMIT != '0' && vars.PR_REVIEW_RECHECK_TOTAL != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && vars.PR_REVIEW_RECHECK_LIMIT != '0' && vars.PR_REVIEW_RECHECK_TOTAL != '0'))) && (github.event_name == 'workflow_run' && github.event.workflow_run.display_title || format('Fix conflicts of PR #{0}', github.event.pull_request.number)) || github.run_id }}"
+  group: "pr-review-${{ (vars.PR_REVIEW_IMAGE != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || (github.event.action == 'synchronize' && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0'))) && (github.event_name == 'workflow_run' && github.event.workflow_run.display_title || format('Fix conflicts of PR #{0}', github.event.pull_request.number)) || github.run_id }}"
   # Why: a fix run's success waits behind a running review and never cancels it; only a push or a label cancels.
   cancel-in-progress: ${{ github.event_name != 'workflow_run' }}
 
@@ -34,7 +34,7 @@ jobs:
     name: Decide
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ vars.PR_REVIEW_IMAGE != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || (github.event.action == 'synchronize' && vars.PR_REVIEW_RECHECK_LIMIT != '0' && vars.PR_REVIEW_RECHECK_TOTAL != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && vars.PR_REVIEW_RECHECK_LIMIT != '0' && vars.PR_REVIEW_RECHECK_TOTAL != '0')) }}
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || (github.event.action == 'synchronize' && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) }}
     permissions:
       actions: read
       contents: read
@@ -57,11 +57,15 @@ jobs:
       facts-id: ${{ steps.facts.outputs.artifact-id }}
     env:
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_CRITERIA_DIR: ${{ vars.PR_REVIEW_CRITERIA_DIR || '.worca/pr-review' }}
     steps:
       - name: Check the pin
         run: |
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
+          fi
+          if ! printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$' || printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Fq '..'; then
+            echo "PR review: PR_REVIEW_CRITERIA_DIR must be a plain relative folder"; exit 1
           fi
 
       - name: Check out the plugin CI scripts
@@ -613,11 +617,15 @@ jobs:
       actions: read
     env:
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_CRITERIA_DIR: ${{ vars.PR_REVIEW_CRITERIA_DIR || '.worca/pr-review' }}
     steps:
       - name: Check the pin
         run: |
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
+          fi
+          if ! printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$' || printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Fq '..'; then
+            echo "PR review: PR_REVIEW_CRITERIA_DIR must be a plain relative folder"; exit 1
           fi
 
       - name: Check out the plugin CI scripts

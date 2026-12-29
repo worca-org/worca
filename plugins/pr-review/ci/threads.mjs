@@ -195,7 +195,11 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
     },
     async checkRuns({ repo, sha }) {
       const r = await listPaged(`/repos/${repo}/commits/${sha}/check-runs?filter=latest`, 'reading the check runs', { key: 'check_runs' });
-      return { over: r.over, items: r.items.map((c) => ({ id: c.id, name: String(c.name ?? ''), status: String(c.status ?? ''), conclusion: c.conclusion ?? null })) };
+      return { over: r.over, items: r.items.map((c) => ({ id: c.id, name: String(c.name ?? ''), status: String(c.status ?? ''), conclusion: c.conclusion ?? null, app: c.app?.id ?? null, suite: c.check_suite?.id ?? null })) };
+    },
+    async workflowRuns({ repo, sha }) {
+      const r = await listPaged(`/repos/${repo}/actions/runs?head_sha=${encodeURIComponent(sha)}`, 'reading the workflow runs', { key: 'workflow_runs' });
+      return { over: r.over, items: r.items.map((w) => ({ id: w.id, path: String(w.path ?? ''), suite: w.check_suite_id ?? null })) };
     },
     async combinedStatus({ repo, sha }) {
       const r = await listPaged(`/repos/${repo}/commits/${sha}/status`, 'reading the commit statuses', { key: 'statuses' });
@@ -207,7 +211,7 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
     },
     async pullFiles({ repo, number }) {
       const r = await listPaged(`/repos/${repo}/pulls/${number}/files`, 'reading the changed files');
-      return { over: r.over, items: r.items.map((f) => String(f.filename ?? '')) };
+      return { over: r.over, items: r.items.flatMap((f) => [String(f.filename ?? ''), ...(f.previous_filename ? [String(f.previous_filename)] : [])]) };
     },
     async issueEvents({ repo, number }) {
       const r = await listPaged(`/repos/${repo}/issues/${number}/events`, 'reading the label events');

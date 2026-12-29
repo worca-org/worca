@@ -25,6 +25,7 @@ export function normalizeSeverity(value) {
 
 export function hasBlocking(review) {
   if (review?.recheck === true) return true;
+  if (review?.verdict === 'request_changes' && Number.isInteger(review.openBefore) && review.openBefore >= 1) return true;
   if (!review || !Array.isArray(review.issues)) return false;
   return review.issues.some((i) => BLOCKING.has(normalizeSeverity(i?.severity)));
 }

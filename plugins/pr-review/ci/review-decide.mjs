@@ -6,8 +6,8 @@ import { createApi, readZipEntry, BudgetReadError } from './budget.mjs';
 import { parsePoints, earlierFrom, parseEarlier } from '../gate/earlier.mjs';
 import { githubClient } from './threads.mjs';
 import { permissionOf } from './fix-decide.mjs';
-import { LABELS_PATH, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
-import { setOf, needsRole, quietOf } from './labels.mjs';
+import { criteriaDirOf, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
+import { setOf, needsRole, quietOf, quietFacts } from './labels.mjs';
 
 export const STATE_PREFIX = 'pr-review-state-';
 export const MAX_STATE_BYTES = 1024 * 1024;
@@ -156,7 +156,7 @@ export async function labelledSince({ api, repo, number, label, sinceMs }) {
 }
 
 export function pauseText({ which, limit, total, label, startAll, labelOn }) {
-  const first = which === 'inRow' ? `Paused after ${limit} rechecks.` : `Paused after ${total} reviews started by new commits.`;
+  const first = which === 'inRow' ? `Paused after ${limit} ${limit === 1 ? 'recheck' : 'rechecks'}.` : `Paused after ${total} ${total === 1 ? 'review' : 'reviews'} started by new commits.`;
   const second = startAll && !labelOn ? `Set the label ${label} for a new review.` : `Take the label ${label} off and set it again for a new review.`;
   return `${first} ${second}`;
 }
@@ -217,8 +217,8 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
 export const PAUSE_TITLE = 'Review paused';
 export const QUIET_TITLE = 'Left to a maintainer';
 
-export async function quietCheck({ client, fetch, base, token, repo, pr, label }) {
-  const file = await client.fileAt({ repo, path: LABELS_PATH, ref: String(pr.base?.ref ?? '') });
+export async function quietCheck({ client, fetch, base, token, repo, pr, label, dir = criteriaDirOf({}).dir }) {
+  const file = await client.fileAt({ repo, path: labelsPathOf(dir), ref: String(pr.base?.ref ?? '') });
   if (!file) return { quiet: false };
   const parsed = file.size > MAX_LABELS_BYTES ? { ok: false, error: 'labels.json: larger than 64 KiB' } : parseLabelsText(file.text);
   if (!parsed.ok) throw new Error(parsed.error);
@@ -228,11 +228,7 @@ export async function quietCheck({ client, fetch, base, token, repo, pr, label }
   const author = String(pr.user?.login ?? '');
   const set = setOf(config, { author, role: needsRole(config, author) ? await roleOf(author) : '' });
   if (!set || set.others !== true) return { quiet: false };
-  const reviews = await client.reviews({ repo, number: pr.number });
-  const comments = await client.issueComments({ repo, number: pr.number });
-  const events = (await client.issueEvents({ repo, number: pr.number })).items;
-  const labelSetter = events.filter((e) => e.event === 'labeled' && e.label === label).at(-1)?.actor ?? null;
-  const people = [...reviews.map((r) => r.user), ...comments.map((c) => c.user)].filter((u) => u.type !== 'Bot' && !u.login.endsWith('[bot]')).map((u) => u.login);
+  const { people, labelSetter } = await quietFacts({ api: client, repo, number: pr.number, label });
   const { quiet } = await quietOf({ config, set, author, labelSetter, people, roleOf });
   if (!quiet) return { quiet: false };
   return { quiet: true, text: `A maintainer has already reviewed or commented on this pull request, so the review is left to them. Setting the label ${label} again asks for a review, unless another maintainer is already on it.` };
@@ -299,7 +295,9 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
   if (d.go && !d.fork) {
     try {
       const base = env.GITHUB_API_URL || 'https://api.github.com';
-      quiet = await quietCheck({ client: githubClient({ fetch, apiUrl: base, token: env.GH_TOKEN }), fetch, base, token: env.GH_TOKEN, repo, pr, label: settings.label });
+      const dir = criteriaDirOf(env);
+      if (!dir.ok) throw new Error(dir.error);
+      quiet = await quietCheck({ client: githubClient({ fetch, apiUrl: base, token: env.GH_TOKEN }), fetch, base, token: env.GH_TOKEN, repo, pr, label: settings.label, dir: dir.dir });
     } catch (e) {
       say(`::warning::PR review: the state label settings could not be read (${one(e?.message ?? e, 200)})`);
     }

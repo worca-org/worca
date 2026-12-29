@@ -203,6 +203,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
       verdict,
       ...checked,
       ...(s.score === null ? {} : { score: s.score }),
+      ...(rechecking ? { openBefore: decided.filter((p) => (p.status === 'open' || p.status === 'partly') && (p.severity === 'critical' || p.severity === 'major')).length } : {}),
     },
   };
 }

@@ -160,6 +160,7 @@ export function readPipelineExtras(pipelineId) {
       ...(Array.isArray(v.checklist) ? { checklist: v.checklist } : {}),
       ...(v.verdict === 'comment' || v.verdict === 'request_changes' ? { verdict: v.verdict } : {}),
       ...(Number.isFinite(v.score) ? { score: v.score } : {}),
+      ...(Number.isInteger(v.openBefore) && v.openBefore >= 0 ? { openBefore: v.openBefore } : {}),
     };
   });
   const awayAnswers = readNightDecisions(pipelineId);

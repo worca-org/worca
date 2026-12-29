@@ -213,7 +213,9 @@ export function normalizeReview(data) {
     else issues.push(issue);
   }
   const word = asString(data.verdict).trim().toLowerCase().replace(/[\s-]+/g, '_');
-  if (REJECT_VERDICTS.has(word) && !issues.some((i) => BLOCKING.has(i.severity))) {
+  const openBefore = Number.isInteger(data.openBefore) && data.openBefore >= 0 ? data.openBefore : null;
+  const backed = word === 'request_changes' && openBefore !== null && openBefore >= 1;
+  if (REJECT_VERDICTS.has(word) && !backed && !issues.some((i) => BLOCKING.has(i.severity))) {
     issues.push({ severity: 'major', title: `Verdict "${asString(data.verdict).trim()}" with no blocking issue listed`,
       detail: asString(data.summary).trim(), location: '' });
   }
@@ -227,7 +229,8 @@ export function normalizeReview(data) {
   return { issues, summary: asString(data.summary).trim(),
     ...(stopped ? { stopped } : {}),
     ...(fixed.length ? { fixed } : {}), ...(checklist ? { checklist } : {}), ...(closed.length ? { closed } : {}),
-    ...(verdictWord ? { verdict: verdictWord } : {}), ...(score !== null ? { score } : {}) };
+    ...(verdictWord ? { verdict: verdictWord } : {}), ...(score !== null ? { score } : {}),
+    ...(openBefore !== null ? { openBefore } : {}) };
 }
 
 function normalizeIssueList(list, withStatus = false) {
