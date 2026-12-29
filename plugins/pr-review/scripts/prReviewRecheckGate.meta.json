@@ -2,7 +2,7 @@
   "key": "prReviewRecheckGate",
   "metaVersion": 2,
   "displayName": "PR review recheck gate",
-  "description": "Like the PR review gate. When an earlier review folder is named, it reads only what changed since then and lists the earlier points.",
+  "description": "Like the PR review gate. When an earlier review folder is named, it reads what changed since then, or the whole pull request when the folder says so, and lists the earlier points.",
   "runtime": "node",
   "file": "pr-review-gate.mjs",
   "timeoutMs": 120000,

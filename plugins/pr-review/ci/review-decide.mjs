@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createApi, readZipEntry, BudgetReadError } from './budget.mjs';
-import { LIMITS, parsePoints, earlierFrom, parseEarlier } from '../gate/earlier.mjs';
+import { LIMITS, parsePoints, earlierFrom, parseEarlier, isUnread, unreadFrom } from '../gate/earlier.mjs';
 import { pointOf } from '../reply/thread.mjs';
 import { githubClient } from './threads.mjs';
 import { permissionOf } from './fix-decide.mjs';
@@ -11,7 +11,7 @@ import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText }
 import { setOf, needsRole, quietOf, quietFacts } from './labels.mjs';
 
 export const STATE_PREFIX = 'pr-review-state-';
-export const MAX_STATE_BYTES = 1024 * 1024;
+export const MAX_STATE_BYTES = 2 * 1024 * 1024;
 export const STATE_RETENTION_DAYS = 45;
 export const FIX_TITLE = /^Fix conflicts of PR #([1-9][0-9]{0,9})$/;
 
@@ -21,7 +21,8 @@ const WHOLE = /^(0|[1-9][0-9]?|100)$/;
 const SHA = /^[0-9a-f]{40}$/;
 const BASE_REF = /^[A-Za-z0-9._/-]{1,200}$/;
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(\[bot\])?$/;
-const STATE_KEYS = ['version', 'number', 'head', 'mode', 'inRow', 'total', 'points'];
+const OLD_STATE_KEYS = ['version', 'number', 'head', 'mode', 'inRow', 'total', 'points'];
+const STATE_KEYS = [...OLD_STATE_KEYS, 'base', 'unread', 'nextFull'];
 const MAX_FOREIGN = 30;
 const STATE_PAGES = 10;
 const DAY_MS = 86400000;
@@ -50,6 +51,7 @@ export function startOf(event, { eventName, repo, label }) {
     if (action === 'labeled') return event?.label?.name === label ? { kind: 'full', action, number, eventHead, fix: false } : { skip: 'other-label' };
     if (action === 'opened' || action === 'ready_for_review') return { kind: 'full', action, number, eventHead, fix: false };
     if (action === 'synchronize') return { kind: 'push', action, number, eventHead, fix: false };
+    if (action === 'edited') return event?.changes?.base ? { kind: 'push', action, number, eventHead, fix: false } : { skip: 'same-base' };
     return { skip: 'other-action' };
   }
   if (eventName === 'workflow_run') {
@@ -66,24 +68,30 @@ export function startOf(event, { eventName, repo, label }) {
 
 export function parseState(text) {
   const raw = String(text ?? '');
-  if (Buffer.byteLength(raw) > MAX_STATE_BYTES) return { ok: false, error: 'state.json is larger than 1 MiB' };
+  if (Buffer.byteLength(raw) > MAX_STATE_BYTES) return { ok: false, error: 'state.json is larger than 2 MiB' };
   let s;
   try { s = JSON.parse(raw); } catch { return { ok: false, error: 'state.json is not valid JSON' }; }
   const fail = (error) => ({ ok: false, error });
   if (!s || typeof s !== 'object' || Array.isArray(s)) return fail('state.json is not a JSON object');
   const keys = Object.keys(s).filter((k) => k !== 'login');
   if ('login' in s && !(typeof s.login === 'string' && LOGIN.test(s.login))) return fail('state.json: "login" is not a login');
-  if (keys.length !== STATE_KEYS.length || !STATE_KEYS.every((k) => k in s)) return fail(`state.json: the keys are not ${STATE_KEYS.join(', ')}`);
-  if (s.version !== 1) return fail('state.json: "version" must be 1');
+  if (s.version !== 1 && s.version !== 2) return fail('state.json: "version" must be 1 or 2');
+  const wanted = s.version === 1 ? OLD_STATE_KEYS : STATE_KEYS;
+  if (keys.length !== wanted.length || !wanted.every((k) => k in s)) return fail(`state.json: the keys are not ${wanted.join(', ')}`);
   if (!Number.isInteger(s.number) || s.number < 1) return fail('state.json: "number" is not a positive integer');
   if (typeof s.head !== 'string' || !SHA.test(s.head)) return fail('state.json: "head" is not a 40-character commit id');
   if (s.mode !== 'full' && s.mode !== 'recheck') return fail('state.json: "mode" is not full or recheck');
   for (const k of ['inRow', 'total']) if (!Number.isInteger(s[k]) || s[k] < 0 || s[k] > 1000) return fail(`state.json: "${k}" is not a number from 0 to 1000`);
+  if (s.version === 2) {
+    if (s.base !== null && !(typeof s.base === 'string' && BASE_REF.test(s.base))) return fail('state.json: "base" is not null or a branch name');
+    if (!isUnread(s.unread)) return fail('state.json: "unread" is not a list of files that were not read');
+    if (typeof s.nextFull !== 'boolean') return fail('state.json: "nextFull" is not true or false');
+  }
   if (s.points !== null) {
     const p = parsePoints(JSON.stringify(s.points));
     if (!p.ok || s.points.head !== s.head) return fail('state.json: "points" is not a valid points file for this head');
   }
-  return { ok: true, state: s };
+  return { ok: true, state: s.version === 2 ? s : { ...s, base: null, unread: unreadFrom([]), nextFull: true } };
 }
 
 const isGone = (e) => !(e instanceof BudgetReadError) || e.status === 404 || e.status === 410;
@@ -209,7 +217,14 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
     if (inRow >= settings.limit) return text('inRow');
     return total >= settings.total ? text('total') : '';
   };
-  if (start.kind === 'full') return { ...base, go: true, mode: 'full', inRow: 0, total: 0, note: noteFor(0, 0), why: 'a review was asked for' };
+  const judges = !settings.ownWorkflow || settings.recheckWorkflow;
+  const handOn = (whole) => {
+    if (!state?.points || !judges) return null;
+    const earlier = { version: 1, number: state.number, head: state.head, points: earlierFrom(state.points), whole, unread: whole ? unreadFrom([]) : state.unread };
+    return (whole && !earlier.points.length) || !parseEarlier(JSON.stringify(earlier)).ok ? null : earlier;
+  };
+  if (start.kind === 'full') return { ...base, go: true, mode: 'full', inRow: 0, total: 0, earlier: handOn(true), note: noteFor(0, 0), why: 'a review was asked for' };
+  if (start.action === 'edited' && state && state.head === pr.head.sha && state.base === pr.base?.ref) return { ...base, go: false, mode: 'full', inRow: 0, total: 0, why: 'the stored review has this head and this base branch' };
   if (start.fix && state && state.head === pr.head.sha) return { ...base, go: false, mode: 'full', inRow: 0, total: 0, why: 'the fix pushed nothing' };
   const was = state ?? { inRow: 0, total: 0 };
   const which = was.inRow >= settings.limit ? 'inRow' : was.total >= settings.total ? 'total' : null;
@@ -220,10 +235,11 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
   const total = was.total + 1;
   let reason = 'there is no stored result';
   if (state) {
-    if (settings.ownWorkflow && !settings.recheckWorkflow) reason = 'PR_REVIEW_WORKFLOW is set without PR_REVIEW_RECHECK_WORKFLOW';
+    if (!judges) reason = 'PR_REVIEW_WORKFLOW is set without PR_REVIEW_RECHECK_WORKFLOW';
     else {
-      const earlier = state.points === null ? null : { version: 1, number: state.number, head: state.head, points: earlierFrom(state.points) };
-      if (!earlier || !parseEarlier(JSON.stringify(earlier)).ok) reason = 'the last review was held, or its points cannot be used';
+      const earlier = handOn(false);
+      if (!earlier || state.nextFull) reason = 'the last review was held, or its stored result does not hold all a recheck needs';
+      else if (state.base !== pr.base?.ref) reason = 'the base branch changed';
       else if (ahead !== true) reason = 'the stored review is not an ancestor of the new head (a rebase or a force push)';
       else {
         const inRow = was.inRow + 1;
@@ -231,7 +247,7 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
       }
     }
   }
-  return { ...base, go: true, mode: 'full', inRow: 0, total, note: noteFor(0, total), why: `new commits, a full review (${reason})` };
+  return { ...base, go: true, mode: 'full', inRow: 0, total, earlier: handOn(true), note: noteFor(0, total), why: `${start.action === 'edited' ? 'a new base branch' : 'new commits'}, a full review (${reason})` };
 }
 
 export function answersOf(threads, id, login) {
@@ -300,7 +316,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
     const attempt = env.GITHUB_RUN_ATTEMPT ?? '';
     const rerun = /^[1-9][0-9]*$/.test(attempt) && Number(attempt) > 1;
     const push = pre.pass && start.kind === 'push';
-    if ((rerun && pre.pass) || push) {
+    if (pre.pass) {
       state = await findState({ api, repo, number: start.number, nowMs: now() });
       if (rerun && state?.runId === Number(env.GITHUB_RUN_ID) && state.head === pr.head?.sha) return stop(0, 'PR review: no review: this run already posted its review');
     }
@@ -357,7 +373,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
   const valid = SHA.test(head) && BASE_REF.test(baseRef) && !baseRef.startsWith('-') && LOGIN.test(author);
   const go = d.go && valid && !quiet.quiet;
   Object.assign(out, {
-    go: String(go), mode: d.mode, number: String(pr.number ?? ''), url: one(pr.html_url), head: SHA.test(head) ? head : '',
+    go: String(go), mode: d.mode, judge: String(d.earlier?.whole === true), number: String(pr.number ?? ''), url: one(pr.html_url), head: SHA.test(head) ? head : '',
     'base-ref': BASE_REF.test(baseRef) && !baseRef.startsWith('-') ? baseRef : '', title: one(pr.title, 300), author: LOGIN.test(author) ? author : '',
     fork: String(Boolean(d.fork)), held: one(quiet.quiet ? quiet.text : d.held), 'held-title': quiet.quiet ? QUIET_TITLE : d.held ? PAUSE_TITLE : '', note: one(d.note), next: one(nextSentence({ settings, inRow: d.inRow, total: d.total })), 'in-row': String(d.inRow), total: String(d.total),
   });

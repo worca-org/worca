@@ -522,11 +522,20 @@ A recheck looks at a pull request again after new commits. It is the workflow `w
 What a recheck reads. The task text names an earlier review folder with the line `Earlier review folder: ` and the
 folder in backticks, after the review sentence (the CI task script writes it with `--earlier-dir`). The folder is an
 absolute path outside the checkout and holds `earlier.json`: the earlier head, and the open or partly fixed points with
-their answers from the thread. The gate refuses a missing or broken file, and an earlier head that is not an ancestor of
+their answers from the thread, and the files the earlier review could not read. The gate refuses a missing or broken file, and an earlier head that is not an ancestor of
 the head now (a rebase or a force push). The reviewers read only the files of the pull request that changed since the
 earlier head, and the gate lists each earlier point with the code at its place now. The live check, the browser checks and
 the links out stay for the whole pull request. A recheck is never skipped for its size or for docs only: with nothing new to
 read, no reviewer is needed.
+
+What an earlier review could not read. When the diff was cut, a file was left out or shown as binary, the review remembers
+those files (up to 200 names, and a count of the rest). A recheck names them under "Not checked" and stays "not fully checked" until
+a review has read them: a file counts as read when it changed again and its whole diff was handed over, and it is dropped when the pull request
+no longer changes it.
+
+A full review with earlier points. With `"whole": true` in `earlier.json` the same workflow reads the whole pull request again:
+every reviewer a full review needs joins, the earlier head may be gone, and `prReviewUpdate` only judges the earlier points. The
+skip rule for a change that is too large holds here, as in every full review. The comment comes from `recheck.md`.
 
 Who looks at what. One reviewer, `prReviewUpdate`, judges every earlier point against the whole new head (fixed, partly
 fixed, still open or taken back). It also reads the changes since the earlier review through the core and tests lens and
@@ -605,7 +614,7 @@ The triggers are `pull_request_target` and, for the conflict fix, `workflow_run`
 
 Opening a pull request starts nothing, so one opened with the label is reviewed once. With `all`, opening a pull
 request and making it ready for review also start a review, as the label does. Any other value acts as `label`. A new
-push starts a recheck or a full review as [Rechecks after new commits](#rechecks-after-new-commits) says. Reopening starts nothing.
+push or a new base branch starts a recheck or a full review as [Rechecks after new commits](#rechecks-after-new-commits) says. Reopening, and an edit of the title or the text, start nothing.
 
 A newer triggering event cancels the older review of the same pull request. An event that starts no review never does.
 
@@ -627,7 +636,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_START` | `label` | `label` or `all`: what starts a review (see Events). |
 | `PR_REVIEW_RECHECK_LIMIT` | `5` | The most rechecks in a row after new commits. `0` turns rechecks off. A whole number from 0 to 100. |
 | `PR_REVIEW_RECHECK_TOTAL` | `15` | The most reviews that new commits start for one pull request. `0` turns them off. A whole number from 0 to 100. |
-| `PR_REVIEW_RECHECK_WORKFLOW` | `wfp_pr-review_recheck` | The workflow a recheck runs. When `PR_REVIEW_WORKFLOW` is set and this is not, every push is a full review. |
+| `PR_REVIEW_RECHECK_WORKFLOW` | `wfp_pr-review_recheck` | The workflow for a recheck, and for a full review with open earlier points. When `PR_REVIEW_WORKFLOW` is set and this is not, every push is a full review that stands alone: no earlier point is handed on. |
 | `PR_REVIEW_COMMENT_ONLY` | not set | `true` posts a verdict that asks for changes as a comment, and the check ends `Reviewed`. |
 | `PR_REVIEW_COST_LIMIT_USD` | `5` | The most one review may cost. |
 | `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. A value that is not an amount stops the Budget job with "… is not a valid amount. No review was started." |
@@ -658,7 +667,7 @@ and shipped in a plugin of its own.
 
 When the cost limit is reached the run stops and the check ends neutral.
 
-`export-verdict.mjs` also writes `checked.json` (`notFullyChecked`, `reasons` and `state` of the last verdict's cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`.
+`export-verdict.mjs` also writes `checked.json` (`notFullyChecked`, `reasons`, `unread` and `state` of the last verdict's cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`.
 
 The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-reply.yml` and `pr-review-fix.yml` together; a workflow file the repository does not have counts nothing. The Review job and the reply workflow's Answer job record what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped, the budget held it back, or it comes from a fork; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. The deciding job uploads a tally (`pr-review-budget-tally`, kept 45 days) of every finished run attempt with its cost or "not known". The next decision uses the newest tally that job itself wrote, at most three are tried, and reads only the runs it does not hold, so a decision makes a few calls plus about three per newly finished run; `GITHUB_TOKEN` allows 1000 calls an hour. When GitHub's API rate limit is reached, no review starts and the check names the limit and when it opens. Reply runs count too, so the reply workflow checks the budget only when a reply is due. A decision from a workflow file not named `pr-review.yml`, `pr-review-reply.yml` or `pr-review-fix.yml` stops with a sentence that names it. A waiting reply or fix run counts 0; a reply thread whose run never started counts 0, an unknown one at the cost limit. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
 
@@ -694,14 +703,15 @@ An outage never fails the check.
 ### Rechecks after new commits
 
 New commits start a review without the label being added again, as long as the switch is on: the pull request carries the
-label, or `PR_REVIEW_START` is `all`. Two things start one: a person's push (`synchronize`), and a successful run of
+label, or `PR_REVIEW_START` is `all`. Three things start one: a person's push (`synchronize`), a new base branch (`edited`, always a full review), and a successful run of
 `PR review: fix conflicts` (a `workflow_run` event, because a push made with the fix workflow's own token starts no other
 workflow). A fix run starts a review only when its `Push` job succeeded; a fix that pushed nothing starts none. A fix run waits behind a running review and never cancels it. Every push to a pull request creates a run of this workflow, so the Budget job lists them all. Drafts and forks start nothing. Nothing polls and nothing is scheduled.
 
 **Which review.** The "Is a review needed?" job reads the pull request and the stored result of the last posted review. When that review
-is an ancestor of the new head, the push is a recheck: the workflow `PR_REVIEW_RECHECK_WORKFLOW` looks only at what changed
-and at the earlier points. A rebase or a force push, a missing, expired or broken stored result, or an earlier review without
-points is a full review, and the log of the "Is a review needed?" job says which of these it was. A label, opening or ready for review is always a full review and starts the counters again. When a run is run again after its review was posted, Decide finds the stored result of that run for the live head and starts nothing ("this run already posted its review"). When the stored result is gone (GitHub removes the files of a run when all its jobs are run again), Decide reads the reviews of the pull request: a review by a bot with Worca's stamp for the live head and the key `GITHUB_RUN_ID` means the same, and a reviews read that fails stops the run. The Post job answers only the recheck points and dismisses nothing while the review it posted still requests changes. Decide looks through at most 30 artifacts of the pull request that came from elsewhere; past that it fails with a sentence instead of guessing.
+is an ancestor of the new head and was made against the same base branch, the push is a recheck: the workflow `PR_REVIEW_RECHECK_WORKFLOW` looks only at what changed
+and at the earlier points. A rebase or a force push, another base branch, a missing, expired or broken stored result, a result stored by an older version of the plugin, or an earlier review that was held or left no
+points is a full review, and the log of the "Is a review needed?" job says which of these it was. A label, opening or ready for review is always a full review and starts the counters again. A full review of a pull request whose stored result has open points gets those points too: it runs the workflow `PR_REVIEW_RECHECK_WORKFLOW` over the whole
+pull request, and each earlier point is judged as fixed, partly fixed, still open or taken back. That adds one reviewer to its cost. When a run is run again after its review was posted, Decide finds the stored result of that run for the live head and starts nothing ("this run already posted its review"). When the stored result is gone (GitHub removes the files of a run when all its jobs are run again), Decide reads the reviews of the pull request: a review by a bot with Worca's stamp for the live head and the key `GITHUB_RUN_ID` means the same, and a reviews read that fails stops the run. The Post job answers only the recheck points and dismisses nothing while the review it posted still requests changes. Decide looks through at most 30 artifacts of the pull request that came from elsewhere; past that it fails with a sentence instead of guessing.
 
 **Two limits.** `PR_REVIEW_RECHECK_LIMIT` rechecks in a row, and `PR_REVIEW_RECHECK_TOTAL` reviews started by new commits
 in all. The last update says so in its summary: "Paused after 5 rechecks. Take the label worca-review off and set it again
@@ -713,14 +723,14 @@ a full review and the counters from zero. With `all` and no label on the pull re
 **What Post answers.** After a posted review, the Post job answers the earlier points in their own threads: a fixed point
 gets one reply ("Fixed in `1a2b3c4`. Thanks!") and its thread is collapsed as resolved, a withdrawn point gets one reply ("You're right, I take this back." and the reason) and is collapsed as
 outdated. Points that are still open stay as they are. After a full review, the earlier review's thread comments are collapsed as
-outdated. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. It stays when the new
-review was held, and after a full review also when the diff was cut or the result could not be read, since then not everything was checked. A review that asks for changes also tells a
+outdated, except those of the earlier points it was given. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. It stays when the new
+review was held, when part of the diff was not read, now or in an earlier review, when the result could not be read, and while an earlier critical or major point has no judgement. A review that asks for changes also tells a
 maintainer how to dismiss it by hand before a new review. Only the reviewer's own comments and reviews are touched. If GitHub
 refuses the dismissal, the Post review job says so in its log and in its summary, and the changes stay requested until a
 maintainer dismisses the review. A repeat of the job answers nothing twice.
 
-**The stored result.** The Post job stores `pr-review-state-N` (N is the pull request number), kept 45 days: the head, the
-counters, the points of the review and the account that posted it (a recheck reads answers only from its threads), only for a review that is on GitHub. A review that was cancelled before it posted stores
+**The stored result.** The Post job stores `pr-review-state-N` (N is the pull request number), kept 45 days: the head, the base branch, the
+counters, the points of the review (also the earlier ones a held review did not judge), the files that were not read and the account that posted it (a recheck reads answers only from its threads), only for a review that is on GitHub. A review that was cancelled before it posted stores
 nothing, so the next push is compared with the last posted review. Only a result made by a Post review job of `pr-review.yml`
 in this repository counts.
 
@@ -840,7 +850,7 @@ and nothing else changes. A file that cannot be used is named in the run (`::err
 | What happens | Label |
 |---|---|
 | opened, reopened, ready for review; the review label is set | `waiting` (for `from: asked` only once a review was asked for) |
-| new commits | the `ready` label goes at once, whether or not a review starts (for `from: asked` only once a review was asked for); `waiting` as above |
+| new commits, or a new base branch | the `ready` label goes at once, whether or not a review starts (for `from: asked` only once a review was asked for); `waiting` as above |
 | any event but close, on a head this reviewer has not reviewed (no review of its own with the Worca stamp on that commit) | the `ready` label goes (for `from: asked` only once a review was asked for) |
 | review posted, a critical or major point is open, the reviewer requests changes, or GitHub says there is a conflict | `changes` |
 | review posted, nothing blocking, every condition holds | `ready` |

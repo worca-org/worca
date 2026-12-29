@@ -112,7 +112,7 @@ Repository variables and secrets, set in the repository settings. Only the three
 | `PR_REVIEW_START` | variable | no | `label` | label or all: what starts a review. | `all` |
 | `PR_REVIEW_RECHECK_LIMIT` | variable | no | `5` | The most rechecks in a row after new commits. 0 turns them off. | `3` |
 | `PR_REVIEW_RECHECK_TOTAL` | variable | no | `15` | The most reviews that new commits start for one pull request. 0 turns them off. | `10` |
-| `PR_REVIEW_RECHECK_WORKFLOW` | variable | no | `wfp_pr-review_recheck` | The workflow a recheck runs. | `wfp_pr-review_recheck` |
+| `PR_REVIEW_RECHECK_WORKFLOW` | variable | no | `wfp_pr-review_recheck` | The workflow for a recheck, and for a full review with open earlier points. | `wfp_pr-review_recheck` |
 | `PR_REVIEW_COMMENT_ONLY` | variable | no | not set | true posts a verdict that asks for changes as a comment. | `true` |
 | `PR_REVIEW_COST_LIMIT_USD` | variable | no | `5` | The most one review may cost, in US dollars. | `3` |
 | `PR_REVIEW_MONTHLY_BUDGET_USD` | variable | no | not set | The most all reviews of a calendar month (UTC) may cost. Not set: no budget. | `100` |
@@ -223,7 +223,7 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
 - Add the label `worca-review` to a pull request, or mark a draft that carries it ready for review. The label on a
   draft starts nothing. With `PR_REVIEW_START` set to `all`, an
   opened pull request starts a review too.
-- New commits start a recheck as long as the pull request carries the label (or `PR_REVIEW_START` is `all`).
+- New commits start a recheck as long as the pull request carries the label (or `PR_REVIEW_START` is `all`). A new base branch starts a full review.
   See [Rechecks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#rechecks-after-new-commits).
 - A person who answers a review thread gets an answer in the thread. `PR_REVIEW_REPLIES` set to `false` turns that off. A pull
   request that is already open gets answers only after its next push, or after a close and reopen.

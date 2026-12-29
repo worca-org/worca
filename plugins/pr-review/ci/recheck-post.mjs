@@ -1,10 +1,10 @@
-// Usage: --worca-app DIR --result DIR --repo o/r --number N --head SHA --login L --key K --mode full|recheck --in-row N --total N --state-out DIR [--already true], with GH_TOKEN, GITHUB_API_URL, GITHUB_GRAPHQL_URL and GITHUB_STEP_SUMMARY in the environment.
+// Usage: --worca-app DIR --result DIR --repo o/r --number N --head SHA --login L --key K --mode full|recheck --in-row N --total N --state-out DIR [--base-ref REF] [--earlier DIR] [--already true], with GH_TOKEN, GITHUB_API_URL, GITHUB_GRAPHQL_URL and GITHUB_STEP_SUMMARY in the environment.
 // Exit: 0 done, 1 a GitHub step failed (the job can be run again), 2 a bad argument.
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { githubClient, GithubError } from './threads.mjs';
-import { parsePoints } from '../gate/earlier.mjs';
+import { parsePoints, readEarlierFile, isUnread, unreadFrom } from '../gate/earlier.mjs';
 import { pointOf } from '../reply/thread.mjs';
 import { oneLine } from '../assemble/voice.mjs';
 
@@ -40,8 +40,15 @@ export function readPointsFile(dir, head) {
   } catch { return { ok: false, error: 'points.json could not be read' }; }
 }
 
-export function stateOf({ number, head, mode, inRow, total, points, login }) {
-  return { version: 1, number, head, mode, inRow, total, points, ...(login ? { login } : {}) };
+export function stateOf({ number, head, base, mode, inRow, total, points, unread, held, earlier = [], login }) {
+  const known = new Set((points?.points ?? []).map((p) => p.id));
+  const carried = earlier.filter((p) => held || !known.has(p.id)).map(({ answers, ...p }) => ({ ...p, why: '' }));
+  const own = held ? [] : points?.points ?? [];
+  const list = points || carried.length ? { version: 1, from: points?.from ?? null, head, points: [...carried, ...own].slice(0, 100) } : null;
+  return {
+    version: 2, number, head, base: base || null, mode, inRow, total, points: list,
+    unread: unread ?? unreadFrom([]), nextFull: held || !points || !unread, ...(login ? { login } : {}),
+  };
 }
 
 export function hasBlocking(points) {
@@ -55,19 +62,18 @@ export function verdictOf(dir) {
   } catch { return null; }
 }
 
-export function reasonsOf(dir) {
+export function checkedOf(dir) {
   try {
     const file = join(dir, 'checked.json');
-    if (statSync(file).size > MAX_POINTS_BYTES) return [];
-    const reasons = JSON.parse(readFileSync(file, 'utf8'))?.reasons;
-    return Array.isArray(reasons) ? reasons : [];
-  } catch { return []; }
+    const value = statSync(file).size > MAX_POINTS_BYTES ? null : JSON.parse(readFileSync(file, 'utf8'));
+    return { reasons: Array.isArray(value?.reasons) ? value.reasons : [], unread: isUnread(value?.unread) ? value.unread : null };
+  } catch { return { reasons: [], unread: null }; }
 }
 
-export function planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker, verdict, reasons = [], already = false }) {
+export function planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker, verdict, reasons = [], earlier = [], already = false }) {
   const plan = { replies: [], collapses: [], dismissals: [] };
   const ownRoots = threads.filter((t) => isOwn(t.comments?.[0], login));
-  if (mode === 'recheck' && points) {
+  if (points && (mode === 'recheck' || points.from !== null)) {
     for (const p of points.points.filter((x) => x.status === 'fixed' || x.status === 'withdrawn')) {
       const fixed = p.status === 'fixed';
       const mark = fixed ? FIXED_MARK(p.id) : WITHDRAWN_MARK(p.id);
@@ -83,6 +89,7 @@ export function planActions({ threads, reviews, points, mode, head, login, key, 
     }
   }
   if (mode === 'full' && !already) {
+    const judgedApart = new Set(earlier.map((p) => p.id));
     const current = new Set(reviews.filter((r) => isOwn(r, login)).filter((r) => {
       const s = readStamp(r.body);
       return s && head.startsWith(s.head) && s.key === key;
@@ -90,7 +97,7 @@ export function planActions({ threads, reviews, points, mode, head, login, key, 
     if (current.size) {
       for (const t of ownRoots) {
         const root = t.comments[0];
-        if (pointOf(root.body) && !current.has(root.review_id) && !root.isMinimized) plan.collapses.push({ nodeId: root.nodeId, classifier: 'OUTDATED', rootId: root.id });
+        if (pointOf(root.body) && !judgedApart.has(pointOf(root.body)) && !current.has(root.review_id) && !root.isMinimized) plan.collapses.push({ nodeId: root.nodeId, classifier: 'OUTDATED', rootId: root.id });
       }
     }
   }
@@ -99,8 +106,8 @@ export function planActions({ threads, reviews, points, mode, head, login, key, 
     const s = readStamp(r.body);
     return s && s.key === key && head.startsWith(s.head);
   }) : null;
-  const unread = mode === 'full' ? ['held', 'diff', 'result'] : ['held'];
-  if (points && !unread.some((r) => reasons.includes(r)) && (!already || (posted && posted.state !== 'CHANGES_REQUESTED')) && (verdict === 'request_changes' ? false : verdict ? true : !hasBlocking(points))) {
+  const unjudged = earlier.some((p) => BLOCKING.includes(p.severity) && !points?.points.some((x) => x.id === p.id));
+  if (points && !unjudged && !['held', 'diff', 'result'].some((r) => reasons.includes(r)) && (!already || (posted && posted.state !== 'CHANGES_REQUESTED')) && (verdict === 'request_changes' ? false : verdict ? true : !hasBlocking(points))) {
     plan.dismissals = reviews.filter((r) => isOwn(r, login) && r.state === 'CHANGES_REQUESTED').map((r) => r.id);
   }
   return plan;
@@ -120,6 +127,8 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
   const total = Number(arg(argv, '--total'));
   const stateOut = arg(argv, '--state-out');
   const already = arg(argv, '--already') === 'true';
+  const baseRef = arg(argv, '--base-ref');
+  const earlierDir = arg(argv, '--earlier');
   if (!app || !result || !stateOut || !key || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(repo)) || !Number.isSafeInteger(number) || number < 1
     || !/^[0-9a-f]{40}$/.test(String(head)) || !LOGIN.test(String(login)) || !['full', 'recheck'].includes(mode)
     || !Number.isInteger(inRow) || inRow < 0 || !Number.isInteger(total) || total < 0) {
@@ -130,12 +139,18 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
   const { AUTOMATION_MARKER } = await import(pathToFileURL(join(base, 'src/core/automations.mjs')).href);
   const { readStamp } = await import(pathToFileURL(join(base, 'src/core/automation-reviews.mjs')).href);
 
+  const before = earlierDir ? readEarlierFile(earlierDir) : { ok: true, earlier: { points: [] } };
+  if (!before.ok) {
+    say(`::error::PR review: the earlier points could not be read (${line(before.error)}), so the stored result stays as it was`);
+    return 1;
+  }
+  const earlier = before.earlier.points;
   const pointsRead = readPointsFile(result, head);
   const points = pointsRead.ok ? pointsRead.file : null;
-  const reasons = reasonsOf(result);
+  const { reasons, unread } = checkedOf(result);
   const held = reasons.includes('held');
   mkdirSync(stateOut, { recursive: true });
-  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, mode, inRow, total, points: held ? null : points, login })));
+  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, base: baseRef, mode, inRow, total, points, unread, held, earlier, login })));
   if (held) say('PR review: the review was held, so the next push gets a full review');
   else if (!points) say('PR review: the result holds no points file, so earlier threads keep their state');
 
@@ -159,7 +174,7 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
   if (!(await attempt('reading the review threads', async () => { threads = await client.reviewThreads({ repo, number, withReviewIds: true }); }))) return 1;
   if (!(await attempt('reading the reviews', async () => { reviews = await client.reviews({ repo, number }); }))) return 1;
 
-  const plan = planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker: AUTOMATION_MARKER, verdict: verdictOf(result), reasons, already });
+  const plan = planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker: AUTOMATION_MARKER, verdict: verdictOf(result), reasons, earlier, already });
   const notReplied = new Set();
   for (const r of plan.replies) {
     if (!(await attempt(`posting the reply in thread ${r.rootId}`, () => client.reply({ repo, number, rootId: r.rootId, body: r.body })))) notReplied.add(r.rootId);

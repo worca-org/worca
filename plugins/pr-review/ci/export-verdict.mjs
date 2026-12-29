@@ -5,24 +5,27 @@ import { pathToFileURL } from 'node:url';
 import { outcomeOfRun, pipelineDirOf } from './outcome.mjs';
 import { checkedFrom } from '../gate/evidence.mjs';
 import { STATES } from '../assemble/state.mjs';
+import { isUnread } from '../gate/earlier.mjs';
 
 const MAX_CHECKED_BYTES = 1024 * 1024;
-const UNREAD = { version: 1, notFullyChecked: true, reasons: ['result'], failedNew: null };
+const UNREAD = { version: 1, notFullyChecked: true, reasons: ['result'], failedNew: null, unread: null };
 
 function arg(argv, name) {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
-function failedNewOf(pipelineDir, cycle) {
+function scanOf(pipelineDir, cycle) {
   try {
     const file = join(pipelineDir, `pr-scan-cycle${cycle}.json`);
-    if (statSync(file).size > MAX_CHECKED_BYTES) return null;
-    const counts = JSON.parse(readFileSync(file, 'utf8'))?.evidence?.counts;
-    const { fail, notCompared } = counts ?? {};
-    if (!Number.isInteger(fail) || !Number.isInteger(notCompared) || fail < 0 || notCompared < 0 || fail < notCompared) return null;
-    return fail - notCompared;
+    return statSync(file).size > MAX_CHECKED_BYTES ? null : JSON.parse(readFileSync(file, 'utf8'));
   } catch { return null; }
+}
+
+function failedNewOf(scan) {
+  const { fail, notCompared } = scan?.evidence?.counts ?? {};
+  if (!Number.isInteger(fail) || !Number.isInteger(notCompared) || fail < 0 || notCompared < 0 || fail < notCompared) return null;
+  return fail - notCompared;
 }
 
 function skipRuleOf(pipelineDir) {
@@ -38,7 +41,8 @@ export function readChecked(pipelineDir, cycle) {
     const file = join(pipelineDir, `pr-issues-cycle${cycle}.json`);
     if (statSync(file).size > MAX_CHECKED_BYTES) return UNREAD;
     const issues = JSON.parse(readFileSync(file, 'utf8'));
-    return { version: 1, ...checkedFrom(issues), failedNew: failedNewOf(pipelineDir, cycle), ...(STATES.includes(issues?.state) ? { state: issues.state } : {}) };
+    const scan = scanOf(pipelineDir, cycle);
+    return { version: 1, ...checkedFrom(issues), failedNew: failedNewOf(scan), unread: isUnread(scan?.unread) ? scan.unread : null, ...(STATES.includes(issues?.state) ? { state: issues.state } : {}) };
   } catch { return UNREAD; }
 }
 

@@ -6,7 +6,7 @@ name: PR review labels
 
 on:
   pull_request_target:
-    types: [opened, reopened, ready_for_review, synchronize, labeled, closed]
+    types: [opened, reopened, ready_for_review, synchronize, labeled, edited, closed]
 
 permissions: {}
 
@@ -18,7 +18,7 @@ jobs:
       group: pr-review-labels-${{ github.event.pull_request.number }}
       cancel-in-progress: false
     timeout-minutes: 10
-    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'labeled' || github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) }}
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'labeled' || github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) && (github.event.action != 'edited' || github.event.changes.base.ref.from != '') }}
     permissions:
       contents: read
       pull-requests: write
