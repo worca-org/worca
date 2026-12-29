@@ -66,7 +66,8 @@ const plainWarning = (c) => WARNINGS.find(([re]) => c.kind === 'nonfunctional' &
 function coveredOf(checks) {
   const hits = checks.filter(isCovered);
   const pages = hits.filter((c) => !/(^|-)nf-covered$/.test(c.id));
-  return [...new Set((pages.length ? pages : hits).map((c) => c.name))];
+  const rest = hits.filter((c) => !pages.includes(c) && !pages.some((p) => p.route === c.route));
+  return [...new Set([...pages, ...rest].map((c) => c.name))];
 }
 
 export function triedOf(evidence, entries) {

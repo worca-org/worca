@@ -70,12 +70,13 @@ export function stateOf({ scored, config, issues, shown = issues, evidence = nul
     conflict: `Needs a look: conflict with ${oneLine(conflict?.base, 60)}`,
     failed: `Needs a look: ${failedTitle}`, unchecked: 'Needs a look: not fully checked', small: `${some(small, 'small point', 'small points')} to look at`,
   }[key];
-  const also = `${clash ? ` The pull request also ${clash.it}. ${clash.next}` : ''}${gaps ? ` I also ${LEFT}: ${gaps}.` : ''}`;
+  const clashToo = clash ? ` The pull request also ${clash.it}. ${clash.next}` : '';
+  const also = `${clashToo}${gaps ? ` I also ${LEFT}: ${gaps}.` : ''}`;
   const them = b.failed > 1 ? 'them' : 'it';
   const found = scored.score === null && !recheck ? 'No area of this change was reviewed, and' : small ? 'The code review found nothing that blocks the merge, but' : `The code review found nothing ${recheck ? 'more ' : ''}to change, but`;
   const still = recheck ? 'still ' : '';
   const sentence = {
-    held: scored.closing,
+    held: `${scored.closing}${clashToo}`,
     changes: `${critical
       ? `Let's pause here: ${some(critical, 'critical problem needs', 'critical problems need')} fixing first.`
       : `${blocking === 1 ? 'One change is' : `${blocking} changes are`} ${still}needed before merge.`}${b.failed ? ` In the browser, ${b.failedNames} failed too.` : ''}${also}`,

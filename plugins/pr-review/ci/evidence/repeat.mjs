@@ -42,16 +42,22 @@ const notCompared = (check, reason) => ({ ...check, status: 'fail', detail: labe
 const amountOf = (c) => Number(/^(\d+) /.exec(c.detail ?? '')?.[1] ?? NaN);
 export const isOpenWarning = (c) => c.status === 'warn' && c.kind === 'nonfunctional' && ![UNSTABLE, ON_BASE].some((t) => c.detail?.startsWith(t));
 
+const missingOf = (c) => (/^missing: /.test(c.detail ?? '') ? c.detail.slice(9).split(', ') : null);
+function noMoreThan(c, b) {
+  const [now, was] = [missingOf(c), missingOf(b)];
+  if (now && was) return now.every((x) => was.includes(x));
+  return Number.isNaN(amountOf(c)) || Number.isNaN(amountOf(b)) ? c.detail === b.detail : amountOf(c) <= amountOf(b);
+}
+
 export function settleWarnings(checks, base) {
   const onBase = new Map((base ?? []).map((c) => [c.id, c]));
   return checks.map((c) => {
     if (!isOpenWarning(c)) return c;
     const b = onBase.get(c.id);
-    if (!b || b.status === 'not-run') return { ...c, detail: labelled('', c.detail, WARN_NOT_COMPARED) };
+    const wider = b?.status === 'fail' && /(^|-)nf-overflow-/.test(b.id);
+    if (!b || b.status === 'not-run' || (b.status === 'fail' && !wider)) return { ...c, detail: labelled('', c.detail, WARN_NOT_COMPARED) };
     if (b.status === 'pass') return c;
-    const [now, was] = [amountOf(c), amountOf(b)];
-    const same = b.status === 'fail' || (Number.isNaN(now) || Number.isNaN(was) ? c.detail === b.detail : now <= was);
-    return { ...c, detail: same ? labelled(SAME_ON_BASE, c.detail) : labelled('', c.detail, MORE_THAN_BASE + plainText(b.detail).slice(0, 150)) };
+    return { ...c, detail: wider || noMoreThan(c, b) ? labelled(SAME_ON_BASE, c.detail) : labelled('', c.detail, MORE_THAN_BASE + plainText(b.detail).slice(0, 150)) };
   });
 }
 

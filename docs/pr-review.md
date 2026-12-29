@@ -440,7 +440,7 @@ The emoji, the title and the first sentence of a review come from one state, so 
 | Everything else | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
 
 - A failure that was there before the pull request, and a warning, are not a failed check here. A failed check that could not be compared with the base is "not fully checked".
-- **A conflict** is found by git itself in the checkout (`git merge-tree`, nothing is written), so the answer does not depend on how far GitHub is. With a critical or major point, or a failed check, that state stays first and the conflict follows in the next sentence. When git cannot tell, the comment says "I could not tell whether this pull request has a conflict with `dev`". The comment offers `/worca fix conflicts` only where `PR_REVIEW_FIX_CONFLICTS` is `true`.
+- **A conflict** is found by git itself in the checkout (`git merge-tree`, with the default merge rules: the pull request's `.gitattributes` does not count), so the answer does not depend on how far GitHub is. With a critical or major point, or a failed check, that state stays first and the conflict follows in the next sentence. When git cannot tell, the comment says "I could not tell whether this pull request has a conflict with `dev`". The comment offers `/worca fix conflicts` only where `PR_REVIEW_FIX_CONFLICTS` is `true`.
 - **A changed part nobody tried:** when browser checks ran and the test map has no entry for a changed interface file, the comment names the file and says it was not tried in the browser, and the heading reads "Looks good (changed part not tried in the browser)".
 - The state changes no score and blocks nothing. When the review only comments, the check of a review with a critical or major point says "Reviewed: a change is needed before merge", and that of a held one "Not reviewed yet: a change is needed first".
 - A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "✅ 3 of 4 points fixed, nothing blocks the merge".
@@ -1040,7 +1040,7 @@ await page.close();
 | It fails twice on the head and passes on the base | `fail` | new in this pull request: it failed twice on the head and passed on the base branch. |
 | The base could not be compared | `fail` | the head's detail, then "; not compared with the base: " and the reason (the base could not be built, the checks ran out of time, the base gave no result for it, the base did not run it, it was not confirmed by a repeat) |
 
-- **Warnings of the quality checks are compared too.** When one warns, the job runs it on the base app. The same or more there
+- **Warnings of the quality checks are compared too.** When one warns, the job runs it on the base app, after all the checks of the head. The same or more there
   gives the detail "already on the base: the base branch shows the same."; fewer there gives "; the base branch shows less: "
   and the base's detail; no base result gives "; not compared with the base". The comment lists the first kind under "There before this pull request too". The status stays `warn`.
 - **Which base.** For these comparisons the base app is built from the commit the branch started from (`git merge-base`), so a

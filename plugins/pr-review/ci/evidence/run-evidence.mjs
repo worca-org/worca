@@ -18,7 +18,7 @@ const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
 const HEAD = /^[0-9a-f]{40}$/;
 const LOG_KEEP = 200 * 1024;
 const PREPARE_MS = 60000;
-const WARNINGS_LEAVE_MS = 60000;
+const WARNINGS_LEAVE_MS = 5000;
 const FLAGS = ['checkout', 'base-ref', 'head', 'out'];
 const USER_FLAGS = ['app-user', 'checks-user'];
 const USER_NAME = /^[a-z_][a-z0-9_-]{0,31}$/;
@@ -729,6 +729,7 @@ export async function main(argv, deps = {}) {
       return kept;
     }
 
+    const warned = [];
     for (const u of units) {
       if (u.skip) {
         checks.push(notRun(u, u.skip));
@@ -741,7 +742,7 @@ export async function main(argv, deps = {}) {
       let result = null;
       if (u.managed) {
         result = await repeatUnit(u);
-        if (result) result = await compareWarnings(u, result);
+        if (result && u.compare) warned.push([u, checks.length, result.length]);
       }
       else {
         try {
@@ -753,6 +754,8 @@ export async function main(argv, deps = {}) {
       if (result === null) checks.push(notRun(u));
       else checks.push(...result);
     }
+    // Why: the base is asked last, so a slow one never takes time from the checks of the head.
+    for (const [u, at, n] of warned) checks.splice(at, n, ...await compareWarnings(u, checks.slice(at, at + n)));
     verdict = timedOut ? { status: 'error', reason: 'timeout' } : { status: null, reason: null };
     await write(verdict.status, verdict.reason);
     return 0;
