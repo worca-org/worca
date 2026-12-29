@@ -1,5 +1,7 @@
 ### {{status}} {{heading}}
 
+{{opening}}
+
 {{points}}
 
 {{evidence}}

@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { outcomeOfRun, pipelineDirOf } from './outcome.mjs';
 import { checkedFrom } from '../gate/evidence.mjs';
+import { STATES } from '../assemble/state.mjs';
 
 const MAX_CHECKED_BYTES = 1024 * 1024;
 const UNREAD = { version: 1, notFullyChecked: true, reasons: ['result'], failedNew: null };
@@ -36,7 +37,8 @@ export function readChecked(pipelineDir, cycle) {
     if (!pipelineDir || !Number.isInteger(cycle) || cycle < 0) return UNREAD;
     const file = join(pipelineDir, `pr-issues-cycle${cycle}.json`);
     if (statSync(file).size > MAX_CHECKED_BYTES) return UNREAD;
-    return { version: 1, ...checkedFrom(JSON.parse(readFileSync(file, 'utf8'))), failedNew: failedNewOf(pipelineDir, cycle) };
+    const issues = JSON.parse(readFileSync(file, 'utf8'));
+    return { version: 1, ...checkedFrom(issues), failedNew: failedNewOf(pipelineDir, cycle), ...(STATES.includes(issues?.state) ? { state: issues.state } : {}) };
   } catch { return UNREAD; }
 }
 

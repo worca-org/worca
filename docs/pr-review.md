@@ -204,7 +204,7 @@ reads each link's own text. A link leaves the checkout when its target is absolu
   diff and the scan on to the reviewers only when there is no such link. With one, no reviewer and no challenge
   starts, and `prReviewAssemble` writes the normal review from it: one major issue per link, in the Security area,
   with the link's path as its location. So the pull request gets a review that requests changes, and the CI check
-  fails. A held review lists no area and has no score: its band reads "Not reviewed: held". The issue's text is the plugin's own; of the pull request's text it holds only the link's path, cleaned, and
+  fails. A held review lists no area and has no score: its title reads "Not reviewed yet: a change is needed first". The issue's text is the plugin's own; of the pull request's text it holds only the link's path, cleaned, and
   never the link's target. The gate's skip rules do not apply to such a pull request, so a link cannot ride a
   docs-only change past the review. The `minSeverity` param does not drop this issue; `requestChanges` still decides
   whether it requests changes.
@@ -341,7 +341,7 @@ A review is short: the first lines say whether the change can go in and what to 
 ```markdown
 ### 🔧 76/100 · Needs a change before merge
 
-Nice, focused update, and you're close. One thing needs fixing first: the Orders table took the day off.
+One change is needed before merge. Nice, focused update. The Orders table took the day off.
 
 - **[ok] Security**
 - **[fix] Core**
@@ -376,7 +376,7 @@ A review with nothing found is a few lines: "Nothing to change. Security, core, 
 **Next step:** could you use a working build of the library?
 ```
 
-A point's line in the review and a point in a recheck are named by the plain sentence, and by the title when the sentence is empty or longer than 240 characters. A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. A missing `opening` gets a plain sentence for the state. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was not checked is always said, in one line starting "Not checked:".
+A point's line in the review and a point in a recheck are named by the plain sentence, and by the title when the sentence is empty or longer than 240 characters. A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. The first sentence always comes from the state, never from the challenge. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was cut from the diff is always said, in one line starting "Not checked:"; files no browser check covers are counted in one starting "Good to know:".
 
 Only the issues the challenge kept can be posted. The reviewers' own verdicts are never read. On top of the challenge,
 code rules drop an issue, each with a reason:
@@ -418,9 +418,30 @@ has the weight 10.
 - Suggestions are not scored.
 - An issue counts in every area its lens names (`core+design` counts in both). The critical and major totals count it once.
 
-The band is the line next to the score: "Looks good" from 90, "Nearly there" from 75, "Needs some work" from 50,
+The score falls into a band: "Looks good" from 90, "Nearly there" from 75, "Needs some work" from 50,
 "Worth reworking together" below. Any major issue gives "Needs a change before merge". Any critical issue gives
-"Hold: critical finding". When no lens applies there is no score, and the line reads "Not reviewed".
+"Hold: critical finding". When no lens applies there is no score, and the band is "Not reviewed". The heading shows the
+first band's name only when nothing blocks the merge, nothing failed and everything was checked; the names of the lower bands are kept in
+`pr-issues-cycle<n>.json` (see [The state of a review](#the-state-of-a-review)).
+
+### The state of a review
+
+The emoji, the title and the first sentence of a review come from one state, so they always say the same. The first state that fits counts:
+
+| State | Heading | First sentence | Title of the check |
+|---|---|---|---|
+| Held: a link out of the checkout | 🔧 Not reviewed yet: a change is needed first | No reviewer was started because this pull request adds a link out of the checkout, so … | Changes requested |
+| A critical or major point | 🔧 78/100 · Needs a change before merge | One change is needed before merge. | Changes requested |
+| A browser check failed | ⚠️ Needs a look: a browser check failed | The code review found nothing to change, but Orders failed in the browser. Can you check it before merging? | Reviewed: a browser check failed |
+| No area was reviewed | ⚠️ Not reviewed | No area of this change was reviewed, so there is no score. | No area of this change was reviewed |
+| Not fully checked | ⚠️ Needs a look: not fully checked | I could not check everything: some browser checks did not run. The part I checked needs no change. Can you look at the rest before merging? | Reviewed: not fully checked |
+| Score below the first band | ⚠️ 88/100 · 6 small points to look at | Nothing blocks the merge, but 6 small points are worth a look first. | Reviewed: small points to look at |
+| Everything else | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
+
+- A failure that was there before the pull request, and a warning, are not a failed check here. A failed check that could not be compared with the base is "not fully checked".
+- The state changes no score and blocks nothing. When the review only comments, the check of a review with a critical or major point says "Reviewed: a change is needed before merge", and that of a held one "Not reviewed yet: a change is needed first".
+- A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "✅ 3 of 4 points fixed, nothing blocks the merge".
+- The state label follows the same facts: a critical or major point and a held review give `changes`; a failed check, a change no area of which was reviewed, or a review that is not fully checked never gives `ready`. For small points the project's own `ready.score` decides.
 
 ### The comment template
 
@@ -428,16 +449,17 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 
 | Placeholder | Value |
 |---|---|
-| `{{status}}` | One emoji for the state of the pull request: ✅ nothing blocks the merge, 🔧 a change is needed before merge, ⚠️ look at it first (not fully checked, held, a failed browser check, or a score under 90 without a blocking point). The words next to it say the same, and no other emoji is used. A template without it shows none. |
+| `{{status}}` | One emoji for the state of the pull request: ✅ nothing blocks the merge, 🔧 a change is needed before merge, ⚠️ look at it first. No other emoji is used, and a template without it shows none. See [The state of a review](#the-state-of-a-review). |
+| `{{title}}` | The words next to the emoji, with the score in front when the title is about the score. |
 | `{{score}}` | The score, or `–` when no lens applies. |
-| `{{band}}` | The band's name, with "(not fully checked)" when the gate says so: the change needed a browser check and got none, a check did not run, a failed check was not compared with the base, the diff was cut, or the pull request was held. |
+| `{{band}}` | The title without the score. |
 | `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with one line under it for each of its points (at most 20). Empty for a review with nothing found. Required. |
 | `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
-| `{{closing}}` | The closing sentence, when the review has a point: "Push the fix whenever you're ready." on a line that is marked with a hidden comment, which CI replaces (see [Rechecks after new commits](#rechecks-after-new-commits)). |
-| `{{opening}}` | The opening paragraph: the challenge's `opening` and, when it fits, its `light` line; a plain sentence by state without them. For a review with nothing found, the sentence that names the areas. |
+| `{{closing}}` | The closing sentence, when the review has a point and its state is not ✅: "Push the fix whenever you're ready." on a line that is marked with a hidden comment, which CI replaces (see [Rechecks after new commits](#rechecks-after-new-commits)). |
+| `{{opening}}` | The opening paragraph. It always starts with the sentence of the state. When a change is needed, or there are only ideas, the challenge's `opening` and, when it fits, its `light` line follow. In a recheck it is the sentence alone. |
 | `{{signature}}` | `Yours,` and the signature of `voice.json`; empty when the signature is empty. |
 | `{{commit}}` | The first 7 characters of the head commit. |
-| `{{notChecked}}` | The line "Not checked: …" that names what no check covered and what was cut from the diff; empty when there is nothing to say. A template without it gets this text inside `{{evidence}}`. |
+| `{{notChecked}}` | The line "Good to know: …" with how many changed files no browser check covers, and the line "Not checked: …" that names what was cut from the diff; empty when there is nothing to say. A template without it gets this text inside `{{evidence}}`. |
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
@@ -474,7 +496,7 @@ from the base branch only: a PR's own copies are ignored.
   which are then counted in `openBefore`.
 - **The review**, the End result a person reads in Worca: the comment, a "Points" section and an "Audit" section with
   every dropped issue and its reason, each lens's percentage, where the criteria came from and any warnings.
-- **`pr-issues-cycle<n>.json`**, kept with the run: the score, the band, the verdict, the lenses, the posted issues
+- **`pr-issues-cycle<n>.json`**, kept with the run: the score, the band, the state, the verdict, the lenses, the posted issues
   and the dropped ones.
 
 Each posted issue's detail ends with a hidden marker, `<!-- pr-review:issue <id> -->`. The id is 12 hex characters
@@ -527,11 +549,13 @@ no reviewer looked at are not named as checked, except those of an earlier point
 With `recheck.mode` set to `full` in `gate.json` on the base branch, every reviewer that a full review needs joins. The
 default is `light`. The reviewers and the challenge never raise an earlier point again, and a fault the fix brings is a new
 point. The comment comes from the file `recheck.md` (the plugin's default, or the project's own in the criteria folder on
-the base branch): it starts with "X of Y points fixed" and lists what is fixed, partly fixed, still open, taken back and new. Fixed points
+the base branch): it starts with "X of Y points fixed" and the sentence of the state, and lists what is fixed, partly fixed, still open, taken back and new. Fixed points
 are listed by their place; when two points share one place, by their titles too.
 
 ```markdown
-### 🔧 3 of 4 points fixed
+### 🔧 3 of 5 points fixed
+
+2 changes are still needed before merge.
 
 - **Fixed:** `sheet.min.js:2`, `orders.mjs:14`, `orders.mjs:31`
 - **Still open:**
@@ -629,7 +653,7 @@ and shipped in a plugin of its own.
 
 When the cost limit is reached the run stops and the check ends neutral.
 
-`export-verdict.mjs` also writes `checked.json` (`notFullyChecked` and `reasons` of the last verdict's cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`.
+`export-verdict.mjs` also writes `checked.json` (`notFullyChecked`, `reasons` and `state` of the last verdict's cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`.
 
 The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-reply.yml` and `pr-review-fix.yml` together; a workflow file the repository does not have counts nothing. The Review job and the reply workflow's Answer job record what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped, the budget held it back, or it comes from a fork; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. The deciding job uploads a tally (`pr-review-budget-tally`, kept 45 days) of every finished run attempt with its cost or "not known". The next decision uses the newest tally that job itself wrote, at most three are tried, and reads only the runs it does not hold, so a decision makes a few calls plus about three per newly finished run; `GITHUB_TOKEN` allows 1000 calls an hour. When GitHub's API rate limit is reached, no review starts and the check names the limit and when it opens. Reply runs count too, so the reply workflow checks the budget only when a reply is due. A decision from a workflow file not named `pr-review.yml`, `pr-review-reply.yml` or `pr-review-fix.yml` stops with a sentence that names it. A waiting reply or fix run counts 0; a reply thread whose run never started counts 0, an unknown one at the cost limit. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
 
@@ -648,8 +672,8 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | Verdict, post exit 2 | failure | The review result did not validate |
 | Verdict, post exit 1 | neutral | Review not posted |
 | Verdict posted, `request_changes` | failure | Changes requested |
-| Verdict posted, `request_changes`, `PR_REVIEW_COMMENT_ONLY` is `true` | success | Reviewed |
-| Verdict posted, otherwise | success | Reviewed |
+| Verdict posted, `request_changes`, `PR_REVIEW_COMMENT_ONLY` is `true` | success | Reviewed: a change is needed before merge |
+| Verdict posted, otherwise | success | Reviewed, or the title of its state (see [The state of a review](#the-state-of-a-review)) |
 | A review of this head is already on the pull request | the posted review's: failure for changes requested, success for a comment, neutral "Reviewed earlier" when its state is unknown | Changes requested, Reviewed, Reviewed earlier |
 | Monthly budget reached | neutral | Monthly review budget reached |
 | Budget setting not a valid amount | neutral | PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount |
@@ -1007,7 +1031,7 @@ await page.close();
   `failed`. A failed check that was not compared with the base is named apart in the browser lines ("Failed, not compared with the base") and marks the review "not fully checked" with the reason `evidence`. A check that is "already on the base", "unstable" or not compared with the base is not evidence of a fault of this pull request; every other failed check stays a lead. The runner strips those labels from the start of a detail that a script or command wrote. Screenshots stay capped at 20, so later ones are dropped.
 - **Coverage.** The gate lists the changed code files no entry covers in the scan as `notCovered` (`count`, and up to 200
   `paths`). A code file is a changed path that the areas do not put in `docs` or `tests` and that is not under `.github/`.
-  When the project has a map and `count` is above 0, the comment adds one sentence after the browser lines: "No check
+  When the project has a map and `count` is above 0, the comment adds one sentence after the browser lines: "No browser check
   covers N changed files." The sentence names no path. The tests reviewer reads the list in the scan.
 
 - **The base copy comes first.** When a run can need the base (a script entry, a smoke route or page entry, or

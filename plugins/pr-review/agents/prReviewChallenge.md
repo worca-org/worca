@@ -123,6 +123,6 @@ The verdict JSON has this shape:
 
 Each issue has `title` (one sentence), `detail` (the cause, at most two sentences, ending with `Consequence: <the consequence>`), `consequence` (one sentence) and `next` (one question that offers the smallest next step, at most 200 characters).
 
-`opening` names what is good about this change when that is true, for example that it is small and focused, tested, or reuses what is there, at most 200 characters. It does not repeat the pull request's description. When there is none, say what the change does, without praise. `light` is optional: only when it fits, one light line about the code or the situation, never about a person, at most 120 characters. Leave it out otherwise.
+`opening` names what is good about this change when that is true, for example that it is small and focused, tested, or reuses what is there, at most 200 characters. It does not repeat the pull request's description. When there is none, say what the change does, without praise. It never says whether the change is ready or what has to be fixed: the review says that itself, right before it. `light` is optional: only when it fits, one light line about the code or the situation, never about a person, at most 120 characters. Leave it out otherwise.
 
 With nothing kept, `issues` is `[]` and the summary is "No issue survived the challenge."

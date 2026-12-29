@@ -9,12 +9,6 @@ export const PUSH = "Push the fix whenever you're ready.";
 export const SCREENSHOTS_MARK = '<!-- worca:screenshots -->';
 const LABEL_SEVERITY = { [LABELS.critical]: 'critical', [LABELS.major]: 'major', [LABELS.minor]: 'minor' };
 const FALLBACK_NEXT = { critical: 'Could you fix this before anything else?', major: 'Could you fix this before we merge?', minor: 'Would you like to change this?', suggestion: 'Would you like to change this?' };
-const OPENINGS = {
-  critical: "Let's look at this change together before anything else.",
-  blocking: "You're close; one change is needed before merge.",
-  good: 'This looks good, with a small idea to consider.',
-  other: "Here's what the review found.",
-};
 const CONSEQUENCE_TAIL = /\n*Consequence: [^\n]*\n\n<!-- pr-review:issue [0-9a-f]{12} -->$/;
 const SHOWN_NAMES = 3;
 
@@ -99,10 +93,6 @@ export function pointLine(issue, { wording = 'simple' } = {}) {
     : `${label} ${text} ${nextOf(issue)}`;
 }
 
-export function openingOf({ opening, state }) {
-  return oneLine(opening, 200) || OPENINGS[state] || OPENINGS.other;
-}
-
 export function lightOf({ light, issues = [], rechecking = false, held = false, tone = 'warm', humour = true }) {
   if (rechecking || held || tone === 'plain' || humour === false) return '';
   if (issues.some((i) => i.severity === 'critical' || lensesOf(i).includes('security'))) return '';
@@ -152,13 +142,6 @@ export function browserLine(evidence) {
   const old = oneLine(reason, 600);
   if (!old) return '';
   return reason === bare ? `**Tried in the browser:** ${old}` : `**Not tried in the browser.** ${sentence(upper(old))}`;
-}
-
-export function statusMark({ counts, score, held = false, notFullyChecked = false, evidence = null, openPoints = 0 }) {
-  if (held) return '⚠️';
-  if (counts.critical || counts.major) return '🔧';
-  const good = score === null ? openPoints === 0 : score >= 90;
-  return good && !notFullyChecked && evidence?.status !== 'failed' ? '✅' : '⚠️';
 }
 
 export function cleanSentence(lenses, evidence) {

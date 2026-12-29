@@ -1,4 +1,4 @@
-### {{status}} {{score}}/100 · {{band}}
+### {{status}} {{title}}
 
 {{opening}}
 

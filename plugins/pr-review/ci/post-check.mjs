@@ -38,6 +38,15 @@ function readVerdictField(dir) {
   } catch { return undefined; }
 }
 
+function readState(dir) {
+  try {
+    const file = join(dir, 'checked.json');
+    if (statSync(file).size > MAX_VERDICT_BYTES) return undefined;
+    const s = JSON.parse(readFileSync(file, 'utf8'))?.state;
+    return typeof s === 'string' ? s : undefined;
+  } catch { return undefined; }
+}
+
 const MAX_NOTE = 1000;
 const MAX_SUMMARY = 20000;
 const DISMISS_LINE = 'To merge before a new review, a maintainer dismisses this review: ⋯ on the review › Dismiss review.';
@@ -188,7 +197,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
     }
   }
 
-  const check = checkFor({ fork, outcome, post, verdictField });
+  const check = checkFor({ fork, outcome, post, verdictField, state: readState(result) });
   const code = publish(spawn, repo, head, check, { login });
   return code === 0 && (check.retry || outputsFailed) ? 3 : code;
 }

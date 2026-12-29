@@ -49,9 +49,18 @@ export function parseOutcomeText(text) {
 const CONTROL = /[\u0000-\u001F\u007F-\u009F]/g;
 export const cleanReason = (text) => String(text ?? '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
 
+const REVIEWED = {
+  changes: 'Reviewed: a change is needed before merge',
+  held: 'Not reviewed yet: a change is needed first',
+  failed: 'Reviewed: a browser check failed',
+  unchecked: 'Reviewed: not fully checked',
+  unreviewed: 'No area of this change was reviewed',
+  small: 'Reviewed: small points to look at',
+};
+
 const POSTED = 'The review is posted on the pull request.';
 
-export function checkFor({ fork, outcome, post, verdictField }) {
+export function checkFor({ fork, outcome, post, verdictField, state }) {
   const why = post?.reason ? ` Reason: ${cleanReason(post.reason)}` : '';
   const res = (conclusion, title, summary, extra = {}) => ({ conclusion, title, summary, ...extra });
   if (fork) return res('neutral', 'Not reviewed: pull requests from forks are not reviewed', 'Pull requests from forks are not reviewed.');
@@ -80,5 +89,5 @@ export function checkFor({ fork, outcome, post, verdictField }) {
     return res('neutral', 'Reviewed earlier', stays);
   }
   if (json?.event === 'REQUEST_CHANGES' || verdictField === 'request_changes') return res('failure', 'Changes requested', `The review asks for changes. ${POSTED}`);
-  return res('success', 'Reviewed', `The pull request was reviewed. ${POSTED}`);
+  return res('success', Object.hasOwn(REVIEWED, state ?? '') ? REVIEWED[state] : 'Reviewed', `The review run finished. ${POSTED}`);
 }

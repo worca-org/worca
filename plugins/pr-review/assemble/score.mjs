@@ -51,7 +51,7 @@ export function lensesOf(issue) {
 
 export const NOT_REVIEWED = { name: 'Not reviewed', closing: 'No area of this change was reviewed, so there is no score.' };
 
-export const HELD = { name: 'Not reviewed: held', closing: 'No reviewer was started because this pull request adds a link out of the checkout, so no area was checked and there is no score.' };
+export const HELD = { name: 'Not reviewed yet: a change is needed first', closing: 'No reviewer was started because this pull request adds a link out of the checkout, so no area was checked and there is no score.' };
 
 export function scoreReview({ issues, scan, config, held = false, areas = [] }) {
   const critical = issues.filter((i) => i.severity === 'critical').length;

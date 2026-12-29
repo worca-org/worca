@@ -147,6 +147,7 @@ export function missingConditions(config, facts) {
   if (facts.checked.notFullyChecked) out.push({ key: 'checked', text: 'The review did not check everything (evidence).', waitable: false });
   else if (facts.checked.failedNew === null || facts.checked.failedNew === undefined) out.push({ key: 'checked', text: 'It is not known whether a browser check failed.', waitable: false });
   else if (facts.checked.failedNew > 0) out.push({ key: 'checked', text: 'A browser check failed as new.', waitable: false });
+  if (facts.checked.state === 'unreviewed') out.push({ key: 'checked', text: 'No area of this change was reviewed.', waitable: false });
   if (facts.otherChangesRequested.length > 0) out.push({ key: 'requested', text: 'A review by another reviewer requests changes.', waitable: false });
   if (facts.mergeable === false) out.push({ key: 'conflict', text: 'The pull request has a conflict.', waitable: false });
   else if (facts.mergeable !== true) out.push({ key: 'conflict', text: 'GitHub did not say whether the pull request has a conflict.', waitable: false });
@@ -220,7 +221,7 @@ function readResultFiles(dir) {
   const cf = readResult(dir, 'checked.json', { optional: true });
   const c = cf.value;
   if (!cf.bad && !cf.missing && isObj(c) && typeof c.notFullyChecked === 'boolean' && (c.failedNew === null || Number.isInteger(c.failedNew) && c.failedNew >= 0)) {
-    checked = { notFullyChecked: c.notFullyChecked, reasons: Array.isArray(c.reasons) ? c.reasons.map(String) : [], failedNew: c.failedNew ?? null };
+    checked = { notFullyChecked: c.notFullyChecked, reasons: Array.isArray(c.reasons) ? c.reasons.map(String) : [], failedNew: c.failedNew ?? null, ...(c.state === 'unreviewed' ? { state: 'unreviewed' } : {}) };
   }
   return { verdict: verdict.value, points, checked };
 }
