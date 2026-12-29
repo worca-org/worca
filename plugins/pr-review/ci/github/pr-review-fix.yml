@@ -1,6 +1,6 @@
 # Fixes the merge conflicts of a same-repository pull request when a person with write access comments `/worca fix conflicts`.
 #
-# Decide reads the comment, the pull request and the limits, and holds only a read token. Resolve starts Worca on a merge
+# "Can a conflict fix start?" reads the comment, the pull request and the limits, and holds only a read token. Resolve starts Worca on a merge
 # that is already begun and only edits files, then builds the merge commit in code and uploads it as a bundle. It holds the
 # model key and never runs the pull request's code. Test runs the repository's own tests on that bundle with no key and no
 # write token. Push is the only job that writes: it pushes the tested commit to the pull request's own branch.
@@ -21,7 +21,7 @@ defaults:
 
 jobs:
   decide:
-    name: Decide
+    name: Can a conflict fix start?
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' }}
@@ -96,7 +96,7 @@ jobs:
           retention-days: 45
           if-no-files-found: ignore
 
-      - name: Decide
+      - name: Can a conflict fix start?
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}

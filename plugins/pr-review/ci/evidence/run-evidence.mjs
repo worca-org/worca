@@ -167,7 +167,7 @@ export function settleChecks(all) {
   const status = statusOfChecks(checks);
   if (checks.length <= MAX_CHECKS) return { checks, status, cut: 0 };
   const room = MAX_CHECKS - 1;
-  const rank = (c) => (c.status === 'fail' ? 0 : c.status === 'not-run' ? 1 : 2);
+  const rank = (c) => (c.status === 'fail' ? 0 : c.status === 'not-run' ? 1 : c.status === 'warn' ? 2 : 3);
   const keep = new Set(checks.map((c, i) => ({ c, i })).sort((x, y) => rank(x.c) - rank(y.c) || x.i - y.i).slice(0, room).map((x) => x.c));
   const dropped = checks.filter((c) => !keep.has(c));
   const failed = dropped.filter((c) => c.status === 'fail').length;
@@ -197,7 +197,7 @@ export async function main(argv, deps = {}) {
   };
   const parsed = parseArgs(argv);
   if (parsed.problem) {
-    console.error(`pr-review evidence: ${parsed.problem}`);
+    console.error(`pr-review browser checks: ${parsed.problem}`);
     return 2;
   }
   const { 'base-ref': baseRef, head, out, 'app-user': appUser, 'checks-user': checksUser } = parsed.args;
@@ -246,13 +246,13 @@ export async function main(argv, deps = {}) {
     for (const c of checks) if (c?.screenshot && !body.screenshots.includes(c.screenshot)) delete c.screenshot;
     const settled = settleChecks(checks);
     body.checks = settled.checks;
-    if (settled.cut) console.log(`pr-review evidence: ${settled.cut} checks are not shown (the list holds ${MAX_CHECKS})`);
+    if (settled.cut) console.log(`pr-review browser checks: ${settled.cut} checks are not shown (the list holds ${MAX_CHECKS})`);
     if (status === null) body.status = settled.status;
     if (body.status === 'error' && !body.reason) body.reason = 'no-pass';
     let text = JSON.stringify(body, null, 2);
     let again = parseEvidenceText(text, { head });
     if (!again.ok) {
-      console.log(`pr-review evidence: the result did not validate: ${again.error}`);
+      console.log(`pr-review browser checks: the result did not validate: ${again.error}`);
       body.status = 'error';
       body.reason = 'command-failed';
       body.checks = [];
@@ -263,7 +263,7 @@ export async function main(argv, deps = {}) {
     writeFileSync(join(out, 'evidence.json'), text);
     const ev = again.evidence ?? { status: 'error', checks: [] };
     const failed = ev.checks.filter((c) => c.status === 'fail').length;
-    console.log(`pr-review evidence: ${ev.status}: ${ev.checks.length} checks, ${failed} failed`);
+    console.log(`pr-review browser checks: ${ev.status}: ${ev.checks.length} checks, ${failed} failed`);
   };
 
   let userRoot = null;
@@ -353,7 +353,7 @@ export async function main(argv, deps = {}) {
       for (const [name, other] of [[appUser, checksUser], [checksUser, appUser]]) {
         const ready = await d.userReady(name, { other });
         if (!ready?.ok) {
-          console.log(`pr-review evidence: the user ${name} cannot be used: ${cleanText(ready?.why, 200)}`);
+          console.log(`pr-review browser checks: the user ${name} cannot be used: ${cleanText(ready?.why, 200)}`);
           await write('error', 'user-unavailable', { skipEnd: true });
           return 0;
         }
@@ -364,7 +364,7 @@ export async function main(argv, deps = {}) {
       let tools;
       try { tools = await d.toolsSafe({ chrome: chromePath }); } catch (e) { tools = { ok: false, why: String(e?.message ?? e) }; }
       if (!tools?.ok) {
-        console.log(`pr-review evidence: a tool the runner runs can be changed by other users: ${cleanText(tools?.why, 200)}`);
+        console.log(`pr-review browser checks: a tool the runner runs can be changed by other users: ${cleanText(tools?.why, 200)}`);
         await write('error', 'user-unavailable', { skipEnd: true });
         return 0;
       }
@@ -375,7 +375,7 @@ export async function main(argv, deps = {}) {
     const loaded = loadEvidenceConfig({ cwd: checkout, base: `origin/${baseRef}`, criteriaDir });
     if (loaded.missing) { await write('not-configured'); return 0; }
     if (loaded.invalid) {
-      console.log(`pr-review evidence: ${cleanText(loaded.invalid, 500)}`);
+      console.log(`pr-review browser checks: ${cleanText(loaded.invalid, 500)}`);
       await write('error', 'invalid-config');
       return 0;
     }
@@ -717,7 +717,7 @@ export async function main(argv, deps = {}) {
     await write(verdict.status, verdict.reason);
     return 0;
   } catch (e) {
-    console.log(`pr-review evidence: ${cleanText(e.message, 300)}`);
+    console.log(`pr-review browser checks: ${cleanText(e.message, 300)}`);
     try { await write('error', 'command-failed'); } catch {}
     return 0;
   } finally {

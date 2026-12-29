@@ -32,7 +32,7 @@ export function resolveBase({ param, taskText, exec }) {
   return ref;
 }
 
-const EVIDENCE_LINE = /^Browser evidence folder: `([^`]+)`$/;
+const EVIDENCE_LINE = /^Browser checks folder: `([^`]+)`$/;
 
 function resolveFolder({ param, taskText, top, line, error }) {
   let dir = typeof param === 'string' ? param.trim() : '';
@@ -256,7 +256,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const evidenceScan = {
     status: ev.status, line: ev.line, failed: ev.failed.concat(ev.notCompared), counts: ev.counts, notCompared: ev.notCompared, notRun: ev.notRun,
     total: ev.counts.pass + ev.counts.fail + ev.counts.warn + ev.counts.notRun,
-    ...triedOf(evidence, scanned.map), checksChanged: changesChecks(paths, params.criteriaDir, scanned.map),
+    ...triedOf(evidence, scanned.map), checksChanged: changesChecks(paths, params.criteriaDir, scanned.map, scanned.command), ownCommand: Boolean(scanned.command),
     screenshots: Boolean(evidence?.screenshots?.length || evidence?.checks?.some((c) => c.screenshot)),
   };
   writeFileSync(outputs.scan.path, `${JSON.stringify({ version: 1, base, head, criteria: { sources, warnings }, ...scan, evidence: evidenceScan, ...checked }, null, 2)}\n`, 'utf8');
@@ -268,7 +268,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   writeFileSync(outputs.skipped.path, `# Review skipped\n\nNot skipped.\n\nBase: ${base}\nHead: ${head}\n`, 'utf8');
   const roles = Object.entries(scan.reviewers).filter(([, r]) => r.needed).map(([k]) => k).join(', ') || 'none';
   const summary = held ? `held: ${held} link${held === 1 ? '' : 's'} out of the checkout from this pull request; no reviewer is started`
-    : `${scan.files} files, +${scan.addedLines} −${scan.removedLines}; ${scan.hits.length} checks hit; reviewers: ${roles}; live check ${scan.liveCheck.required ? `required; evidence ${ev.status}` : 'not needed'}`;
+    : `${scan.files} files, +${scan.addedLines} −${scan.removedLines}; ${scan.hits.length} checks hit; reviewers: ${roles}; live check ${scan.liveCheck.required ? `required; browser checks ${ev.status}` : 'not needed'}`;
   const joined = recheck ? Object.entries(scan.recheck.join.lenses).filter(([, l]) => l.joins).map(([k]) => k).join(', ') || 'none' : '';
   const full = recheck ? `${summary}; recheck since ${recheck.earlier.head.slice(0, 7)}: ${recheck.files.length} files; joins: ${joined}` : summary;
   return { summary: full, verdict: { summary: full, issues: [] } };

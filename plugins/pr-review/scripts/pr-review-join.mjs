@@ -1,6 +1,6 @@
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 
-const NO_EVIDENCE = '# Browser evidence\n\nNo browser evidence was given to this review.\n';
+const NO_EVIDENCE = '# Browser checks\n\nNo browser checks were given to this review.\n';
 const LENSES = ['security', 'core', 'tests', 'design'];
 
 export default async function ({ inputs, outputs, params }) {

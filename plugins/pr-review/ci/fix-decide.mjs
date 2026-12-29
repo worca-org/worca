@@ -47,7 +47,7 @@ export async function permissionOf({ fetch, base, token, repo, login }) {
   return { ok: true, role: String(json?.role_name ?? json?.permission ?? '').toLowerCase(), permission: String(json?.permission ?? '').toLowerCase() };
 }
 
-const DECIDE_JOB = 'Decide';
+const DECIDE_JOB = 'Can a conflict fix start?';
 const updatedAt = (run) => Date.parse(run?.updated_at) || 0;
 const keepNewer = (byId, run) => {
   const held = byId.get(run.id);

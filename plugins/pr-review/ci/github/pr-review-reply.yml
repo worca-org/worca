@@ -2,7 +2,7 @@
 #
 # Why workflow_run: a pull_request_review_comment workflow is taken from the pull request, so it cannot be trusted. The signal
 # workflow only wakes this one, which runs from the default branch and reads the pull request, its threads and the
-# permissions from GitHub, never from the signal run. Decide reads, Answer holds the model key and no write token,
+# permissions from GitHub, never from the signal run. "Is an answer needed?" reads, Answer holds the model key and no write token,
 # Post holds the write token and never sees PR code. The hand-overs are JSON files, checked for size and shape before use.
 # Nothing happens until PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF are set; PR_REVIEW_REPLIES=false turns it off.
 name: PR review reply
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   decide:
-    name: Decide
+    name: Is an answer needed?
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review_comment' && github.event.workflow_run.head_repository.full_name == github.repository && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && vars.PR_REVIEW_REPLIES != 'false' }}
@@ -139,7 +139,7 @@ jobs:
           retention-days: 45
           if-no-files-found: ignore
 
-      - name: Decide
+      - name: Is an answer needed?
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}

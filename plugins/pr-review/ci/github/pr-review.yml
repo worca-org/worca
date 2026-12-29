@@ -1,15 +1,15 @@
 # Reviews a same-repository pull request with Worca, headless, and posts the result as a check run.
 #
 # Why pull_request_target: this workflow file and the plugin scripts come from the base branch, so a
-# pull request cannot change its own reviewer. The PR code is checked out in the Evidence and Review jobs,
-# read-only, and is built and run only in the Evidence job. The Post job holds the write token and never sees PR code.
+# pull request cannot change its own reviewer. The PR code is checked out in the Browser checks and Review jobs,
+# read-only, and is built and run only in the Browser checks job. The Post job holds the write token and never sees PR code.
 #
-# The Evidence job is the only job that builds and runs the PR's code. It holds no secret and only a read
+# The Browser checks job is the only job that builds and runs the PR's code. It holds no secret and only a read
 # token, does not persist it, writes no cache, and runs the PR's code as a separate system user that cannot
 # write the result. Its result is untrusted data for the review.
 # The workflow does nothing until the repository variables PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF are set.
 # A review starts when the trigger label is added (or as PR_REVIEW_START says: label, or all). New commits and a successful
-# conflict fix start a recheck or a full review; the Decide job alone reads the event and decides which.
+# conflict fix start a recheck or a full review; the "Is a review needed?" job alone reads the event and decides which.
 # The Budget job runs only when PR_REVIEW_MONTHLY_BUDGET_USD is set. It reads only this workflow's run and artifact list,
 # holds no secret and no PR code, uploads its tally, and holds a review back when the month's reviews have cost the budget.
 name: PR review
@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   decide:
-    name: Decide
+    name: Is a review needed?
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || (github.event.action == 'synchronize' && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) }}
@@ -81,7 +81,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Decide
+      - name: Is a review needed?
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
@@ -166,7 +166,7 @@ jobs:
           if-no-files-found: ignore
 
   evidence:
-    name: Evidence
+    name: Browser checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: [decide, budget]
@@ -215,7 +215,7 @@ jobs:
           CHROME="$(command -v google-chrome || command -v google-chrome-stable || true)"
           echo "CHROME_BIN=$CHROME" >> "$GITHUB_ENV"
 
-      - name: Create the evidence users
+      - name: Create the browser check users
         run: |
           for u in pr-review-app pr-review-checks; do
             sudo -n useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$u" || echo "PR review: the user $u could not be created"
@@ -230,17 +230,17 @@ jobs:
             printf '%s\n' pr-review-app pr-review-checks | sudo -n tee -a "$f" > /dev/null || echo "PR review: $f could not be written"
           done
 
-      - name: Evidence
+      - name: Browser checks
         run: |
           node plugins/pr-review/ci/evidence/run-evidence.mjs --checkout pr --base-ref "$BASE_REF" --head "$HEAD_SHA" --app-user pr-review-app --checks-user pr-review-checks --out "$RUNNER_TEMP/pr-review-evidence"
         env:
           CHROME_BIN: ${{ env.CHROME_BIN }}
 
-      - name: Upload the evidence
+      - name: Upload the browser checks
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pr-review-evidence
+          name: browser-checks
           path: ${{ runner.temp }}/pr-review-evidence/
           retention-days: 7
           if-no-files-found: ignore
@@ -347,11 +347,11 @@ jobs:
               node /plugin/ci/review-task.mjs --worca-app "$(npm root -g)/@worca/app" --event /work/decide/pr.json --out /work/task.md --evidence-dir /work/evidence $earlier
             '
 
-      - name: Download evidence
+      - name: Download the browser checks
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
-          name: pr-review-evidence
+          name: browser-checks
           path: ${{ runner.temp }}/pr-review-evidence
 
       - name: Review
@@ -360,7 +360,7 @@ jobs:
           WORCA_EGRESS_MODE: allow
           WORCA_EGRESS_ALLOW: ${{ vars.PR_REVIEW_EGRESS_ALLOW || 'api.anthropic.com' }}
         run: |
-          # The evidence folder (named to the gate by the task text); empty when the Evidence job produced nothing.
+          # The browser checks folder (named to the gate by the task text); empty when the Browser checks job produced nothing.
           mkdir -p "$RUNNER_TEMP/pr-review-evidence" "$RUNNER_TEMP/pr-review-decide/earlier"
           set +e
           docker run --rm --user "$(id -u):$(id -g)" \

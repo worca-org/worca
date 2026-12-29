@@ -85,8 +85,8 @@ function validateChecks(list, errors) {
 
 export function validateEvidenceConfig(obj) {
   const errors = [];
-  if (!isObj(obj)) return { ok: false, errors: ['evidence.json must be an object'] };
-  unknownKeys(obj, ['version', 'setup', 'start', 'url', 'readyPath', 'timeouts', 'routes', 'allowStatus', 'functional', 'nonfunctional', 'performance', 'checks'], 'evidence.json', errors);
+  if (!isObj(obj)) return { ok: false, errors: ['browser-checks.json must be an object'] };
+  unknownKeys(obj, ['version', 'setup', 'start', 'url', 'readyPath', 'timeouts', 'routes', 'allowStatus', 'functional', 'nonfunctional', 'performance', 'checks'], 'browser-checks.json', errors);
   if (obj.version !== 1) errors.push('version: must be 1');
   const setup = obj.setup ?? '';
   if (typeof setup !== 'string') errors.push('setup: must be a string');
@@ -183,7 +183,7 @@ export function loadEvidenceConfig({ cwd, base, criteriaDir, exec = readBaseFile
   if (!folder || folder.startsWith('/') || folder.startsWith('-') || folder.includes('\\') || folder.split('/').some((s) => s === '..' || s === '.')) {
     return { invalid: 'criteria folder must be a relative folder inside the repository' };
   }
-  const path = `${folder}/evidence.json`;
+  const path = `${folder}/browser-checks.json`;
   let text;
   try {
     text = exec({ cwd, base, path });

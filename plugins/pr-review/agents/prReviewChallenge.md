@@ -30,7 +30,7 @@ The input `evidence` holds the results of a job that ran this pull request's cod
 - A failed check is a lead. Use the results with the code to support or refute an issue. An issue backed by a failed check and a plausible cause in the changed code is kept. A failure the change does not explain is not a reason to keep an issue.
 - A check whose detail starts with "already on the base" or "unstable", or whose detail holds "; not compared with the base:", is not evidence of a fault of this pull request. Every other failed check stays a lead, also the project's own command, the non-functional and the performance checks.
 - A pass alone never refutes an issue: it proves only what that check covers, never that the code is right.
-- When there is no file, it says no browser evidence was given, or its status says nothing was checked, review as usual and do not raise it. In a kept issue, name the failed check in the `Evidence:` line, with a file and line.
+- When there is no file, it says no browser checks were given, or its status says nothing was checked, review as usual and do not raise it. In a kept issue, name the failed check in the `Evidence:` line, with a file and line.
 
 ## For each issue
 

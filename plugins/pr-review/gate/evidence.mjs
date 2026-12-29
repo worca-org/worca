@@ -1,3 +1,4 @@
+import { ON_BASE, UNSTABLE } from '../ci/evidence/repeat.mjs';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { EVIDENCE_MAX_BYTES, evidenceSummary, parseEvidenceText } from '../ci/evidence/format.mjs';
@@ -27,7 +28,7 @@ export function readEvidence({ dir, head, required = false, criteriaDir = '', re
   try {
     text = readFile(join(dir, 'evidence.json'));
   } catch (e) {
-    log('warn', `evidence refused: ${e?.code ?? e?.message ?? 'unreadable'}`);
+    log('warn', `browser checks refused: ${e?.code ?? e?.message ?? 'unreadable'}`);
     const bad = { status: 'error', reason: 'invalid-evidence', checks: [] };
     return { evidence: null, summary: evidenceSummary(bad, { ...opts, available: true }) };
   }
@@ -36,7 +37,7 @@ export function readEvidence({ dir, head, required = false, criteriaDir = '', re
   }
   const parsed = parseEvidenceText(text, { head });
   if (!parsed.ok) {
-    log('warn', `evidence refused: ${parsed.error}`);
+    log('warn', `browser checks refused: ${parsed.error}`);
     const bad = { status: 'error', reason: 'invalid-evidence', checks: [] };
     return { evidence: null, summary: evidenceSummary(bad, { ...opts, available: true }) };
   }
@@ -54,7 +55,9 @@ const WARNINGS = [
 const OVERFLOW = /(?:^|-)nf-overflow-(\d+)-(light|dark)(?:-|$)/;
 const PHONE = 480;
 
-const warningOf = (c) => WARNINGS.find(([re]) => c.kind === 'nonfunctional' && re.test(c.id))?.[1]
+const warningOf = (c) => (c.detail?.startsWith(ON_BASE) ? `${c.name}: already failed before this pull request`
+  : c.detail?.startsWith(UNSTABLE) ? `${c.name}: failed once, then passed when repeated` : plainWarning(c));
+const plainWarning = (c) => WARNINGS.find(([re]) => c.kind === 'nonfunctional' && re.test(c.id))?.[1]
   ?? (c.kind === 'performance' ? `${c.name}: ${/^worse than base/.test(c.detail ?? '') ? 'slower or heavier than before' : 'could not be measured'}`
     : c.detail ? `${c.name}: ${c.detail}` : c.name);
 
@@ -66,10 +69,9 @@ export function triedOf(evidence, entries) {
   const single = [];
   const pages = [];
   for (const c of checks) {
-    if (c.kind !== 'functional') continue;
     const entry = ownerOf(c);
-    if (entry) own.set(entry, own.get(entry) !== false && c.status === 'pass');
-    else if (c.status === 'pass') (/^route-\d+$/.test(c.id) ? pages : single).push(c.name);
+    if (entry) own.set(entry, own.get(entry) !== false && (c.status === 'pass' || (c.status === 'warn' && c.kind !== 'functional')));
+    else if (c.kind === 'functional' && c.status === 'pass') (/^route-\d+$/.test(c.id) ? pages : single).push(c.name);
   }
   const good = (test) => {
     const hits = checks.map((c) => ({ c, m: OVERFLOW.exec(c.id) })).filter(({ c, m }) => c.kind === 'nonfunctional' && m && test(m));
@@ -83,10 +85,11 @@ export function triedOf(evidence, entries) {
   };
 }
 
-export function changesChecks(paths, criteriaDir, entries) {
+export function changesChecks(paths, criteriaDir, entries, command = '') {
+  const words = String(command).split(/[\s;&|()'"=]+/).map((w) => w.replace(/^(?:\.\/)+/, ''));
   const dir = String(criteriaDir || '').replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
   const scripts = new Set((Array.isArray(entries) ? entries : []).map((e) => String(e.script ?? '').replace(/^(?:\.\/)+/, '')));
-  return paths.some((p) => p === `${dir}/evidence.json` || p.startsWith(`${dir}/checks/`) || scripts.has(p));
+  return paths.some((p) => p === `${dir}/browser-checks.json` || p.startsWith(`${dir}/checks/`) || scripts.has(p) || words.includes(p));
 }
 
 export const NOT_FULLY_CHECKED_REASONS = ['evidence', 'diff', 'result', 'held'];

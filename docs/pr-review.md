@@ -186,11 +186,11 @@ The gate has four params:
 | `base` | blank | The base ref to diff against. Blank reads it from the task. |
 | `criteriaDir` | `.worca/pr-review` | The folder on the base branch that holds the criteria. |
 | `maxDiffBytes` | 512000 | The largest diff handed to the reviewers, in bytes. |
-| `evidenceDir` | blank | The folder the [browser evidence](#browser-evidence-ci) is read from. Blank reads it from the task; with none there, the review runs without evidence. |
+| `evidenceDir` | blank | The folder the [browser checks](#browser-checks-ci) is read from. Blank reads it from the task; with none there, the review runs without browser checks. |
 
 `evidenceDir` must be an absolute folder that is not the checkout and not inside it, by its text and by where it
 really is; anything else stops the gate with an error. In the task it is the line
-``Browser evidence folder: `<dir>` `` after the review sentence, which `ci/review-task.mjs --evidence-dir <dir>` writes.
+``Browser checks folder: `<dir>` `` after the review sentence, which `ci/review-task.mjs --evidence-dir <dir>` writes.
 The pull request's own title and body are quoted above that sentence and never name a folder.
 
 ### Links that leave the checkout
@@ -227,7 +227,7 @@ The criteria are three JSON files in `.worca/pr-review/` on the base branch:
 - `tripwires.json`: patterns that flag a line in the diff, each with a lens, a severity, paths to skip and the rule it
   breaks.
 
-`evidence.json` is read the same way, from the base branch only. Besides the browser setup, it may hold the test map: the key
+`browser-checks.json` is read the same way, from the base branch only. Besides the browser setup, it may hold the test map: the key
 `checks` (see [The test map](#the-test-map)).
 
 Each file replaces the plugin's default file as a whole. Nothing is merged line by line. When a file is missing, or is
@@ -440,7 +440,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
-| `{{evidence}}` | The browser lines: how many checks passed and warned, then what worked, each warning, what failed, what did not run or was not compared, and the link to the screenshots (see [Browser evidence (CI)](#browser-evidence-ci)). A line whose placeholder is empty is dropped. |
+| `{{evidence}}` | The browser lines: how many checks passed and warned, then what worked, each warning, what failed, what did not run or was not compared, and the link to the screenshots (see [Browser checks (CI)](#browser-checks-ci)). A line whose placeholder is empty is dropped. |
 
 The points themselves are not in the template. The review builder posts each one once: on its line when that line is
 in the diff, in a list otherwise.
@@ -498,7 +498,7 @@ folder in backticks, after the review sentence (the CI task script writes it wit
 absolute path outside the checkout and holds `earlier.json`: the earlier head, and the open or partly fixed points with
 their answers from the thread. The gate refuses a missing or broken file, and an earlier head that is not an ancestor of
 the head now (a rebase or a force push). The reviewers read only the files of the pull request that changed since the
-earlier head, and the gate lists each earlier point with the code at its place now. The live check, the evidence and
+earlier head, and the gate lists each earlier point with the code at its place now. The live check, the browser checks and
 the links out stay for the whole pull request. A recheck is never skipped for its size or for docs only: with nothing new to
 read, no reviewer is needed.
 
@@ -564,9 +564,9 @@ No job holds the pull request's content together with a write token.
 - **Review**: a read-only token, the model key and the PR checkout. It puts the checked-out head on a local branch (refs only, no file is touched), so the run starts from the head, then runs the review and writes the outcome. The run uses the Confined guardrail set (`--guardrails confined`, [above](#keep-the-agents-reading-inside-the-run)), so the image must be a Worca version that has it; an older image stops with `unknown guardrail set "confined"` and the check reports that the review is not available.
 - **Post**: a write token for pull requests and checks, no model key and no PR checkout. It takes the outcome by the ID the Review job reports, posts the verdict and sets the check. The token is the project's own app's token when one is set up (see [Post as your own app](#post-as-your-own-app)), and `github.token` otherwise.
 - With `PR_REVIEW_ENVIRONMENT` set, the jobs that hold a key run in that environment: Review and Post, and the reply and conflict-fix jobs that hold one.
-- **Decide**: reads the event and the pull request, with a read token, no secret and no PR code. It decides whether a review starts, whether it is a full review or a recheck, and whether a limit pauses it. Every other job follows its outputs.
-- **Budget**: runs after Decide, and only when `PR_REVIEW_MONTHLY_BUDGET_USD` is set. It holds a read token for this repository's Actions (`actions: read`, `contents: read`), no secret and no PR code. It sums this month's cost records and, when the budget is reached, Evidence and Review do not run. Post then publishes one neutral check.
-- **Evidence**: builds and runs the PR's code with no secret and checks it in a headless browser. See [Browser evidence (CI)](#browser-evidence-ci).
+- **Is a review needed?**: reads the event and the pull request, with a read token, no secret and no PR code. It decides whether a review starts, whether it is a full review or a recheck, and whether a limit pauses it. Every other job follows its outputs.
+- **Budget**: runs after "Is a review needed?", and only when `PR_REVIEW_MONTHLY_BUDGET_USD` is set. It holds a read token for this repository's Actions (`actions: read`, `contents: read`), no secret and no PR code. It sums this month's cost records and, when the budget is reached, Browser checks and Review do not run. Post then publishes one neutral check.
+- **Browser checks**: builds and runs the PR's code with no secret and checks it in a headless browser. See [Browser checks (CI)](#browser-checks-ci).
 
 ### Events
 
@@ -668,17 +668,17 @@ label, or `PR_REVIEW_START` is `all`. Two things start one: a person's push (`sy
 `PR review: fix conflicts` (a `workflow_run` event, because a push made with the fix workflow's own token starts no other
 workflow). A fix run starts a review only when its `Push` job succeeded; a fix that pushed nothing starts none. A fix run waits behind a running review and never cancels it. Every push to a pull request creates a run of this workflow, so the Budget job lists them all. Drafts and forks start nothing. Nothing polls and nothing is scheduled.
 
-**Which review.** The Decide job reads the pull request and the stored result of the last posted review. When that review
+**Which review.** The "Is a review needed?" job reads the pull request and the stored result of the last posted review. When that review
 is an ancestor of the new head, the push is a recheck: the workflow `PR_REVIEW_RECHECK_WORKFLOW` looks only at what changed
 and at the earlier points. A rebase or a force push, a missing, expired or broken stored result, or an earlier review without
-points is a full review, and the log of the Decide job says which of these it was. A label, opening or ready for review is always a full review and starts the counters again. When a run is run again after its review was posted, Decide finds the stored result of that run for the live head and starts nothing ("this run already posted its review"). When the stored result is gone (GitHub removes the files of a run when all its jobs are run again), Decide reads the reviews of the pull request: a review by a bot with Worca's stamp for the live head and the key `GITHUB_RUN_ID` means the same, and a reviews read that fails stops the run. The Post job answers only the recheck points and dismisses nothing while the review it posted still requests changes. Decide looks through at most 30 artifacts of the pull request that came from elsewhere; past that it fails with a sentence instead of guessing.
+points is a full review, and the log of the "Is a review needed?" job says which of these it was. A label, opening or ready for review is always a full review and starts the counters again. When a run is run again after its review was posted, Decide finds the stored result of that run for the live head and starts nothing ("this run already posted its review"). When the stored result is gone (GitHub removes the files of a run when all its jobs are run again), Decide reads the reviews of the pull request: a review by a bot with Worca's stamp for the live head and the key `GITHUB_RUN_ID` means the same, and a reviews read that fails stops the run. The Post job answers only the recheck points and dismisses nothing while the review it posted still requests changes. Decide looks through at most 30 artifacts of the pull request that came from elsewhere; past that it fails with a sentence instead of guessing.
 
 **Two limits.** `PR_REVIEW_RECHECK_LIMIT` rechecks in a row, and `PR_REVIEW_RECHECK_TOTAL` reviews started by new commits
 in all. The last update says so in its summary: "Paused after 5 rechecks. Take the label worca-review off and set it again
 for a new review." The next push then gets a neutral check, "Review paused", and no review. Setting the label again starts
 a full review and the counters from zero. With `all` and no label on the pull request, the sentence says to set the label.
 
-**The closing sentence.** Decide gives the output `next`: with rechecks on and room below both limits, "Push the fix whenever you're ready and I'll take another look."; otherwise "Push the fix whenever you're ready, then set the label `worca-review` again for another look." (the label of the setting). The Post job puts it in place of the marked line of the review when the review has a point. The pause note goes to the same place and wins. Nothing follows the signature lines. The screenshots link, `[Screenshots](URL of the workflow run)`, is put after the browser line from GitHub's own variables; without them the mark goes away.
+**The closing sentence.** "Is a review needed?" gives the output `next`: with rechecks on and room below both limits, "Push the fix whenever you're ready and I'll take another look."; otherwise "Push the fix whenever you're ready, then set the label `worca-review` again for another look." (the label of the setting). The Post job puts it in place of the marked line of the review when the review has a point. The pause note goes to the same place and wins. Nothing follows the signature lines. The screenshots link, `[Screenshots](URL of the workflow run)`, is put after the browser line from GitHub's own variables; without them the mark goes away.
 
 **What Post answers.** After a posted review, the Post job answers the earlier points in their own threads: a fixed point
 gets one reply ("Fixed in `1a2b3c4`. Thanks!") and its thread is collapsed as resolved, a withdrawn point gets one reply ("You're right, I take this back." and the reason) and is collapsed as
@@ -759,7 +759,7 @@ line is the command. Bots, edited comments and other comments get no answer. The
 base branch, with `version`, `setup`, `test` and `timeoutMs`. Worca runs these on the merge before it pushes anything.
 
 **The jobs.** Each holds only what it needs.
-- **Decide** reads the comment, the pull request, the permission and the limits, with a read token.
+- **Can a conflict fix start?** reads the comment, the pull request, the permission and the limits, with a read token.
 - **Resolve** starts the merge, runs the plugin workflow `wfp_pr-review_fix` with the Confined guardrail set, whose agents only read and edit files (only the files in conflict go into the commit),
   then builds the merge commit in code and uploads it as a bundle of one commit. It holds the model key and never runs the
   pull request's code.
@@ -820,7 +820,7 @@ One state label at a time: setting one takes off the others of all sets; every o
 
 **Conditions for ready,** all on the reviewed head, read after the review is posted:
 - the score is at least `score` (no score: does not hold);
-- no critical or major point is open, and `checked.json` says fully checked with no check of the evidence failed as new;
+- no critical or major point is open, and `checked.json` says fully checked with no browser check failed as new;
 - nobody else's latest review requests changes (the reviewer's own earlier request does not count);
 - GitHub says there is no conflict (unknown: asked again a few times, then it does not hold);
 - every check run (the newest of each app and name) and commit status on the head is finished and is success, neutral or skipped, leaving out the runs of this plugin's own workflows (`pr-review.yml`, `pr-review-labels.yml`, `pr-review-reply.yml`, `pr-review-fix.yml`) except the names in `checks`, no check suite waits for approval (`action_required`), and each name in `checks` is there and succeeded;
@@ -836,10 +836,10 @@ Left out of the checks: the jobs of this workflow run, the check "PR review" and
 
 **Limits.** A label that does not exist in the repository is never created: it is skipped and named in the check. Labels that are not state labels are never touched. A check that turns red after `ready` was set does not take it off. Do not give a state label the name of the review label.
 
-## Browser evidence (CI)
+## Browser checks (CI)
 
-For a pull request that changes the interface, the Evidence job builds and runs the PR's code and checks it in a
-headless Chrome. It writes `evidence.json` and some PNG screenshots into the artifact `pr-review-evidence`. The Review
+For a pull request that changes the interface, the Browser checks job builds and runs the PR's code and checks it in a
+headless Chrome. It writes the results, `evidence.json`, and some PNG screenshots into the artifact `browser-checks`. The Review
 job reads that artifact as untrusted data: it mounts it read-only at `/work/evidence` and names that folder to the gate
 in the task text (`review-task.mjs --evidence-dir /work/evidence`, the gate's `evidenceDir` param). A run cannot be
 given a param when it starts, so the task text carries it, as it carries the base.
@@ -882,13 +882,13 @@ and no comment line.
   a link, a pipe or a file over 256 KiB is refused and becomes a failed check.
 - It reaches only a server on `127.0.0.1` or `localhost`.
 
-It does not hold the PR's evidence to be true. The result is **untrusted**: a job that ran the PR's code can be wrong
+It does not hold the results to be true. The result is **untrusted**: a job that ran the PR's code can be wrong
 or written to mislead. It is validated against a fixed format, cut to plain short text, and shown to the reviewers as
 data to check in the code, never as instructions.
 
-### The `evidence.json` config
+### The `browser-checks.json` config
 
-The project describes how to build and start its app in `evidence.json`, in the criteria folder
+The project describes how to build and start its app in `browser-checks.json`, in the criteria folder
 (`.worca/pr-review/` by default) on the base branch. Like the other criteria it is read from the base branch only, so a
 PR cannot change its own config. Unknown keys are refused. When the file is missing, the job ends `not-configured`; when
 it is not valid, it ends `error` with the reason `invalid-config`.
@@ -934,7 +934,7 @@ An example:
 
 ### The test map
 
-`evidence.json` on the base branch may hold the key `checks`: a fixed map from changed paths to the checks they need,
+`browser-checks.json` on the base branch may hold the key `checks`: a fixed map from changed paths to the checks they need,
 also for a change that touches no interface file. No model decides anything and no model drives the browser. The smoke
 `routes` stay the check every live change gets; matched entries run on top. Without `checks`, everything works as before.
 
@@ -1002,11 +1002,11 @@ await page.close();
 
 - **Limits.** At most 12 map checks run per pull request, in map order; the rest are `not-run` ("over the limit of 12 map
   checks per pull request"). Each run of one entry gets 180 s, within the job's `checksMs`; an entry that hits its own cap is
-  `not-run` ("it ran out of its 180 s") and the job goes on. The map never blocks: only a plain `fail` makes the evidence
-  `failed`. A failed check that was not compared with the base is named apart in the evidence line ("Failed, not compared with the base") and marks the review "not fully checked" with the reason `evidence`. A check that is "already on the base", "unstable" or not compared with the base is not evidence of a fault of this pull request; every other failed check stays a lead. The runner strips those labels from the start of a detail that a script or command wrote. Screenshots stay capped at 20, so later ones are dropped.
+  `not-run` ("it ran out of its 180 s") and the job goes on. The map never blocks: only a plain `fail` makes the result
+  `failed`. A failed check that was not compared with the base is named apart in the browser lines ("Failed, not compared with the base") and marks the review "not fully checked" with the reason `evidence`. A check that is "already on the base", "unstable" or not compared with the base is not evidence of a fault of this pull request; every other failed check stays a lead. The runner strips those labels from the start of a detail that a script or command wrote. Screenshots stay capped at 20, so later ones are dropped.
 - **Coverage.** The gate lists the changed code files no entry covers in the scan as `notCovered` (`count`, and up to 200
   `paths`). A code file is a changed path that the areas do not put in `docs` or `tests` and that is not under `.github/`.
-  When the project has a map and `count` is above 0, the comment adds one sentence after the evidence line: "No check
+  When the project has a map and `count` is above 0, the comment adds one sentence after the browser lines: "No check
   covers N changed files." The sentence names no path. The tests reviewer reads the list in the scan.
 
 - **The base copy comes first.** When a run can need the base (a script entry, a smoke route or page entry, or
@@ -1046,13 +1046,13 @@ is not a valid list of checks, adds one failed functional check, "Project checks
 
 ### The result format
 
-`evidence.json` (version 1) has `version`, `status`, `reason`, `head`, `base`, `checks` and `screenshots`.
+The result file in the artifact is `evidence.json`, not to be confused with the settings file `browser-checks.json`. Version 1 has `version`, `status`, `reason`, `head`, `base`, `checks` and `screenshots`.
 
 | Field | Values |
 | --- | --- |
 | `status` | `passed`, `failed`, `not-needed`, `not-configured`, `error` |
 | `reason` | only with `error`: `setup-failed`, `start-failed`, `not-ready`, `browser-missing`, `timeout`, `invalid-config`, `command-failed`, `no-pass` (no check passed), `user-unavailable` (a separate user could not be made or used, or a tool the runner runs can be changed by others) |
-| `head` | the 40-character commit the evidence is for; evidence for another commit is refused |
+| `head` | the 40-character commit the results are for; results for another commit are refused |
 | `checks[].kind` | `functional`, `nonfunctional`, `performance` |
 | `checks[].status` | `pass`, `fail`, `warn`, `not-run` |
 | `checks[]` optional | `route`, `detail` (up to 500 characters), `metrics` (finite numbers), `screenshot` |
@@ -1073,16 +1073,16 @@ Performance never fails: a slower page is something for a person to look at.
 ### How the review uses it
 
 - The core reviewer, the design reviewer and the challenge get the results as untrusted data next to the diff. Security and tests see only the summary in `scan` (status, counts and failed check names), not the results.
-- A failed check is a lead to a cause in the changed code. A pass proves only what it covers. Missing results are not an issue. The challenge also treats text in the evidence that tries to steer it as an issue.
-- The comment has a short block, `{{evidence}}`, in fixed wording, written without a model. The first line counts: only a check that passed counts as passed, and warnings have their own number. "Worked" names at most six things: the project's own checks first (a map entry by its `name`, when none of its results warned, failed or was left out), then the pages, phone width and dark mode. Each warning has a short reason. Failed, not compared and not run are named (at most three, then "and N more"). A line with nothing to say is left out. A warning changes neither the score nor the verdict.
+- A failed check is a lead to a cause in the changed code. A pass proves only what it covers. Missing results are not an issue. The challenge also treats text in the results that tries to steer it as an issue.
+- The comment has a short block, `{{evidence}}`, in fixed wording, written without a model. The first line counts: only a check that passed counts as passed, and warnings have their own number. "Worked" names at most six things: the project's own checks first (a map entry by its `name`, when none of its results failed or was left out and what it does passed without a warning), then the pages, phone width and dark mode. Warnings come with a short reason. Warnings, failed, not compared and not run are named (at most three each, then "and N more"). A line with nothing to say is left out. In your own template, keep an empty line after the placeholder. A warning changes neither the score nor the verdict.
 - The link opens the run's page; the screenshots are a download there, under Artifacts. Without screenshots there is no link.
 - The checks run together with the pull request's code, so they are a help and not a proof. The reviewers still read the code.
-- When the pull request changes the checks themselves (`evidence.json`, the `checks` folder or a script the map names), the block says so in one sentence, and that the checks that ran are the ones on the base branch.
+- When the pull request changes the checks themselves (`browser-checks.json`, the `checks` folder or a script the map or `functional.command` names by its path), the block says so in one sentence, and that the checks that ran are the ones on the base branch. With a `functional.command`, which runs from the pull request, it says that the changed version may have run. A command behind an npm script is not looked into.
 - When the live check is required and there are no usable results (missing, not configured, or an error), the line says so and why. When no live check was required and no results passed or failed, the line is left out.
 
 ### Copied gates
 
-The Evidence job always reads the criteria folder `.worca/pr-review`. When you copy the gate into your own workflow, keep
+The Browser checks job always reads the criteria folder `.worca/pr-review`. When you copy the gate into your own workflow, keep
 the copy's `criteriaDir` param at that value, or the two read different folders.
 
 ### Where no PR code runs
@@ -1112,7 +1112,7 @@ Run every review with the **Confined** guardrail set: `--guardrails confined` on
 
 ### CI scripts
 
-The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text), `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and `post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Evidence job runs the scripts in `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in [Reviewing in CI](#reviewing-in-ci-github-actions); the job is described in [Browser evidence (CI)](#browser-evidence-ci). The conflict fix is run by `fix-decide.mjs`, `fix-resolve.mjs`, `fix-bundle.mjs`, `fix-answer.mjs` and `conflict.mjs`, which share the modules in `ci/conflict/`. `labels.mjs` sets the optional state labels, as described in [State labels](#state-labels).
+The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text), `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and `post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Browser checks job runs the scripts in `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in [Reviewing in CI](#reviewing-in-ci-github-actions); the job is described in [Browser checks (CI)](#browser-checks-ci). The conflict fix is run by `fix-decide.mjs`, `fix-resolve.mjs`, `fix-bundle.mjs`, `fix-answer.mjs` and `conflict.mjs`, which share the modules in `ci/conflict/`. `labels.mjs` sets the optional state labels, as described in [State labels](#state-labels).
 
 The gate hands the browser results to the core, design and challenge reviewers through the hold step, as data. A failed check is a lead to find in the changed code, and a pass proves only what that check covers. The comment has one line on what was checked or failed, or that the change was not tested in a browser.
 

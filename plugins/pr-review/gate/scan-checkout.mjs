@@ -12,7 +12,7 @@ export function scanCheckout({ cwd, base, criteriaDir, exec, readMap = loadEvide
   const evidence = readMap({ cwd, base, criteriaDir });
   const map = evidence.config?.checks ?? null;
   const warnings = [...loaded.warnings];
-  if (evidence.invalid) warnings.push(`the test map in ${criteriaDir}/evidence.json is not used: ${evidence.invalid}`);
+  if (evidence.invalid) warnings.push(`the test map in ${criteriaDir}/browser-checks.json is not used: ${evidence.invalid}`);
   const u0 = exec([...DIFF_ARGS, '-U0', `${base}...HEAD`]);
   const { sections, paths, renames } = parseNameStatus(exec([...DIFF_ARGS, '--name-status', '-z', `${base}...HEAD`]));
   const files = parseUnifiedDiff(u0, sections);
@@ -27,7 +27,7 @@ export function scanCheckout({ cwd, base, criteriaDir, exec, readMap = loadEvide
     if (whole.notCovered) scan.notCovered = whole.notCovered;
     else delete scan.notCovered;
   }
-  return { criteria: loaded.criteria, map, sources: loaded.sources, warnings, scan, paths, sections, renames, ...(only ? { wholeReviewers } : {}) };
+  return { criteria: loaded.criteria, map, command: evidence.config?.functional?.command ?? '', sources: loaded.sources, warnings, scan, paths, sections, renames, ...(only ? { wholeReviewers } : {}) };
 }
 
 export const liveCheckOf = (args) => scanCheckout(args).scan.liveCheck;

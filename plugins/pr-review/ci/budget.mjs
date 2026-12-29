@@ -22,8 +22,8 @@ const isMissingWorkflow = (e) => e instanceof BudgetReadError && e.status === 40
 
 export const PLUGIN_WORKFLOWS = Object.freeze([
   Object.freeze({ file: 'pr-review.yml', event: ['pull_request_target', 'workflow_run'], job: 'Review', decide: 'Budget', countsWaiting: true }),
-  Object.freeze({ file: 'pr-review-reply.yml', event: 'workflow_run', job: 'Answer', decide: 'Decide', countsWaiting: false }),
-  Object.freeze({ file: 'pr-review-fix.yml', event: 'issue_comment', job: 'Resolve', decide: 'Decide', countsWaiting: false }),
+  Object.freeze({ file: 'pr-review-reply.yml', event: 'workflow_run', job: 'Answer', decide: 'Is an answer needed?', countsWaiting: false }),
+  Object.freeze({ file: 'pr-review-fix.yml', event: 'issue_comment', job: 'Resolve', decide: 'Can a conflict fix start?', countsWaiting: false }),
 ]);
 
 export class BudgetReadError extends Error {

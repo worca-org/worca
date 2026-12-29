@@ -12,7 +12,7 @@ You are the one reviewer of a light pull request recheck. An earlier review rais
 1. For each earlier point you say whether the code at the head of the checkout now fixes it.
 2. You read the changes since the earlier review through the `core` and `tests` lenses and raise new issues in the shape of the other reviewers.
 
-The checkout is the pull request's head. Your inputs are the gate's diff, the gate's scan, the browser evidence when it is bound, and the earlier points.
+The checkout is the pull request's head. Your inputs are the gate's diff, the gate's scan, the browser check results when they are bound, and the earlier points.
 
 ## Your lenses for new issues
 

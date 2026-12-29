@@ -120,6 +120,7 @@ const names = (list, max = 80, sep = ', ') => {
 };
 const andList = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] ?? '');
 const CHECKS_CHANGED = 'This pull request changes the browser checks themselves. The checks that ran are the ones on the base branch.';
+const COMMAND_CHANGED = "This pull request changes the browser checks themselves. The project's own check command runs from the pull request, so it may have run the changed version.";
 
 export const allPassed = (evidence) => evidence?.status === 'passed' && Number.isInteger(evidence.total) && evidence.total > 0
   && evidence.counts?.pass === evidence.total && evidence.checksChanged !== true;
@@ -144,7 +145,7 @@ export function browserLine(evidence) {
       row('Not run', names(notRun)),
     ].filter(Boolean);
     const head = `**Tried in the browser:** ${counts.pass ?? 0} of ${evidence.total} checks passed${warnings ? `, ${warnings} warning${warnings === 1 ? '' : 's'}` : ''}.`;
-    return [[head, ...rows].join('\n'), evidence.checksChanged === true ? CHECKS_CHANGED : '', evidence.screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join('\n\n');
+    return [[head, ...rows].join('\n'), evidence.checksChanged === true ? (evidence.ownCommand === true ? COMMAND_CHANGED : CHECKS_CHANGED) : '', evidence.screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join('\n\n');
   }
   const bare = typeof evidence.line === 'string' ? evidence.line.replace(/^Live check: /, '') : '';
   const reason = bare.replace(/^required(, but |; )/, '');

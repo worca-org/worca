@@ -20,7 +20,7 @@ What it does not do: it works with GitHub only, no other vendor. It never merges
 What it reads, runs and writes:
 - It reads the pull request: its diff, its files, its threads and the rule files of your base branch.
 - The reviewers only read. They run no code. Two optional jobs run the code of the pull request, both without a secret: the
-  browser job, only when you have written an `evidence.json` file, and the test job of the conflict fix, only when you have
+  browser job, only when you have written an `browser-checks.json` file, and the test job of the conflict fix, only when you have
   turned the fix on and written a `fix.json` file.
 - It writes one review, the check `PR review`, replies in review threads and, if you ask for them, labels. The conflict fix
   pushes one merge commit, only when you ask for it.
@@ -206,12 +206,12 @@ Without a file the plugin's own default applies. Every file below is optional.
 - `reply.md`: the template of a reply in a thread. Example: the one line `{{disposition}} {{reply}}`. Without it, the plugin's default.
 - `voice.json`: the signature, the tone, the light line (`humour`), the wording (`simple` or `technical`) and whether small ideas are shown (`ideas`). Example: `{ "version": 1, "signature": "Reviewer", "tone": "plain", "humour": false, "wording": "technical", "ideas": false }`. Without it, the signature is `Worca Reviewer`, the tone `warm`, `humour` and `ideas` are `true` and the wording `simple`.
 - `labels.json`: state labels. Example: `{ "version": 1, "sets": [ { "id": "all", "others": true, "from": "opened", "labels": { "waiting": "needs-review", "changes": "needs-changes", "ready": "merge-ready", "done": "reviewed" } } ] }`. Without it, no label is set.
-- `evidence.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. Without it, no browser job runs. See [Browser evidence](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#browser-evidence-ci).
+- `browser-checks.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. Without it, no browser job runs. See [Browser checks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#browser-checks-ci).
 - `fix.json`: the tests the conflict fix runs. Example: `{ "version": 1, "setup": "npm ci", "test": "npm test", "timeoutMs": 1800000 }`. Without it, the conflict fix does nothing.
 
 `gate.json` and `voice.json` are written as starters. They hold the plugin's own defaults, so they change nothing. Edit them as
 you like. Delete the starter `gate.json` to follow the plugin's own defaults again. The examples for `labels.json` and
-`evidence.json` are not starters, because any valid file of those turns something on. See
+`browser-checks.json` are not starters, because any valid file of those turns something on. See
 [State labels](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#state-labels).
 
 ## Use
@@ -255,9 +255,9 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
 
 ## How a review runs
 
-Each job holds only what it needs. The Decide job reads the event and the pull request and decides whether a review starts, and
+Each job holds only what it needs. The "Is a review needed?" job reads the event and the pull request and decides whether a review starts, and
 whether it is a full review or a recheck. The Budget job, only when a monthly budget is set, adds up this month's costs. The
-Evidence job, only with an `evidence.json` file, builds the pull request's code with no secret and checks it in a browser. The
+Browser checks job, only with an `browser-checks.json` file, builds the pull request's code with no secret and checks it in a browser. The
 Review job has the model key and the code, and writes the result. The Post job has the write token, no model key and no code: it posts the
 review and the check, answers the earlier points, and sets the state labels. The reply files answer a person's reply in a
 thread. The fix file pushes the conflict fix, in its own Push job. See

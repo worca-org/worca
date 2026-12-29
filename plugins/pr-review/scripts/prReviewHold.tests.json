@@ -13,7 +13,7 @@
       "id": "link-on-the-base-branch",
       "name": "A link the base branch already has does not hold the review",
       "params": {},
-      "inputs": { "diff": { "text": "# Pull request diff\n" }, "scan": { "text": "{\"version\":1,\"base\":\"HEAD\",\"linksOut\":[{\"path\":\"out\",\"target\":\"/etc\",\"fromPr\":false}]}" }, "evidence": { "text": "# Browser evidence\n\nLive check: 1 of 1 checks passed.\n" } },
+      "inputs": { "diff": { "text": "# Pull request diff\n" }, "scan": { "text": "{\"version\":1,\"base\":\"HEAD\",\"linksOut\":[{\"path\":\"out\",\"target\":\"/etc\",\"fromPr\":false}]}" }, "evidence": { "text": "# Browser checks\n\nLive check: 1 of 1 checks passed.\n" } },
       "cwd": { "kind": "scratch" },
       "expect": { "verdict": "clean", "fired": ["diff", "scan", "evidence"] }
     },

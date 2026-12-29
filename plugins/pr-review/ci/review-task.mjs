@@ -47,7 +47,7 @@ export async function main(argv) {
     return fail('--earlier-dir must be an absolute path with no ".." step');
   }
   const { buildTask } = await import(pathToFileURL(join(resolve(app), 'src/core/automations.mjs')).href);
-  const evidence = evidenceDir ? `\n\nBrowser evidence folder: \`${evidenceDir}\`\n` : '';
+  const evidence = evidenceDir ? `\n\nBrowser checks folder: \`${evidenceDir}\`\n` : '';
   const earlier = earlierDir ? `\n\nEarlier review folder: \`${earlierDir}\`\n` : '';
   writeFileSync(out, buildTask(res.ev, { action: 'review' }) + evidence + earlier, 'utf8');
   return 0;

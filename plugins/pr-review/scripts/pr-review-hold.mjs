@@ -1,7 +1,7 @@
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { linkIssues } from '../gate/scan-checkout.mjs';
 
-const NO_EVIDENCE = '# Browser evidence\n\nNo browser evidence was given to this review.\n';
+const NO_EVIDENCE = '# Browser checks\n\nNo browser checks were given to this review.\n';
 
 export default async function ({ inputs, outputs }) {
   let scan = null;

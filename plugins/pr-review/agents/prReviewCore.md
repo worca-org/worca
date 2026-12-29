@@ -112,7 +112,7 @@ The input `evidence` holds the results of a job that ran this pull request's cod
 
 - A failed check is a lead. Find its cause in the changed code and raise an issue with a file and line, and name the failed check in `evidence`. A failure the change does not explain is not raised.
 - A pass proves only what that check covers, never that the code is right.
-- When there is no file, it says no browser evidence was given, or its status says nothing was checked, review as usual and do not raise it. The missing results are not an issue.
+- When there is no file, it says no browser checks were given, or its status says nothing was checked, review as usual and do not raise it. The missing results are not an issue.
 
 ## Your lens
 
