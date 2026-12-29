@@ -433,7 +433,7 @@ async function reviewMode({ argv, env, fetch, now, sleep, say }) {
   });
 }
 
-export async function setState({ tools, env, now, sleep, say, number, head, baseRef, author, own, waits, resultOf }) {
+export async function setState({ tools, env, now, sleep, say, number, head, baseRef, author, own, waits, resultOf, isOld = async () => false }) {
   const { repo, api, roleOf, label } = tools;
   const write = summaryWriter(env, say);
   const loaded = await readConfig(api, repo, baseRef, DEFAULT_CRITERIA_DIR);
@@ -506,9 +506,10 @@ export async function setState({ tools, env, now, sleep, say, number, head, base
   const fresh = (latest.labels ?? []).map((l) => l.name);
   const known = await existsMap({ api, repo, names: target && !has(fresh, target) ? [target] : [] });
   const change = labelChange({ config, set, state, current: fresh, exists: (n) => known.get(n) === true });
+  if (await isOld(latest)) return say('PR review labels: a newer review came meanwhile, nothing changed'), 0;
   await writeLabels({ api, repo, number, change, dropped: [] });
   const after = await api.pullRequest({ repo, number });
-  if ((isMoved(after) || gone(after)) && state === 'ready' && change.add) await api.removeLabel({ repo, number, name: change.add });
+  if (state === 'ready' && change.add && (isMoved(after) || gone(after) || await isOld(after))) await api.removeLabel({ repo, number, name: change.add });
   const text = checkText({ state, head: head, nowIso: new Date(now()).toISOString(), missing, skipped: change.missing });
   await api.createCheckRun({ repo, head: head, name: CHECK_NAME, conclusion: text.conclusion, title: text.title, summary: text.summary });
   write(`PR review labels: ${text.title}\n${text.summary}`);

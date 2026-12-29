@@ -156,8 +156,8 @@ export async function findState({ api, repo, number, nowMs }) {
   return null;
 }
 
-async function eventSince({ api, repo, number, sinceMs, match, over }) {
-  for (let page = 1; page <= 5; page++) {
+async function eventSince({ api, repo, number, sinceMs, match, over, pages = 5 }) {
+  for (let page = 1; page <= pages; page++) {
     const events = await api.getJson(`/repos/${repo}/issues/${number}/events?per_page=100&page=${page}`, 'reading the label events');
     if (!Array.isArray(events)) return over;
     if (events.some((e) => match(e) && Date.parse(e.created_at) > sinceMs)) return true;
@@ -176,7 +176,7 @@ export async function newerReview({ api, repo, pr, settings, state, reviews }) {
   const starts = settings.startAll || (pr.labels ?? []).some((l) => l?.name === settings.label);
   const asked = labelledAs(settings.label);
   const match = (e) => asked(e) || e?.event === 'head_ref_force_pushed' || (starts && e?.event === 'ready_for_review');
-  if (await eventSince({ api, repo, number: pr.number, sinceMs: state.madeAt, match, over: true })) return true;
+  if (await eventSince({ api, repo, number: pr.number, sinceMs: state.madeAt, match, over: true, pages: 30 })) return true;
   const own = reviews.filter((r) => r.user?.login?.toLowerCase() === state.login.toLowerCase()).map((r) => ({ at: r.submitted_at, id: r.id, stamp: stampOf(r) }))
     .filter(({ stamp }) => stamp && state.head.startsWith(stamp.head)).sort((x, y) => String(x.at).localeCompare(String(y.at)) || x.id - y.id).at(-1);
   return Boolean(own?.stamp.key) && own.stamp.key !== String(state.runId);

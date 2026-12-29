@@ -26,13 +26,14 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now, slee
           say(`PR review labels: #${pr.number} has no stored result for this head and this base branch, nothing changed`);
           continue;
         }
-        if (await newerReview({ api: artifacts, repo, pr, settings, state, reviews: await api.reviews({ repo, number: pr.number }) })) {
+        const isOld = async (p) => newerReview({ api: artifacts, repo, pr: p, settings, state, reviews: await api.reviews({ repo, number: pr.number }) });
+        if (await isOld(pr)) {
           say(`PR review labels: #${pr.number} has a newer review than the stored result, nothing changed`);
           continue;
         }
         code = Math.max(code, await setState({
           tools, env, now, sleep, say, number: pr.number, head: state.head, baseRef: state.base, author: String(pr.user?.login ?? ''),
-          own: state.login, waits: false, resultOf: () => state.label,
+          own: state.login, waits: false, resultOf: () => state.label, isOld,
         }));
       } catch (e) {
         say(`::error::PR review labels: #${pr.number}: ${one(e?.message ?? e)}`);
