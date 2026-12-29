@@ -151,7 +151,8 @@ GitHub also counts runs that start no review, so one key can come up twice in a 
 When a key is refused or its limit is reached, the run stops as it does with one key. To go on with the next key:
 
 - A review that posted nothing: run all jobs of that run again.
-- A reply: write a new reply in the thread. It is a new run with a new turn.
+- A reply: replace or delete the refused key, then write a new reply in the thread. Without that, the new reply may get the same
+  key again.
 - A conflict fix: run all jobs again, once. A pull request gets two attempts.
 
 To stop using a further key, delete its secret. The first one stays required: to retire it, put another key in its place.
