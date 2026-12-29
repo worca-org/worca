@@ -50,7 +50,7 @@ export function bodyFollowingPreset(request, preset, { keep = [] } = {}) {
   const keepBranches = !preset.scope || preset.scope.kind === 'global';
   const task = {};
   for (const [k, v] of Object.entries(request || {})) {
-    if (PRESET_SETUP_KEYS.includes(k) && !keep.includes(k) && !(keepBranches && BRANCH_KEYS.includes(k))) continue;
+    if (PRESET_SETUP_KEYS.includes(k) && !keep.includes(k) && !(k === 'noCheckoutSettings' && v === true) && !(keepBranches && BRANCH_KEYS.includes(k))) continue;
     task[k] = v;
   }
   return presetRunBody(preset, task);
