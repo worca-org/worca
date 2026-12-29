@@ -281,6 +281,7 @@ export async function generatePrDescription(key, id, {
     // Codex shell can still read files, so a person must see the draft first.
     tools: [],
     strictMcpConfig: true,
+    mentionsAsText: true,
     model: model || undefined,
     modelEnv: onClaude ? resolveModelEnv(model, { tag: bridgeTag }) : undefined,
     ...(onClaude ? {} : { engine, sandbox: 'read-only' }),

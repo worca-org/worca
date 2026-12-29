@@ -265,13 +265,14 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
         let failed = 0;
         for (const x of lines) {
           const content = stamp ? `${x.body}\n\n${stamp}` : x.body;
-          if (have.has(content)) continue;
-          const body = { comments: [{ parentCommentId: 0, content, commentType: 1 }], status: 1 };
+          const placed = `\`${x.path}:${x.line}\`\n\n${content}`;
+          if (have.has(content) || have.has(placed)) continue;
+          const bodyOf = (text) => ({ comments: [{ parentCommentId: 0, content: text, commentType: 1 }], status: 1 });
           const threadContext = { filePath: `/${String(x.path).replace(/^\/+/, '')}`, rightFileStart: { line: x.line, offset: 1 }, rightFileEnd: { line: x.line, offset: 1 } };
           try {
             // Why: Azure refuses a line it cannot place every time, so that comment goes to the pull request itself.
-            await code('write', threads, { method: 'POST', body: { ...body, threadContext } })
-              .catch((e) => { if (failure(e).status !== 400) throw e; return code('write', threads, { method: 'POST', body }); });
+            await code('write', threads, { method: 'POST', body: { ...bodyOf(content), threadContext } })
+              .catch((e) => { if (failure(e).status !== 400) throw e; return code('write', threads, { method: 'POST', body: bodyOf(placed) }); });
             added++;
           } catch { failed++; }
         }

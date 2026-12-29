@@ -346,7 +346,7 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
     let plan;
     try {
       plan = stageClaudeInvocation({
-        prompt: readGuard != null || mentionsAsText === true ? literalMentions(prompt) : prompt, systemPrompt: guardedSystemPrompt, hostGuard: guardOn,
+        prompt: Array.isArray(readGuard?.allowedDirs) || mentionsAsText === true ? literalMentions(prompt) : prompt, systemPrompt: guardedSystemPrompt, hostGuard: guardOn,
         permissionMode, model: wireModel, effort, allowedTools, resumeSessionId,
         mcpConfigPath, mcpServerGrants, permissionRules,
         tools, strictMcpConfig, settingSources, noSettingSources, disableSlashCommands, includePartialMessages,

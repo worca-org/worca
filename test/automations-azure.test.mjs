@@ -59,10 +59,10 @@ test('adapter: a line Azure refuses to place is posted on the pull request; a wr
   const review = { body: 'Summary', event: 'COMMENT', comments: [{ path: 'a.js', line: 0, body: 'Point' }] };
   const posted = () => calls.filter((c) => c.method === 'POST' && !c.body.threadContext).map((c) => c.body.comments[0].content);
   assert.deepEqual(await host.review({ repo: REPO, number: 7, review }), { ok: true, added: 2 });
-  assert.deepEqual(posted(), ['Summary', 'Point']);
+  assert.deepEqual(posted(), ['Summary', '`a.js:0`\n\nPoint']);
   status = 503;
   assert.equal((await host.review({ repo: REPO, number: 7, review })).ok, false);
-  assert.deepEqual(posted(), ['Summary', 'Point', 'Summary']);
+  assert.deepEqual(posted(), ['Summary', '`a.js:0`\n\nPoint', 'Summary']);
 });
 
 test('engine on Azure DevOps: a work item starts an `azure` run, its plan goes back as a comment, a member\'s approval starts the fix', async () => {

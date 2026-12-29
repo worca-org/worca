@@ -162,7 +162,9 @@ host carries its members' scope and has only the tools that start them.
 
 **`@` in a text.** Claude Code opens a file that a prompt names as `@path`
 before the first tool call. In a run with the scope on, an `@` that starts a
-word is given to the agents and helpers as text, so it opens nothing.
+word is written as `＠` in what the agents and helpers get, so it opens nothing.
+The overview, the PR description and the comment triage get it that way in
+every run.
 
 **What a script step sees.** A script's envelope has `ctx.confineReads: true`
 (`WORCA_CONFINE_READS=1` for a shell script) when the run's set has the switch

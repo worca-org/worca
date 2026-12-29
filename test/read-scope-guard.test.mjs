@@ -14,6 +14,13 @@ import { runOpts, READ_WRITE_TOOLS } from '../src/core/phases.mjs';
 import { hostSpawnOpts } from '../src/core/engines/session-dispatch.mjs';
 import { scriptBaseEnv, envForShell } from '../src/core/graph/script-runner.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { seedPipeline } from './helpers/db-seed.mjs';
+import { generateOverview } from '../src/core/overview-agent.mjs';
+import { generatePrDescription } from '../src/core/pr-description.mjs';
+import { triagePrComment } from '../src/core/pr-comment-triage.mjs';
+
+useTempHome(after);
 
 const POSIX = { skip: process.platform === 'win32' ? 'symlinks are POSIX here' : false };
 const dirs = [];
@@ -154,8 +161,8 @@ test('a path with white space around it is refused: a tool may trim it and open 
 });
 
 test('literalMentions: an @ that starts a word names no file; a path or an address keeps its @', () => {
-  for (const lead of ['', ' ', '\t', '\r', '\n', '\u00a0', '\u2003', '\u2028', '\u3000', '\ufeff']) assert.equal(literalMentions(`${lead}@/etc/hosts`), `${lead}@\u200b/etc/hosts`, JSON.stringify(lead));
-  assert.equal(literalMentions('see @"a b.txt"'), 'see @\u200b"a b.txt"');
+  for (const lead of ['', ' ', '\t', '\r', '\n', '\u00a0', '\u2003', '\u2028', '\u3000', '\ufeff', '\u3002', '\u3001', '\uff1f', '\uff01', '\u200b']) assert.equal(literalMentions(`${lead}@/etc/hosts`), `${lead}\uff20/etc/hosts`, JSON.stringify(lead));
+  assert.equal(literalMentions('see @"a b.txt"'), 'see \uff20"a b.txt"');
   for (const same of ['src/app/@modal/page.tsx', 'a@b.example', '(@x)', '']) assert.equal(literalMentions(same), same);
   assert.equal(literalMentions(undefined), '');
 });
@@ -167,12 +174,24 @@ test('a guarded spawn and a helper of a confined run send the mention as text; e
 let b='';process.stdin.on('data',(c)=>b+=c).on('end',()=>{console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,result:JSON.stringify([b,process.argv.slice(2)]),usage:{}}));});
 `, { mode: 0o755 });
   const sent = async (extra) => (await runClaude({ cwd: dir, bin, prompt: 'see @/etc/hosts', ...extra })).text;
-  const literal = JSON.stringify('see @\u200b/etc/hosts').slice(1, -1);
+  const literal = JSON.stringify('see \uff20/etc/hosts').slice(1, -1);
   assert.ok((await sent({ readGuard: readScopeOver([dir]) })).includes(literal));
   assert.ok((await sent({ mentionsAsText: true })).includes(literal));
   assert.ok((await sent({})).includes('see @/etc/hosts'));
+  assert.ok((await sent({ readGuard: join(dir, 'one.pdf') })).includes('see @/etc/hosts'), 'the one-file guard keeps the prompt');
   assert.deepEqual(helperSpawnOpts({ guardrails: { confineReads: true } }), { mentionsAsText: true });
   assert.deepEqual(helperSpawnOpts({ guardrails: {} }), {});
+});
+
+test('the overview, the PR description and the comment triage send a mention as text in every run', async () => {
+  const { id, key } = await seedPipeline(tmp(), { title: 'T', status: 'done' });
+  const pickModel = async () => ({ model: '', source: 'default', stale: null, refusal: null });
+  const seen = [];
+  const runClaudeImpl = async (o) => { seen.push(o); return { text: '{}' }; };
+  await generateOverview(key, id, { runClaudeImpl, pickModel }).catch(() => {});
+  await generatePrDescription(key, id, { runClaudeImpl, pickModel }).catch(() => {});
+  await triagePrComment({ body: 'see @/etc/hosts', author: 'ann', runClaudeImpl, pickModel }).catch(() => {});
+  assert.deepEqual(seen.map((o) => o.mentionsAsText), [true, true, true]);
 });
 
 test('LS and NotebookRead are held the same way', () => {
