@@ -12,7 +12,8 @@ Create the trigger label that starts a review: gh label create worca-review
 GitHub never gets a label from the plugin.
 
 Commit the workflow files to the default branch; the reply signal file
-(pr-review-reply-signal.yml) must also be on every base branch you want answers on.
+(pr-review-reply-signal.yml) must also be on every base branch you want answers on,
+and where an approval sets the state label at once.
 If your CI workflow is not named CI, put its name in pr-review-labels.yml.
 
 To check the setup, run this with the GitHub CLI signed in:

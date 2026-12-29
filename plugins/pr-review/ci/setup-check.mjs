@@ -218,7 +218,7 @@ export function checkSetup({ repo, gh }) {
 const FILE_NEEDS = Object.freeze({
   'pr-review.yml': 'no review starts without it',
   'pr-review-labels.yml': 'without it there are no state labels',
-  'pr-review-reply-signal.yml': 'without it there are no answers to replies',
+  'pr-review-reply-signal.yml': 'without it there are no answers to replies, and an approval does not set the state label at once',
   'pr-review-reply.yml': 'without it there are no answers to replies',
   'pr-review-fix.yml': 'without it there is no conflict fix',
 });

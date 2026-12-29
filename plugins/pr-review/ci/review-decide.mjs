@@ -156,14 +156,30 @@ export async function findState({ api, repo, number, nowMs }) {
   return null;
 }
 
-export async function labelledSince({ api, repo, number, label, sinceMs }) {
+async function eventSince({ api, repo, number, sinceMs, match, over }) {
   for (let page = 1; page <= 5; page++) {
     const events = await api.getJson(`/repos/${repo}/issues/${number}/events?per_page=100&page=${page}`, 'reading the label events');
-    if (!Array.isArray(events)) return false;
-    if (events.some((e) => e?.event === 'labeled' && e.label?.name === label && Date.parse(e.created_at) > sinceMs)) return true;
+    if (!Array.isArray(events)) return over;
+    if (events.some((e) => match(e) && Date.parse(e.created_at) > sinceMs)) return true;
     if (events.length < 100) return false;
   }
-  return false;
+  return over;
+}
+
+const labelledAs = (label) => (e) => e?.event === 'labeled' && e.label?.name === label;
+
+export async function labelledSince({ api, repo, number, label, sinceMs }) {
+  return eventSince({ api, repo, number, sinceMs, match: labelledAs(label), over: false });
+}
+
+export async function newerReview({ api, repo, pr, settings, state, reviews }) {
+  const starts = settings.startAll || (pr.labels ?? []).some((l) => l?.name === settings.label);
+  const asked = labelledAs(settings.label);
+  const match = (e) => asked(e) || e?.event === 'head_ref_force_pushed' || (starts && e?.event === 'ready_for_review');
+  if (await eventSince({ api, repo, number: pr.number, sinceMs: state.madeAt, match, over: true })) return true;
+  const own = reviews.filter((r) => r.user?.login?.toLowerCase() === state.login.toLowerCase()).map((r) => ({ at: r.submitted_at, id: r.id, stamp: stampOf(r) }))
+    .filter(({ stamp }) => stamp && state.head.startsWith(stamp.head)).sort((x, y) => String(x.at).localeCompare(String(y.at)) || x.id - y.id).at(-1);
+  return Boolean(own?.stamp.key) && own.stamp.key !== String(state.runId);
 }
 
 export function pauseText({ which, limit, total, label, startAll, labelOn }) {
@@ -180,13 +196,17 @@ export function nextSentence({ settings, inRow, total }) {
 
 const STAMP_LINE = /^<!-- worca:review head=([0-9a-f]{7,40})(?: key=([A-Za-z0-9._:-]{1,80}))? -->$/;
 
+function stampOf(review) {
+  const [marker, stamp] = String(review.body ?? '').split('\n', 2);
+  const m = STAMP_LINE.exec(stamp ?? '');
+  return marker === '<!-- worca:automation -->' && m ? { head: m[1], key: m[2] } : null;
+}
+
 export async function postedByThisRun({ client, repo, number, head, runId }) {
   const reviews = await client.reviews({ repo, number });
   return reviews.some((r) => {
-    if (r.user?.type !== 'Bot') return false;
-    const [marker, stamp] = String(r.body ?? '').split('\n', 2);
-    const m = STAMP_LINE.exec(stamp ?? '');
-    return marker === '<!-- worca:automation -->' && Boolean(m) && String(head).startsWith(m[1]) && m[2] === String(runId);
+    const stamp = r.user?.type === 'Bot' ? stampOf(r) : null;
+    return Boolean(stamp) && String(head).startsWith(stamp.head) && stamp.key === String(runId);
   });
 }
 

@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createApi } from './budget.mjs';
 import { setState, toolsOf } from './labels.mjs';
 import { openPulls } from './reply-decide.mjs';
-import { findState } from './review-decide.mjs';
+import { findState, newerReview, settingsOf } from './review-decide.mjs';
 
 const one = (v) => String(v ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300);
 
@@ -18,16 +18,26 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now, slee
     const pulls = event.pull_request ? [await api.pullRequest({ repo, number: event.pull_request.number })] : await openPulls({ client: api, event, repo });
     if (!pulls.length) say('PR review labels: no open pull request of this repository was found');
     let code = 0;
+    const settings = settingsOf(env);
     for (const pr of pulls) {
-      const state = await findState({ api: artifacts, repo, number: pr.number, nowMs: now() });
-      if (!state?.label || state.head !== pr.head?.sha || state.base !== pr.base?.ref) {
-        say(`PR review labels: #${pr.number} has no stored result for this head and this base branch, nothing changed`);
-        continue;
+      try {
+        const state = await findState({ api: artifacts, repo, number: pr.number, nowMs: now() });
+        if (!state?.label || state.head !== pr.head?.sha || state.base !== pr.base?.ref) {
+          say(`PR review labels: #${pr.number} has no stored result for this head and this base branch, nothing changed`);
+          continue;
+        }
+        if (await newerReview({ api: artifacts, repo, pr, settings, state, reviews: await api.reviews({ repo, number: pr.number }) })) {
+          say(`PR review labels: #${pr.number} has a newer review than the stored result, nothing changed`);
+          continue;
+        }
+        code = Math.max(code, await setState({
+          tools, env, now, sleep, say, number: pr.number, head: state.head, baseRef: state.base, author: String(pr.user?.login ?? ''),
+          own: state.login, waits: false, resultOf: () => state.label,
+        }));
+      } catch (e) {
+        say(`::error::PR review labels: #${pr.number}: ${one(e?.message ?? e)}`);
+        code = 1;
       }
-      code = Math.max(code, await setState({
-        tools, env, now, sleep, say, number: pr.number, head: state.head, baseRef: state.base, author: String(pr.user?.login ?? ''),
-        own: state.login, waits: false, resultOf: () => state.label,
-      }));
     }
     return code;
   } catch (e) {

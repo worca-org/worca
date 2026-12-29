@@ -22,7 +22,7 @@ jobs:
     name: State labels
     runs-on: ubuntu-latest
     concurrency:
-      group: pr-review-labels-${{ github.event.pull_request.number }}
+      group: pr-review-labels-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: false
     timeout-minutes: 10
     if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'labeled' || github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) && (github.event.action != 'edited' || github.event.changes.base.ref.from != '') }}
@@ -102,4 +102,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
-        run: node plugins/pr-review/ci/labels-again.mjs
+          PR_REVIEW_START: ${{ vars.PR_REVIEW_START }}
+        run: |
+          if [ ! -f plugins/pr-review/ci/labels-again.mjs ]; then
+            echo "The plugin at PR_REVIEW_PLUGIN_REF is older than this step: nothing to do"; exit 0
+          fi
+          node plugins/pr-review/ci/labels-again.mjs

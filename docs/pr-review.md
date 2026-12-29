@@ -912,8 +912,10 @@ One state label at a time: setting one takes off the others of all sets; every o
 whether everything was checked. The job "State label again" in `pr-review-labels.yml` reads it when one of the events above
 wakes it, and puts it together with the approvals, checks and conflict state of now, by the same rules. It starts no model, needs no
 key and costs nothing. It does so only when the stored result is for the head and the base branch of now, and, for `from: asked`,
-only when a review was asked for. It does not wait: while `CI` runs, the label is `waiting`, and the end of `CI` wakes it again.
-So `ready` also goes when a rerun of `CI` fails or an approval is dismissed.
+only when a review was asked for. When a newer review was asked for or posted since, on the same head, it changes nothing:
+that review sets the label. It does not wait: while `CI` runs, the label is `waiting`, and the end of `CI` wakes it again.
+So `ready` also goes when a rerun of `CI` fails or an approval is dismissed. When `quietAfter` leaves the pull request to a
+maintainer, the labels are left alone here too.
 
 A `pull_request_review` workflow is taken from the pull request, so `pr-review-reply-signal.yml` only wakes this job, as it does for
 the replies. The job runs from the default branch and reads everything from GitHub. `CI` is the name of the workflow in `workflow_run: workflows:`
