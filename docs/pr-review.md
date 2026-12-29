@@ -203,8 +203,8 @@ The pull request's own title and body are quoted above that sentence and never n
 
 The first diff file takes up to `maxDiffBytes`: sensitive files and files with hits first, small files before large ones,
 always whole files. The files that do not fit go into further files next to it, `pr-diff-cycle<n>-part1.md` and so on:
-at most 32,000 bytes each and 512 KiB together. The order is the same there, and a file larger than one part goes on in the
-next. `diffParts` in the
+at most 32,000 bytes each and 512 KiB together. Sensitive files and files with hits come first there
+too, small files before large ones, and a file larger than one part goes on in the next. `diffParts` in the
 scan names the files in each part. What does not fit there either is left out or cut at a line, and named; so is a file
 with a line of more than 1,900 characters.
 
@@ -566,7 +566,7 @@ read, no reviewer is needed.
 
 What an earlier review could not read. When the diff was cut, a file was left out or shown as binary, the review remembers
 those files (up to 200 names, and a count of the rest). A recheck names them under "Not checked" and stays "not fully checked" until
-a review has read them: a file counts as read when it changed again and its whole diff was handed over (for a file in a [further file](#a-large-diff): and a reviewer names every part with it), and it is dropped when the pull request
+a review has read them: a file counts as read when it changed again and its whole diff was handed over (for a file in a [further file](#a-large-diff): and the core reviewer, or the one that judges the earlier points, names every part with it), and it is dropped when the pull request
 no longer changes it. The count of the rest is never higher than the files that are left. A binary file, or one that
 is too large for the further files too, stays listed as long as the pull request changes it: a person looks at it, dismisses the request for changes
 if there is one, and decides on the merge.
