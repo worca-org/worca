@@ -28,6 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review_comment' && github.event.workflow_run.head_repository.full_name == github.repository && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && vars.PR_REVIEW_REPLIES != 'false' }}
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
     permissions:
       actions: read
       contents: read
@@ -166,6 +169,9 @@ jobs:
     timeout-minutes: 90
     needs: [decide]
     if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.threads-id != '' && github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review_comment' && github.event.workflow_run.head_repository.full_name == github.repository && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && vars.PR_REVIEW_REPLIES != 'false' }}
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
     permissions:
       contents: read
     outputs:
@@ -341,6 +347,9 @@ jobs:
     timeout-minutes: 10
     needs: [decide, answer]
     if: ${{ !cancelled() && needs.decide.result == 'success' && (needs.decide.outputs.held != '' || needs.decide.outputs.threads-id != '') && github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review_comment' && github.event.workflow_run.head_repository.full_name == github.repository && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && vars.PR_REVIEW_REPLIES != 'false' }}
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
     permissions:
       contents: read
       pull-requests: write

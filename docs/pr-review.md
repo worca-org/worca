@@ -542,6 +542,7 @@ No job holds the pull request's content together with a write token.
 
 - **Review**: a read-only token, the model key and the PR checkout. It puts the checked-out head on a local branch (refs only, no file is touched), so the run starts from the head, then runs the review and writes the outcome. The run uses the Confined guardrail set (`--guardrails confined`, [above](#keep-the-agents-reading-inside-the-run)), so the image must be a Worca version that has it; an older image stops with `unknown guardrail set "confined"` and the check reports that the review is not available.
 - **Post**: a write token for pull requests and checks, no model key and no PR checkout. It takes the outcome by the ID the Review job reports, posts the verdict and sets the check. The token is the project's own app's token when one is set up (see [Post as your own app](#post-as-your-own-app)), and `github.token` otherwise.
+- With `PR_REVIEW_ENVIRONMENT` set, the jobs that hold a key run in that environment: Review and Post, and the reply and conflict-fix jobs that hold one.
 - **Decide**: reads the event and the pull request, with a read token, no secret and no PR code. It decides whether a review starts, whether it is a full review or a recheck, and whether a limit pauses it. Every other job follows its outputs.
 - **Budget**: runs after Decide, and only when `PR_REVIEW_MONTHLY_BUDGET_USD` is set. It holds a read token for this repository's Actions (`actions: read`, `contents: read`), no secret and no PR code. It sums this month's cost records and, when the budget is reached, Evidence and Review do not run. Post then publishes one neutral check.
 - **Evidence**: builds and runs the PR's code with no secret and checks it in a headless browser. See [Browser evidence (CI)](#browser-evidence-ci).
@@ -582,6 +583,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_REPLIES` | not set | `false` turns off the answers to replies in review threads. Anything else, or not set, leaves them on. |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
+| `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
 Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options.
 
@@ -691,13 +693,19 @@ By default the review and the `PR review` check are posted as `github-actions`. 
 2. Install it on this repository only.
 3. Save the Client ID or App ID as the repository variable `PR_REVIEW_APP_ID`. Generate a private key, save the whole `.pem` text as the secret `PR_REVIEW_APP_PRIVATE_KEY`, then delete the downloaded file.
 
-The token is made for this repository only, with those two permissions, and in this workflow only the Post job gets it. A repository secret is available to every workflow in the repository, so the app's posts are as trusted as the people who can push a branch. Without the two settings, reviews post as `github-actions`, as before.
+The token is made for this repository only, with those two permissions, and in this workflow only the Post job gets it. Without an environment, a repository secret is available to every workflow in the repository, so the app's posts are as trusted as the people who can push a branch. Without the two settings, reviews post as `github-actions`, as before.
 
 When it does not work, the job fails with an error that names the missing setting or says the token could not be made. The neutral check is titled "Review not posted: the reviewer app could not sign in". Fix the setting, then re-run the failed job within 7 days. It posts the finished review without a new review run. The neutral fallback check stays on the commit, and the app's own `PR review` check is added beside it.
 
 To change the key: generate a new key in the app, replace the secret, then delete the old key.
 
 In a ruleset, a required `PR review` check can be tied to the app. The fallback check from `github-actions` then does not satisfy it.
+
+### Keys in an environment
+
+Set the repository variable `PR_REVIEW_ENVIRONMENT` to the name of a GitHub environment, and every job that holds a key runs in it. Put the two keys in the environment's secrets, the Worca variables in its variables, and give it one deployment branch rule that names the default branch. Then a workflow on another branch does not get the keys.
+
+It needs a protected default branch, and a plan that has environments for private repositories. Only an admin can edit the environment. The setup check reads the names and says what is wrong. The steps are in the plugin's README, under "Keep the keys in an environment (recommended)".
 
 ### Replies from GitHub
 

@@ -6,6 +6,7 @@ Set these in the repository settings under Secrets and variables, Actions:
   PR_REVIEW_PLUGIN_REF (variable, required): the full commit SHA of the plugin.
   PR_REVIEW_ANTHROPIC_API_KEY (secret, required): a model key with a spend limit.
 Every other setting is optional and has a default.
+Recommended: keep the two keys in a GitHub environment, as README.md says under "Keep the keys in an environment".
 
 Create the trigger label that starts a review: gh label create worca-review
 GitHub never gets a label from the plugin.

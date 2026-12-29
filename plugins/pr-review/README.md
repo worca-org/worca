@@ -37,8 +37,8 @@ What it reads, runs and writes:
   artifacts (up to 45 days) count against your plan.
 - **Plugin location.** The plugin must be in `plugins/pr-review` of the repository named by `PR_REVIEW_PLUGIN_REPO`. The
   image and the plugin must come from the same release, because the plugin's scripts use modules of the image.
-- **The app key.** The key of the reviewer app is a repository secret. Anyone who can push a branch can use it in a
-  workflow of their own and post as the app. Do not let the app's review count as the sign-off a branch requires, and give the app
+- **The app key.** Without an environment, the key of the reviewer app is a repository secret. Anyone who can push a branch can use it in a
+  workflow of their own and post as the app. Keep it in an environment instead: see Keep the keys in an environment. Do not let the app's review count as the sign-off a branch requires, and give the app
   no more than the two rights the setup names.
 - **Browser checks.** They run the pull request's code as a separate user without sudo or docker, end all of its
   processes before the result is written, and need a runner with password-less `sudo`, such as GitHub's own Ubuntu runners.
@@ -55,15 +55,16 @@ What it reads, runs and writes:
    replies only after its next push, or after you close and reopen it.
 5. Set the settings in the repository settings under Secrets and variables, Actions. The required ones are
    `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and `PR_REVIEW_ANTHROPIC_API_KEY`. Under Settings you can see where each value
-   comes from. You should see the three names in the lists of variables and secrets.
+   comes from. You should see the three names in the lists of variables and secrets. The place we recommend for the two keys is
+   an environment: see Keep the keys in an environment (recommended).
 6. Create the trigger label. The plugin never creates a label: `gh label create worca-review`. For state labels (see Project
    rules, `labels.json`), create each one the same way:
    `gh label create needs-review`, `gh label create needs-changes`, `gh label create merge-ready` and `gh label create reviewed`.
    You should see each label in the repository's label list.
 7. Check the setup: `node ~/.worca-cc/plugins/pr-review/current/ci/setup-check.mjs --repo OWNER/NAME`. You should see one line
    per setting, one for your access, one for the trigger label and one for each workflow file, and the last line
-   `A review can start.` The check reads only names, apart from the values of `PR_REVIEW_START` and `PR_REVIEW_LABEL`, which it
-   needs to know the label. It does not check whether the other values are right; the first review does. It never prints a value
+   `A review can start.` The check reads only names, apart from the values of `PR_REVIEW_START`, `PR_REVIEW_LABEL` and
+   `PR_REVIEW_ENVIRONMENT`, which it needs to know the label and the environment. When `PR_REVIEW_ENVIRONMENT` is set, it also prints lines for the environment. It does not check whether the other values are right; the first review does. It never prints a value
    and never writes.
 8. Open a pull request and add the label `worca-review`. You should see the jobs of the workflow `PR review` start and,
    a few minutes later, the review and the check `PR review`.
@@ -90,6 +91,7 @@ Repository variables and secrets, set in the repository settings. Only the three
 | `PR_REVIEW_REPLIES` | variable | no | not set | false turns off the answers to replies in review threads. | `false` |
 | `PR_REVIEW_FIX_CONFLICTS` | variable | no | not set | true turns on the conflict fix. | `true` |
 | `PR_REVIEW_APP_ID` | variable | no | not set | The reviewer app's Client ID or App ID. Set it together with PR_REVIEW_APP_PRIVATE_KEY. | `Iv1.0123456789abcdef` |
+| `PR_REVIEW_ENVIRONMENT` | variable | no | not set | The GitHub environment that holds the keys. Recommended; see Keep the keys in an environment. | `pr-review` |
 | `PR_REVIEW_ANTHROPIC_API_KEY` | secret | yes | not set | The model key, with a spend limit of its own. | a key from the Anthropic console |
 | `PR_REVIEW_APP_PRIVATE_KEY` | secret | no | not set | The reviewer app's private key, the whole .pem text. | the text of the .pem file |
 
@@ -111,8 +113,8 @@ options.
   repository by default. An event policy of the repository or the organization has to allow `pull_request_target` for
   `pr-review.yml` and `pr-review-labels.yml`, or nothing starts. The workflow file is read from the default branch, so a change to it takes effect after it
   is merged.
-- A repository secret is available to every workflow in the repository, so a review is as trusted as the people who can
-  push a branch.
+- Without an environment, a repository secret is available to every workflow in the repository, so a review is as trusted as the people who can
+  push a branch. See Keep the keys in an environment (recommended).
 
 ## The app (optional)
 
@@ -131,6 +133,34 @@ To post as your own GitHub App, such as "Reviewer", follow these steps. Set both
 
 Set both settings, or neither. To renew the key: generate a new key, replace the secret, then delete the old key. To remove
 the app: delete both settings, after which reviews post as `github-actions`, and uninstall the app.
+
+## Keep the keys in an environment (recommended)
+
+A GitHub environment can keep the two keys so that only the default branch may use them. The jobs that hold a key run in
+the environment named by the variable `PR_REVIEW_ENVIRONMENT`. Without that variable, nothing changes.
+
+1. In the repository: Settings, Environments, New environment. Give it a name such as `pr-review`, then Configure
+   environment. You should see the environment's page.
+2. Under "Deployment branches and tags" choose "Selected branches and tags", then "Add deployment branch or tag rule", and
+   type the exact name of the default branch. You should see one rule with that name.
+3. Under Environment secrets, "Add environment secret": `PR_REVIEW_ANTHROPIC_API_KEY`, and `PR_REVIEW_APP_PRIVATE_KEY` when
+   you use an app. You should see their names.
+4. Under Environment variables add `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and `PR_REVIEW_PLUGIN_REPO` (also when it is the
+   default `worca-org/worca`) and, when you use them, `PR_REVIEW_EGRESS_ALLOW` and `PR_REVIEW_APP_ID`, with the same values
+   as in the repository. The repository keeps them too: the jobs read them before the environment.
+5. In Settings, Secrets and variables, Actions, Variables: set `PR_REVIEW_ENVIRONMENT` to the environment's name.
+6. Delete the two keys from the repository's own secrets.
+7. Run the setup check. You should see `set` for the environment, its branch rule, each key and each variable, and no `error`.
+
+What it gives: a workflow on another branch does not get the keys, and a person with write access cannot point the jobs
+that hold them at other code.
+
+What it needs:
+- The default branch must be protected, or a push to it goes around this.
+- Private repositories need GitHub Pro, Team or Enterprise; public ones work on any plan.
+- Only an admin can edit an environment's secrets and variables. Write access is enough for the repository's own.
+
+When you update the plugin, change `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` in both places together.
 
 ## Project rules
 
@@ -263,4 +293,20 @@ Each line is a message or a check title you can see, what causes it and what to 
 - A line says "PR_REVIEW_APP_ID is set, but PR_REVIEW_APP_PRIVATE_KEY is not. Set both, or neither to post as github-actions."
   or "PR_REVIEW_APP_PRIVATE_KEY is set, but PR_REVIEW_APP_ID is not. Set both, or neither to post as github-actions.": set the
   missing one, or remove the other.
+- A line says "The environment named by PR_REVIEW_ENVIRONMENT does not exist. GitHub would create it on the first run, without a
+  branch rule.": create it as the README part Keep the keys in an environment says, or fix the name in the variable.
+- A line says "The environment named by PR_REVIEW_ENVIRONMENT has no branch rule, so a workflow on any branch can use it.": add
+  a rule that names the default branch.
+- A line says "The environment's branch rule does not name the default branch, so the jobs that hold the keys are refused.": add
+  the default branch's exact name to the rule.
+- A line says "The environment's branch rule allows more than the default branch. Each branch it allows can use the keys.":
+  remove the other branches from the rule.
+- A line says "The environment allows protected branches only. Every protected branch can use the keys.": choose
+  "Selected branches and tags" and name the default branch.
+- A line says "NAME is not in the environment, so a workflow on any branch can read it.": add that secret to the environment.
+- A line says "NAME is still in the repository's own secrets too, where a workflow on any branch can read it. Delete it there.":
+  delete the repository's copy.
+- A line says "NAME is not an environment variable, so the jobs that hold the keys take the repository's value, which anyone with
+  write access can change.": add the variable to the environment, with the same value.
+- A line says "the environment could not be read": run the check as an admin, and check the environment's name.
 - The setup check ends with "A review can start.": everything required is set.

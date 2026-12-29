@@ -120,6 +120,9 @@ jobs:
     timeout-minutes: 60
     needs: [decide]
     if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.decide.outputs.go == 'true' && needs.decide.outputs.attempt == github.run_attempt }}
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
     permissions:
       contents: read
     outputs:
@@ -394,6 +397,9 @@ jobs:
     timeout-minutes: 15
     needs: [decide, resolve, test]
     if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.test.outputs.result == 'passed' }}
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
     permissions:
       contents: write
       pull-requests: write
@@ -597,6 +603,9 @@ jobs:
     timeout-minutes: 10
     needs: [decide, resolve, test, push]
     if: ${{ always() && github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && (needs.decide.outputs.go == 'true' || (vars.PR_REVIEW_FIX_CONFLICTS == 'true' && (needs.decide.outputs.asker == 'person' || needs.decide.result != 'success'))) && needs.push.outputs.answered != 'true' }}
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
     permissions:
       contents: read
       pull-requests: write
