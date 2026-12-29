@@ -317,7 +317,10 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
     const rerun = /^[1-9][0-9]*$/.test(attempt) && Number(attempt) > 1;
     const push = pre.pass && start.kind === 'push';
     if (pre.pass) {
-      state = await findState({ api, repo, number: start.number, nowMs: now() });
+      try { state = await findState({ api, repo, number: start.number, nowMs: now() }); } catch (e) {
+        if (!(e instanceof StateSearchError) || push) throw e;
+        say(`::warning::PR review: ${e.message}; this review starts without the earlier points`);
+      }
       if (rerun && state?.runId === Number(env.GITHUB_RUN_ID) && state.head === pr.head?.sha) return stop(0, 'PR review: no review: this run already posted its review');
     }
     if (rerun && pre.pass) {

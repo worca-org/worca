@@ -9,7 +9,7 @@ import { scoreReview, validateScoreConfig, lensesOf, SEVERITIES } from '../assem
 import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
 import { validateVoice, allPassed, browserLine, isUntried, quote, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { stateOf } from '../assemble/state.mjs';
-import { readJudged, decidePoints, splitNew, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
+import { readJudged, decidePoints, splitNew, keepRaised, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
 const safeDir = (d) => { const s = String(d || ''); return s && !s.startsWith('/') && !s.startsWith('-') && !s.split('/').includes('..') && !s.includes('\\'); };
@@ -171,7 +171,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     dropped.push(...split.dropped);
     const read = readJudged({ dir: ctx.pipelineDir, cycle: cycleOf({ inputs, outputs }) });
     judgeWarning = read.warning;
-    decided = decidePoints(earlier, read.judged);
+    decided = keepRaised(decidePoints(earlier, read.judged), split.again);
     const capped = capNew(split.fresh, decided.filter((p) => p.status === 'open' || p.status === 'partly').length);
     issues = capped.fresh;
     dropped.push(...capped.dropped);

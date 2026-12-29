@@ -294,7 +294,15 @@ async function eventMode({ env, fetch, say }) {
   if (action === 'labeled' && lower(event.label?.name) !== lower(label)) return say('PR review labels: nothing to do (other label)'), 0;
   if (action === 'edited' && !event.changes?.base) return say('PR review labels: nothing to do (the base branch is the same)'), 0;
   if (pr.head?.repo?.full_name !== repo || pr.draft) return say('PR review labels: nothing to do (a fork or a draft)'), 0;
+  const oldBase = action === 'edited' ? String(event.changes.base.ref?.from ?? '') : '';
+  const old = BASE_REF.test(oldBase) ? await readConfig(api, repo, oldBase, DEFAULT_CRITERIA_DIR) : { kind: 'none' };
+  const oldReady = old.kind === 'ok' ? stateNames(old.config).ready : new Set();
   const loaded = await readConfig(api, repo, String(pr.base?.ref ?? ''), DEFAULT_CRITERIA_DIR);
+  if (loaded.kind !== 'ok' && oldReady.size) {
+    const off = ((await api.pullRequest({ repo, number: pr.number })).labels ?? []).map((l) => l.name).filter((n) => oldReady.has(lower(n)));
+    await writeLabels({ api, repo, number: pr.number, change: { add: null, remove: off }, dropped: [] });
+    if (off.length) summaryWriter(env, say)(`PR review labels: edited: took off ${off.map((n) => one(n)).join(', ')}`);
+  }
   if (loaded.kind === 'none') return say(`PR review labels: no ${labelsPathOf(DEFAULT_CRITERIA_DIR)}, nothing labelled`), 0;
   if (loaded.kind === 'bad') {
     summaryWriter(env, say)(`::error::PR review labels: ${loaded.error}`);
@@ -328,7 +336,7 @@ async function eventMode({ env, fetch, say }) {
     const wantedName = plan.state && set ? set.labels[plan.state] : null;
     const known = await existsMap({ api, repo, names: wantedName && !has(current, wantedName) ? [wantedName] : [] });
     const change = labelChange({ config, set: set ?? { labels: {} }, state: plan.state, current, exists: (n) => known.get(n) === true });
-    const dropped = plan.dropReady ? current.filter((n) => stateNames(config).ready.has(lower(n)) && !change.remove.includes(n) && lower(n) !== lower(change.add)) : [];
+    const dropped = plan.dropReady ? current.filter((n) => (stateNames(config).ready.has(lower(n)) || oldReady.has(lower(n))) && !change.remove.includes(n) && lower(n) !== lower(change.add)) : [];
     return { plan, change, dropped };
   };
   let basis = (now.labels ?? []).map((l) => l.name);

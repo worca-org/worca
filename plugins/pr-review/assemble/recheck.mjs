@@ -8,6 +8,7 @@ import { plainTitle, plainOf, lower } from './voice.mjs';
 const ID = /^[0-9a-f]{12}$/;
 const JUDGED = ['fixed', 'partly', 'open', 'withdrawn'];
 const UNCLEAR = 'No clear answer from the points check; the point stays as it was.';
+const RAISED = 'This review raised the point again, so it stays open.';
 const TAIL = /\n*Consequence: [^\n]*\n\n<!-- pr-review:issue [0-9a-f]{12} -->$/;
 
 const line = (v, max) => cleanText(typeof v === 'string' ? v.replace(/\s+/g, ' ') : '').trim().slice(0, max);
@@ -47,16 +48,22 @@ export function decidePoints(earlierPoints, judged) {
 
 export function splitNew(issues, earlierPoints) {
   const ids = new Set(earlierPoints.map((p) => p.id));
-  const places = earlierPoints.map((p) => ({ loc: norm(p.location), titles: new Set([norm(p.title), norm(String(p.title).split(' · ').slice(1).join(' · '))].filter(Boolean)) }));
+  const places = earlierPoints.map((p) => ({ id: p.id, loc: norm(p.location), titles: new Set([norm(p.title), norm(String(p.title).split(' · ').slice(1).join(' · '))].filter(Boolean)) }));
   const fresh = [];
   const dropped = [];
+  const again = new Set();
   for (const i of issues) {
     const plain = String(i.title).split(' · ').slice(1).join(' · ');
-    const twin = ids.has(i.id) || places.some((p) => p.loc === norm(i.location) && (p.titles.has(norm(i.title)) || p.titles.has(norm(plain))));
-    if (twin) dropped.push({ title: i.title, lens: i.lens, location: cleanText(i.location), reason: 'duplicate of an earlier point' });
+    const twins = ids.has(i.id) ? [i.id] : places.filter((p) => p.loc === norm(i.location) && (p.titles.has(norm(i.title)) || p.titles.has(norm(plain)))).map((p) => p.id);
+    for (const id of twins) again.add(id);
+    if (twins.length) dropped.push({ title: i.title, lens: i.lens, location: cleanText(i.location), reason: 'duplicate of an earlier point' });
     else fresh.push(i);
   }
-  return { fresh, dropped };
+  return { fresh, dropped, again };
+}
+
+export function keepRaised(points, again) {
+  return points.map((p) => (again.has(p.id) && ['fixed', 'withdrawn'].includes(p.status) ? { ...p, status: 'open', why: RAISED } : p));
 }
 
 export function pointOfIssue(i) {

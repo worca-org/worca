@@ -247,7 +247,7 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
 
 - Turn off: remove the variable `PR_REVIEW_IMAGE`. Every job skips, apart from the small reply signal, which
   only passes an event on. For one pull request, remove the label; with `PR_REVIEW_START` set to `all` that does not stop its rechecks.
-- Update: change `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together. Bring your own copy to the same commit:
+- Update: change `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together, and take the workflow files from the same commit. Bring your own copy to the same commit:
   `worca plugin remove pr-review`, then `worca plugin install pr-review --ref SHA`. Run `worca plugin files pr-review` to see whether the workflow files changed. A file you changed is shown as `different` and
   kept unless you pass `--replace`.
 - Turn off the conflict fix: switching `PR_REVIEW_FIX_CONFLICTS` off stops new fixes; to stop one that is running, cancel its run in the Actions tab.

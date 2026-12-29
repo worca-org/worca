@@ -531,10 +531,13 @@ read, no reviewer is needed.
 What an earlier review could not read. When the diff was cut, a file was left out or shown as binary, the review remembers
 those files (up to 200 names, and a count of the rest). A recheck names them under "Not checked" and stays "not fully checked" until
 a review has read them: a file counts as read when it changed again and its whole diff was handed over, and it is dropped when the pull request
-no longer changes it.
+no longer changes it. The count of the rest is never higher than the files that are left. A binary file, or one whose own diff is
+over the size limit, stays listed as long as the pull request changes it: a person looks at it, dismisses the request for changes
+if there is one, and decides on the merge.
 
 A full review with earlier points. With `"whole": true` in `earlier.json` the same workflow reads the whole pull request again:
-every reviewer a full review needs joins, the earlier head may be gone, and `prReviewUpdate` only judges the earlier points. The
+every reviewer a full review needs joins, the earlier head may be gone, and `prReviewUpdate` only judges the earlier points. A point that is judged
+fixed or taken back but raised again by another reviewer stays open. The
 skip rule for a change that is too large holds here, as in every full review. The comment comes from `recheck.md`.
 
 Who looks at what. One reviewer, `prReviewUpdate`, judges every earlier point against the whole new head (fixed, partly
@@ -645,7 +648,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 | `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
-Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options.
+Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin.
 
 Repository secrets:
 

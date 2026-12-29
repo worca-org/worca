@@ -184,15 +184,16 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     if (!read.ok) throw new Error(`prReviewGate: ${read.error}`);
     const { earlier } = read;
     const prPaths = parseNameStatus(git([...DIFF_ARGS, '--name-status', '-z', `${base}...HEAD`])).paths;
-    if (earlier.whole) recheck = { earlier, files: [...prPaths].sort(), only: new Set(prPaths), prPaths };
+    if (earlier.whole) recheck = { earlier, files: [...prPaths].sort(), only: new Set(prPaths), prPaths, movedTo: new Map() };
     else {
       const ancestor = runGit(ctx.cwd, ['merge-base', '--is-ancestor', earlier.head, 'HEAD']);
       if (ancestor.status !== 0) {
         throw new Error(`prReviewGate: the earlier review's head ${earlier.head.slice(0, 7)} is not an ancestor of HEAD (a rebase or a force push), so a recheck cannot tell what changed`);
       }
-      const since = new Set(parseNameStatus(git([...DIFF_ARGS, '--name-status', '-z', earlier.head, 'HEAD'])).paths);
+      const changed = parseNameStatus(git([...DIFF_ARGS, '--name-status', '-z', earlier.head, 'HEAD']));
+      const since = new Set(changed.paths);
       const files = prPaths.filter((p) => since.has(p)).sort();
-      recheck = { earlier, files, only: new Set(files), prPaths };
+      recheck = { earlier, files, only: new Set(files), prPaths, movedTo: new Map(changed.renames.map((r) => [r.from, r.to])) };
     }
   }
   const scanned = scanCheckout({
@@ -228,9 +229,12 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   if (count > 0) scan.diffCut = { count, left: left.slice(0, 200), cut: cut.slice(0, 200), binary: binary.slice(0, 200) };
   const readNow = Object.values(scan.reviewers).some((r) => r.needed);
   const before = recheck ? recheck.earlier.unread : unreadFrom([]);
-  const still = before.paths.filter((p) => recheck.prPaths.includes(p) && !(readNow && recheck.only.has(p)));
-  if (still.length + before.more > 0) scan.unreadBefore = { paths: still, more: before.more };
-  scan.unread = unreadFrom([...still, ...left, ...cut], before.more);
+  const unreadNow = recheck ? recheck.prPaths.filter((p) => !(readNow && recheck.only.has(p))) : [];
+  const known = new Set(before.paths.map((p) => (recheck.prPaths.includes(p) ? p : recheck.movedTo.get(p) ?? p)));
+  const still = unreadNow.filter((p) => known.has(p));
+  const more = Math.min(before.more, unreadNow.length - still.length);
+  if (still.length + more > 0) scan.unreadBefore = { paths: still, more };
+  scan.unread = unreadFrom([...still, ...left, ...cut], more);
   if (binary.length) {
     scan.questions.push({ id: 'binary-text', lens: 'security', text: 'The diff shows these files as binary, so their change is not in the diff. Read them in the checkout and say whether they hide a change.', paths: binary });
   }
