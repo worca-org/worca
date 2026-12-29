@@ -4,8 +4,8 @@ Reviews your pull requests on GitHub. A person adds a label, and a few minutes l
 with a check named `PR review`. Four reviewers read the change, each through one lens (security, core, tests, design), and a
 fifth keeps only the points the code supports.
 
-A review of a small pull request, with the default models, takes about 3 minutes and costs about 0.30 to 0.45 US dollars. A
-recheck after new commits costs less: one reviewer judges the earlier points and reads the new changes, and a specialist
+Every model step runs on your strongest model, the role Deep thinking, unless you [pick another](#models). A recheck after
+new commits costs less than a full review: one reviewer judges the earlier points and reads the new changes, and a specialist
 joins only when the files changed since the earlier review call for it.
 
 ## What it is
@@ -83,6 +83,7 @@ What it reads, runs and writes:
 | When a review starts | `PR_REVIEW_START`, `PR_REVIEW_LABEL` (see [Settings](#settings)) | `label` or `all`; a label name | `label`, `worca-review` |
 | Rechecks | `PR_REVIEW_RECHECK_LIMIT`, `PR_REVIEW_RECHECK_TOTAL` (see [Settings](#settings)) | a number; `0` turns them off | `5`, `15` |
 | Recheck | `.worca/pr-review/gate.json`, `recheck.mode` | `light`, `full` | `light` |
+| Models | a copy of the workflow, or Models › Jobs in Worca (see [Models](#models)) | any Claude model | the role Deep thinking for every step |
 | Reviewers | `.worca/pr-review/gate.json`, `reviewers` (see [Project rules](#project-rules)) | which run always, which on file paths | security, core and tests always; design on UI files |
 | Skipped files | `gate.json`, `skip` | `docsOnly`, `paths`, `maxChangedLines` | `true`, none, `5000` |
 | Signature, tone | `voice.json`, `signature`, `tone` | text up to 60; `warm` or `plain` | `Worca Reviewer`, `warm` |
@@ -259,10 +260,22 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
   [Making the check required](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#making-the-check-required).
 - The state labels (`labels.json`) say whose move it is. The plugin never creates a label: create each one first.
 
+## Models
+
+Each agent of the plugin names the model role Deep thinking, so all its steps run on the model of that role. The workflow editor
+shows it on each step as "inherit (Deep thinking)".
+
+- In Worca: pick a model on a step in the workflow editor (in a copy of the workflow), for a step in Models › Jobs, or for the role
+  Deep thinking itself. Your pick wins.
+- On GitHub Actions: the run uses Worca's default for the role. To use another model, put it in a copy of the plugin: set
+  `"modelRole"` in `agents/<agent>.meta.json` to `everyday` or `quick`, or a `model` in a step's `config` in `workflows/*.json`.
+  Then point `PR_REVIEW_PLUGIN_REPO` and `PR_REVIEW_PLUGIN_REF` at the copy.
+- The role needs a Worca image that knows `modelRole`. An older one runs the steps on Everyday tasks.
+
 ## Costs
 
-- A review of a small pull request, with the default models, costs about 0.30 to 0.45 US dollars and takes about 3 minutes. A
-  recheck costs less, because a specialist joins only when the changed files call for it. With `recheck.mode` set to `full`,
+- With its steps on Everyday tasks, a review of a small pull request cost about 0.30 to 0.45 US dollars and took about 3
+  minutes. On Deep thinking, the default, a review costs more. A recheck costs less than a full review, because a specialist joins only when the changed files call for it. With `recheck.mode` set to `full`,
   every reviewer that a full review needs joins again.
 - `PR_REVIEW_COST_LIMIT_USD` limits one review. `PR_REVIEW_MONTHLY_BUDGET_USD` limits all reviews of a month. A budget
   turned on in the middle of a month counts the earlier reviews of that month at the cost limit.
