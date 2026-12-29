@@ -190,7 +190,7 @@ export function buildReview(reviews = [], { files = null, ranges = null, maxInli
       inline++;
       const comment = { path: m[1], line: Number(m[2]), side: 'RIGHT', body: text };
       entries.push({ inline: comment, line: `- \`${m[1]}:${m[2]}\` ${join(text)}` });
-    } else entries.push({ inline: null, line: `- ${join(text)}${i.location ? ` (\`${i.location}\`)` : ''}` });
+    } else entries.push({ inline: null, line: `- ${join(text)}${i.location || i.file ? ` (\`${i.location || i.file}\`)` : ''}` });
   }
   const summary = last && typeof last.summary === 'string' && last.summary.trim() ? cutText(last.summary.trim(), SUMMARY_LIMIT) : null;
   const fallback = summary || (issues.length ? `${issues.length} finding${issues.length === 1 ? '' : 's'}.` : 'No findings.');
