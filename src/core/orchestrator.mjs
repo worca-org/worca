@@ -16,7 +16,7 @@ import {
   RunHarness, isPause, pauseErr, firstLine, jsonClone,
   clipMiddle, sumStepActive, normalizeClarifyAnswer, findDisabledPluginFor, answersFrom, answerSourceOf,
 } from './run-harness.mjs';
-import { resolveGraph, loadAgentFile, GRAPH_DEFAULT_WORKFLOW, writeGraphWorkflow, readWorkflow, readRunnableWorkflow, isReservedWorkflowId } from './workflows.mjs';
+import { resolveGraph, loadAgentFile, GRAPH_DEFAULT_WORKFLOW, writeGraphWorkflow, readWorkflow, readRunnableWorkflow, isReservedWorkflowId, stepMeta } from './workflows.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, capabilitiesOf } from './graph/builtin-workflows.mjs';
@@ -2331,7 +2331,7 @@ export function resolvedFromManifest(manifest, registry, scripts = {}) {
       nodeCtx[mn.id] = { nodeId: mn.id, kind: mn.kind, key: null, config: { ...(mn.config || {}) } };
       continue;
     }
-    const meta = reg[mn.key] || {};
+    const meta = stepMeta(reg, mn.key) || {};
     keyCounts.set(mn.key, (keyCounts.get(mn.key) || 0) + 1);
     nodeCtx[mn.id] = {
       nodeId: mn.id, kind: 'agent', key: mn.key, authoredKey: mn.key, meta,

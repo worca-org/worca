@@ -418,6 +418,12 @@ export function workspaceVariants(registry) {
   return out;
 }
 
+export function stepMeta(registry, key) {
+  const meta = registry[key];
+  const modelRole = meta?.modelRole || (meta?.scope === 'workspace-only' && registry[meta.workspaceVariantOf]?.modelRole);
+  return modelRole ? { ...meta, modelRole } : meta;
+}
+
 function ownedPair(sel, engine, projectDir, pins = true) {
   return pickOrDrop(sel, engine, { ...harnessEnv(engine, projectDir), ...(pins ? { envOf: (h) => harnessEnv(h, projectDir) } : { dropPins: true }) });
 }
@@ -544,7 +550,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
     const authored = node.key;
     const key = variants[authored]?.key || authored;
     if (key !== authored) node.key = key;
-    const meta = reg[key];
+    const meta = stepMeta(reg, key);
     if (!meta && goneStepText(key)) throw goneError(goneStepText(key), 'GONE_STEP');
     if (!meta) throw new Error(`unknown agent "${key}"; no such key in the registry`);
     if (!Array.isArray(meta.inputs) || !Array.isArray(meta.outputs)) {
