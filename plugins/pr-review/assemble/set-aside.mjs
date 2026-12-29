@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanText } from './merge.mjs';
+import { SEVERITIES } from './score.mjs';
 import { plainTitle } from './voice.mjs';
 
 const SERIOUS = ['critical', 'major'];
@@ -22,38 +23,65 @@ export function raisedIn(dir, cycle) {
     try { if (statSync(join(dir, name)).size <= MAX_BYTES) issues = JSON.parse(readFileSync(join(dir, name), 'utf8'))?.issues; } catch {}
     for (const i of Array.isArray(issues) ? issues : []) {
       const severity = String(i?.severity ?? '').toLowerCase();
-      if (SERIOUS.includes(severity)) raised.push({ severity, title: line(i.title, 300) || '(no title)', lens: line(i.lens, 80), location: line(i.location, 300) });
+      if (SEVERITIES.includes(severity)) raised.push({ severity, title: line(i.title, 300) || '(no title)', lens: line(i.lens, 80), location: line(i.location, 300) });
     }
   }
   return raised;
 }
 
-export function setAsideOf(raised, { kept, dropped, openEarlier = false }) {
-  const keptTitles = new Set(kept.map((k) => key(plainTitle(k))));
-  const place = (x) => key(x.location);
-  const answerOf = (r) => {
-    if (keptTitles.has(key(r.title))) return { kept: true };
-    const named = dropped.filter((d) => key(d.title) === key(r.title));
-    const own = named.find((d) => key(d.lens) === key(r.lens)) ?? named[0];
-    if (!own && place(r) && kept.some((k) => place(k) === place(r))) return { kept: true };
-    const reason = (own ?? dropped.find((d) => place(r) && place(d) === place(r)))?.reason ?? '';
-    const twin = DUPLICATE.exec(reason)?.[1];
-    if (!twin) return { reason };
-    if (EARLIER.test(twin) ? openEarlier : keptTitles.has(key(twin)) || (place(r) && kept.some((k) => place(k) === place(r)))) return { kept: true };
-    const other = raised.find((o) => o !== r && key(o.title) === key(twin));
-    return { reason, twin: other, unclear: !other && !dropped.some((d) => key(d.title) === key(twin) && key(d.title) !== key(r.title)) };
+const place = (x) => key(x.location);
+const sameTitle = (a, b) => key(a.title) === key(b.title);
+const samePlace = (a, b) => place(a) !== '' && place(a) === place(b);
+
+function answersOf(raised, given) {
+  const answers = new Map();
+  const free = new Set(given);
+  const pair = (fits) => {
+    for (const r of raised) {
+      if (answers.has(r)) continue;
+      const hit = [...free].find((g) => fits(r, g));
+      if (hit) { answers.set(r, hit); free.delete(hit); }
+    }
   };
-  const answers = new Map(raised.map((r) => [r, answerOf(r)]));
+  pair((r, g) => sameTitle(r, g) && samePlace(r, g) && key(r.lens) === key(g.lens));
+  pair((r, g) => sameTitle(r, g) && samePlace(r, g));
+  pair(sameTitle);
+  pair(samePlace);
+  return answers;
+}
+
+function titleIn(text, points) {
+  const t = key(text);
+  return points.filter((p) => key(p.title) && t.startsWith(key(p.title)) && !/^[\p{L}\p{N}]/u.test(t.slice(key(p.title).length).trimStart()))
+    .sort((a, b) => key(b.title).length - key(a.title).length)[0];
+}
+
+export function setAsideOf(raised, { kept, dropped, openEarlier = false }) {
+  const inReview = kept.map((k) => ({ title: plainTitle(k), lens: k.lens, location: k.location, kept: true }));
+  const answers = answersOf(raised, [...inReview, ...dropped]);
+  const fateOf = (r) => {
+    const answer = answers.get(r);
+    if (answer?.kept || inReview.some((k) => sameTitle(r, k) && samePlace(r, k))) return { kept: true };
+    const reason = answer?.reason ?? '';
+    const twin = DUPLICATE.exec(reason)?.[1];
+    if (!twin) return { reason, clear: reason !== '' };
+    if (EARLIER.test(twin)) return { reason, kept: openEarlier };
+    if (titleIn(twin, inReview)) return { kept: true };
+    const other = titleIn(twin, raised.filter((o) => o !== r));
+    return { reason, twin: other, clear: Boolean(titleIn(twin, dropped.filter((d) => d !== answer))) };
+  };
+  const fates = new Map(raised.map((r) => [r, fateOf(r)]));
   const inCircle = (r) => {
     const seen = new Set([r]);
-    for (let at = answers.get(r).twin; at; at = answers.get(at).twin) {
+    for (let at = fates.get(r).twin; at; at = fates.get(at).twin) {
       if (seen.has(at)) return true;
       seen.add(at);
     }
     return false;
   };
-  return raised.map((r) => ({ r, ...answers.get(r), circle: inCircle(r) })).filter((a) => !a.kept && (!a.twin || a.circle))
-    .map(({ r, reason, circle, unclear }) => ({ ...r, answered: reason !== '' && !circle && !unclear, reason: reason || NO_ANSWER }));
+  return raised.filter(isSerious).map((r) => ({ r, ...fates.get(r), circle: inCircle(r) }))
+    .filter((f) => !f.kept && (!f.twin || f.circle || !isSerious(f.twin)))
+    .map(({ r, reason, circle, clear }) => ({ ...r, answered: clear === true && !circle, reason: reason || NO_ANSWER }));
 }
 
 export function setAsideLine(n) {

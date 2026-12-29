@@ -310,11 +310,12 @@ It may lower a severity and never raises one. It never adds an issue of its own.
 verdict lists the kept issues in `issues` and every dropped issue, with its reason, in `dropped`.
 
 **Set aside.** Assemble compares the critical and major points in the reviewers' own verdicts with the challenge's two
-lists. One that is not in the review counts as set aside, unless it is a duplicate of a point that is. The comment says
-only how many: "2 possible serious points were set aside and are not listed here." The list with the reasons is in
-`set-aside.json` in the run's `pr-review-result` artifact, for 7 days; who can read the repository's Actions runs can read it.
-A point the challenge gave a reason for changes nothing else. A point in neither list, without a reason, or named only as a duplicate of a point that is nowhere, was not checked a second time: the
-review is then "not fully checked", and the next review is a full one.
+lists. One that is not in the review counts as set aside; a duplicate counts together with the point it repeats. The
+comment says only how many: "2 possible serious points were set aside and are not listed here." The list with the
+reasons is in `set-aside.json` in the run's `pr-review-result` artifact, for 7 days; who can read the repository's
+Actions runs can read it. A point the challenge gave a reason for changes nothing else. A point in neither list, without
+a reason, or named only as a duplicate of a point that is nowhere, was not checked a second time: the review is then
+"not fully checked", and the next review is a full one.
 
 ### Tune, remove or add a role
 
@@ -475,7 +476,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{opening}}` | The opening paragraph. It always starts with the sentence of the state. When a change is needed, or there are only ideas, the challenge's `opening` and, when it fits, its `light` line follow. In a recheck it is the sentence alone. |
 | `{{signature}}` | `Yours,` and the signature of `voice.json`; empty when the signature is empty. |
 | `{{commit}}` | The first 7 characters of the head commit. |
-| `{{notChecked}}` | The line "Good to know: …" with how many possible serious points were set aside and how many changed files no browser check covers, and the line "Not checked: …" that names what was cut from the diff; empty when there is nothing to say. A template without it gets this text inside `{{evidence}}`. |
+| `{{notChecked}}` | The line "Good to know: …" with how many possible serious points were set aside and how many changed files no browser check covers, and the line "Not checked: …" that names what was cut from the diff; empty when there is nothing to say. A template without it gets this text inside `{{evidence}}`; one without either does not show it. |
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
@@ -714,6 +715,8 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | Budget setting not a valid amount | neutral | PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount |
 | Budget list unreadable | neutral | Monthly review budget could not be checked |
 | The reviewer app is set up but cannot sign in (one setting missing, or no token) | neutral | Review not posted: the reviewer app could not sign in |
+
+The first row that fits counts, so with `PR_REVIEW_COMMENT_ONLY` a review that needs a change ends as success also when something was not checked.
 
 GitHub counts a neutral check as passed where `PR review` is a required check, so neutral does not block a merge.
 

@@ -143,7 +143,7 @@ export function missingConditions(config, facts) {
     if (facts.score === null || facts.score === undefined) out.push({ key: 'score', text: 'The review gave no score.', waitable: false });
     else if (facts.score < ready.score) out.push({ key: 'score', text: `The score is ${facts.score}, below ${ready.score}.`, waitable: false });
   }
-  if (facts.checked.notFullyChecked) out.push({ key: 'checked', text: 'The review did not check everything (evidence).', waitable: false });
+  if (facts.checked.notFullyChecked) out.push({ key: 'checked', text: 'The review did not check everything.', waitable: false });
   else if (facts.checked.failedNew === null || facts.checked.failedNew === undefined) out.push({ key: 'checked', text: 'It is not known whether a browser check failed.', waitable: false });
   else if (facts.checked.failedNew > 0) out.push({ key: 'checked', text: 'A browser check failed as new.', waitable: false });
   if (facts.checked.state === 'unreviewed') out.push({ key: 'checked', text: 'No area of this change was reviewed.', waitable: false });
