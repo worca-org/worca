@@ -1,12 +1,9 @@
-import { test, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizePolicyDoc } from '../src/core/policy/registry.mjs';
 import { sha256Hex } from '../src/core/mcp/definitions.mjs';
 import { consentHash, entryHash, seedValues, teamRows } from '../src/core/mcp/team.mjs';
 import { hostContext } from '../src/core/mcp/registry.mjs';
-import { useTempHome } from './helpers/temp-home.mjs';
-
-useTempHome(after, 'worca-mcp-team-');
 
 const HOME = 'acme/platform';
 const GITHUB = { name: 'github', type: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'],
