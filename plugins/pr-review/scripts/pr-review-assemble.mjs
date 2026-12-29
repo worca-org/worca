@@ -164,7 +164,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const recheckTemplate = rechecking ? baseFile({ ...from, file: 'recheck.md', fallback: 'recheck.md', check: checkRecheck }) : null;
 
   const reviews = held.length ? [] : reviewsIn(ctx.pipelineDir, cycleOf({ inputs, outputs }));
-  const notRead = partsNotRead(scan.diffParts, reviews).filter((p) => ![...(scan.diffCut?.left ?? []), ...(scan.diffCut?.cut ?? [])].includes(p));
+  const notRead = held.length ? [] : partsNotRead(scan.diffParts, ctx.pipelineDir, cycleOf({ inputs, outputs }));
   if (notRead.length) {
     scan.diffCut = { cut: [], binary: [], ...scan.diffCut, count: (scan.diffCut?.count ?? 0) + notRead.length, left: [...(scan.diffCut?.left ?? []), ...notRead].slice(0, 200) };
     scan.unread = unreadFrom([...(scan.unread?.paths ?? []), ...notRead], scan.unread?.more ?? 0);
