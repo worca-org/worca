@@ -18,7 +18,8 @@ import { createRouteMeter, relayUsageTotal } from './relay-usage.mjs';
 import { DEFAULT_SECRET_PATHS, isSecretPath } from '../secret-paths.mjs';
 import { redactHead, redactLastLines, redactTail } from '../ask/redact.mjs';
 import { createSourceBundle, overlayFiles, overlaySecretLines, makeTarGz, walkFiles, applyPatch, patchAlreadyApplied, patchPaths, hostRunChanges, injectedPaths, reviewByName, runFileRefusal, cloneScript, treeScript,
-  mergesScript, diffScript, leftOut, removeScript, SNAPSHOT_JS } from './git-transfer.mjs';
+  mergesScript, diffScript, leftOut, removeScript, fold, SNAPSHOT_JS } from './git-transfer.mjs';
+import { OLD_RULES_REL, isOldRulesFolder } from '../memory/old-mount.mjs';
 
 export const SCRIPT_SUPPORT_FILES = Object.freeze([
   fileURLToPath(new URL('../graph/script-child.mjs', import.meta.url)),
@@ -30,6 +31,7 @@ const DEFAULT_HOME = '/home/user';
 const DEFAULT_WORK = '/tmp/worca-exec';
 const SKIP_NAMES = new Set(['live-log.ndjson']);
 const APPEND_ONLY = new Set(['directions.ndjson']);
+const KEPT_HERE = new Set(['memory', 'memory-loaded', 'memory-loads', 'memory.json', 'memory-fix', 'memory-lines.md']);
 const SKIP_PREFIX = 'e2b-unapplied-';
 const TEMP_MARK = '.e2b-';
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
@@ -43,17 +45,18 @@ const sigOf = (st) => `${st.size}:${st.mtimeMs}`;
 const RELAY_MAX_FAILS = 3;
 const RELAY_RETRY_MS = 1000;
 const RELAY_STICK_MS = 10_000;
+const RULES_FOLDER_JS = "const fs=require('fs'),p=require('path');const [,top,rel]=process.argv;let found=null;try{const at=p.join(top,rel);const dir=fs.realpathSync(at);if(fs.lstatSync(at).isDirectory()&&dir.startsWith(fs.realpathSync(top)+p.sep)){const file=p.join(dir,'.gitignore');const st=fs.lstatSync(file);found={dir,names:fs.readdirSync(dir),gitignore:st.isFile()&&st.size<9?fs.readFileSync(file,'utf8'):null}}}catch{}process.stdout.write(JSON.stringify(found))";
 const LEAK_KEYS = [...MODEL_CREDENTIAL_ENV_KEYS.filter((k) => k !== 'GOOGLE_APPLICATION_CREDENTIALS'), 'COPILOT_GITHUB_TOKEN', 'CURSOR_AUTH_TOKEN'];
 const credentialValues = (env) => LEAK_KEYS.map((k) => env?.[k]).filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim());
 
 export class RemoteExecEnv {
   constructor({ backend, client, environment = null, environmentBuild = null, worktreeDir, pipelineDir, storeRoots = [], mcpConfigPath = null,
-    injected = [], refreshPaths = [], syncExcludes = [], supportFiles = SCRIPT_SUPPORT_FILES, metadata, scratchDir,
+    injected = [], syncExcludes = [], supportFiles = SCRIPT_SUPPORT_FILES, metadata, scratchDir,
     log = () => {}, env = process.env, startedAt = Date.now(), onMaxWait = null, onPark = null, onReview = null, onPhase = null, syncBudget = null,
     mcpjsonProjectDir = null, homeDir = homedir(), rebuildHint = backend.rebuildHint ?? null, relayUpstreams = null,
     secretPaths = DEFAULT_SECRET_PATHS, network = null, maxShellOutput = MAX_SHELL_OUTPUT }) {
     Object.assign(this, { backend, client, environment, environmentBuild, worktreeDir, pipelineDir, storeRoots, mcpConfigPath, injected,
-      refreshPaths, syncExcludes, supportFiles, metadata, scratchDir, log, env, startedAt, onMaxWait, onPark, onReview, onPhase,
+      syncExcludes, supportFiles, metadata, scratchDir, log, env, startedAt, onMaxWait, onPark, onReview, onPhase,
       mcpjsonProjectDir, homeDir, rebuildHint, secretPaths, network });
     this.relayUpstreams = relayUpstreams;
     this.parkedUntil = null;
@@ -100,16 +103,6 @@ export class RemoteExecEnv {
     this._refused.add(p);
     this.log('warn', `not uploading ${p} to the ${this.label}: it is a symbolic link, and worca does not send what it points at`);
   }
-  async _refreshRoots() {
-    const out = [];
-    for (const rel of this.refreshPaths) {
-      const abs = resolve(this.worktreeDir, rel);
-      let st; try { st = await lstat(abs); } catch { continue; }
-      if (st.isSymbolicLink()) this._refuseLink(abs); else if (st.isDirectory()) out.push(abs);
-    }
-    return out;
-  }
-
   lostError() { return this.lost || new ExecEnvLostError(`The run's ${this.label} is gone. ${LOST_HINT}`); }
   fatalError() { return this.lost || this.syncFailure || null; }
 
@@ -352,10 +345,7 @@ export class RemoteExecEnv {
     try { mkdirSync(this.scratchDir, { recursive: true }); writeFileSync(this._treeFile, tree); } catch {}
   }
   async _overlay() {
-    const refresh = new Set(this.refreshPaths.map((rel) => resolve(this.worktreeDir, rel)));
-    const real = new Set(await this._refreshRoots());
-    const injected = this.injected.filter((rel) => { const abs = resolve(this.worktreeDir, rel); return !refresh.has(abs) || real.has(abs); });
-    const overlay = await overlayFiles({ worktreeDir: this.worktreeDir, injected, onSkip: (p) => this._refuseLink(p), secretPaths: this.secretPaths });
+    const overlay = await overlayFiles({ worktreeDir: this.worktreeDir, injected: this.injected, onSkip: (p) => this._refuseLink(p), secretPaths: this.secretPaths });
     const { files, mounts, deleted } = overlay;
     if (!this._secretsLogged) { this._secretsLogged = true; for (const l of overlaySecretLines(overlay)) this.log(l.level, l.text); }
     if (deleted.length) {
@@ -366,9 +356,6 @@ export class RemoteExecEnv {
     }
     if (files.length) await this._putTree(this.worktreeDir, files, 'overlay', { dereference: false });
     if (mounts.length) await this._putTree(this.worktreeDir, mounts, 'overlay-mounts');
-    for (const root of real) {
-      for (const abs of await walkFiles(root)) { try { this._uploaded.set(abs, sigOf(await stat(abs))); } catch {} }
-    }
     this._setSynced(await this._tree());
   }
   async _uploadSupport() {
@@ -524,7 +511,9 @@ export class RemoteExecEnv {
 
   _keptOut(abs, data) {
     const root = this.roots.find((r) => abs.startsWith(resolve(r) + sep));
-    return runFileRefusal(relative(root, abs).split(sep).join('/'), data);
+    const rel = relative(root, abs).split(sep).join('/');
+    if (root === this.pipelineDir && KEPT_HERE.has(fold(rel).split('/')[0])) return 'only worca writes files of this name';
+    return runFileRefusal(rel, data);
   }
 
   async _snapshot() {
@@ -552,7 +541,6 @@ export class RemoteExecEnv {
     };
     await walk(this.pipelineDir, { root: this.pipelineDir });
     for (const r of this.storeRoots) await walk(r, { onlyNew: true, root: r });
-    for (const root of await this._refreshRoots()) await walk(root, { root });
     for (const p of this._inputs) if (!changed.has(p)) await consider(p, {});
 
     const removed = [...this._uploaded.keys()].filter((h) => this._underRoots(h) && !existsSync(h));
@@ -774,6 +762,15 @@ export class RemoteExecEnv {
       ...(this.environment ? { environment: this.environment, environmentBuild: this.environmentBuild } : {}),
       ...(this.baseHead ? { baseHead: this.baseHead } : {}) };
   }
+  async _dropOldRules() {
+    try {
+      const found = JSON.parse(await this._sh(`node -e ${shq(RULES_FOLDER_JS)} ${shq(this.sb(this.worktreeDir))} ${shq(OLD_RULES_REL)}`));
+      if (found && isOldRulesFolder(found)) await this._sh(`rm -rf -- ${shq(found.dir)}`);
+    } catch (err) {
+      if (this.fatalError()) throw err;
+      this.log('warn', `the old ${OLD_RULES_REL} could not be removed in the ${this.label}: ${err?.message || err}`);
+    }
+  }
   static async reconnect(record, opts) {
     const env = new this({ ...opts, environment: record.environment ?? null, environmentBuild: record.environmentBuild ?? null,
       startedAt: record.startedAt ?? opts.startedAt });
@@ -790,6 +787,7 @@ export class RemoteExecEnv {
       await env.unpark();
       env._known = new Map(Object.entries(await env._snapshot()));
       await env._pullCode({ tolerateApplied: true });
+      await env._dropOldRules();
       await env._overlay();
       await env._uploadSupport();
       await env._killStaleRelay();

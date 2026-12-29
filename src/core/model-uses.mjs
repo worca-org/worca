@@ -1,6 +1,6 @@
 import { prepare, tx } from './db.mjs';
 import { agentSteps, allProjectConfigRows, engineOfModel, NIGHT_MODE_KEY, PROJECT_SETTINGS_KEY, projectModelPicks } from './config.mjs';
-import { assertTestSettingsAccess, homeGuarded, readSettings, writeSettingsKeys } from './settings.mjs';
+import { UTILITY_JOBS, assertTestSettingsAccess, homeGuarded, readSettings, writeSettingsKeys } from './settings.mjs';
 import { HELPER_JOBS, DESIGN_JOBS } from '../shared/model-jobs.mjs';
 import { ROLE_LABELS, jobSlot } from '../shared/model-roles.mjs';
 import { flagEnabled } from './flags.mjs';
@@ -29,35 +29,28 @@ const clearNested = (top, engine, key) => (next) => {
 const setPair = (owner, key, to) => {
   owner[key] = { ...owner[key], model: to.model, ...(to.effort ? { effort: to.effort } : {}) };
 };
-const clearDefrag = (next) => {
-  delete next.memory.defrag.model;
-  delete next.memory.defrag.effort;
-  if (!Object.keys(next.memory.defrag).length) delete next.memory.defrag;
-  if (!Object.keys(next.memory).length) delete next.memory;
-};
 
 function userPicks(s, stepLabel) {
   const picks = [];
-  const nested = (top, kind, labelOf) => {
+  const nested = (top, kind, labelOf, counts = () => true) => {
     if (!isObj(s[top])) return;
     for (const [engine, block] of Object.entries(s[top])) {
       if (!isObj(block)) continue;
       for (const [key, pair] of Object.entries(block)) {
         const model = pairModel(pair);
-        if (model) picks.push({ top, model, use: { kind, engine, key, label: labelOf(key, engine) }, clear: clearNested(top, engine, key), rewrite: (next, to) => setPair(next[top][engine], key, to) });
+        if (model && counts(key)) picks.push({ top, model, use: { kind, engine, key, label: labelOf(key, engine) }, clear: clearNested(top, engine, key), rewrite: (next, to) => setPair(next[top][engine], key, to) });
       }
     }
   };
   nested('modelRoles', 'role', roleLabel);
   nested('stepModels', 'step', (key) => stepLabel(key));
-  nested('utilityModels', 'helper', (key, engine) => helperLabel(engine, key));
+  nested('utilityModels', 'helper', (key, engine) => helperLabel(engine, key), (key) => UTILITY_JOBS.includes(key));
   for (const { key, modelOnly } of HELPER_JOBS.claude) {
-    const top = key === 'memoryDefrag' ? 'memory' : jobSlot('claude', key);
-    const pick = key === 'memoryDefrag' ? (isObj(s.memory) ? s.memory.defrag : null) : s[top];
+    const top = jobSlot('claude', key);
+    const pick = s[top];
     const model = modelOnly ? idOf(pick) : pairModel(pick);
-    const [clear, rewrite] = key === 'memoryDefrag' ? [clearDefrag, (next, to) => setPair(next.memory, 'defrag', to)]
-      : modelOnly ? [(next) => { delete next[top]; }, (next, to) => { next[top] = to.model; }]
-        : [(next) => dropPair(next, top), (next, to) => setPair(next, top, to)];
+    const [clear, rewrite] = modelOnly ? [(next) => { delete next[top]; }, (next, to) => { next[top] = to.model; }]
+      : [(next) => dropPair(next, top), (next, to) => setPair(next, top, to)];
     if (model) picks.push({ top, model, use: { kind: 'helper', engine: 'claude', key, label: helperLabel('claude', key) }, clear, rewrite });
   }
   nested('designModels', 'design', (key) => designLabel(key));

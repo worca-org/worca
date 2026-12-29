@@ -7,7 +7,6 @@ const RESERVED_PORT_ID = 'await';
 const DOMAIN_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const COLORS = new Set(['green', 'peach', 'red', 'blue', 'violet', 'amber']);
 const RUNNER_TYPES = new Set(['producer', 'verifier', 'clarifier']);
-const SIDE_EFFECTS = new Set(['code', 'memory']);
 const WRITES = new Set(['outputs']);
 export const PROGRESS_STAGES = Object.freeze(['plan', 'build', 'review']);
 const PROGRESS_STAGE_SET = new Set(PROGRESS_STAGES);
@@ -103,7 +102,6 @@ export function normalizeAgentMeta(raw, opts = {}) {
   }
 
   const scope = raw.scope === 'workspace-only' ? 'workspace-only' : 'project';
-  if (raw.sideEffect !== undefined && !SIDE_EFFECTS.has(raw.sideEffect)) err(`sideEffect must be one of ${[...SIDE_EFFECTS].join(', ')}`);
   if (raw.writes !== undefined) {
     if (!WRITES.has(raw.writes)) err(`writes must be one of ${[...WRITES].join(', ')}`);
     else {
@@ -176,7 +174,7 @@ export function normalizeAgentMeta(raw, opts = {}) {
   meta.portSummary = derivePortSummary(meta);
   if (verdict) meta.verdict = verdict;
   if (askBlock && Object.keys(askBlock.forms).length) meta.ask = { forms: askBlock.forms };
-  if (SIDE_EFFECTS.has(raw.sideEffect)) meta.sideEffect = raw.sideEffect;
+  if (raw.sideEffect === 'code') meta.sideEffect = 'code';
   if (WRITES.has(raw.writes) && raw.sideEffect === undefined && (outputs.length || verdict)) meta.writes = raw.writes;
   if (PROGRESS_STAGE_SET.has(raw.progressStage)) meta.progressStage = raw.progressStage;
   const humanEffort = readHumanEffort(raw.humanEffort, (m) => warn(`[agent-meta] "${key || '<unkeyed>'}": ${m}`));

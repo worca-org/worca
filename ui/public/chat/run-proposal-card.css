@@ -5,6 +5,8 @@
 .rpc-brief{flex:1;min-width:0;margin:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;}
 .rpc-card[data-expanded] .rpc-brief{display:block;-webkit-line-clamp:unset;overflow:visible;white-space:pre-wrap;text-wrap:pretty;}
 .rpc-card .rpc-more{flex-shrink:0;font-weight:500;white-space:nowrap;}
+.rpc-scan{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:8px;min-width:0;}
+.rpc-card[data-state="starting"] .rpc-scan{pointer-events:none;}
 .rpc-issue{display:flex;align-items:center;gap:8px;margin:2px 0 0;min-width:0;}
 .rpc-issue .rpc-chip{flex-shrink:0;}
 .rpc-issue-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}

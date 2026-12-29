@@ -29,7 +29,7 @@ The built-in agents, by group:
 - **Video**: Promo: setup, explore, brand, script, voice, capture, mascot, scenes and review.
 - **Planning**: Split, Plan and Sweep. Split sizes a task into plans and writes a brief per plan; Plan writes one
   plan per brief, side by side; Sweep reads them together and writes the plan index.
-- **Memory defragment**: restructures one memory scope.
+- **Hindsight**: scans the finished runs of one project and keeps its [memory](memory.md#hindsight) right.
 
 An agent may say `"writesProject": false` in its sidecar. A run whose agent steps all say so, and that has no script
 step, commits nothing: if a file in the project changed anyway, it is left uncommitted in the kept checkout and the
@@ -40,7 +40,7 @@ section **Code comments** to its prompt, in runs and in exported workflows: no c
 project's rules ask for them, and the project's own comments stay. An agent that needs another rule, such as one that
 writes docstrings, brings its own `## Code comments` section, and Worca adds nothing.
 
-An agent with `"writes": "outputs"` may write only its own output files: it holds only Read, Write, Edit, MultiEdit, Grep, Glob and Skill (its fan-out sub-agents get no shell), and it gets a write guard, no MCP server, no scratch folder and no request to write memory notes. It does not start on another engine, in a remote sandbox or in a shared session, and it cannot go with `sideEffect` or `extraFiles` or feed an expanding step. An exported workflow cannot hold the restriction: the export keeps only those tools and says so in its warnings.
+An agent with `"writes": "outputs"` may write only its own output files: it holds only Read, Write, Edit, MultiEdit, Grep, Glob and Skill (its fan-out sub-agents get no shell), and it gets a write guard, no MCP server, no scratch folder and no lines of the [memory](memory.md). It does not start on another engine, in a remote sandbox or in a shared session, and it cannot go with `sideEffect` or `extraFiles` or feed an expanding step. An exported workflow cannot hold the restriction: the export keeps only those tools and says so in its warnings.
 
 ### Agents in the Library
 

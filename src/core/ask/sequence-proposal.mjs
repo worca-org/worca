@@ -5,6 +5,7 @@ import { workflowStepNames } from '../../shared/run-card-words.mjs';
 import { workflowPlanRefusal } from '../../shared/plan-input.mjs';
 import { parseTaskSize, taskSize, taskSizeWords } from '../../shared/task-size.mjs';
 import { SEQUENCE_LIMITS } from '../run-sequences.mjs';
+import { sequenceWorkflowRefusal } from '../run-sequence-prepare.mjs';
 import { catalogPlanning } from './catalog.mjs';
 import { proseHead } from './redact.mjs';
 
@@ -104,6 +105,9 @@ export function createRunSequenceValidator({
       if (!Array.isArray(deps) || deps.some((d) => !Number.isInteger(d) || d < 1 || d >= k)) return fail(SEQUENCE_PROPOSAL_ERRORS.dependsOn(k));
     }
 
+    const refused = refusedWorkflow(members.map((m) => m.workflowId || raw.workflowId));
+    if (refused) return fail(refused);
+
     const shared = {};
     for (const key of SHARED_KEYS) if (raw[key] !== undefined) shared[key] = raw[key];
     if (given(pr.open)) shared.pr = { open: pr.open };
@@ -154,6 +158,8 @@ export function createRunSequenceValidator({
     if (typeof pf.workflowId !== 'string' || !pf.workflowId.trim()) return fail(SEQUENCE_PROPOSAL_ERRORS.plansFirstWorkflow);
     if (typeof pf.brief !== 'string' || !pf.brief.trim()) return fail(SEQUENCE_PROPOSAL_ERRORS.plansFirstBrief);
     if (typeof raw.workflowId !== 'string' || !raw.workflowId.trim()) return fail(SEQUENCE_PROPOSAL_ERRORS.plansFirstBuild);
+    const refused = refusedWorkflow([pf.workflowId, raw.workflowId]);
+    if (refused) return fail(refused);
     if (given(raw.nodes)) return fail(SEQUENCE_PROPOSAL_ERRORS.plansFirstNodes);
     if (pr.mode === 'stacked') return fail(SEQUENCE_PROPOSAL_ERRORS.plansFirstStacked);
     if (!size) return fail(SEQUENCE_PROPOSAL_ERRORS.plansFirstSize);
@@ -204,6 +210,14 @@ export function createRunSequenceValidator({
     return { ok: true, card };
   }
   return { validateRunSequence };
+}
+
+function refusedWorkflow(ids) {
+  for (const id of ids) {
+    const text = typeof id === 'string' ? sequenceWorkflowRefusal(id.trim()) : null;
+    if (text) return text;
+  }
+  return null;
 }
 
 function fail(error) { return { ok: false, errors: [error] }; }

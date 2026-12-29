@@ -2,7 +2,7 @@ import { getThread, listMessages } from './store.mjs';
 import { loadAgentRegistry, normalizeMeta } from '../agent-registry.mjs';
 import { listScripts, sourceFileFor, assertKeyAllowed } from '../script-store.mjs';
 import { readAgent, keyFromName, AGENT_KEY_RE } from '../agent-store.mjs';
-import { readWorkflow, GRAPH_DEFAULT_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW, MEMORY_DEFRAG_WORKFLOW_ID } from '../workflows.mjs';
+import { readWorkflow, GRAPH_DEFAULT_WORKFLOW } from '../workflows.mjs';
 import { validateMetaV2 } from '../../shared/graph/agent-meta.mjs';
 import { normalizeScriptMeta, SCRIPT_KEY_RE, SCRIPT_COLORS } from '../../shared/graph/script-meta.mjs';
 import { normalizeCases, CASES_VERSION } from '../../shared/graph/script-cases.mjs';
@@ -17,6 +17,7 @@ import { deepStrings, holdsForeignMark } from './mask-guard.mjs';
 import { redactAskText } from './redact.mjs';
 import { buildGraphManifest } from '../../shared/graph/manifest.mjs';
 import { listScriptNodes } from '../workflow-share.mjs';
+import { goneWorkflowText } from '../../shared/workflow-capabilities.mjs';
 
 const AGENT_COLORS = ['green', 'peach', 'red', 'blue', 'violet', 'amber'];
 const RUNNERS = ['producer', 'verifier', 'clarifier'];
@@ -194,7 +195,7 @@ function composerKit({ io, seed, session = null, canvas = true }) {
         runnerType, domain: str(input.domain, 40) || 'general', order: 99,
         inputs: Array.isArray(input.inputs) ? input.inputs : [], outputs: Array.isArray(input.outputs) ? input.outputs : [],
         ...(input.fanOut === true ? { fanOut: true } : {}), ...(input.asksQuestions === true ? { asksQuestions: true } : {}),
-        ...(input.sideEffect === 'code' || input.sideEffect === 'memory' ? { sideEffect: input.sideEffect } : {}),
+        ...(input.sideEffect === 'code' ? { sideEffect: 'code' } : {}),
         ...(runnerType === 'verifier' ? { verdict: { filename: str(input.verdictFilename, 80) || `${key}-cycle{cycle}.json` } } : {}),
       };
       const errs = validateMetaV2({ ...meta, agentFile: `${key}.md` }).errors;
@@ -267,7 +268,9 @@ function composerKit({ io, seed, session = null, canvas = true }) {
       return { ok: true, meta: a.meta, markdown: redactAskText(a.markdown).slice(0, 16384) };
     },
     async getWorkflow(id) {
-      const wf = id === GRAPH_DEFAULT_WORKFLOW.id ? GRAPH_DEFAULT_WORKFLOW : id === MEMORY_DEFRAG_WORKFLOW_ID ? GRAPH_MEMORY_DEFRAG_WORKFLOW : await io.readWorkflow(String(id || ''));
+      const gone = goneWorkflowText(id);
+      if (gone) return { ok: false, error: gone };
+      const wf = id === GRAPH_DEFAULT_WORKFLOW.id ? GRAPH_DEFAULT_WORKFLOW : await io.readWorkflow(String(id || ''));
       if (!wf) return { ok: false, error: `no workflow "${id}"` };
       return { ok: true, id: wf.id, name: wf.name, domain: wf.domain || '', nodes: wf.nodes || [], wires: wf.wires || [] };
     },

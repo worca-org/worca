@@ -86,20 +86,19 @@ Every finished run keeps its full record, with one tab for each part:
   Under the run's state line sits the **tag line**: the tag button ("Add tags", or just the tag icon once the run has tags), then the run's tags with a key (`client:acme`), a dashed slot for each mandatory key it still lacks, and its free tags. Click the button, or a dashed slot, to set tags: each key takes one value and every change applies at once.
 - **Task**: the task the run was started with. A run given a plan shows it first: the plan file's name, where it came
   from (*from* the run that wrote it, linked; *in the project*; *pasted*; or *from a run that no longer exists*), and
-  **Open the plan**, which opens the run's own copy. A run given only a plan shows no prompt.
+  **Open the plan**, which opens the run's own copy. A run given only a plan shows no prompt. The card **Run setup**
+  says how the run was started. Its row **Memory** says how many lines of Worca's [memory](memory.md) the agents got and
+  how many they corrected ("12 lines, 1 fixed"), "None" when both lists were empty, or "Off". **Show** lists which lines
+  each agent got.
 - **Diff**: every changed file with its +/− and patch. It takes line comments ([Diff comments](diff-comments.md)).
 - **Artifacts**: the plans, reviews and other files the steps wrote.
-- **Memory**, on a run that changed memory: one row for each note it wrote, removed, or left waiting for approval
-  (a run in a sandbox), per step, with the agent that wrote it. A row opens the note in its Memory view; the row of
-  a removed note or of a failed write opens nothing. A write the store refused or that failed is listed too, its
-  "refused" or "failed" in red, with the reason on hover. A live run shows the tab as soon as its first note is stored.
 - **Actions**.
 - **Workflow**: the graph as it ran. At Expert it adds time and cost per step.
 - **Q&A**: the clarify answers and any questions asked mid-run. While a live run's questions wait, the tab counts them
   in amber.
 - **Logs**, and **Agents** at Expert.
 
-Overview, Task, Diff, Workflow and Q&A show in Simple mode. Artifacts, Memory and Actions start at Advanced; Logs and Agents at Expert (a live run's page
+Overview, Task, Diff, Workflow and Q&A show in Simple mode. Artifacts and Actions start at Advanced; Logs and Agents at Expert (a live run's page
 shows Logs at Advanced). See [UI levels](ui-levels.md).
 
 A run in a Folder project works on a copy of the folder. Instead of **Diff** and **Actions** it has **Changes**, at
@@ -418,7 +417,7 @@ The value is decided once, when the run starts, and saved with it: a later chang
 has started. The run's page shows it under **Pull request**, with where it came from and what happened. A run opens a PR
 only when it ended done with its work committed and has no live PR yet. An error or a stop, uncommitted work, no commits
 and a failed push are all written to the run's log. Runs of the Git automation, Watch PR fixes, rounds, conflict
-resolutions, scans, memory runs, runs on the source branch and runs with no project never open one this way. A run
+resolutions, workspace scans, Hindsight scans, runs on the source branch and runs with no project never open one this way. A run
 started from the CLI (`worca run`) does not either: there is no server to do it.
 
 When this deployment sends PRs as the person who started the run (`WORCA_GH_AS_PERSON`), a starter with no connected

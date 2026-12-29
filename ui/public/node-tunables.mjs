@@ -142,10 +142,9 @@ export function pruneNodeSelection(row, next = {}) {
   const untouched = (next.model === undefined || (next.model || '') === (row.model || ''))
     && (next.effort === undefined || (next.effort || '') === (row.effort || ''))
     && (next.engine === undefined || (next.engine || '') === (row.engine || ''));
-  const kept = row.pinned && row.storedPair ? row.storedPair
-    : (row.enginePair && untouched ? row.enginePair : null);
+  const kept = row.enginePair && untouched ? row.enginePair : null;
   const engine = kept ? (kept.engine || '') : (inheritPair || !eff.model ? '' : (eff.engine || ''));
-  const sendEngine = engine || (row.override && row.override.engine) || (row.storedPair && row.storedPair.engine);
+  const sendEngine = engine || (row.override && row.override.engine);
   return {
     model: kept ? kept.model : (inheritPair ? '' : (eff.model || '')),
     effort: kept ? kept.effort : (inheritPair || !eff.model ? '' : eff.effort),
@@ -163,17 +162,7 @@ export function buildGraphNodeRows(tpl, registry, runConfig, opts = {}) {
   const nodes = (runConfig && runConfig.nodes) || {};
   const legacySteps = opts.legacySteps || null;
   const portsFn = typeof opts.portsFn === 'function' ? opts.portsFn : portsFnFor(reg);
-  const pin = tpl && tpl.pinnedAgentModel && typeof tpl.pinnedAgentModel.model === 'string' && tpl.pinnedAgentModel.model
-    ? tpl.pinnedAgentModel : null;
   const withoutPair = ({ model: _m, effort: _e, engine: _g, ...rest }) => rest;
-  const catalog = Array.isArray(opts.models) && opts.models.length ? opts.models : null;
-  const healPair = (model, effort, engine) => {
-    const eng = model && typeof engine === 'string' && engine ? { engine } : {};
-    if (!model || !catalog) return { model: model || '', effort: (model && effort) || '', ...eng };
-    const hit = catalog.find((m) => m && m.id === model);
-    if (!hit) return { model: '', effort: '' };
-    return { model, effort: effort && Array.isArray(hit.efforts) && hit.efforts.includes(effort) ? effort : '', ...eng };
-  };
   const order = classifyLoops(tpl, portsFn).launchOrder;
   const byId = new Map(tpl.nodes.map((n) => [n.id, n]));
   const rank = new Map(order.map((id, i) => [id, i]));
@@ -182,14 +171,11 @@ export function buildGraphNodeRows(tpl, registry, runConfig, opts = {}) {
   for (const node of agentNodes) {
     const meta = reg[node.key] || null;
     const role = legacySteps ? node.key : null;
-    const stored = projectPick(role ? legacySteps[role] : null, nodes[node.id]);
+    const saved = projectPick(role ? legacySteps[role] : null, nodes[node.id]);
     const authored = (node.config && typeof node.config === 'object') ? node.config : {};
-    const saved = pin ? withoutPair(stored) : stored;
     const authoredPinned = typeof authored.model === 'string' && !!authored.model && typeof authored.engine === 'string' && !!authored.engine;
-    const slot = !pin && !authoredPinned && opts.slotDefaults && node.key ? opts.slotDefaults[node.key] : null;
-    const wfDef = pin
-      ? { ...withoutPair(authored), model: pin.model, ...(typeof pin.effort === 'string' && pin.effort ? { effort: pin.effort } : {}) }
-      : (slot && (slot.model || slot.effort) ? { ...withoutPair(authored), ...(slot.model ? { model: slot.model } : {}), ...(slot.effort ? { effort: slot.effort } : {}) } : authored);
+    const slot = !authoredPinned && opts.slotDefaults && node.key ? opts.slotDefaults[node.key] : null;
+    const wfDef = slot && (slot.model || slot.effort) ? { ...withoutPair(authored), ...(slot.model ? { model: slot.model } : {}), ...(slot.effort ? { effort: slot.effort } : {}) } : authored;
     const metaFan = meta && typeof meta.fanOut === 'boolean' ? meta.fanOut : false;
     const metaAsks = !!(meta && meta.asksQuestions);
     const metaLocked = !!(meta && meta.questionsLocked);
@@ -208,7 +194,6 @@ export function buildGraphNodeRows(tpl, registry, runConfig, opts = {}) {
       def: t.def, override: t.override,
       modified: modifiedFieldsOf(t, t.def,
         { asksQuestions: metaAsks, questionsLocked: metaLocked }).length > 0,
-      ...(pin ? { pinned: 'settings', storedPair: healPair(stored.model, stored.effort, stored.engine) } : {}),
       ...(healed.enginePair ? { enginePair: healed.enginePair } : {}),
     });
   }

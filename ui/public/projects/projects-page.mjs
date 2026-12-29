@@ -25,11 +25,6 @@ function nestedRepoBadge(p) {
   return b;
 }
 
-export function teamMemoryMark() {
-  return Object.assign(document.createElement('span'), { className: 'badge blue team-mem-mark', textContent: 'team memory available',
-    title: 'Your team shares memory for this repository. Turn it on from the project\'s Overview.' });
-}
-
 const PROJ_FILTERS = [
   ['behind', 'Behind', 'blue'], ['diverged', 'Diverged', 'amber'], ['dirty', 'Uncommitted', 'peach'],
   ['ok', 'Up to date', 'green'], ['offline', 'Offline', 'grey'], ['local', 'Local only', 'grey'],
@@ -38,8 +33,8 @@ const PROJ_FILTERS = [
 
 export function createProjectsView({ host: el, deps }) {
   const {
-    state, localStorage, router, parseHash, showView, openPolicyEnableDialog, ensureHistoryLoaded, memoryApi,
-    createMemoryController, createTeamMemoryController, confirmModal, renderProjectOptions, setRunTarget,
+    state, localStorage, router, parseHash, showView, openPolicyEnableDialog, ensureHistoryLoaded,
+    confirmModal, renderProjectOptions, setRunTarget,
     workspaceById, paintProjectCells, openTmEnableDialog, buildPdActions, histDetailParam, projectRunsLine,
     histStatusMeta, detailTabsOf, initDetailTabs, openRunsForProject, buildPdAutomations, projectSyncPrefs,
     openFolderBrowser, loadProjects,
@@ -57,10 +52,9 @@ export function createProjectsView({ host: el, deps }) {
       initDetailTabs: (...a) => initDetailTabs(...a), detailTabsOf: (...a) => detailTabsOf(...a), refreshSyncChips: (...a) => refreshSyncChips(...a),
       ensureHistoryLoaded: (...a) => ensureHistoryLoaded(...a), paintProjectCells: (...a) => paintProjectCells(...a),
       histDetailParam: (...a) => histDetailParam(...a), projectRunsLine: (...a) => projectRunsLine(...a),
-      histStatusMeta: (...a) => histStatusMeta(...a), memoryApi: (...a) => memoryApi(...a), refreshProjectsPage: (...a) => refreshProjectsPage(...a),
+      histStatusMeta: (...a) => histStatusMeta(...a),
       wsIcon: (...a) => wsIcon(...a), syncRowCells: (...a) => syncRowCells(...a), syncBehindProjects: (...a) => syncBehindProjects(...a),
       workspaceById: (...a) => workspaceById(...a), buildReadinessSettingsCard: (...a) => buildReadinessSettingsCard(...a),
-      createMemoryController: (...a) => createMemoryController(...a), createTeamMemoryController: (...a) => createTeamMemoryController(...a),
       renderProjectsList: (...a) => renderProjectsList(...a), openPolicyEnableDialog: (...a) => openPolicyEnableDialog(...a),
       openTmEnableDialog: (...a) => openTmEnableDialog(...a),
       get historyCache() { return deps.historyCache; }, get toolPanel() { return deps.toolPanel; }, get syncBar() { return syncBar; },
@@ -175,7 +169,6 @@ export function createProjectsView({ host: el, deps }) {
     }
     const nestedBadge = nestedRepoBadge(p);
     if (nestedBadge) name.append(' ', nestedBadge);
-    if (p.teamMemoryOffer) name.append(' ', tagLevel(teamMemoryMark(), 'advanced'));
     const path = document.createElement('div');
     path.className = 'proj-path';
     appendBreakable(path, p.displayPath || p.path);

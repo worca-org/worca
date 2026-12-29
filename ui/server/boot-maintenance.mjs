@@ -1,4 +1,10 @@
 import path from 'node:path';
+import { collectFixes, fixersAmong, notFixedText } from '../../src/core/memory/fixes.mjs';
+import { parseJsonOr } from '../../src/core/json-file.mjs';
+import { appendRunLog } from '../../src/core/run-log.mjs';
+import { addFixedLines, listInterruptedRuns, pipelineRowStamp } from '../../src/core/runs/run-record.mjs';
+import { runDirForRow } from '../../src/core/runs/run-rows.mjs';
+import { listRunSteps } from '../../src/core/runs/run-state.mjs';
 import { reapAgentGroupsAtBoot } from '../../src/core/engines/index.mjs';
 import { reconcileStaleRunning } from '../../src/core/runs/run-ownership.mjs';
 import { runRootSweepLookups, legacySweepLookups } from '../../src/core/runs/run-lookup.mjs';
@@ -66,8 +72,30 @@ function settleBeforeListen(summary, onReconciled) {
   return askEarly;
 }
 
+async function collectFixesOf(row) {
+  const point = parseJsonOr(row.resume_point, null, { accept: 'record' });
+  if (!point || (point.execEnv?.kind ?? 'local') !== 'local' || point.noMemory) return 0;
+  const steps = fixersAmong(listRunSteps(row.id), parseJsonOr(row.stepper, null));
+  const pipelineDir = await runDirForRow(row);
+  const projectKeys = parseJsonOr(row.workspace_meta, null)?.projectKeys ?? [row.project_key];
+  const { fixed, refused } = await collectFixes({ pipelineDir, projectKeys, steps, leftOver: true });
+  for (const { executionId } of fixed) addFixedLines(row.id, executionId, 1);
+  for (const scope of new Set(fixed.map((one) => one.scope))) ctx.emitMemoryChanged(scope);
+  for (const one of refused) await appendRunLog(pipelineDir, { source: 'memory', level: 'warn', text: notFixedText(one), ts: new Date().toISOString(), executionId: one.executionId });
+  return fixed.length;
+}
+
+async function collectFixesOfInterruptedRuns() {
+  let fixed = 0;
+  for (const row of listInterruptedRuns()) {
+    if (pipelineRowStamp(row.id)?.status !== 'interrupted') continue;
+    try { fixed += await collectFixesOf(row); } catch (err) { console.error(`[worca-ui] memory: the fixes of run ${row.id} could not be collected: ${err?.message || err}`); }
+  }
+  return fixed;
+}
+
 async function bootMaintenance({ log, onReconciled } = {}) {
-  const summary = { reconciled: 0, sweptV1: 0, recoveredBriefs: 0, recoveredAttachmentReads: 0, attachmentReadFolders: null, attachmentTempBodies: null, runRoots: null, testCopies: null, legacy: null, ask: null, askWorktrees: null, repoLooks: null, requirementsRepoLooks: null, bench: null, e2b: null };
+  const summary = { reconciled: 0, sweptV1: 0, recoveredBriefs: 0, recoveredAttachmentReads: 0, attachmentReadFolders: null, attachmentTempBodies: null, runRoots: null, testCopies: null, legacy: null, ask: null, askWorktrees: null, repoLooks: null, requirementsRepoLooks: null, bench: null, e2b: null, memoryFixes: null };
   const sink = (scope) => (typeof log === 'function' ? (level, msg) => log(scope, level, msg) : undefined);
 
   const askEarly = settleBeforeListen(summary, onReconciled);
@@ -118,6 +146,10 @@ async function bootMaintenance({ log, onReconciled } = {}) {
     return { orphans, interrupted, ...swept };
   }, report: (t) => { if (t.orphans) console.log(`[worca-ui] terminal: stopped ${t.orphans} orphaned shell(s) from a previous server`); } });
   summary.agentGroups = await reapAgentGroupsAtBoot({ home: worcaHome });
+
+  await runBootStep(summary, { key: 'memoryFixes', label: 'memory fixes', fallback: 0, run: collectFixesOfInterruptedRuns, report: (n) => {
+    if (n) console.log(`[worca-ui] memory: made ${n} fix(es) that interrupted runs had left`);
+  } });
 
   await runBootStep(summary, { key: 'actions', label: 'actions boot maintenance', fallback: { orphans: 0, interrupted: 0, released: 0, evicted: 0 }, run: async () => {
     const orphans = await reapOrphans({ pidFile: ctx.actionsPidFileNow() });

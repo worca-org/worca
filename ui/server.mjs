@@ -111,8 +111,6 @@ import { graduateAutomations, verifyGithubSignature, recordDelivery, pendingWork
 import { azureWebhookItems } from '../src/core/automation-azure.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { roundOrigin, nextRound } from '../src/core/run-rounds.mjs';
-import { PROJECT_KEY_RE } from '../src/core/store.mjs';
-import { startTeamMemoryBackground, teamMemoryEvents } from '../src/core/memory-team.mjs';
 import { ensureSetupMarker } from '../src/core/onboarding.mjs';
 import { seedBuiltinMarketplace } from '../src/core/marketplaces.mjs';
 import { readPluginConfig } from '../src/core/plugin-config.mjs';
@@ -134,6 +132,9 @@ import { loadDevKit, stylePartsOf } from '../src/core/dev-kit.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCssEntry } from '../src/core/read-style-css.mjs';
 import { startQuietly } from '../src/core/boot-steps.mjs';
+import { getDb } from '../src/core/db.mjs';
+import { FRESH_START_KEY, closeRowsOnceMore, lookOnceMore } from '../src/core/memory/fresh-start.mjs';
+import { readStoreMeta } from '../src/core/runs/run-rows.mjs';
 import { createNetworkWatchRunner } from './server/network-watch.mjs';
 import { startBootCliWarnings, localSideContext } from '../src/core/cli-check.mjs';
 
@@ -550,14 +551,14 @@ const runEvents = createRunEvents(ctx);
 const runSequences = createRunSequences(ctx);
 provide(ctx, { runEvents, runSequences, ...createSequencePr(ctx), serverMockMode });
 const {
-  emitDiffCommentsChanged, SETTLED_RUN, liveRunEntry, memoryScopeKey, liveDefragRun, summarizeRuns, wireRun,
+  emitDiffCommentsChanged, SETTLED_RUN, liveRunEntry, liveScanRun, summarizeRuns, wireRun,
 } = provide(ctx, createLiveRuns(ctx));
 const { answerRun, stopPausedPipeline, settleStaleParkedEntries } = provide(ctx, createRunControl(ctx));
 const { resumeRun } = provide(ctx, createResume(ctx));
 provide(ctx, createAgentJobs(ctx));
 const {
   SCHEDULER_TICK_MS, validateResumeTarget, maybeScheduleLimitResume, fireResumeTicket, fireTicket,
-  afterRunSettled, sweepRunRetention, scheduleRunRetention, startScheduler,
+  afterRunSettled, makeWeeklyScansAfterDefragment, sweepRunRetention, scheduleRunRetention, startScheduler,
 } = provide(ctx, createSchedules(ctx));
 const {
   chatActions, enqueueChatWork, handleChatInbound, chatBridge, watchChatThread, channelHost, chatNotifier,
@@ -576,7 +577,7 @@ const {
   isPreviewPath, previewHostOk, previewTokens, handlePreview, upgradePreview, closePreviewSockets, toolTabs, tabTools,
 } = provide(ctx, createPreviews(ctx));
 const { CLONE_JOBS, startCloneJob } = provide(ctx, createCloneJobs(ctx));
-const { askMemoryMutation, emitMemoryChanged } = provide(ctx, createMemory(ctx));
+const { askMemoryMutation } = provide(ctx, createMemory(ctx));
 provide(ctx, createFolders(ctx));
 const { markResumedRescan, startAutoRescan, afterMembersChanged, scanStarter } = provide(ctx, createWorkspaceScans(ctx));
 const {
@@ -1237,11 +1238,18 @@ async function settleShutdownSteps(steps, { timeoutMs = SHUTDOWN_STEPS_MS, log =
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
-  const hostingRun = runFolderHosting(PROJECT_ROOT, worcaHome());
-  if (hostingRun) {
-    console.error(`[worca-ui] Worca is started from a run's folder (${hostingRun}), which Worca deletes when that run is discarded or archived. Start Worca from your own clone or another worktree, or run \`npm start --scratch\` for a throwaway home and port. Not starting.`);
+  let home;
+  try { home = worcaHome(); } catch (err) {
+    if (err?.code !== 'REAL_DATA_REFUSED') throw err;
+    console.error(`${err.message.replace(/\.$/, '')}, or start it with \`npm start --scratch\`.`);
     process.exit(1);
   }
+  const hostingRun = runFolderHosting(PROJECT_ROOT, home);
+  if (hostingRun) {
+    console.error(`[worca-ui] Worca is started from a run's folder (${hostingRun}), which Worca deletes when that run is discarded or archived. Start Worca from your own clone, or run \`npm start --scratch\` for a throwaway home and port. Not starting.`);
+    process.exit(1);
+  }
+  startQuietly('closing Memory defragment', () => closeRowsOnceMore(getDb()));
 
   tightenSettingsFileMode(); warnSettingsProblem(); await migrateCorporateProxyFlag();
   await migrateKeepAwakeFlag();
@@ -1365,6 +1373,12 @@ if (isMain) {
     const port = server.address().port;
     const url = uiUrl({ host: HOST, port });
     console.log(`[worca-ui] listening on ${url} (bound to ${HOST})`);
+    startQuietly('removing the old memory', () => {
+      const wasDone = readStoreMeta(FRESH_START_KEY)?.state === 'done';
+      lookOnceMore(getDb());
+      const { state, projects = [] } = readStoreMeta(FRESH_START_KEY) ?? {};
+      if (!wasDone && state === 'done') makeWeeklyScansAfterDefragment(projects);
+    });
     startBootCliWarnings({ remoteMode: REMOTE_MODE, warn: (line) => console.warn(`[worca-ui] warning: ${line}`) });
     if (REMOTE_MODE) {
       const id = REMOTE_ACCESS.identity;
@@ -1387,16 +1401,6 @@ if (isMain) {
     }, { log: console.error });
     startQuietly('secrets probe', () => startSecretsProbe({ log: (m) => console.log(m) }), { log: null });
     startQuietly('team metrics background', () => startTeamMetricsBackground({ log: (m) => console.warn(m) }));
-    startQuietly('team memory background', () => {
-      startTeamMemoryBackground({ log: (m) => console.warn(m) });
-      teamMemoryEvents.on('changed', ({ projectKey: key, action }) => {
-        try {
-          broadcast({ type: 'memory-team-changed', projectKey: key, action });
-          if (action === 'available' || action === 'available-dismissed') emitChanged('projects-changed', 'updated');
-          if (action === 'followed' && PROJECT_KEY_RE.test(key)) emitMemoryChanged(`projects/${key}`);
-        } catch {}
-      });
-    });
     startQuietly('project sync background', () => startProjectSyncBackground({ log: (m) => console.warn(m) }));
     startQuietly('PR watch', () => prWatcher.runner.start());
     startQuietly('automations', () => { if (!automationsHeld) automations.runner.start(); });
@@ -1458,7 +1462,7 @@ export const _testing = {
   chatNotifier, resumeRun, askJobs, startAskTurn, askAgentRelay, askFollowers, askDeleting, resolveAskContext, flipCard, askWebAccessFor, switchThreadScope,
   startCloneJob, followCloneCard, CLONE_JOBS, GIT_ONLY_ROUTES, MARKET_JOBS, pruneMarketJobs, marketJobFailure,
   emitDiffCommentsChanged, emitAskWorktrees, askWorktreesEnvelope, deleteAskThreadFully,
-  askTrackRun, attachAskFollower, liveRunEntry, liveDefragRun, askRefResolver, requirementsRunSummary, invokeStartRun, memoryScopeKey, askSystemPromptFor, askMemoryMutation,
+  askTrackRun, attachAskFollower, liveRunEntry, liveScanRun, askRefResolver, requirementsRunSummary, invokeStartRun, askSystemPromptFor, askMemoryMutation,
   uiControl, bearerMatches, uiToken: () => UI_TOKEN,
   broadcast, sockets, askFilesRunDir,
   validateResumeTarget, resumeTargetDirs, maybeScheduleLimitResume, fireResumeTicket, stopPausedPipeline,

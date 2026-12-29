@@ -19,7 +19,7 @@ export function createSlideDetail({ shell, host, slider, list, backSel, isOpen, 
     else keepFocus(screen);
   }
 
-  function close({ instant = false, focusBack = null, onClosed = null } = {}) {
+  function close({ instant = false, focusBack = null } = {}) {
     const page = host();
     const still = instant || !slides();
     page.setAttribute('aria-hidden', 'true');
@@ -31,7 +31,6 @@ export function createSlideDetail({ shell, host, slider, list, backSel, isOpen, 
     if (syncPane) syncPane();
 
     const finish = () => {
-      if (onClosed) onClosed();
       if (isOpen()) return;
       if (beforeEmpty) beforeEmpty(page);
       page.innerHTML = '';

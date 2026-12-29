@@ -17,6 +17,7 @@ export const ASK_DENY_RULES = Object.freeze([
   'Read(//**/.worca-cc/logs/**)',
   'Read(//**/.worca-cc/mcp/**)',
   'Read(//**/.worca-cc/skills/**)',
+  'Read(//**/.worca-cc/memory/**)',
   'Read(~/.ssh/**)',
   'Read(~/.aws/**)',
   'Read(~/.gnupg/**)',

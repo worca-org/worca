@@ -1,3 +1,4 @@
+import { capabilitiesOf } from '../shared/workflow-capabilities.mjs';
 import { budgetStatus } from './cost-budget.mjs';
 import { checkTeamTotalGate } from './policy/gate.mjs';
 import { readGuardrailSet } from './guardrail-store.mjs';
@@ -22,8 +23,9 @@ export async function checkGuardrailSet(id) {
   return (await readGuardrailSet(id)) ? { ok: true } : { ok: false, id };
 }
 
-export async function checkStartTags({ projectDir = null, workspaceId = null, tags, after = null, person = null }) {
+export async function checkStartTags({ projectDir = null, workspaceId = null, workflowId = null, tags, after = null, person = null }) {
   const inherits = !!after && tags === undefined;
+  if (capabilitiesOf(workflowId).scansRuns) return { error: null, inherits, tags: null };
   const base = inherits ? inheritedTagsAtCreation(after) : (Array.isArray(tags) ? tags : []);
   const rules = await applyTagRules({ projectDir, workspaceId, tags: base, person });
   return { error: rules.error, inherits, tags: rules.enforced && !inherits && !rules.error ? rules.tags : null };

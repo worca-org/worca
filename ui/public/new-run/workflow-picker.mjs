@@ -1,11 +1,13 @@
 import { indexByKey } from '../../../src/shared/graph/agent-meta.mjs';
 import { portsFnFor } from '../../../src/shared/graph/ports.mjs';
+import { HINDSIGHT_LIST_TEXT, SCAN_DEFAULT, SCAN_WORDS, isScanSize } from '../../../src/shared/hindsight.mjs';
 import { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, capabilitiesOf, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME } from '../../../src/shared/workflow-capabilities.mjs';
 import { safeJson } from '../http.mjs';
 import { option } from '../page-util.mjs';
 import { workflowPickerLabel } from '../results-view.mjs';
 import { configWithPreset } from '../run-presets-picker.mjs';
 import { appendLog } from '../runs/log-pane.mjs';
+import { paintScanSizes } from '../scheduled-runs/schedule-dialog.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
 
 export const AUTO_WORKFLOW = Object.freeze({ id: AUTO_WORKFLOW_ID, name: AUTO_WORKFLOW_NAME, auto: true });
@@ -47,6 +49,17 @@ export async function listWorkflowsApi() {
   } catch { return null; }
 }
 
+export async function preselectedScanSize(projectKey) {
+  if (!projectKey) return SCAN_DEFAULT;
+  try {
+    const res = await fetch(`/api/memory?project=${encodeURIComponent(projectKey)}`);
+    const size = res.ok ? (await safeJson(res))?.hindsight?.preselected : null;
+    return isScanSize(size) ? size : SCAN_DEFAULT;
+  } catch { return SCAN_DEFAULT; }
+}
+
+const scansRuns = (workflowId) => capabilitiesOf(workflowId).scansRuns;
+
 async function getScriptsApi() {
   try {
     const res = await fetch('/api/scripts');
@@ -81,8 +94,7 @@ export function createWorkflowPicker({ host: el, deps, form }) {
   async function getWorkflowApi(id) {
     if (state.workflowCache[id]) return state.workflowCache[id];
     try {
-      const q = capabilitiesOf(id).takesMemoryScope ? `&engine=${state.engine}${state.projectDir ? `&projectDir=${encodeURIComponent(state.projectDir)}` : ''}` : '';
-      const res = await fetch(`/api/workflows/${encodeURIComponent(id)}?use=live${q}`);
+      const res = await fetch(`/api/workflows/${encodeURIComponent(id)}?use=live`);
       const data = await safeJson(res);
       if (!res.ok || !data || !(Array.isArray(data.nodes) || Array.isArray(data.steps))) return null;
       state.workflowCache[id] = data;
@@ -114,7 +126,7 @@ export function createWorkflowPicker({ host: el, deps, form }) {
     enabledPluginNames = null;
   }
 
-  function workflowChoices(workflows, { simple = false, want = '', workspace = false } = {}) {
+  function workflowChoices(workflows, { simple = false, want = '' } = {}) {
     const list = [AUTO_WORKFLOW, ...(workflows.length ? workflows : [{ id: DEFAULT_WORKFLOW_ID, name: DEFAULT_WORKFLOW_NAME }])];
     const out = [];
     for (const wf of list) {
@@ -123,7 +135,6 @@ export function createWorkflowPicker({ host: el, deps, form }) {
       out.push({
         id: wf.id,
         label: caps.decidesTopology ? wf.name : (workflowPickerLabel(wf, enabledPluginNames) || wf.id),
-        disabled: caps.takesMemoryScope && workspace,
         needsRepo: !!wf.needsRepo,
       });
     }
@@ -139,23 +150,23 @@ export function createWorkflowPicker({ host: el, deps, form }) {
     if (stale()) return;
     if (workflows === null) {
       appendLog({ source: 'ui', level: 'error', text: 'workflows: list failed', ts: Date.now() });
+      settleScan();
       await renderWorkflowConfig(state.workflowId);
       return;
     }
-    const isWorkspace = state.runTarget === 'workspace';
     const want = selectId || state.workflowId || AUTO_WORKFLOW_ID;
     sel.innerHTML = '';
-    const choices = workflowChoices(workflows, { simple: !levelAtLeast('advanced'), want, workspace: isWorkspace });
+    const choices = workflowChoices(workflows, { simple: !levelAtLeast('advanced'), want });
     for (const c of choices) {
       const o = option(c.id, c.label);
-      if (c.disabled) { o.disabled = true; o.title = 'Memory defragment runs on one project'; }
       o.dataset.needsRepo = c.needsRepo ? '1' : '';
       sel.appendChild(o);
     }
     const known = choices.some((c) => c.id === want);
     if (!known) state.pinWorkflowId = null;
-    state.workflowId = !known || (isWorkspace && capabilitiesOf(want).takesMemoryScope) ? DEFAULT_WORKFLOW_ID : want;
+    state.workflowId = known ? want : DEFAULT_WORKFLOW_ID;
     sel.value = state.workflowId;
+    settleScan();
     form.paintNeedsRepoNote();
     await renderWorkflowConfig(state.workflowId);
   }
@@ -167,14 +178,13 @@ export function createWorkflowPicker({ host: el, deps, form }) {
   }
 
   async function renderWorkflowConfig(workflowId) {
-    const { decidesTopology: isAuto, takesMemoryScope } = capabilitiesOf(workflowId);
+    const { decidesTopology: isAuto } = capabilitiesOf(workflowId);
+    paintScan();
     void form.refreshPlanRefusal(workflowId);
     const stale = bumpGen(state, 'workflowConfigGen');
     if (state.sessionNoteArgs && state.sessionNoteArgs.workflowId !== workflowId) form.paintSessionNotes(null);
     if (el.agentsConfig) el.agentsConfig.hidden = isAuto;
     if (el.hitlRow) el.hitlRow.hidden = !isAuto;
-    if (el.memoryScopeRow) el.memoryScopeRow.hidden = !takesMemoryScope;
-    for (const id of ['no-memory-row', 'noMemoryHint']) { const n = document.getElementById(id); if (n) n.hidden = takesMemoryScope; }
     if (el.mcpRunsField) renderMcpRuns();
     if (isAuto) {
       form.paintSessionNotes(null);
@@ -232,13 +242,52 @@ export function createWorkflowPicker({ host: el, deps, form }) {
     if (currentView() === 'new') schedulePolicyLine();
   }
 
-  function setMemoryScope(scope) {
-    state.memoryScope = scope === 'project' ? 'project' : 'global';
-    for (const b of el.memoryScopeSeg ? el.memoryScopeSeg.querySelectorAll('button[data-scope]') : []) {
-      const on = b.dataset.scope === state.memoryScope;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  let scannedProject = null;
+  let scanSizeRead = null;
+  function setScanRuns(size) {
+    state.scanRuns = size;
+    paintScanSizes(el.scanRunsSeg, size);
+  }
+  function pickScanRuns(size) {
+    bumpGen(state, 'scanSizeGen');
+    scanSizeRead = null;
+    setScanRuns(size);
+  }
+  function paintScan() {
+    const scans = scansRuns(state.workflowId);
+    const changed = el.form.hasAttribute('data-scan') !== scans;
+    el.form.toggleAttribute('data-scan', scans);
+    if (changed) form.paintRunTagDimsWarn();
+    el.scanRunsRow.hidden = !scans;
+    const project = scans ? form.selectedProjectKey() : null;
+    if (project === scannedProject) return;
+    scannedProject = project;
+    pickScanRuns(SCAN_DEFAULT);
+    if (!project) return;
+    const late = bumpGen(state, 'scanSizeGen');
+    scanSizeRead = preselectedScanSize(project).then((size) => { if (!late()) setScanRuns(size); });
+  }
+  function forgetScan() {
+    scannedProject = null;
+    el.scanTargetNote.hidden = true;
+  }
+
+  function settleScan() {
+    const off = state.runTarget !== 'project';
+    for (const o of el.workflowSelect.options) {
+      if (!scansRuns(o.value)) continue;
+      o.disabled = off;
+      o.title = off ? SCAN_WORDS.NO_PROJECT : HINDSIGHT_LIST_TEXT;
     }
+    const left = off && scansRuns(state.workflowId);
+    if (left) {
+      state.workflowId = DEFAULT_WORKFLOW_ID;
+      el.workflowSelect.value = DEFAULT_WORKFLOW_ID;
+      form.paintNeedsRepoNote();
+      void form.refreshPlanRefusal();
+    }
+    if (left || !off) el.scanTargetNote.hidden = !left;
+    paintScan();
   }
 
   function wireWorkflowPicker() {
@@ -246,22 +295,22 @@ export function createWorkflowPicker({ host: el, deps, form }) {
       el.workflowSelect.addEventListener('change', async () => {
         state.workflowId = el.workflowSelect.value || DEFAULT_WORKFLOW_ID;
         state.pinWorkflowId = null;
+        el.scanTargetNote.hidden = true;
         form.paintNeedsRepoNote();
         form.saveActiveWorkflow(state.workflowId);
         await renderWorkflowConfig(state.workflowId);
       });
     }
-    if (el.memoryScopeSeg) {
-      el.memoryScopeSeg.addEventListener('click', (e) => {
-        const btn = e.target.closest && e.target.closest('button[data-scope]');
-        if (!btn) return;
-        setMemoryScope(btn.dataset.scope);
-      });
-    }
+    el.scanTargetNote.textContent = SCAN_WORDS.NO_PROJECT;
+    setScanRuns(SCAN_DEFAULT);
+    el.scanRunsSeg.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (btn) pickScanRuns(Number(btn.textContent));
+    });
   }
 
   return {
     scriptIndex, panelPortsFn, getWorkflowApi, workflowChoices, loadWorkflowsInto, refreshNewPipelinePickers, renderWorkflowConfig,
-    setMemoryScope, wireWorkflowPicker,
+    get scanSizeRead() { return scanSizeRead; }, pickScanRuns, forgetScan, settleScan, wireWorkflowPicker,
   };
 }

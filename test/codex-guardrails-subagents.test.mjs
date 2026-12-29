@@ -18,7 +18,7 @@ const tmp = () => { const d = realpathSync(tmpDir('codex-g-')); dirs.push(d); re
 test('writableRootsInWorcaHome: only the run store and a run\'s own folder may be writable inside Worca\'s home', POSIX, () => {
   const home = join(tmp(), '.worca-cc'); const out = tmp();
   mkdirSync(join(home, 'store', 'proj-1', 'pipelines', 'p1'), { recursive: true });
-  const ok = [join(home, 'store', 'proj-1', 'plans'), join(home, 'store', 'proj-1', 'pipelines', 'p1'), join(home, 'store', 'proj-1', 'pipelines', 'p1', 'memory'),
+  const ok = [join(home, 'store', 'proj-1', 'plans'), join(home, 'store', 'proj-1', 'pipelines', 'p1'), join(home, 'store', 'proj-1', 'pipelines', 'p1', 'memory-fix'),
     join(home, 'store', 'workspaces', 'ws-1', 'reviews'), join(home, 'runs', 'p1'), join(home, 'runs', 'p1', 'repos', 'a'), join(out, 'mem')];
   assert.deepEqual(writableRootsInWorcaHome({ cwd: join(home, 'runs', 'p1'), roots: ok, home }), []);
   const bad = [home, join(home, 'plugins', 'x'), join(home, 'mcp'), join(home, 'policy'), join(home, 'engines', 'codex'),

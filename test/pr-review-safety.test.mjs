@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import YAML from 'yaml';
@@ -13,6 +13,9 @@ import { main } from '../plugins/pr-review/ci/fix-decide.mjs';
 import { createApi, monthState } from '../plugins/pr-review/ci/budget.mjs';
 import { load as loadMerge } from '../plugins/pr-review/ci/conflict/merge.mjs';
 import { load as loadPush } from '../plugins/pr-review/ci/conflict/push.mjs';
+import { GraphOrchestrator } from '../src/core/orchestrator.mjs';
+import { addLine } from '../src/core/memory/list.mjs';
+import { normalizeAgentMeta } from '../src/shared/graph/agent-meta.mjs';
 
 const APP = join(import.meta.dirname, '..');
 const { conflictCheck, conflictGit } = await loadMerge(APP);
@@ -134,4 +137,27 @@ test('no review starts when the monthly budget is used up', async () => {
 
   const jobs = flow('pr-review.yml').jobs;
   for (const name of ['evidence', 'review']) assert.match(jobs[name].if, /needs\.budget\.outputs\.allowed == 'true'/, name);
+});
+
+test('a reviewing agent gets no line of the memory and no way to correct one', async () => {
+  const key = 'shop-1a2b3c4d';
+  await addLine('everywhere', { text: 'Private note of the owner.' });
+  await addLine(key, { text: 'Private note about the shop.' });
+  const pipeline = tmpDir('pr-safety-run');
+  roots.push(pipeline);
+  const host = Object.assign(Object.create(GraphOrchestrator.prototype), {
+    members: [{ projectKey: key }], memberByKey: new Map(), pipeline: { dir: pipeline }, execEnvKind: 'local', memoryOff: false, _memoryWarnings: new Set(), _log() {} });
+  const given = (name, meta) => host._memoryFor({ kind: 'agent', key: name, meta }, `${name}-1`);
+
+  const plain = given('implementer', {});
+  assert.match(plain.memoryBlock, /Private note of the owner[\s\S]*Private note about the shop/);
+  assert.match(plain.memoryBlock, /memory-fix/);
+
+  const folder = join(APP, 'plugins/pr-review/agents');
+  const metas = readdirSync(folder).filter((f) => f.endsWith('.meta.json')).map((f) => normalizeAgentMeta(JSON.parse(readFileSync(join(folder, f), 'utf8'))));
+  const reviewers = metas.map((m) => m.meta ?? m).filter((m) => m.writes === 'outputs');
+  assert.deepEqual(reviewers.map((m) => m.key).sort(), ['prReviewChallenge', 'prReviewCore', 'prReviewDesign', 'prReviewReply', 'prReviewSecurity', 'prReviewTests', 'prReviewUpdate']);
+  for (const meta of reviewers) {
+    assert.deepEqual(given(meta.key, meta), { memoryBlock: '', helperMemoryBlock: '', memoryGiven: { off: true } }, meta.key);
+  }
 });

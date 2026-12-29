@@ -12,6 +12,7 @@ import { LIVE } from '../shared/run-status.mjs';
 import { addNotification, resolveNotifications } from './notifications.mjs';
 import { usageLimitSwitches, engineList } from '../shared/engine-switch.mjs';
 import { DEFAULT_WORKFLOW_ID } from '../shared/workflow-capabilities.mjs';
+import { GONE_STEP_TEXT, holdsGoneStep, startedWorkflowId } from './memory/gone-step.mjs';
 import { readyEnginesCached } from './engines/ready-cache.mjs';
 import { readRunTags } from './run-tags-store.mjs';
 import { parseJsonOr } from './json-file.mjs';
@@ -63,7 +64,7 @@ export function summarizeRequest(req) {
     source: src ? { type: src.type || null, plugin: src.plugin || null, sourceId: src.sourceId || null, taskId: src.taskId || null, title: src.title || null, url: src.url || null } : null,
     sourceBranch: r.sourceBranch || null,
     featureBranch: r.featureBranch || null,
-    memoryScope: r.memoryScope || null,
+    scanRuns: typeof r.scanRuns === 'number' ? r.scanRuns : null,
     mock: !!r.mock,
     extras: Array.isArray(r.internal?.extrasPaths) ? r.internal.extrasPaths.length : 0,
     ...(r.sameAsSource === true ? { sameAsSource: true } : {}),
@@ -120,6 +121,12 @@ function lastResultOf(r) {
   return (run && ENDED_LAST_RESULT[run.status]) || 'paused';
 }
 
+function lastSkipOf(scheduleId) {
+  const last = getDb().prepare(`SELECT status, updated_at, fail_reason FROM scheduled_runs
+    WHERE schedule_id = ? AND status IN ('skipped', 'fired') ORDER BY updated_at DESC, rowid DESC LIMIT 1`).get(scheduleId);
+  return last?.status === 'skipped' ? { at: last.updated_at, reason: last.fail_reason } : null;
+}
+
 function rowToSchedule(r, { withRequest = false } = {}) {
   if (!r) return null;
   const request = parseJsonOr(r.request, {});
@@ -144,6 +151,7 @@ function rowToSchedule(r, { withRequest = false } = {}) {
     runsCount: r.runs_count,
     nextRunAt: r.next_run_at || null,
     lastResult: lastResultOf(r),
+    lastSkip: lastSkipOf(r.id),
     askThreadId: r.ask_thread_id || null,
     askCardId: r.ask_card_id || null,
     createdAt: r.created_at,
@@ -302,7 +310,20 @@ export function cancelResumeTicketsFor(pipelineId, { now = Date.now(), by = unde
   return open.length;
 }
 
+const startsGoneStep = ({ request, presetId }) => holdsGoneStep(getDb(), startedWorkflowId(getDb(), { request, presetId }));
+
+function refuseGoneStep(item) {
+  if (startsGoneStep(item)) throw Object.assign(new Error(GONE_STEP_TEXT), { code: 'GONE_STEP' });
+}
+
+export function scheduleHoldsGoneStep(id) {
+  const s = getSchedule(id, { withRequest: true });
+  return !!s && startsGoneStep(s);
+}
+
 export function requestRunNow(id, { now = Date.now(), by = undefined } = {}) {
+  const t = getTicket(id, { withRequest: true });
+  if (t && t.scheduleId && ['scheduled', 'missed'].includes(t.status)) refuseGoneStep(t);
   const changed = getDb().prepare(`UPDATE scheduled_runs SET status = 'scheduled', forced = 1, retry_at = NULL, queued = 0, fail_reason = NULL, updated_at = ?,
     updated_by = COALESCE(?, updated_by)
     WHERE id = ? AND status IN ('scheduled', 'missed')`).run(iso(now), byOf(by), String(id)).changes;
@@ -801,6 +822,9 @@ export function pauseSchedule(id, { reason = 'user', now = Date.now(), by = unde
 }
 
 export function resumeSchedule(id, { now = Date.now(), by = undefined } = {}) {
+  const s = getSchedule(id, { withRequest: true });
+  if (!s || s.status !== 'paused') return null;
+  refuseGoneStep(s);
   const changed = getDb().prepare("UPDATE schedules SET status = 'active', pause_reason = NULL, failure_streak = 0, updated_at = ?, updated_by = COALESCE(?, updated_by) WHERE id = ? AND status = 'paused'")
     .run(iso(now), byOf(by), String(id)).changes;
   if (!changed) return null;
@@ -823,6 +847,7 @@ export function skipNext(id, { now = Date.now(), by = undefined } = {}) {
 export function runScheduleNow(id, { now = Date.now(), by = undefined } = {}) {
   const s = getSchedule(id, { withRequest: true });
   if (!s || s.status === 'ended') return null;
+  refuseGoneStep(s);
   const request = { ...(s.request || {}), internal: { ...(s.request?.internal || {}), extraRun: true } };
   return createTicket({
     scheduleId: id, title: s.title, projectDir: s.projectDir, workspaceId: s.workspaceId, runAtMs: now,
@@ -947,13 +972,15 @@ export function dueTickets({ now = Date.now() } = {}) {
     .all(ts, ts).map((r) => rowToTicket(r, { withRequest: true }));
 }
 
-export function skipTicket(t, reason, { now = Date.now(), schedule = t.scheduleId ? getSchedule(t.scheduleId) : null } = {}) {
+export function skipTicket(t, reason, { now = Date.now(), schedule = t.scheduleId ? getSchedule(t.scheduleId) : null, quiet = false } = {}) {
   touchTicket(t.id, "status = 'skipped', fail_reason = ?, forced = 0", [reason], now);
-  addNotification({
-    kind: 'skipped', severity: 'info', scheduleId: t.scheduleId, ticketId: t.id,
-    pipelineId: t.resumePipelineId || null, projectDir: t.projectDir, title: t.title,
-    message: `was skipped: ${reason}.`, now: new Date(now),
-  });
+  if (!quiet) {
+    addNotification({
+      kind: 'skipped', severity: 'info', scheduleId: t.scheduleId, ticketId: t.id,
+      pipelineId: t.resumePipelineId || null, projectDir: t.projectDir, title: t.title,
+      message: `was skipped: ${reason.replace(/\.$/, '')}.`, now: new Date(now),
+    });
+  }
   if (schedule) { setLastResult(schedule.id, 'skipped', now); materializeNext(schedule.id, { now }); }
   else removeStage(t.id);
 }
@@ -1048,7 +1075,7 @@ export async function runDueTickets({
     }
 
     if (res && res.skip) {
-      skipTicket(t, (res && res.error) || 'no longer applies', { now, schedule });
+      skipTicket(t, res.error || 'no longer applies', { now, schedule, quiet: res.quiet === true });
       out.skipped.push(t.id);
       continue;
     }

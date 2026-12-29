@@ -10,6 +10,7 @@ import { registerDirectionAddon } from './direction.mjs';
 import { registerEnvironmentCard } from './environment-card.mjs';
 import { registerFilesCard } from './files-card.mjs';
 import { createHomeApp } from './home-app.mjs';
+import { registerMemoryCard } from './memory-card.mjs';
 import { createOpenLinks } from './open-links.mjs';
 import { createPageContext } from './page-context.mjs';
 import { createPinnedWorkflows } from './pinned-workflows.mjs';
@@ -99,6 +100,7 @@ export function createChatPage({ deps }) {
     registerScopeSwitchCard();
     registerEnvironmentCard();
     registerQuestionCard();
+    registerMemoryCard();
     registerRunQuestionCard({ controls: { paintQuestion: chatPaintQuestion, releaseQuestion: chatReleaseQuestion, answer: (ref, id, payload) => chatRunControls.answer(ref, id, payload) } });
     designChatCards = registerDesignChatCards({ doc: document, studio: () => deps.designStudio?.studio || null, enabled: () => flagOn('design') });
     registerFilesCard();

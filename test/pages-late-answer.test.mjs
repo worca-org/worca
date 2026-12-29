@@ -11,14 +11,16 @@ const FLOW = { id: 'wf_g', name: 'Graph one', version: 2, domain: 'coding', node
 const WORDS = { one: 'words of the first', two: 'words of the second' };
 const SPEC = { goal: { text: '', measure: '' }, actors: [], flow: [], edgeCases: [], rules: [], outOfScope: [], criteria: [], assumptions: [], openQuestions: [], edited: {} };
 const seqOf = { one: 1, two: 2 };
+const EMPTY = { lines: [], removed: [], max: 40, left: [], damaged: null };
+const memoryOf = (project, ...texts) => ({ project, text: texts.join('\n'), size: { lines: texts.length, tokens: 4 }, projects: [], hindsight: { sizes: [10, 20, 50, 100], preselected: 50, waiting: 0 },
+  lists: { project: { ...EMPTY, lines: texts.map((text) => ({ id: text, rev: 'r1', text, from: 'you', at: '2026-12-01', runs: [], proof: [] })) }, everywhere: EMPTY } });
 
 const PAGES = [
   { name: 'a connector set', at: (x) => `connectors/sets/${x}`, path: (x) => `/api/mcp/sets/${x}`,
     body: (x) => ({ set: { id: x, name: WORDS[x], group: 'user', usedBy: [] }, members: [], skills: [] }) },
   { name: 'a script', at: (x) => `workflows/scripts/${x}`, path: (x) => `/api/scripts/${x}`,
     body: (x) => ({ meta: { key: x, displayName: WORDS[x], origin: 'user', runtime: 'node', metaVersion: 2, inputs: [], outputs: [] }, source: `// ${WORDS[x]}` }) },
-  { name: 'a memory file', at: (x) => `settings/memory/${x}`, path: (x) => `/api/memory/global/files/${x}`, body: (x) => ({ name: x, text: WORDS[x] }) },
-  { name: 'a memory file of a project', at: (x) => `projects/${KEY}/memory/${x}`, path: (x) => `/api/memory/projects/${KEY}/files/${x}`, body: (x) => ({ name: x, text: WORDS[x] }) },
+  { name: 'the memory of a project', at: (x) => `projects/${x}/memory`, path: (x) => `/api/memory?project=${x}`, body: (x) => memoryOf(x, WORDS[x]) },
   { name: 'a feature', at: (x) => `requirements/feature/${seqOf[x]}`, path: (x) => `/api/requirements/${seqOf[x]}`,
     body: (x) => ({ turns: [], feature: { seq: seqOf[x], id: `FEAT-${seqOf[x]}`, scopeType: 'project', scopeKey: KEY, title: WORDS[x], status: 'your_turn', state: 'your_turn', rounds: 1, costUsd: 0, spec: SPEC,
       readiness: { ok: false, passed: 0, total: 0, checks: [], overridable: false }, starts: [], unaskedRejections: [], changedSinceStart: [], pending: null } }) },
@@ -29,16 +31,13 @@ const PAGES = [
   { name: 'a team policy', at: (x) => `team-policy/project:${x}`, path: (x) => `/api/policy?scope=project%3A${x}`, no: true },
 ];
 const LISTS = {
-  '/api/projects': { projects: [{ name: 'shop', key: KEY, path: '/repos/shop', exists: true }] },
+  '/api/projects': { projects: [['shop', KEY], ['one', 'one'], ['two', 'two']].map(([name, key]) => ({ name, key, path: `/repos/${name}`, exists: true })) },
   '/api/workspaces': { workspaces: ['one', 'two'].map((id) => ({ id, name: id, projects: [] })) },
   '/api/team-metrics/scopes': { workspaces: [], projects: [] },
   '/api/policy/scopes': { workspaces: [], projects: [], scopes: { workspaces: [], projects: ['one', 'two'].map((id) => ({ id: `project:${id}`, name: id })) } },
   '/api/mcp/sets': { sets: [] },
   '/api/scripts': { scripts: [] },
   '/api/scripts/runtimes': {},
-  '/api/memory/global': { files: [{ name: 'one' }, { name: 'two' }], totals: {} },
-  [`/api/memory/projects/${KEY}`]: { files: [{ name: 'one' }, { name: 'two' }], totals: {} },
-  '/api/memory/proposals': { proposals: [] },
   '/api/requirements': { features: [] },
   '/api/history': { pipelines: ['one', 'two'].map((id) => ({ ...ROW, id, projectKey: KEY, title: id, branch: '', sourceBranch: '' })), ghAvailable: false },
   '/api/workflows': { workflows: [FLOW] },
@@ -98,6 +97,32 @@ test('a page opened after a slow one shows its own words, whenever and however t
       diff.resolve({ ok: true, status: 200, text: async () => PATCH });
       await app.settle(12);
       assert.deepEqual([...app.document.querySelectorAll('#hist-detail .hd-dl-code')].map((n) => n.textContent.replace(/^\+/, '')), [WORDS.two]);
+    } },
+    { name: 'a line of the memory, saved while an older list is still on its way', run: async () => {
+      const [old, now] = [memoryOf(KEY, WORDS.one), memoryOf(KEY, WORDS.one, WORDS.two)];
+      const late = Promise.withResolvers();
+      let isSaved = false, isHeld = false, isWaiting = false;
+      const memory = () => { isWaiting ||= isHeld; return isSaved ? ok(now) : isHeld ? late.promise : ok(old); };
+      await app.fresh({ fetchHandler: (url) => {
+        const { pathname } = new URL(url, 'http://localhost');
+        if (pathname === '/api/memory') return memory();
+        if (pathname === '/api/memory/lines') { isSaved = true; return ok({ list: now.lists.project, line: now.lists.project.lines[1], undo: [] }); }
+        return LISTS[pathname] ? ok(LISTS[pathname]) : null;
+      } });
+      app.go(`#projects/${KEY}/memory`);
+      await waitFor(() => shown().includes(WORDS.one));
+      isHeld = true;
+      app.recv({ type: 'memory-changed', scope: KEY });
+      await waitFor(() => isWaiting);
+      app.document.querySelector('[data-act="add"]').click();
+      const field = app.document.querySelector('.memory-edit textarea');
+      field.value = WORDS.two;
+      field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+      app.document.querySelector('.memory-edit [data-act="save"]').click();
+      await waitFor(() => !app.document.querySelector('.memory-edit'));
+      late.resolve(await ok(old));
+      await app.settle(12);
+      assert.ok(shown().includes(WORDS.two), 'the saved line stays');
     } },
     { name: 'Run again, left for another page before the earlier run is read', run: async () => {
       const setup = Promise.withResolvers();

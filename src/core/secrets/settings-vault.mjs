@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { modelEnvRef } from '../model-env.mjs';
+import { refuseRealData } from '../home.mjs';
 import { worcaHome } from '../projects.mjs';
 import { defaultRoot, getWorcaRoot, readSettings } from '../settings.mjs';
 import { BACKEND_LABELS, callStore, canonicalHomePath, selectOsStore, storeTimeoutMs, unavailableOsStore } from './os-store.mjs';
@@ -173,6 +174,7 @@ export async function rootChangeCheck(from, to, { env = process.env } = {}) {
   const home = join(resolve(from || defaultRoot()), '.worca-cc');
   const file = vaultFile(home);
   const moves = movesSettingsHome(from, to);
+  if (moves) refuseRealData(home);
   let key = null;
   if (moves && existsSync(file) && settingsSecretRefs(readSettings()).length) {
     try {

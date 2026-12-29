@@ -7,7 +7,7 @@ export function okChip(h, text) {
   s.append(icon(s.ownerDocument, 'check', 12), ` ${text}`);
   return s;
 }
-const RUNNER_SIDE = { code: 'code: edits the worktree (implementer tool set)', memory: 'memory: edits worca memory only (no Bash)' };
+const RUNNER_SIDE = { code: 'code: edits the worktree (implementer tool set)' };
 
 export function cardKit(doc, { onChange = () => {} } = {}) {
   const h = (tag, cls, text) => make(doc, tag, cls, text);

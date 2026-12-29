@@ -1,0 +1,507 @@
+<title>Worca — What's new in 1.23.3</title>
+<style>
+  :root{
+    --bg:#ECEAE4; --card:#FFFFFF; --card-2:#F6F4EF;
+    --ink:#14151A; --ink-2:#56534C; --ink-3:#8B8780; --line:#E2DFD7;
+    --ocean:#4B5ED2; --ocean-deep:#3A49AC; --wash:#DDE3F7; --wash-2:#EBEEFA;
+    --coral:#EEA47D; --coral-soft:#F8E3D5; --lime:#DEEFC4; --lime-2:#EDF6DC;
+    --dark:#131419; --dark-2:#1C1D25; --on-dark:#F4F3EE; --on-dark-2:#9EA0AC;
+    --ok:#38854F; --warn:#DFA23F; --bad:#C9524A; --info:#5B94C8;
+    --r-lg:28px; --r-md:18px; --r-sm:12px;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+    --shadow:0 18px 50px -22px rgba(20,21,26,.28);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+    font-size:16px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  img{max-width:100%;display:block}
+  .wrap{max-width:1280px;margin:0 auto;padding:18px 22px 90px}
+
+  /* ---------- shared bits ---------- */
+  .kicker{display:inline-flex;align-items:center;gap:8px;background:var(--card);
+    border:1px solid var(--line);border-radius:999px;padding:7px 15px;
+    font-size:11.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-2)}
+  .kicker .dot{width:8px;height:8px;border-radius:50%;background:var(--ocean)}
+  h1,h2{margin:0;letter-spacing:-.035em;line-height:1.02;text-wrap:balance;font-weight:800}
+  h1{font-size:clamp(44px,7vw,92px)}
+  h2{font-size:clamp(34px,4.6vw,58px)}
+  .sub b{color:var(--ink);font-weight:700}
+  .sub{color:var(--ink-2);font-size:clamp(16px,1.6vw,19px);max-width:52ch;margin:0}
+  .chips{display:flex;flex-wrap:wrap;gap:10px}
+  .chip{background:var(--card);border:1px solid var(--line);border-radius:999px;
+    padding:8px 16px;font-size:13.5px;font-weight:600;color:var(--ink-2);white-space:nowrap}
+  .chip b{color:var(--ink);font-family:var(--mono);font-weight:700}
+  .chip.acc{background:var(--ink);border-color:var(--ink);color:#fff}
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+  .sec{border-radius:var(--r-lg);background:var(--card);margin-top:26px;
+    padding:clamp(28px,4.4vw,64px);position:relative;overflow:hidden}
+  .sec-head{display:flex;flex-direction:column;align-items:flex-start;gap:18px;max-width:900px;position:relative;z-index:2}
+  .grid2{display:grid;grid-template-columns:5fr 6fr;gap:clamp(22px,3vw,44px);align-items:center;margin-top:38px}
+  .grid2.flip{grid-template-columns:6fr 5fr}
+  @media (max-width:920px){.grid2,.grid2.flip{grid-template-columns:1fr}}
+
+  /* screenshot frame */
+  .shot{border-radius:var(--r-md);overflow:hidden;background:var(--card);
+    border:1px solid var(--line);box-shadow:var(--shadow)}
+  .shot .bar{height:32px;background:var(--card-2);border-bottom:1px solid var(--line);
+    display:flex;align-items:center;gap:6px;padding:0 14px}
+  .shot .bar i{width:10px;height:10px;border-radius:50%;background:#DDD9CF;display:block}
+  .shot .bar i:first-child{background:#E8B4AC}.shot .bar i:nth-child(2){background:#EAD3A2}.shot .bar i:nth-child(3){background:#BCD8B4}
+  .shot .crop{overflow:hidden;position:relative}
+  .shot img{height:auto}
+  .shot-cap{margin:12px 4px 0;font-size:13px;color:var(--ink-3);font-weight:600}
+
+  /* reveals */
+  .rv{opacity:0;transform:translateY(26px);transition:opacity .7s ease,transform .7s cubic-bezier(.2,.7,.2,1)}
+  .rv.in{opacity:1;transform:none}
+  .rv.d1{transition-delay:.08s}.rv.d2{transition-delay:.16s}.rv.d3{transition-delay:.24s}
+
+  /* ---------- topbar ---------- */
+  .top{display:flex;justify-content:space-between;align-items:center;padding:10px 6px 4px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.02em;font-size:18px}
+  .top .chip{background:transparent}
+
+  /* ---------- hero ---------- */
+  .hero{background:linear-gradient(135deg,var(--wash) 0%,var(--wash-2) 60%,#F2EFFA 100%)}
+  .hero-grid{display:grid;grid-template-columns:6fr 5fr;gap:clamp(24px,3vw,48px);align-items:center;position:relative}  /* no z-index: a stacking context here would put the ribbon over the text */
+  @media (max-width:920px){.hero-grid{grid-template-columns:1fr}}
+  .hero .shot{transform:rotate(1.6deg)}
+  .hero .sec-head{position:relative;z-index:4}
+  .ribbon{position:absolute;inset:0;z-index:1;pointer-events:none}   /* behind the text (4) and the shot (2) */
+  @media (max-width:920px){.ribbon{display:none}}
+  .ribbon text{font-family:var(--mono);font-size:15px;font-weight:700;letter-spacing:.30em;fill:#fff}
+  .float-chip{position:absolute;z-index:3;background:var(--card);border-radius:14px;box-shadow:var(--shadow);
+    border:1px solid var(--line);padding:10px 16px;font-size:13px;font-weight:700}
+  .float-chip small{display:block;font-weight:600;color:var(--ink-3);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase}
+
+  /* ---------- demo cards ---------- */
+  .demo{border-radius:var(--r-md);background:var(--card-2);border:1px solid var(--line);padding:26px;position:relative}
+  .demo .dlabel{font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3);margin-bottom:18px}
+  .env-note{margin:14px 2px 0;font-size:12.5px;color:var(--ink-3);font-weight:600}
+  .badge{font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;border-radius:6px;padding:3px 7px;white-space:nowrap}
+  .badge.violet{background:#E7E4F8;color:#4A3E9E}
+  .badge.grey{background:var(--card-2);color:var(--ink-3);border:1px solid var(--line)}
+  .pill{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border-radius:999px;padding:4px 10px}
+  .pill.run{background:#E4F0E7;color:var(--ok)}
+  .pill.flag{background:#FBEEDC;color:#9A6A17}
+  .ghost-btn{border:1.5px solid var(--ink);border-radius:999px;background:var(--card);
+    padding:7px 14px;font-size:12px;font-weight:700;white-space:nowrap;transition:.3s;display:inline-block}
+  .ghost-btn.pulse{transform:scale(1.06);box-shadow:0 0 0 6px rgba(75,94,210,.18)}
+
+  /* recipe: precedence — layers resolve into one winner */
+  .cat-demo{display:flex;flex-direction:column;gap:10px}
+  .cat-row{border-radius:var(--r-sm);border:1px solid var(--line);background:var(--card);padding:13px 16px;
+    display:flex;align-items:center;gap:12px;transition:.35s ease}
+  .cat-row .t{font-weight:700;font-size:13.5px;flex:1}
+  .cat-row .src{font-family:var(--mono);font-size:11.5px;color:var(--ink-2)}
+  .cat-row.dim{opacity:.45}
+  .cat-row.win{border-color:var(--ink);box-shadow:var(--shadow)}
+
+  /* recipe: mask / reveal — a secret shown only on demand */
+  .env-demo .erow{background:var(--card);border:1px solid var(--line);border-radius:var(--r-sm);padding:14px 16px;
+    display:flex;align-items:center;gap:14px}
+  .env-demo .ekey{font-family:var(--mono);font-size:12.5px;color:var(--ink-2);flex:0 0 auto}
+  .env-demo .eval{font-family:var(--mono);font-size:13px;font-weight:700;position:relative;flex:1;height:20px;overflow:hidden}
+  .env-demo .eval span{position:absolute;inset:0;transition:opacity .4s}
+  .env-demo .eval .raw{opacity:0}
+  .env-demo.reveal .eval .raw{opacity:1}
+  .env-demo.reveal .eval .msk{opacity:0}
+
+  /* recipe: meter + flag — a run crossing a threshold */
+  .meter-run{background:var(--card);border:1px solid var(--line);border-radius:var(--r-sm);padding:16px 18px}
+  .meter-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  .meter-top .t{font-weight:700;font-size:14px}
+  .meter{height:12px;border-radius:999px;background:var(--line);position:relative}
+  .meter .fill{height:100%;border-radius:999px;width:0%;background:var(--info);transition:width 1.4s ease}
+  .meter-amt{display:flex;justify-content:space-between;margin-top:10px;font-family:var(--mono);font-size:12.5px;color:var(--ink-2)}
+  .cost-banner{margin-top:14px;border-radius:var(--r-sm);background:#FBF3E4;border:1px solid #EDD9AE;
+    padding:13px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;
+    opacity:.22;transform:translateY(-4px);transition:.45s ease}
+  .cost-banner.show{opacity:1;transform:none}
+  .cost-banner .msg{font-size:13px;font-weight:600;color:#7A5A1A}
+  .cap-steps{list-style:none;margin:22px 0 0;padding:0;display:flex;flex-direction:column;gap:9px}
+  .cap-steps li{display:flex;gap:11px;align-items:center;font-size:13.5px;font-weight:600;color:var(--ink-3);transition:.35s}
+  .cap-steps .n{width:23px;height:23px;border-radius:50%;background:var(--card);border:1px solid var(--line);flex:none;
+    display:grid;place-items:center;font-family:var(--mono);font-size:11px;font-weight:700;transition:.35s}
+  .cap-steps li.on{color:var(--ink)}
+  .cap-steps li.on .n{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+  /* recipe: grouped picker — grouping + a collision suffix */
+  .dd-demo .grp{margin-bottom:12px}
+  .dd-demo .glabel{font-size:10.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);margin:0 0 7px 4px}
+  .dd-opt{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 14px;
+    font-size:13.5px;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:8px}
+  .dd-opt .sfx{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);opacity:0;transition:opacity .5s}
+  .dd-demo.collide .dd-opt .sfx{opacity:1}
+  .dd-opt.sel{border-color:var(--ink);box-shadow:var(--shadow)}
+
+  /* recipe: review rows — red-flagged changes + a green guarantee */
+  .con-demo .crow{background:var(--card);border:1px solid var(--line);border-radius:var(--r-sm);padding:13px 16px;margin-bottom:10px;
+    font-size:13px;font-weight:600;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .red-chip{background:#FCE9E4;color:#A03A31;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:700;font-family:var(--mono)}
+  .con-note{border-radius:var(--r-sm);background:var(--lime-2);border:1px solid #CFE3A8;padding:12px 16px;
+    display:flex;align-items:center;justify-content:space-between;font-size:12.5px;font-weight:600;color:#41611F}
+
+  /* recipe: policy flip — a heuristic changing a default */
+  .pol-demo .prow{background:var(--card);border:1px solid var(--line);border-radius:var(--r-sm);padding:13px 16px;margin-bottom:10px;
+    display:flex;align-items:center;gap:12px}
+  .pol-demo .pkey{font-family:var(--mono);font-size:12px;color:var(--ink-2);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .pol-demo .pmode{font-size:12px;font-weight:700;border:1px solid var(--line);border-radius:8px;padding:6px 12px;background:var(--card-2);
+    position:relative;min-width:150px;text-align:center;height:31px;overflow:hidden}
+  .pol-demo .pmode span{position:absolute;inset:0;display:grid;place-items:center;transition:opacity .4s}
+  .pol-demo .pmode .b{opacity:0;color:#A03A31}
+  .pol-demo .prow.flip .pmode .a{opacity:0}
+  .pol-demo .prow.flip .pmode .b{opacity:1}
+  .pol-demo .warn-note{font-size:11.5px;color:var(--bad);font-weight:700;opacity:0;transition:opacity .4s}
+  .pol-demo .prow.flip ~ .warn-note{opacity:1}
+
+  /* ---------- receipts section ---------- */
+  .polish{background:linear-gradient(160deg,#F7EFE7,#FBF6EF)}
+  .p-ribbon{position:absolute;inset:0;pointer-events:none;z-index:1}
+  .p-ribbon text{font-family:var(--mono);font-size:14px;font-weight:700;letter-spacing:.28em;fill:#fff}
+  .bubs{position:relative;z-index:2;display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:40px}
+  @media (max-width:920px){.bubs{grid-template-columns:1fr 1fr}}
+  @media (max-width:560px){.bubs{grid-template-columns:1fr}}
+  .bub{background:var(--card);border-radius:20px;border:1px solid var(--line);padding:18px;display:flex;gap:16px;align-items:center}
+  .bub .im{width:86px;height:86px;border-radius:50%;overflow:hidden;flex:none;border:1px solid var(--line);position:relative;
+    display:grid;place-items:center;background:var(--card-2)}
+  .bub .im img{width:300%;max-width:none;position:absolute}
+  .bub .im .big{font-family:var(--mono);font-weight:800;font-size:19px;letter-spacing:-.02em}
+  .bub .tx b{display:block;font-size:14.5px;letter-spacing:-.01em}
+  .bub .tx span{font-size:12.5px;color:var(--ink-2)}
+
+  .foot{display:flex;justify-content:space-between;align-items:center;padding:34px 8px 0;color:var(--ink-3);font-size:13px}
+
+  /* dot rail */
+  .rail{position:fixed;right:16px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:9px;z-index:50}
+  .rail a{width:8px;height:8px;border-radius:50%;background:var(--ink-3);opacity:.35;transition:.25s}
+  .rail a.on{opacity:1;background:var(--ocean);transform:scale(1.35)}
+  @media (max-width:1360px){.rail{display:none}}
+
+  a{color:inherit}
+  :focus-visible{outline:2.5px solid var(--ocean);outline-offset:2px;border-radius:4px}
+
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation:none!important;transition:none!important}
+    html{scroll-behavior:auto}
+    .rv{opacity:1;transform:none}
+    .cost-banner{opacity:1;transform:none}
+    .env-demo .eval .raw{position:static}
+  }
+</style>
+<style>
+  /* entry-specific: fix rows, the ok note, the step reader */
+  .fix-chip{background:var(--lime-2);color:var(--ok);border-radius:6px;padding:3px 8px;font-size:11px;font-weight:700;font-family:var(--mono)}
+  .con-demo .crow span:first-child{flex:1;min-width:0}
+  .pol-demo .ok-note{font-size:11.5px;color:var(--ok);font-weight:700;opacity:0;transition:opacity .4s}
+  .pol-demo .prow.flip ~ .ok-note{opacity:1}
+  .log-demo .lrow{background:var(--card);border:1px solid var(--line);border-radius:var(--r-sm);padding:11px 14px;margin-bottom:8px;
+    display:flex;align-items:center;gap:12px;font-size:13px;font-weight:600;opacity:.35;transition:.35s}
+  .log-demo .lrow.on{opacity:1;border-color:var(--ink);box-shadow:var(--shadow)}
+  .log-demo .lrow .src{font-family:var(--mono);font-size:11.5px;color:var(--ink-2);margin-left:auto}
+  .rnd2 .mrow{background:var(--card);border:1px solid var(--line);border-radius:var(--r-sm);padding:12px 16px;margin-bottom:8px;
+    font-size:13.5px;font-weight:700;display:flex;align-items:center;transition:.45s ease}
+  .rnd2 .e{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:var(--ink-2);transition:.45s ease}
+  .rnd2.merged .x{opacity:.15;transform:translateY(-14px)}
+  .rnd2.merged .mrow:not(.x){border-color:var(--ink);box-shadow:var(--shadow)}
+  .rnd2.merged .mrow:not(.x) .e{font-size:0}
+  .rnd2.merged .mrow:not(.x) .e::after{content:"low · medium · high";font-size:11.5px;color:var(--ocean)}
+  @media (prefers-reduced-motion:reduce){.pol-demo .ok-note{opacity:1}}
+</style>
+<div class="wrap">
+
+  <!-- top -->
+  <div class="top">
+    <div class="brand">
+      <img src="ui/public/assets/worca-logo.svg" alt="Worca" style="height:34px;width:auto;mix-blend-mode:multiply">
+    </div>
+    <span class="chip mono">changelog · v1.23.2 → v1.23.3</span>
+  </div>
+
+  <!-- ================= HERO ================= -->
+  <section class="sec hero" id="s0">
+    <svg class="ribbon" viewBox="0 0 1280 640" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <path id="rb" d="M -120 652 C 260 650, 560 640, 740 560 S 1060 170, 1400 120" fill="none" stroke="#4B5ED2" stroke-width="42" stroke-linecap="round" opacity=".92"></path>
+      <text><textPath id="rbt" href="#rb" startOffset="-12%">NEW MODELS · SETUP CHECKS · TESTS THAT GO · ANTIGRAVITY · ASKED ONCE · HONEST RUNS · FIXES · NEW MODELS · SETUP CHECKS · TESTS THAT GO · ANTIGRAVITY · ASKED ONCE · HONEST RUNS · FIXES · </textPath></text>
+    </svg>
+    <div class="hero-grid">
+      <div class="sec-head rv in">
+        <span class="kicker"><span class="dot"></span>What's new · v1.23.3</span>
+        <h1>Opus 5.6<br>is built in.</h1>
+        <p class="sub">Opus 5.6 and Sonnet 5.6 are ready to pick. Worca says why a coding CLI won't start. The tests an agent writes for itself no longer pile up in your project. And a run asks you each question once.</p>
+        <div class="chips">
+          <span class="chip acc">Opus 5.6 and Sonnet 5.6</span><span class="chip">Setup problems explained</span><span class="chip">No leftover tests</span><span class="chip">Asked once</span>
+        </div>
+      </div>
+      <div class="rv d1 in" style="position:relative;z-index:2">
+        <div class="shot"><div class="bar"><i></i><i></i><i></i></div><div class="crop" style="aspect-ratio:1.667"><img src="docs/changelog/shots/1.23.3/s1.jpg" alt="Models catalogue — Claude Code group with Opus 5.6 at the top" style="width:238.3%;max-width:none;margin:-10.0% 0 0 -34.5%"></div></div>
+        <div class="float-chip" style="right:-8px;top:-16px"><small>New</small><span>Opus 5.6</span></div>
+        <div class="float-chip" style="right:24px;bottom:-18px"><small>New</small><span>Sonnet 5.6</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="s1">
+    <div class="sec-head rv">
+      <span class="kicker"><span class="dot" style="background:var(--info)"></span>Models</span>
+      <h2>Opus 5.6 and Sonnet 5.6 are here.</h2>
+      <p class="sub"><b>Want to try the newest Claude models?</b><br>Now both are in the catalogue. Pick one for a step, a role or a chat. Your defaults do not change. Anthropic serves Opus 5.6 only to accounts with 30-day or zero data retention, so check yours first.</p>
+      <div class="chips">
+        <span class="chip"><b>1M</b> context</span><span class="chip">four effort levels</span><span class="chip">defaults stay as they are</span>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="demo rv con-demo">
+        <div class="dlabel">Price per million tokens</div>
+        <div class="crow"><span>Opus 5.6 · in / out</span><span class="fix-chip">$4 / $20</span></div>
+        <div class="crow"><span>Sonnet 5.6 · in / out</span><span class="fix-chip">$2 / $10</span></div>
+        <div class="con-note"><span>Opus 5.6 costs the same as Opus 5.5.</span></div>
+      </div>
+      <div class="rv d1">
+        <div class="shot"><div class="bar"><i></i><i></i><i></i></div><div class="crop" style="aspect-ratio:2.093"><img src="docs/changelog/shots/1.23.3/s1.jpg" alt="Models catalogue — Opus 5.6 above Opus 5.5" style="width:264.8%;max-width:none;margin:-41.7% 0 0 -38.3%"></div></div>
+        <p class="shot-cap">The Models page: the new models sit with the other built-in ones.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="s2">
+    <div class="sec-head rv">
+      <span class="kicker"><span class="dot" style="background:var(--info)"></span>Setup</span>
+      <h2>Worca says why a CLI won't start.</h2>
+      <p class="sub"><b>A run failed, and all you saw was that Claude Code did not start?</b><br>Now Worca checks the coding CLIs you use when it starts. If one cannot run or connect, it names the cause and the fix. It also tells you when a project sits on the Windows side and Worca runs in WSL, or the other way round.</p>
+      <div class="chips">
+        <span class="chip">names the cause and one fix</span><span class="chip">quiet when all is well</span><span class="chip">Windows and WSL mix-ups too</span>
+      </div>
+    </div>
+    <div class="grid2 flip">
+      <div class="rv">
+        <div class="shot"><div class="bar"><i></i><i></i><i></i></div><div class="crop" style="aspect-ratio:2.308"><img src="docs/changelog/shots/1.23.3/s2.jpg" alt="Notice — Claude Code can't run, with the variable that is wrong and the fix" style="width:264.8%;max-width:none;margin:-127.8% 0 0 -164.4%"></div></div>
+        <p class="shot-cap">The notice names the setting that is wrong and what to do.</p>
+      </div>
+      <div class="demo rv d1 con-demo">
+        <div class="dlabel">What Worca can tell you now</div>
+        <div class="crow"><span>A setting leads to a missing file</span><span class="fix-chip">named</span></div>
+        <div class="crow"><span>Node.js is missing</span><span class="fix-chip">named</span></div>
+        <div class="crow"><span>Your shell changes what <span class="mono">git</span> does</span><span class="fix-chip">named</span></div>
+        <div class="crow"><span>The CLI belongs to the other side of WSL</span><span class="fix-chip">named</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="s3">
+    <div class="sec-head rv">
+      <span class="kicker"><span class="dot"></span>Workflows</span>
+      <h2>Agent tests no longer pile up.</h2>
+      <p class="sub"><b>Did every run leave a few more test files in your project?</b><br>Now the workflows that come with Worca clean up. Agents still test their work. The last step, Discard tests, then removes the test files the run created. Your own tests stay. A copy is saved with the run, so you can bring them back.</p>
+      <div class="chips">
+        <span class="chip">your own tests stay</span><span class="chip">a copy is kept</span><span class="chip">remove the step to keep them</span>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="demo rv pol-demo">
+        <div class="dlabel">Files after a run</div>
+        <div class="prow"><span class="pkey">src/export.js</span><span class="pmode"><span class="a">Kept</span></span></div>
+        <div class="prow"><span class="pkey">test/your-old.test.js</span><span class="pmode"><span class="a">Kept</span></span></div>
+        <div class="prow" data-flip><span class="pkey">test/new-from-run.test.js</span><span class="pmode"><span class="a">Created</span><span class="b" style="color:var(--ok)">Discarded</span></span></div>
+        <p class="ok-note">The code stays. The new test is saved with the run.</p>
+      </div>
+      <div class="rv d1">
+        <div class="shot"><div class="bar"><i></i><i></i><i></i></div><div class="crop" style="aspect-ratio:3.067"><img src="docs/changelog/shots/1.23.3/s3.jpg" alt="Default workflow — Implementation, Review Implementation, Discard tests, End" style="width:259.0%;max-width:none;margin:-67.4% 0 0 -97.8%"></div></div>
+        <p class="shot-cap">The Default workflow: Discard tests is the last step before End.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="s4">
+    <div class="sec-head rv">
+      <span class="kicker"><span class="dot" style="background:var(--info)"></span>Antigravity</span>
+      <h2>Antigravity works like the others.</h2>
+      <p class="sub"><b>Did one Gemini model fill three rows in your catalogue?</b><br>Now it is one model with an effort box. Merge joins the old rows, and your jobs keep their effort. Antigravity also works where a company makes commands run in a sandbox. Before, such a run could end green with nothing done.</p>
+      <div class="chips">
+        <span class="chip">one model, all its efforts</span><span class="chip">works under a sandbox rule</span><span class="chip">its thinking shows in Logs</span>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="demo rv rnd2" id="mergeDemo">
+        <div class="dlabel">Gemini in the catalogue</div>
+        <div class="mrow">Gemini Carbon<span class="e">low</span></div>
+        <div class="mrow x">Gemini Carbon<span class="e">medium</span></div>
+        <div class="mrow x">Gemini Carbon<span class="e">high</span></div>
+        <p class="env-note">Merge turns three rows into one, with low, medium and high.</p>
+      </div>
+      <div class="demo rv d1 pol-demo">
+        <div class="dlabel">A run where every tool was refused</div>
+        <div class="prow"><span class="pkey">Changes made</span><span class="pmode"><span class="a">None</span></span></div>
+        <div class="prow" data-flip><span class="pkey">Result</span><span class="pmode"><span class="a">Done</span><span class="b" style="color:var(--ok)">Failed</span></span></div>
+        <p class="ok-note">Worca says what was refused and which setting allows it.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="s5">
+    <div class="sec-head rv">
+      <span class="kicker"><span class="dot"></span>Runs</span>
+      <h2>A run asks each question once.</h2>
+      <p class="sub"><b>Answered a question, and a later step asked it again?</b><br>Now every step in a run sees the answers you gave earlier. It is told not to ask them again. You decide once, and the plan, the code and the review all follow it.</p>
+      <div class="chips">
+        <span class="chip">shared with every step</span><span class="chip">works after a pause too</span>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="demo rv log-demo">
+        <div class="dlabel">You answered: start with the web</div>
+        <div class="lrow"><span>Split asks you</span><span class="src">answered</span></div>
+        <div class="lrow"><span>Plan reads your answer</span><span class="src">not asked</span></div>
+        <div class="lrow"><span>Sweep reads your answer</span><span class="src">not asked</span></div>
+      </div>
+      <div class="demo rv d1 pol-demo">
+        <div class="dlabel">The same question at a later step</div>
+        <div class="prow"><span class="pkey">First platform</span><span class="pmode"><span class="a">Web</span></span></div>
+        <div class="prow" data-flip><span class="pkey">Asked again</span><span class="pmode"><span class="a">Yes</span><span class="b" style="color:var(--ok)">No</span></span></div>
+        <p class="ok-note">One answer covers the whole run.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="s6">
+    <div class="sec-head rv">
+      <span class="kicker"><span class="dot"></span>Runs</span>
+      <h2>Runs show what really happened.</h2>
+      <p class="sub"><b>Did a run say Done, but nothing had changed?</b><br>Now it says Nothing changed, and a sequence stops there instead of building on missing work. A stopped run reads as stopped everywhere. And a run finds its pull request even when you pushed the branch under another name.</p>
+      <div class="chips">
+        <span class="chip">Done · Nothing changed</span><span class="chip">stopped means stopped</span><span class="chip">finds renamed branches</span>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="demo rv pol-demo">
+        <div class="dlabel">A sequence of three runs</div>
+        <div class="prow"><span class="pkey">1 · Add the table</span><span class="pmode"><span class="a">Done</span></span></div>
+        <div class="prow" data-flip><span class="pkey">2 · Fill the table</span><span class="pmode"><span class="a">Done</span><span class="b" style="color:var(--ok)">No change</span></span></div>
+        <div class="prow" data-flip><span class="pkey">3 · Show the table</span><span class="pmode"><span class="a">Started</span><span class="b" style="color:var(--ok)">Waiting</span></span></div>
+        <p class="ok-note">The sequence stops and asks you what to do.</p>
+      </div>
+      <div class="demo rv d1 con-demo">
+        <div class="dlabel">One run, the same word everywhere</div>
+        <div class="crow"><span>The run page</span><span class="fix-chip">Stopped</span></div>
+        <div class="crow"><span>The Runs list</span><span class="fix-chip">Stopped</span></div>
+        <div class="crow"><span>Its schedule</span><span class="fix-chip">Stopped</span></div>
+        <div class="con-note"><span>And its pull request follows the branch it was pushed to.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="s7">
+    <div class="sec-head rv">
+      <span class="kicker"><span class="dot" style="background:var(--ok)"></span>Fixes</span>
+      <h2>Fixes you will notice.</h2>
+      <p class="sub"><b>Lost a suggested reply in Chat, or two plugin installs that undid each other?</b><br>Now these and other rough spots are fixed, from Chat to Windows.</p>
+      <div class="chips">
+        <span class="chip"><b>7</b> visible fixes</span><span class="chip">Chat</span><span class="chip">Windows</span><span class="chip">plugins</span>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="demo rv con-demo">
+        <div class="dlabel">Chat and Logs</div>
+        <div class="crow"><span>A suggested next message stays after a reload</span><span class="fix-chip">fixed</span></div>
+        <div class="crow"><span>A long web address wraps, so you can read all of it before you allow it</span><span class="fix-chip">fixed</span></div>
+        <div class="crow"><span>A chat checkout is freed only when no work would be lost</span><span class="fix-chip">fixed</span></div>
+        <div class="crow"><span>Thinking rows in Logs show formatted text</span><span class="fix-chip">fixed</span></div>
+      </div>
+      <div class="demo rv d1 con-demo">
+        <div class="dlabel">Plugins, Windows and videos</div>
+        <div class="crow"><span>Plugin installs take turns, and a stuck one stops</span><span class="fix-chip">fixed</span></div>
+        <div class="crow"><span>Windows: Copilot CLI is found</span><span class="fix-chip">fixed</span></div>
+        <div class="crow"><span>Windows: long memory no longer stops an agent from starting</span><span class="fix-chip">fixed</span></div>
+        <div class="crow"><span>Promo videos follow your brand, with no mascot unless you ask</span><span class="fix-chip">new</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= RECEIPTS ================= -->
+  <section class="sec polish" id="s8">
+    <svg class="p-ribbon" viewBox="0 0 1280 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <path id="pb" d="M -60 78 C 260 8, 520 140, 760 92 S 1160 6, 1360 96" fill="none" stroke="#EEA47D" stroke-width="34" stroke-linecap="round" opacity=".9"></path>
+      <text><textPath id="pbt" href="#pb" startOffset="-10%">TESTS · NUMBERS · PROOF · TESTS · NUMBERS · PROOF · TESTS · NUMBERS · PROOF · TESTS · NUMBERS · PROOF · </textPath></text>
+    </svg>
+    <div class="sec-head rv" style="margin-top:110px">
+      <span class="kicker"><span class="dot" style="background:var(--coral)"></span>And the receipts</span>
+      <h2>Shipped, tested, verified live.</h2>
+    </div>
+    <div class="bubs">
+      <div class="bub rv"><span class="im"><span class="big">1,155</span></span><div class="tx"><b>Tests green</b><span>cut from about 37,000 · each one guards something that matters</span></div></div>
+      <div class="bub rv d1"><span class="im"><span class="big">28</span></span><div class="tx"><b>PRs merged</b><span>since v1.23.2 · 8 days</span></div></div>
+      <div class="bub rv d2"><span class="im"><span class="big">−804k</span></span><div class="tx"><b>Fewer lines</b><span>mostly old tests and comments</span></div></div>
+      <div class="bub rv"><span class="im"><span class="big">−8 MB</span></span><div class="tx"><b>Smaller install</b><span>32 MB → 24 MB unpacked</span></div></div>
+      <div class="bub rv d1"><span class="im"><span class="big">2</span></span><div class="tx"><b>New models</b><span>Opus 5.6 · Sonnet 5.6</span></div></div>
+      <div class="bub rv d2"><span class="im"><span class="big">7</span></span><div class="tx"><b>Visible fixes</b><span>Chat · plugins · Windows</span></div></div>
+    </div>
+  </section>
+
+  <div class="foot">
+    <span>WORCA · changelog · <span class="mono">v1.23.2 → v1.23.3</span></span>
+    <span class="mono">Dec 21 – Dec 29, 2026</span>
+  </div>
+</div>
+
+<nav class="rail" id="rail" aria-label="Sections">
+  <a href="#s0" aria-label="What's new" class="on"></a><a href="#s1" aria-label="New models"></a><a href="#s2" aria-label="Setup checks"></a><a href="#s3" aria-label="Discard tests"></a><a href="#s4" aria-label="Antigravity"></a><a href="#s5" aria-label="Asked once"></a><a href="#s6" aria-label="Honest runs"></a><a href="#s7" aria-label="Fixes"></a><a href="#s8" aria-label="Receipts"></a>
+</nav>
+
+<script>
+(function () {
+  var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var $ = function (id) { return document.getElementById(id); };
+
+  // scroll reveals
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
+  }, { threshold: 0.18 });
+  document.querySelectorAll('.rv').forEach(function (el) { io.observe(el); });
+
+  // dot rail follows the section in the middle of the viewport
+  var secs = [].slice.call(document.querySelectorAll('.sec'));
+  var dots = [].slice.call(document.querySelectorAll('.rail a'));
+  var so = new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      if (e.isIntersecting) {
+        var i = secs.indexOf(e.target);
+        dots.forEach(function (d, j) { d.classList.toggle('on', j === i); });
+      }
+    });
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(function (s) { so.observe(s); });
+
+  // ribbons drift with scroll position
+  var rbt = $('rbt'), pbt = $('pbt');
+  if (!reduced) addEventListener('scroll', function () {
+    var p = scrollY / Math.max(1, document.body.scrollHeight - innerHeight);
+    if (rbt) rbt.setAttribute('startOffset', (-12 + p * 30) + '%');
+    if (pbt) pbt.setAttribute('startOffset', (-10 + p * 26) + '%');
+  }, { passive: true });
+
+  var lrows = [].slice.call(document.querySelectorAll('.log-demo .lrow'));
+  var flips = [].slice.call(document.querySelectorAll('[data-flip]'));
+
+  // Reduced motion: every demo in its final state, no timers.
+  if (reduced) {
+    lrows.forEach(function (r) { r.classList.add('on'); });
+    flips.forEach(function (f) { f.classList.add('flip'); });
+    $('mergeDemo').classList.add('merged');
+    return;
+  }
+
+  // one step at a time reads the answer
+  var l = 0;
+  setInterval(function () { l = (l + 1) % lrows.length; lrows.forEach(function (r, i) { r.classList.toggle('on', i === l); }); }, 1500);
+  lrows[0].classList.add('on');
+
+  // before and after
+  setInterval(function () { flips.forEach(function (f) { f.classList.toggle('flip'); }); }, 2400);
+
+  // three rows become one
+  setInterval(function () { $('mergeDemo').classList.toggle('merged'); }, 2600);
+})();
+</script>

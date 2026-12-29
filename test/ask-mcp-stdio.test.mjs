@@ -108,7 +108,7 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
     { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'get_run', arguments: { id: 'zzzzzzzz' } } },
     { jsonrpc: '2.0', id: 8, method: 'foo/bar' },
     { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'propose_workflow', arguments: { projectKey: project.key, shape: { name: 'Two step', taskKind: 'plan-complete-small', stages: [{ agent: 'implementer' }] } } } },
-    { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'list_memory', arguments: {} } },
+    { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'remember', arguments: { where: 'project', text: 'Use pnpm, never npm.' } } },
     { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'get_run_logs', arguments: { runId: seeded.id } } },
   ];
   const r = await runChild(['--home', home, '--thread', thread.id], calls, { env: { WORCA_HOME: '/nonexistent/base', WORCA_ASK_THREAD_ID: other.id, WORCA_ASK_WEB: '', WORCA_ASK_COMMANDS: '', ASK_COMMAND_TOKEN: '', WORCA_ASK_TABS: '', ASK_TABS_TOKEN: '', WORCA_ASK_WIDGETS: '', WORCA_ASK_TURN: '' } });
@@ -128,7 +128,7 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
   assert.equal(diff.available, true);
   assert.deepEqual(diff.files, [{ path: 'a.txt', added: 1, removed: 0 }]);
   assert.equal(JSON.parse(msgs[5].result.content[0].text).text, 'attached text', 'argv thread wins over the env thread');
-  assert.deepEqual(JSON.parse(msgs[10].result.content[0].text), { global: [], project: { projectKey: project.key, files: [] } });
+  assert.deepEqual(JSON.parse(msgs[10].result.content[0].text), { ok: false, refused: 'asked', say: 'I can only do this when you ask me.' });
   const proposal = JSON.parse(msgs[6].result.content[0].text);
   assert.equal(proposal.ok, true);
   assert.equal(proposal.card.projectKey, project.key);

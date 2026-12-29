@@ -1,7 +1,7 @@
 import {
   assertThemeInput, assertUiLevelInput, assertDebugSpawnInput, assertUpdateCheckInput, assertAutoGeneratePrDescriptionInput, assertCostLimitInputs,
   assertHumanRateInput, assertAskLimitInputs, assertAskEngineInput, assertRunEngineInput, assertSyncSettingsInput,
-  assertScheduleDefaultsInput, assertWorkspaceScanInput, assertMemoryDefragModelInput, assertAgentGenModelInput, assertNamingModelInput, assertSecondOpinionModelInput, normalizeModelPair, normalizeRolePair,
+  assertScheduleDefaultsInput, assertWorkspaceScanInput, assertAgentGenModelInput, assertNamingModelInput, assertSecondOpinionModelInput, normalizeModelPair, normalizeRolePair,
   assertExecEnvInput, assertE2bIntInput, assertDockerSandboxInput,
   SETTINGS_POST_KEYS, DEFAULT_SYNC_SETTINGS, DEFAULT_SCHEDULE_GRACE_MIN, DEFAULT_SCHEDULE_IF_MISSED,
   DEFAULT_SCHEDULE_MAX_FAILURES, DEFAULT_COST_RESET_PERIOD, DEFAULT_HUMAN_RATE_USD, DEFAULT_ASK_MAX_TURNS,
@@ -27,7 +27,6 @@ export const SETTING_EXCLUSIONS = Object.freeze([
   { match: ['nightMode', 'nightModeToggle'], what: 'Away mode settings', why: 'Away mode keeps its own card (propose_away_mode_change) and switch (set_away_now)' },
   { match: ['providers', 'models', 'speech', 'credentials', 'mcp', 'plugins', 'marketplaces'], what: 'Providers, model catalog entries, speech, credentials, MCP servers (list_mcp_servers and propose_mcp_change cover them) and plugins', why: 'they hold keys and tokens, or run outside code' },
   { match: ['policy', 'metrics'], what: 'Team policy and team metrics', why: 'they publish to the team' },
-  { match: ['memory.team'], what: 'Team memory sharing', why: 'it publishes to the team' },
   { match: ['guardrails'], what: 'Guardrail sets', why: 'editing a set can loosen it' },
   { match: ['chatLinksInPanel'], what: 'Open chat links in the panel', why: 'how this person reads the chat — the Settings page sets it' },
   { match: ['hideBuiltinModels'], what: 'Hide built-in models', why: 'once set it overrides the team default, and a Revert could not bring that back — Models › Catalogue sets it' },
@@ -61,8 +60,8 @@ const RUN_ENGINE = choice(RUN_ENGINES.map((e) => [e, engineLabel(e)]));
 const CHAT_ENGINE = choice(ASK_ENGINES.map((e) => [e, engineLabel(e)]));
 const EXEC_ENV = choice(describeExecEnvs().map((e) => [e.name, e.label]));
 const NOTIFY = Object.freeze({ question: 'Approval / question needed', done: 'Run finished', error: 'Run failed', paused: 'Run paused', away: 'Away hours start or end' });
-const JOBS = Object.freeze({ title: 'Title model', classifier: 'Auto workflow classifier model', overview: 'Run overview model', prDescription: 'PR description model', memoryDefrag: 'Memory defragment model', workspaceScan: 'Workspace scan model', secondOpinion: 'Second-opinion reviewer model' });
-const CODEX_JOBS = Object.freeze(['title', 'classifier', 'overview', 'prDescription', 'memoryDefrag', 'workspaceScan', 'secondOpinion']);
+const JOBS = Object.freeze({ title: 'Title model', classifier: 'Auto workflow classifier model', overview: 'Run overview model', prDescription: 'PR description model', workspaceScan: 'Workspace scan model', secondOpinion: 'Second-opinion reviewer model' });
+const CODEX_JOBS = Object.freeze(['title', 'classifier', 'overview', 'prDescription', 'workspaceScan', 'secondOpinion']);
 const SECOND_OPINION_ID = 'models.claude.secondOpinion';
 const RUN_JOBS = new Set(['title', 'classifier', 'overview', 'prDescription']);
 const AGENT_GEN_ID = 'models.claude.utility.agentGen';
@@ -87,15 +86,6 @@ const PROJECT_ONLY = Object.freeze({
   [CHAT_SOURCE_BRANCH_ID]: { label: CHAT_SOURCE_BRANCH_SETTING, group: 'Runs', fmt: SOURCE_BRANCH.fmt, allowed: SOURCE_BRANCH.allowed },
   [CHAT_SOURCE_BRANCH_FIXED_ID]: { label: CHAT_SOURCE_BRANCH_FIXED_LABEL, group: 'Runs', fmt: (v) => (v == null ? 'Default' : String(v)), allowed: 'a branch name, local or on the remote' },
   runUserClaudeSettings: { label: 'Runs load my Claude Code setup', group: 'Runs', fmt: onOff, allowed: 'true | false' },
-  'memory.softBytesPerFile': { label: 'Memory: flag files above', group: 'Memory', fmt: bytes, allowed: 'a whole number of bytes' },
-  'memory.maxBytesPerFile': { label: 'Memory: largest file', group: 'Memory', fmt: bytes, allowed: 'a whole number of bytes' },
-  'memory.teamMaxFiles': { label: 'Memory: most always-on team notes loaded', group: 'Memory', fmt: String, allowed: 'a whole number' },
-  'memory.maxFilesPerScope': { label: 'Memory: most files', group: 'Memory', fmt: String, allowed: 'a whole number' },
-  'memory.hookMaxChars': { label: 'Memory: hook length', group: 'Memory', fmt: (n) => `${n} characters`, allowed: 'a whole number of characters' },
-  'memory.defrag.writes': { label: 'Memory defragment due after writes', group: 'Memory', fmt: String, allowed: 'a whole number' },
-  'memory.defrag.files': { label: 'Memory defragment due at files', group: 'Memory', fmt: String, allowed: 'a whole number' },
-  'memory.defrag.bytesPct': { label: 'Memory defragment due at size', group: 'Memory', fmt: (n) => `${n}%`, allowed: 'a whole number 1–100' },
-  'memory.defrag.alwaysOnBytes': { label: 'Memory defragment due at always-on size', group: 'Memory', fmt: bytes, allowed: 'a whole number of bytes' },
 });
 
 const pairAllowed = (engine) => `{"model": a model from list_models that runs on ${engineLabel(engine)}${effortsForEngine(engine).length ? `, "effort": ${effortsForEngine(engine).map((e) => JSON.stringify(e)).join(' | ')}` : ''}}`;
@@ -189,13 +179,6 @@ function buildUserDefs(roles, scanDefaults) {
       put: (unit, v) => (v == null && unit === 'none' ? 'none' : v),
       body: (unit) => ({ askMaxBudgetUsd: unit === 'none' ? null : unit ?? '' }),
       check: (v) => { assertAskLimitInputs({ askMaxBudgetUsd: v ?? '' }); return v ?? null; } }),
-    userDef({ id: 'models.claude.memoryDefrag', label: 'Memory defragment model', group: 'Memory', fmt: pairText, allowed: pairAllowed('claude'),
-      read: (s) => {
-        const d = isObj(s.memory) && isObj(s.memory.defrag) ? s.memory.defrag : null;
-        return d && typeof d.model === 'string' && d.model.trim() ? { model: d.model.trim(), ...(typeof d.effort === 'string' && d.effort ? { effort: d.effort } : {}) } : null;
-      },
-      body: (unit) => ({ memoryDefrag: unit && unit.model ? { model: unit.model, effort: unit.effort || '' } : null }),
-      check: async (v, ctx) => { const pair = assertMemoryDefragModelInput(v, await ctx.models()); return pair ? { model: pair.model, ...(pair.effort ? { effort: pair.effort } : {}) } : null; } }),
     userDef({ id: 'run.engine', label: 'Engine for new runs', group: 'Models', read: (s) => ownKey(s, 'runEngine'), body: (unit) => ({ runEngine: unit ?? null }),
       dflt: 'claude', fmt: RUN_ENGINE.fmt, allowed: RUN_ENGINE.allowed, check: (v) => assertRunEngineInput(v) }),
     userDef({ id: 'run.execEnv', label: 'Execution environment for new runs', group: 'Runs', read: (s) => ownKey(s, 'execEnv'), body: (unit) => ({ execEnv: unit ?? null }),
@@ -243,10 +226,10 @@ function buildUserDefs(roles, scanDefaults) {
   return defs;
 }
 
-const MODEL_ID_RE = new RegExp(`^models\\.(${MODEL_ENGINES.join('|')})\\.(?:steps\\.(.+)|utility\\.(title|classifier|overview|prDescription)|(memoryDefrag|workspaceScan|secondOpinion))$`);
+const MODEL_ID_RE = new RegExp(`^models\\.(${MODEL_ENGINES.join('|')})\\.(?:steps\\.(.+)|utility\\.(title|classifier|overview|prDescription)|(workspaceScan|secondOpinion))$`);
 function buildProjectDefs(ids, userDefs, roles) {
   const twins = new Map(userDefs.map((d) => [d.id, d]));
-  return ids.filter((id) => id !== 'askWeb' && id !== 'memory.team' && !id.startsWith('nightMode.')).map((id) => {
+  return ids.filter((id) => id !== 'askWeb' && !id.startsWith('nightMode.')).map((id) => {
     const twin = twins.get(id) || null;
     const own = PROJECT_ONLY[id] || null;
     const m = MODEL_ID_RE.exec(id);

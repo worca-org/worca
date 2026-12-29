@@ -32,7 +32,7 @@ const validSource = twice(isValidSourceRef);
 const localBranches = twice(listLocalBranches);
 
 const syncsBase = (host, m, replay) => host.syncOpts.memberFor(m.projectKey).enabled && !replay
-  && !host._isWorkspaceScan() && !host.memoryScope;
+  && !host._isWorkspaceScan() && !host._scansRuns();
 
 const setupError = (host, members, err, replay) => (err.code === 'NO_ANSWER'
   && members.some((m) => host._memberWorkMode(m.projectKey) === 'git' && syncsBase(host, m, replay) && !host.state.branches[m.projectKey])
@@ -67,7 +67,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
       && [host.state.branch, ...Object.values(host.state.branches)].some((b) => b && b.sameAsSource === true)) {
     host.branchOpts = { ...host.branchOpts, feature: null, sameAsSource: true };
   }
-  const sameAsSource = host.branchOpts.sameAsSource === true && !host._isWorkspaceScan() && !host.memoryScope;
+  const sameAsSource = host.branchOpts.sameAsSource === true && !host._isWorkspaceScan() && !host._scansRuns();
   if (!replay || !host._modeRecorded) host.runRootMode = runRootMode();
   if (host.members.some((m) => host._memberWorkMode(m.projectKey) === 'folder') && host.runRootMode !== 'detached') {
     host._log('worktree', 'info', 'folder run: the copy lives in the run root (run-root mode legacy ignored)');
@@ -432,7 +432,7 @@ export async function reuseBaseOfMember(host, m, source, featureRaw, pending = n
 }
 
 export async function ensureLocalSource(host, m, name, { replay = false } = {}) {
-  if (!name || !isSafeBranchName(name) || host._isWorkspaceScan() || host.memoryScope) return;
+  if (!name || !isSafeBranchName(name) || host._isWorkspaceScan() || host._scansRuns()) return;
   host._checkAbort();
   const cfg = host.syncOpts.memberFor(m.projectKey);
   const remote = cfg.remote;

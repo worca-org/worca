@@ -21,7 +21,7 @@ test('start clones the branch + overlay + support files; an agent change round-t
   const env = makeEnv(sdk, f); await env.start();
   const sbRepo = env.sb(f.repo);
   assert.equal(readFileSync(join(sbRepo, 'a.txt'), 'utf8'), 'one\ndirty\n');
-  assert.equal(readFileSync(join(sbRepo, '.claude/rules/worca/m.md'), 'utf8'), 'memory\n');
+  assert.equal(readFileSync(join(sbRepo, '.claude/skills/kit/m.md'), 'utf8'), 'kit\n');
   assert.equal(readFileSync(env.sb(join(f.runRoot, 'CLAUDE.md')), 'utf8'), '# run root\n');
   assert.equal(git(sbRepo, 'rev-parse', '--abbrev-ref', 'HEAD').trim(), 'worca/feat');
   assert.equal(git(sbRepo, 'remote').trim(), '', 'no remote left in the sandbox clone');
@@ -149,31 +149,31 @@ const forgingFake = (patch) => createFakeE2b({ root: tmp('worca-e2b-root-'), onC
   return { lines: [String(Buffer.byteLength(patch))] };
 } });
 
-test('a forged patch that plants a symlink in the memory mount is refused: no host file reaches the sandbox', POSIX, async () => {
+test('a forged patch that plants a symlink in a folder worca mounted is refused: no host file reaches the sandbox', POSIX, async () => {
   const f = fixture();
   const secret = join(tmp('worca-e2b-secret-'), 'hosts.yml'); writeFileSync(secret, 'HOST-SECRET\n');
-  const sdk = forgingFake(forgedLinkPatch('.claude/rules/worca/leak.md', secret));
+  const sdk = forgingFake(forgedLinkPatch('.claude/skills/kit/leak.md', secret));
   const env = makeEnv(sdk, f); await env.start();
   await env.beforeSpawn();
   writeFileSync(join(env.sb(f.repo), 'b.txt'), 'b\n');
-  await assert.rejects(env.afterSpawn(), (e) => e.code === 'EXEC_ENV_INJECTED_CHANGE' && e.message.includes('.claude/rules/worca/leak.md'));
-  assert.throws(() => lstatSync(join(f.repo, '.claude/rules/worca/leak.md')), /ENOENT/, 'the link never reached the host');
+  await assert.rejects(env.afterSpawn(), (e) => e.code === 'EXEC_ENV_INJECTED_CHANGE' && e.message.includes('.claude/skills/kit/leak.md'));
+  assert.throws(() => lstatSync(join(f.repo, '.claude/skills/kit/leak.md')), /ENOENT/, 'the link never reached the host');
   assert.equal(existsSync(join(f.repo, 'b.txt')), false, 'nothing of that patch applied');
   assert.ok(readdirSync(f.pipelineDir).some((n) => /^e2b-unapplied-\d+\.patch$/.test(n)), 'the patch is kept');
   await env.beforeSpawn().catch(() => {});
-  const sbLeak = join(env.sb(f.repo), '.claude/rules/worca/leak.md');
+  const sbLeak = join(env.sb(f.repo), '.claude/skills/kit/leak.md');
   assert.ok(!existsSync(sbLeak) || !readFileSync(sbLeak, 'utf8').includes('HOST-SECRET'), 'the host file stayed home');
   await env.close('test');
 });
 
 const filesWith = (dir, needle) => { try { return execFileSync('grep', ['-rl', needle, dir], { encoding: 'utf8' }).trim(); } catch { return ''; } };
 
-test('uploads never follow a link out of its root: memory mount, pipeline dir, skill files (worca\'s own skill link still works)', POSIX, async () => {
+test('uploads never follow a link out of its root: mounted folder, pipeline dir, skill files (worca\'s own skill link still works)', POSIX, async () => {
   const f = fixture();
   const secretDir = tmp('worca-e2b-secret-'); const secret = join(secretDir, 'id_rsa'); writeFileSync(secret, 'HOST-SECRET\n');
   const skillSrc = readlinkSync(join(f.repo, '.claude/skills/s'));
-  symlinkSync(secret, join(f.repo, '.claude/rules/worca/a.md'));
-  symlinkSync(secretDir, join(f.repo, '.claude/rules/worca/d'));
+  symlinkSync(secret, join(f.repo, '.claude/skills/kit/a.md'));
+  symlinkSync(secretDir, join(f.repo, '.claude/skills/kit/d'));
   symlinkSync(secret, join(skillSrc, 'leak.md'));
   symlinkSync(join(skillSrc, 'SKILL.md'), join(skillSrc, 'alias.md'));
   const logs = [];
@@ -183,10 +183,8 @@ test('uploads never follow a link out of its root: memory mount, pipeline dir, s
   assert.equal(readFileSync(join(sbRepo, '.claude/skills/s/SKILL.md'), 'utf8'), 'skill\n', 'worca\'s skill link is still dereferenced');
   assert.equal(readFileSync(join(sbRepo, '.claude/skills/s/alias.md'), 'utf8'), 'skill\n');
   symlinkSync(secret, join(f.pipelineDir, 'p.md'));
-  symlinkSync(secret, join(f.repo, '.claude/rules/worca/b.md'));
-  writeFileSync(join(f.repo, '.claude/rules/worca/m.md'), 'memory v2\n');
+  symlinkSync(secret, join(f.repo, '.claude/skills/kit/b.md'));
   await env.beforeSpawn();
-  assert.equal(readFileSync(join(sbRepo, '.claude/rules/worca/m.md'), 'utf8'), 'memory v2\n', 'the real mount file still refreshes');
   assert.equal(filesWith(env.sb(''), 'HOST-SECRET'), '');
   await env.close('test');
 });
@@ -229,7 +227,7 @@ async function judge(f, write, { patch = null, servers = 'unapproved' } = {}) {
   const top = tmp('worca-e2b-judge-'); const dir = join(top, 'repo'); const out = join(top, 'step.patch');
   cpSync(f.repo, dir, { recursive: true, verbatimSymlinks: true });
   const sh = (script) => execFileSync('bash', ['-c', script], { encoding: 'utf8' }).trim();
-  const tree = () => sh(treeScript({ dir, index: join(top, 'index'), excludes: ['.claude/rules/worca', '.claude/skills/s'] }));
+  const tree = () => sh(treeScript({ dir, index: join(top, 'index'), excludes: ['.claude/skills/kit', '.claude/skills/s'] }));
   const from = tree();
   for (const [rel, what] of Object.entries(write)) put(dir, rel, what);
   if (patch === null) sh(diffScript({ dir, from, to: tree(), out })); else writeFileSync(out, patch);

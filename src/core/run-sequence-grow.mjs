@@ -5,7 +5,7 @@ import { membersFromIndex, openPlansOf, readPlanIndex as readIndex } from './pla
 import {
   SEQUENCE_LIMITS, parseGrow, removeSequenceFiles, sequenceFacts, sequenceFilesDir, sequenceOwner, sequenceViewOf,
 } from './run-sequences.mjs';
-import { firedWorkflowRefusal, leavesNoPlansRefusal, memberRequest } from './run-sequence-prepare.mjs';
+import { leavesNoPlansRefusal, memberRequest, sequenceTemplate } from './run-sequence-prepare.mjs';
 import { SEQUENCE_REFUSALS, requestOf } from './run-sequence-verbs.mjs';
 import { workflowPlanRefusal } from '../shared/plan-input.mjs';
 import { DEFAULT_WORKFLOW_ID } from '../shared/workflow-capabilities.mjs';
@@ -48,16 +48,8 @@ function emptyBuildFolders(id) {
   if (positions.length) removeSequenceFiles(id, positions);
 }
 
-async function runnableTemplate(workflowId, d) {
-  const tpl = typeof workflowId === 'string' && workflowId ? await d.readWorkflow(workflowId) : null;
-  if (!tpl) return { error: `The workflow "${workflowId ?? ''}" no longer exists. Pick another one.` };
-  const why = firedWorkflowRefusal(workflowId) || (d.runnableRefusal ? await d.runnableRefusal(workflowId) : null);
-  if (why) return { error: why.code === 'NOT_FOUND' ? why.error : `The workflow "${workflowId}" cannot run in a run sequence: ${why.error || why}.` };
-  return { tpl };
-}
-
 async function buildWorkflowRefusal(workflowId, d) {
-  const r = await runnableTemplate(workflowId, d);
+  const r = await sequenceTemplate(workflowId, d);
   return r.error || workflowPlanRefusal(r.tpl) || null;
 }
 
@@ -69,7 +61,7 @@ export async function planningWorkflowRefusal(workflowId, deps) {
   const d = depsOf(deps);
   if (!d.leavesPlans) return null;
   const id = typeof workflowId === 'string' && workflowId.trim() ? workflowId.trim() : DEFAULT_WORKFLOW_ID;
-  const r = await runnableTemplate(id, d);
+  const r = await sequenceTemplate(id, d);
   if (r.error) return r.error;
   return (await d.leavesPlans(r.tpl)) ? null : leavesNoPlansRefusal(r.tpl, id);
 }

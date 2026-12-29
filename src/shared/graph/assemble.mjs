@@ -2,6 +2,7 @@ import { TEMPLATE_VERSION, DEFAULT_MAX_CYCLES } from './constants.mjs';
 import { portsFnFor, portsOf } from './ports.mjs';
 import { autoLayout } from './layout.mjs';
 import { validateGraph } from './validate.mjs';
+import { goneStepText } from '../workflow-capabilities.mjs';
 import { isObj } from '../is.mjs';
 
 export class ShapeError extends Error {
@@ -167,7 +168,7 @@ export function assembleShape(rawShape, { registry = {}, scripts = {}, portsFn =
       else if (meta.ports === 'config') issues.push({ code: 'UNPORTED_SCRIPT', message: `script "${st.script}" takes its ports from its card, so it cannot be a stage`, stageId: st.id });
       continue;
     }
-    if (!meta) issues.push({ code: 'UNKNOWN_AGENT', message: `unknown agent "${st.agent}"`, stageId: st.id });
+    if (!meta) issues.push({ code: 'UNKNOWN_AGENT', message: goneStepText(st.agent) ?? `unknown agent "${st.agent}"`, stageId: st.id });
     else if (!Array.isArray(meta.inputs) || !Array.isArray(meta.outputs)) issues.push({ code: 'UNPORTED_AGENT', message: `agent "${st.agent}" has no v2 ports`, stageId: st.id });
     else if (meta.placeable === false) issues.push({ code: 'UNPLACEABLE_AGENT', message: `agent "${st.agent}" cannot be a graph node`, stageId: st.id });
     else if (meta.scope === 'workspace-only') issues.push({ code: 'WORKSPACE_ONLY_AGENT', message: `agent "${st.agent}" runs on workspace targets only`, stageId: st.id });

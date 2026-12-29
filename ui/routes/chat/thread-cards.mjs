@@ -10,8 +10,9 @@ import { listVersions } from '../../../src/core/design/versions.mjs';
 import { titleFromBrief } from '../../../src/shared/design-names.mjs';
 import { TabToolError } from '../../../src/core/tab-tools.mjs';
 import { chatEngine as askChatEngineOf } from '../../../src/core/ask/models.mjs';
+import { pressMemoryCard } from '../../../src/core/ask/memory-card.mjs';
 import { checkQuestionAnswer, questionEventPrompt, questionNoticeText } from '../../../src/core/ask/question-card.mjs';
-import { scopeCardTurnOrigin, scopeEventPrompt, scopeNoticeText } from '../../../src/core/ask/scope.mjs';
+import { scopeCardAnswered, scopeCardTurnOrigin, scopeEventPrompt, scopeNoticeText } from '../../../src/core/ask/scope.mjs';
 import { appendMessage as askAppendMessage, findCard as askFindCard, getThread as askGetThread, linkRun as askLinkRun, listMessages as askListMessages, newAskId, setActiveDesign as askSetActiveDesign } from '../../../src/core/ask/store.mjs';
 import { applyTunables, modelsOfEngine, revalidateWorkflowProposal, workflowEventPrompt, workflowNoticeText } from '../../../src/core/ask/workflow-deps.mjs';
 import { mintAutoWorkflowId, sanitizeProposalAnswer } from '../../../src/core/auto/proposal.mjs';
@@ -264,7 +265,7 @@ async function askCardHandler(req, res) {
           askSetActiveDesign(id, about);
           ctx.broadcastDesignAttached(id);
         };
-        const turn = await ctx.startScopeEventTurn(id, { text: designAnswersEventPrompt({ cardId, card: found.block.card, answers: v.value }), notice: 'Answered', beforeStart: toCardDesign });
+        const turn = await ctx.startScopeEventTurn(id, { text: designAnswersEventPrompt({ cardId, card: found.block.card, answers: v.value }), notice: 'Answered', beforeStart: toCardDesign, answered: true });
         return res.json({ block, turn });
       } finally { askCardBusy.delete(cardId); }
     }
@@ -366,7 +367,7 @@ async function askCardHandler(req, res) {
         const state = pick ? 'switched' : 'declined';
         const text = scopeEventPrompt({ cardId, state, projectKey: pick?.key ?? null, name: redactAskText(pick?.name), keys, userText: askScopeCardUserText(id, found.message) });
         const turn = await ctx.startScopeEventTurn(id, { scope: pick ? { pinned: true, projectKey: pick.key } : null, text, notice: scopeNoticeText({ state, name: pick?.name ?? '' }),
-          turnOrigin: scopeCardTurnOrigin(askListMessages(id), found.message) });
+          turnOrigin: scopeCardTurnOrigin(askListMessages(id), found.message), answered: scopeCardAnswered(askListMessages(id), found.message) });
         return res.json({ block, turn });
       } finally { askCardBusy.delete(cardId); }
     }
@@ -380,12 +381,26 @@ async function askCardHandler(req, res) {
         const block = ctx.flipCard(id, cardId, { state: 'answered', card: ans.patch });
         if (!block) return res.status(409).json({ error: 'card vanished' });
         const text = questionEventPrompt({ cardId, card: found.block.card, answerText: ans.answerText, choice: ans.patch.choice ?? null });
-        const turn = await ctx.startScopeEventTurn(id, { scope: null, text, notice: questionNoticeText({ card: found.block.card, answerText: ans.answerText }),
+        const turn = await ctx.startScopeEventTurn(id, { scope: null, text, notice: questionNoticeText({ card: found.block.card, answerText: ans.answerText }), answered: true,
           onDeferredStart: (r) => {
             if (ctx.askDeferredReplies.size >= ASK_DEFERRED_REPLIES_MAX) ctx.askDeferredReplies.delete(ctx.askDeferredReplies.keys().next().value);
             ctx.askDeferredReplies.set(cardId, r && r.ok ? { assistantMessageId: r.assistantMessageId } : { error: (r && r.error) || 'unknown error' });
           } });
         return res.json({ block, turn });
+      } finally { askCardBusy.delete(cardId); }
+    }
+    if (found.block.card && found.block.card.type === 'memory') {
+      if (found.block.state !== 'saved' && found.block.state !== 'asking') return res.status(409).json({ error: `card is ${found.block.state}` });
+      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
+      askCardBusy.add(cardId);
+      try {
+        const pressed = await pressMemoryCard(found.block, body.choice);
+        if (!pressed) return badRequest(res, 'choice must be one of the card\'s buttons');
+        for (const scope of pressed.changed) ctx.emitMemoryChanged(scope);
+        const block = ctx.flipCard(id, cardId, pressed.patch);
+        if (pressed.refused) return res.status(409).json({ error: pressed.refused.say, code: pressed.refused.code });
+        if (!block) return res.status(409).json({ error: 'card vanished' });
+        return res.json({ block });
       } finally { askCardBusy.delete(cardId); }
     }
     if (found.block.card && found.block.card.type === 'receipt') {

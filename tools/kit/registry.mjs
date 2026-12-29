@@ -137,7 +137,7 @@ export const COMPONENTS = Object.freeze([
     purpose: 'Text, number and select inputs and the textarea: 32px, --field fill, ink border on focus.',
     css: ['design-system/fields.css', 'design-system/design-system.css', 'design-system/native-control.css'],
     base: ['input', 'select', 'textarea', 'select-wrap'], elements: ['input', 'select', 'textarea'],
-    variants: pick([['default'], ['fit', 'select-fit'], ['strong-input', 'input-strong'], ['strong-select', 'select-strong'], ['large-textarea', 'textarea-lg']]),
+    variants: pick([['default'], ['fit', 'select-fit'], ['strong-input', 'input-strong'], ['strong-select', 'select-strong'], ['large-textarea', 'textarea-lg'], ['line-textarea', 'textarea-line']]),
     sizes: pick([['medium'], ['small-input', 'input-sm'], ['small-select', 'select-sm']]), shapes: [], tones: [],
     states: [{ name: 'invalid', class: 'field-invalid', attrs: ['aria-invalid'] }], parts: ['field-clear', 'hint-box'],
     guests: [

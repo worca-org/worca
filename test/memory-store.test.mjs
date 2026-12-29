@@ -1,73 +1,202 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fsp from 'node:fs/promises';
 import { join } from 'node:path';
-import { GLOBAL_SCOPE, projectScope } from '../src/core/memory-store.mjs';
+import { checkRows } from './helpers/rows.mjs';
+import { envWithNoRealHome, useTempHome } from './helpers/temp-home.mjs';
+import { worcaHome } from '../src/core/home.mjs';
+import { addLine, changeBack, changeLine, fixLine, forgetLine, readList } from '../src/core/memory/list.mjs';
 
-import { rm, readFile, writeFile, mkdir, readdir, symlink } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { after } from 'node:test';
-import { listMemory, readMemory, writeMemory, removeMemory, snapshotScope, listSnapshots, restoreSnapshot, hashText } from '../src/core/memory-store.mjs';
+const home = useTempHome(after);
+const SHOP = 'shop-0a1b2c3d';
+const MINE = 'Use pnpm, never npm.';
+const folder = () => join(worcaHome(), 'memory');
+const file = (end) => join(folder(), `${SHOP}.${end}`);
+const bothFiles = () => ['md', 'json'].map((end) => readFileSync(file(end), 'utf8'));
 
-const CAPS = { softBytesPerFile: 8192, hardBytesPerFile: 200, maxFilesPerScope: 50, hookMaxChars: 160 };
-const roots = [];
-after(() => Promise.all(roots.map((d) => rm(d, { recursive: true, force: true }))));
-async function root() { const d = tmpDir('worca-mem-store-'); roots.push(d); return d; }
-const NOW = '2026-09-09T10:00:00.000Z';
+async function done(change) {
+  const answer = await change;
+  assert.equal(answer.refused, undefined, `${answer.refused}: ${answer.say}`);
+  return answer;
+}
+async function refused(change, code) {
+  const before = bothFiles();
+  assert.equal((await change).refused, code);
+  assert.deepEqual(bothFiles(), before, `${code} changes nothing`);
+}
+const add = async (text, more) => (await done(addLine(SHOP, { text, ...more }))).line;
+const fix = (old, now, by = 'Reviewer') => fixLine([SHOP], { old, now, why: 'The lock file says so.', by });
+const entryOf = (id) => { const { lines, removed } = readList(SHOP); return [...lines, ...removed].find((entry) => entry.id === id); };
+const numbered = (what, n) => Array.from({ length: n }, (_, i) => `${what} ${i}.`);
+const emptyList = () => rmSync(folder(), { recursive: true, force: true });
 
-test('snapshots: ring keeps the newest `keep`, same-second labels get a zero-padded suffix, restore replaces the scope', async () => {
-  const r = await root();
-  await writeMemory(r, GLOBAL_SCOPE, 'a', 'A1', { source: 'user', now: NOW, caps: CAPS });
-  await writeMemory(r, GLOBAL_SCOPE, 'b', 'B1', { source: 'user', now: NOW, caps: CAPS });
-  for (let i = 0; i < 3; i++) await snapshotScope(r, GLOBAL_SCOPE, { source: 'user', now: NOW, keep: 2 });
-  const ids = (await listSnapshots(r, GLOBAL_SCOPE)).map((s) => s.id);
-  assert.deepEqual(ids, ['20260909-100000-user-03', '20260909-100000-user-04'], 'the ring keeps the NEWEST two; suffixes climb past the highest existing one and are zero-padded');
-  const snapId = ids[ids.length - 1];
-  await writeMemory(r, GLOBAL_SCOPE, 'a', 'A2', { source: 'user', now: NOW, caps: CAPS });
-  await writeMemory(r, GLOBAL_SCOPE, 'c', 'C1', { source: 'user', now: NOW, caps: CAPS });
-  await restoreSnapshot(r, GLOBAL_SCOPE, snapId, { source: 'user', now: '2026-09-09T13:00:00.000Z' });
-  assert.deepEqual((await listMemory(r, GLOBAL_SCOPE)).map((e) => e.name), ['a', 'b'], 'c (absent in the snapshot) is gone');
-  assert.match((await readMemory(r, GLOBAL_SCOPE, 'a')).body, /A1/);
-  assert.ok((await listSnapshots(r, GLOBAL_SCOPE)).some((s) => s.id === '20260909-130000-user'), 'restore snapshots first');
-  await assert.rejects(() => restoreSnapshot(r, GLOBAL_SCOPE, '../../etc', { source: 'user', now: NOW }), (e) => e.code === 'ENAME');
+const WRITER = `
+  import { addLine, fixLine } from ${JSON.stringify(new URL('../src/core/memory/list.mjs', import.meta.url).href)};
+  const [name, list, fixes, adds] = process.argv.slice(1);
+  process.stdin.once('data', async () => {
+    const answers = await Promise.all([
+      ...JSON.parse(fixes).map((old) => fixLine([list], { old, now: old + ' Fixed by ' + name + '.', why: 'Two at once.', by: name })),
+      ...JSON.parse(adds).map((text) => addLine(list, { text })),
+    ]);
+    process.stdout.write(JSON.stringify(answers.filter((answer) => answer.refused)), () => process.exit());
+  });
+  process.stdout.write('ready ');`;
+
+function startWriter(name, fixes, adds) {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', WRITER, name, SHOP, JSON.stringify(fixes), JSON.stringify(adds)],
+    { env: { ...process.env, ...envWithNoRealHome(home) }, stdio: ['pipe', 'pipe', 'inherit'] });
+  let said = '';
+  const isReady = new Promise((resolve) => { child.stdout.on('data', (chunk) => { said += chunk; resolve(); }); });
+  return { isReady: Promise.race([isReady, once(child, 'exit')]), go: async () => { child.stdin.end('go'); await once(child, 'close'); return said; } };
+}
+
+async function twoProcessesAtOnce() {
+  const old = numbered('Rule', 16);
+  for (const text of old) await add(text);
+  const ids = new Map(readList(SHOP).lines.map(({ text, id }) => [text, id]));
+  const fresh = { one: numbered('New from one', 10), two: numbered('New from two', 10) };
+  const writers = [startWriter('one', old.slice(0, 8), fresh.one), startWriter('two', old.slice(8), fresh.two)];
+  await Promise.all(writers.map(({ isReady }) => isReady));
+  assert.deepEqual(await Promise.all(writers.map(({ go }) => go())), ['ready []', 'ready []']);
+  const { lines, damaged } = readList(SHOP);
+  const fixed = lines.filter(({ was }) => was);
+  assert.deepEqual(new Map(fixed.map(({ was, id }) => [was.text, id])), ids, 'each fixed line keeps its id and the words of the user');
+  assert.deepEqual(lines.filter(({ was }) => !was).map(({ text }) => text).sort(), [...fresh.one, ...fresh.two].sort());
+  assert.deepEqual([lines.length, damaged], [36, null]);
+}
+
+const AGENTS = [
+  { name: 'one fix', acts: () => done(fix(MINE, 'Use npm.')) },
+  { name: 'two fixes in a row', acts: async () => { await done(fix(MINE, 'Use npm.')); await done(fix('Use npm.', 'Use yarn.', 'Hindsight')); } },
+  { name: 'taken out', acts: () => done(fix(MINE, null)) },
+  { name: 'fixed, then taken out by another agent', acts: async () => { await done(fix(MINE, 'Use npm.')); await done(fix('Use npm.', null, 'the chat')); } },
+  { name: 'changed by the user, then set back to the older words by an agent', older: 'Use npm.', acts: () => done(fix(MINE, 'Use npm.')) },
+];
+
+async function comesBackAndStays({ older, acts }) {
+  await add('Another line.');
+  const first = await add(older ?? MINE);
+  const { id } = older ? (await done(changeLine(SHOP, first.id, { text: MINE, rev: first.rev }))).line : first;
+  await acts();
+  for (let presses = 0; entryOf(id).text !== MINE || 'by' in entryOf(id); presses += 1) {
+    const { by, was, rev } = entryOf(id);
+    assert.ok(by ? by !== 'you' : was, 'the page shows that an agent was at this line');
+    assert.ok(presses < 2, `it does not come back: ${JSON.stringify(entryOf(id))}`);
+    await done(changeBack(SHOP, id, { rev }));
+  }
+  assert.equal(entryOf(id).locked, true);
+  await refused(fix(MINE, 'Use npm.'), 'locked');
+  await refused(fix(MINE, null), 'locked');
+  await refused(addLine(SHOP, { text: 'Use npm.', from: 'hindsight', instead: { id, rev: entryOf(id).rev } }), 'gone');
+}
+
+async function aLateButtonTakesNothing() {
+  const { id, rev } = await add('Use npm.');
+  await done(changeLine(SHOP, id, { text: MINE, rev }));
+  const removed = await add('Ask Mia.');
+  const forgotten = await done(forgetLine(SHOP, removed.id, { rev: removed.rev }));
+  await done(changeBack(SHOP, removed.id, { rev: forgotten.line.rev }));
+  await done(changeLine(SHOP, removed.id, { text: 'Ask Mia or Bo.', rev: removed.rev }));
+  await refused(changeLine(SHOP, id, { text: 'Use yarn.', rev }), 'stale');
+  await refused(forgetLine(SHOP, id, { rev }), 'stale');
+  await refused(changeBack(SHOP, id, { rev }), 'stale');
+  await refused(addLine(SHOP, { text: 'Use yarn.', instead: { id, rev } }), 'stale');
+  await refused(changeBack(SHOP, removed.id, { rev: forgotten.line.rev }), 'stale');
+  assert.deepEqual(readList(SHOP).lines.map(({ text }) => text), ['Ask Mia or Bo.', MINE]);
+}
+
+async function aWriteCutOffHalfwayTakesNothing(t) {
+  const rename = fsp.rename.bind(fsp);
+  const cutOffAfterOneFile = async (write) => {
+    let files = 0;
+    const { mock } = t.mock.method(fsp, 'rename', async (...paths) => {
+      files += 1;
+      if (files > 1) throw new Error('the power is gone');
+      return rename(...paths);
+    });
+    try { await assert.rejects(write(), { message: 'the power is gone' }); } finally { mock.restore(); }
+  };
+  await add('Another line.');
+  const { id } = await add('Use npm.');
+  await done(fix('Use npm.', MINE));
+  const { rev } = entryOf(id);
+  for (const write of [() => fix(MINE, 'Use yarn.'), () => fix(MINE, null), () => changeLine(SHOP, id, { text: 'Use yarn.', rev }), () => forgetLine(SHOP, id, { rev }),
+    () => changeBack(SHOP, id, { rev }), () => addLine(SHOP, { text: 'Use yarn.', instead: { id, rev } })]) {
+    const list = readList(SHOP);
+    await cutOffAfterOneFile(write);
+    assert.deepEqual(readList(SHOP), list, `${write}`);
+    const next = await add('The next write.');
+    assert.deepEqual(readList(SHOP).lines.slice(1), list.lines, `after the next write: ${write}`);
+    await done(forgetLine(SHOP, next.id, { rev: next.rev }));
+  }
+}
+
+async function aFileThatCannotBeReadIsNoEmptyOne() {
+  const { id, rev } = await add(MINE);
+  await done(fix(MINE, 'Use npm.'));
+  for (const broken of ['', '{"version":1,"lines":{', '[]', '{"version":2,"lines":{},"removed":[]}']) {
+    writeFileSync(file('json'), broken);
+    await refused(addLine(SHOP, { text: 'New.' }), 'damaged');
+    await refused(forgetLine(SHOP, id, { rev }), 'damaged');
+    await refused(fix('Use npm.', 'Use yarn.'), 'damaged');
+    assert.deepEqual(readList(SHOP).lines.map(({ text }) => text), ['Use npm.'], broken);
+  }
+}
+
+async function undoGivesTheLineBackInAFileLongerThanTheList() {
+  const written = numbered('Rule', 42);
+  await add('Any line.');
+  writeFileSync(file('md'), written.map((text) => `- ${text}\n`).join(''));
+  const old = readList(SHOP).lines.at(-1);
+  const { line, undo } = await done(addLine(SHOP, { text: MINE, instead: old }));
+  const back = undo.find((step) => step.do === 'back');
+  await done(changeBack(SHOP, back.id, { rev: back.rev, instead: line }));
+  const { lines, left } = readList(SHOP);
+  assert.deepEqual([...lines, ...left].map(({ text }) => text).sort(), written.toSorted());
+}
+
+async function aNewTextOfNothingButDashesTakesNothing() {
+  const { id, rev } = await add(MINE);
+  for (const text of ['-', ' - - ', '-\u200b', '<!-- - -->']) {
+    await refused(fix(MINE, text), 'empty');
+    await refused(changeLine(SHOP, id, { text, rev }), 'empty');
+    await refused(addLine(SHOP, { text }), 'empty');
+    await refused(addLine(SHOP, { text, instead: { id, rev } }), 'empty');
+  }
+}
+
+async function aMarkThatStandsTwiceHidesNothing() {
+  const markOf = (text) => readFileSync(file('md'), 'utf8').split('\n').find((row) => row.startsWith(`- ${text} <!--`)).slice(`- ${text} `.length);
+  for (const copy of ['Ask Mia.', `${MINE} ${'So it stays. '.repeat(13)}`.trim()]) {
+    for (const isPastedLater of [false, true]) {
+      emptyList();
+      const { id } = await add(MINE);
+      const mark = markOf(MINE);
+      const paste = () => writeFileSync(file('md'), `- ${copy} ${mark}\n`, { flag: 'a' });
+      if (!isPastedLater) paste();
+      await done(fix(MINE, null));
+      if (isPastedLater) paste();
+      assert.equal(entryOf(id)?.by, 'Reviewer', `the page still shows it: ${copy}`);
+      await add('The next write.');
+      await done(changeBack(SHOP, id, { rev: entryOf(id).rev }));
+      const { lines, left } = readList(SHOP);
+      assert.deepEqual([...lines, ...left].map(({ text }) => text).sort(), [MINE, copy, 'The next write.'].sort());
+    }
+  }
+}
+
+test('a line of the user never disappears unseen: not when two processes write at once, not through an agent, a late button, a write cut off halfway or a broken file', async (t) => {
+  await checkRows([
+    { name: 'two processes at once', check: twoProcessesAtOnce },
+    ...AGENTS.map((row) => ({ name: row.name, check: () => comesBackAndStays(row) })),
+    { name: 'a late button', check: aLateButtonTakesNothing },
+    { name: 'a write cut off halfway', check: aWriteCutOffHalfwayTakesNothing },
+    { name: 'a broken file', check: aFileThatCannotBeReadIsNoEmptyOne },
+    { name: 'a new text of nothing but dashes', check: aNewTextOfNothingButDashesTakesNothing },
+    { name: 'a mark that stands twice', check: aMarkThatStandsTwiceHidesNothing },
+    { name: 'Undo in a file longer than the list', check: undoGivesTheLineBackInAFileLongerThanTheList },
+  ].map(({ name, check }) => ({ name, run: async () => { emptyList(); await check(t); } })));
 });
-
-test('writers refuse a scope dir whose realpath leaves the store root (EESCAPE); nothing lands at the link target', async () => {
-  const r = await root();
-  const outside = tmpDir('worca-mem-outside-');
-  roots.push(outside);
-  await mkdir(join(r, 'projects'), { recursive: true });
-  await symlink(outside, join(r, 'projects', 'evil-00000001'), process.platform === 'win32' ? 'junction' : 'dir');
-  const scope = projectScope('evil-00000001');
-  await assert.rejects(() => writeMemory(r, scope, 'x', 'X.\n', { source: 'user', now: NOW }), (e) => e.code === 'EESCAPE');
-  assert.deepEqual(await readdir(outside), [], 'no temp file, no target file at the link target');
-  await writeFile(join(outside, 'x.md'), 'planted\n');
-  await assert.rejects(() => removeMemory(r, scope, 'x', { source: 'user', now: NOW }), (e) => e.code === 'EESCAPE');
-  assert.ok(existsSync(join(outside, 'x.md')), 'removeMemory never unlinked through the link');
-  const snapDir = join(r, '.history', 'projects', 'evil-00000001', '20260909-100000-user');
-  await mkdir(snapDir, { recursive: true });
-  await writeFile(join(snapDir, 'x.md'), 'snap\n');
-  await assert.rejects(() => restoreSnapshot(r, scope, '20260909-100000-user', { source: 'user', now: NOW }), (e) => e.code === 'EESCAPE');
-  assert.equal(await readFile(join(outside, 'x.md'), 'utf8'), 'planted\n', 'the link target was not restored over');
-  assert.equal((await listSnapshots(r, scope)).length, 1, 'the guard runs BEFORE the pre-restore snapshot: nothing was copied OUT of the link target either');
-  const ok = await writeMemory(r, GLOBAL_SCOPE, 'fine', 'F.\n', { source: 'user', now: NOW });
-  assert.equal(ok.created, true);
-});
-
-test('writeMemory / removeMemory expectHash: a compare-and-swap checked after the snapshot — an edit landed meanwhile is ESTALE and stays', async () => {
-  const r = await root();
-  const scope = projectScope('demo-00000002');
-  await writeMemory(r, scope, 'cas', 'v1\n', { source: 'user', now: NOW, caps: CAPS });
-  const read = await readMemory(r, scope, 'cas');
-  const edit = () => writeMemory(r, scope, 'cas', 'their edit\n', { source: 'user', now: NOW, caps: CAPS, snapshot: false });
-  await assert.rejects(writeMemory(r, scope, 'cas', 'follow\n', { source: 'team', now: NOW, caps: CAPS, snapshot: edit, expectHash: hashText(read.text) }), { code: 'ESTALE' });
-  assert.match((await readMemory(r, scope, 'cas')).body, /their edit/);
-  const cur = await readMemory(r, scope, 'cas');
-  await assert.rejects(removeMemory(r, scope, 'cas', { source: 'team', now: NOW, snapshot: edit, expectHash: hashText(read.text) }), { code: 'ESTALE' });
-  assert.ok(await readMemory(r, scope, 'cas'), 'the removal left the edit alone');
-  assert.equal((await writeMemory(r, scope, 'cas', 'follow\n', { source: 'team', now: NOW, caps: CAPS, snapshot: false, expectHash: hashText(cur.text) })).changed, true, 'unchanged: written');
-  const now = await readMemory(r, scope, 'cas');
-  assert.equal(await removeMemory(r, scope, 'cas', { source: 'team', now: NOW, snapshot: false, expectHash: hashText(now.text) }), true);
-});
-
-import { tmpDir } from './helpers/tmp.mjs';
-

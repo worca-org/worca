@@ -156,7 +156,7 @@ taken too it is skipped). In a pipeline, a deny rule on `mcp__linear__…` reach
   its members) resolves to, plus its policy's Team set (for a workspace run, the workspace policy's
   only). New run › Advanced › **Sets**
   lets you switch memberships off for one run (schedules keep the choice); skipped memberships show
-  their reason. Workspace scans and memory defragment runs get none. A workspace attaches no sets of its
+  their reason. Workspace scans and Hindsight scans get none. A workspace attaches no sets of its
   own: its Overview lists what its runs get, each row with the member project that brings it.
 - **Chat:** General plus the sets of every project in play; the chat's project or workspace (a
   workspace brings its members) and **every project the chat has a worktree on**; and the Team set of

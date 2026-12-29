@@ -1,6 +1,6 @@
 import { join, dirname, relative, basename, isAbsolute, resolve as resolvePath } from 'node:path';
 import { mkdirSync, existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 
 import {
   runClaude, MOCK_WRITER_ROLES, MOCK_ROLE_CLARIFY, MOCK_ROLE_DECOMPOSER,
@@ -16,7 +16,7 @@ import { normalizeClarifyAnswer, answerSourceOf } from '../run-text.mjs';
 import {
   taskHeader, buildSystemPrompt, resolveAgentBody, mockMarkers, runOpts,
   fanOutDirective, ctxParentModel, ctxFanOut, ctxSubagentModel, ctxSubagentEffort, ctxEndpointRouted, workspaceFanOutDirective, workspaceDiffInstruction,
-  renderAnswers, siblingsBlock, diffInstruction, READ_WRITE_TOOLS, IMPLEMENTER_TOOLS, MEMORY_TOOLS,
+  renderAnswers, siblingsBlock, diffInstruction, READ_WRITE_TOOLS, IMPLEMENTER_TOOLS,
   askFormsBlock,
 } from '../phases.mjs';
 import { SUBAGENT_MODELS } from '../model-env.mjs';
@@ -28,7 +28,6 @@ import { requirementConcernBlock } from '../../shared/review/plan-concern.mjs';
 import { criterionIds } from '../../shared/review/coverage.mjs';
 import { runScriptExecution } from './script-runner.mjs';
 import { applyLockdown, applyOutputsGuard, lockdownFor, writesOutputsNode, OUTPUTS_WRITER_TOOLS } from './agent-lockdown.mjs';
-import { readOnlyMemoryBlock } from '../memory-store.mjs';
 import { worcaHome } from '../projects.mjs';
 import { cleanText } from '../../shared/graph/assemble.mjs';
 import { BUSY_PROBE_MS, treeBusy, watchSpawns } from '../agent-tree.mjs';
@@ -374,7 +373,7 @@ function markersFor({ role, ordinal, runCtx, outputs, verdict, bindings, ports, 
   } else {
     const paths = [...new Set(Object.values(outputs).map((o) => o?.path).filter(Boolean))];
     markers.MOCK_OUT = paths[0];
-    if (role === 'generic-producer') markers.MOCK_OUTS = paths.slice(1).join('|');
+    if (role === 'generic-producer' || role === 'hindsight') markers.MOCK_OUTS = paths.slice(1).join('|');
   }
   if (verdict?.path) markers.MOCK_JSON = verdict.path;
   const primaryIn = (ports?.inputs || [])
@@ -474,7 +473,6 @@ export function toolsForMeta(meta) {
   if (lock) return [...lock.tools];
   if (meta?.writes === 'outputs') return [...OUTPUTS_WRITER_TOOLS];
   if (meta?.sideEffect === 'code') return IMPLEMENTER_TOOLS;
-  if (meta?.sideEffect === 'memory') return MEMORY_TOOLS;
   return READ_WRITE_TOOLS;
 }
 
@@ -501,9 +499,8 @@ async function prepare(ctx) {
     console.warn(`[executor] node "${node?.id}": no agent .md body resolved, running with an empty system prompt`);
   }
   const outputsOnly = writesOutputsNode({ key: node?.key, meta });
-  const memoryBlock = outputsOnly ? readOnlyMemoryBlock(ctx.memoryBlock) : ctx.memoryBlock;
-  const systemPrompt = buildSystemPrompt(ctx.toolInstruction, withCommentRule(body, meta), role, ctx.workspace, memoryBlock);
-  const full = { ...ctx, ports, meta, outputs, verdict, expandsPort, mockRole, priorAnswers, ...(outputsOnly ? { memoryBlock, noShell: true } : {}) };
+  const systemPrompt = buildSystemPrompt(ctx.toolInstruction, withCommentRule(body, meta), role, ctx.workspace, ctx.memoryBlock);
+  const full = { ...ctx, ports, meta, outputs, verdict, expandsPort, mockRole, priorAnswers, ...(outputsOnly ? { noShell: true } : {}) };
   const prompt = buildAgentPrompt(full);
   const allowedTools = toolsForMeta(meta);
   const storedPin = ctxSubagentModel(ctx);
@@ -525,7 +522,8 @@ export function memberInfo(full) {
 }
 
 async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
-  const opts = applyOutputsGuard(applyLockdown(runOpts(full, { role, prompt, systemPrompt, allowedTools }), full, { worcaHome: lockdownFor(full?.meta?.key) ? worcaHome() : null }), full);
+  const plain = runOpts(full, { role, prompt, systemPrompt, allowedTools });
+  const opts = applyOutputsGuard(applyLockdown(plain, full, { worcaHome: lockdownFor(full?.meta?.key) ? worcaHome() : null }), full);
   let sessionId = null;
   let sawInit = false;
   const said = [];
@@ -577,6 +575,7 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
     limit.stop();
     const { notable: outside, expected: outsideExpected } = scope.result({ sessionId });
     if (outside.length && typeof inner === 'function') { try { inner({ type: 'scope', paths: outside }); } catch {} }
+    if (opts.mcpConfigPath && opts.mcpConfigPath !== plain.mcpConfigPath) await rm(opts.mcpConfigPath, { force: true }).catch(() => {});
     await writeExecManifest(full, { opts, prompt, systemPrompt, sessionId, initModel, startedAt, outcome, error: failure, outside, outsideExpected });
   }
 }

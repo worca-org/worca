@@ -1,4 +1,6 @@
+import { HINDSIGHT_LIST_TEXT, SCAN_DEFAULT, SCAN_SIZES, SCAN_WORDS, isScanSize } from '../../../src/shared/hindsight.mjs';
 import { normalizeRule, previewOccurrences, zonedToUtc, zonedParts, localDate, isValidTimeZone } from '../../../src/shared/schedule/recurrence.mjs';
+import { DEFAULT_WORKFLOW_ID } from '../../../src/shared/workflow-capabilities.mjs';
 import { guardModal } from '../modal-guard.mjs';
 import { layoutDialog } from '../dialog-layout.mjs';
 import { icon } from '../icons.mjs';
@@ -41,6 +43,15 @@ function selectEl(id, options, value, label) {
 const wrap = (sel) => h('div', { class: 'select-wrap' }, sel);
 const field = (id, label, ...control) => h('div', { class: 'field field-compact' }, h('label', { for: id, text: label }), ...control);
 
+export function paintScanSizes(seg, picked) {
+  if (!seg.children.length) seg.append(...SCAN_SIZES.map((size) => h('button', { type: 'button', text: String(size) })));
+  for (const button of seg.children) {
+    const on = Number(button.textContent) === picked;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-pressed', String(on));
+  }
+}
+
 function hhmm(s) {
   const m = HHMM.exec(String(s || '').trim());
   if (!m || +m[1] > 23 || +m[2] > 59) return null;
@@ -55,7 +66,7 @@ export function closeScheduleDialog() {
 
 export function openScheduleDialog({
   mode = 'new', heading = '', confirmLabel = '', task = '', targets = [], target = null, targetLabel = '',
-  workflows = [], workflowId = null, memoryScope = 'global', initial = null, defaults = null, loadOptions = null, gitOn = false,
+  workflows = [], workflowId = null, scanRuns = null, loadScanSize = null, initial = null, defaults = null, loadOptions = null, gitOn = false,
   sync = null, warning = '', submit = null, now = Date.now, tz: tzOpt = '',
 } = {}) {
   closeScheduleDialog();
@@ -90,7 +101,7 @@ export function openScheduleDialog({
       task: String(task || ''),
       target: targetList.some((t) => t.value === target) ? target : (targetList[0]?.value ?? ''),
       workflowId: workflowList.some((w) => w.id === workflowId) ? workflowId : (workflowList[0]?.id ?? null),
-      scope: memoryScope === 'project' ? 'project' : 'global',
+      scanRuns: scanRuns ?? SCAN_DEFAULT,
       quick: startOk ? (picks.find((p) => p.at === startMs)?.id ?? null) : seed?.id ?? null,
       ...(startOk ? partsOf(startMs) : seed ? partsOf(seed.at) : { date: '', time: '' }),
       at: at0,
@@ -121,8 +132,9 @@ export function openScheduleDialog({
     const targetKey = () => (isNew ? st.target : '');
     const keptFor = targetKey();
     const targetObj = () => (isNew ? targetList.find((t) => t.value === st.target) || null : null);
-    const scoped = () => !!workflowList.find((w) => w.id === st.workflowId)?.memoryScope;
-    const canBranch = () => showBranch && !scoped() && !targetObj()?.folder;
+    const onWorkspace = () => targetObj()?.kind === 'workspace';
+    const scans = () => (isNew ? !!workflowList.find((w) => w.id === st.workflowId)?.scansRuns : isEdit && scanRuns != null);
+    const canBranch = () => showBranch && !scans() && !targetObj()?.folder;
     let seq = 0;
     let closed = false;
 
@@ -132,7 +144,11 @@ export function openScheduleDialog({
     let num = 0;
     const stepHead = (id, words) => h('h2', { id, class: 'sx-ns-step' }, h('span', { class: 'sx-ns-num', 'aria-hidden': 'true', text: String(++num) }), words);
     let taskIn = null; let projectSel = null; let workflowSel = null; let whatSec = null;
-    let scopeRow = null; let scopeBox = null; let scopeHint = null;
+    const scanSeg = h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'sx-ns-scan-lab' });
+    const scanRow = h('div', { class: 'sx-ns-scan', hidden: true },
+      h('span', { id: 'sx-ns-scan-lab', class: 'sx-ns-scan-lab', text: 'Runs to scan' }), scanSeg,
+      h('p', { class: 'sx-ns-hint', text: HINDSIGHT_LIST_TEXT }));
+    const scanOff = h('p', { class: 'sx-ns-hint sx-ns-scan-off', role: 'status', hidden: true, text: SCAN_WORDS.NO_PROJECT });
     if (isNew) {
       taskIn = h('textarea', { id: 'sx-ns-task', class: 'textarea textarea-lg sx-ns-task', 'aria-labelledby': 'sx-ns-q-what', rows: '3' });
       taskIn.value = st.task;
@@ -145,23 +161,17 @@ export function openScheduleDialog({
       }
       projectSel.value = st.target;
       workflowSel = h('select', { id: 'sx-ns-workflow', class: 'select' });
-      for (const w of workflowList) workflowSel.append(h('option', { value: w.id, text: w.label, disabled: !!w.disabled }));
+      for (const w of workflowList) workflowSel.append(h('option', { value: w.id, text: w.label }));
       if (st.workflowId != null) workflowSel.value = st.workflowId;
-      scopeBox = h('div', { class: 'sx-ns-scopes', role: 'group', 'aria-labelledby': 'sx-ns-scope-lab' },
-        [['global', 'Global'], ['project', 'This project']].map(([key, label]) =>
-          h('button', { type: 'button', class: 'filter-chip filter-chip-pill sx-ns-chip', 'aria-pressed': 'false', 'data-scope': key, text: label })));
-      scopeHint = h('p', { class: 'sx-ns-hint sx-ns-scope-hint' });
-      scopeRow = h('div', { class: 'sx-ns-scope', hidden: true },
-        h('span', { id: 'sx-ns-scope-lab', class: 'sx-ns-scope-lab', text: 'Memory' }), scopeBox, scopeHint);
       whatSec = h('section', { class: 'sx-ns-sec' }, stepHead('sx-ns-q-what', 'What should run?'), taskIn,
         h('div', { class: 'sx-ns-pick' },
           h('label', { class: 'sx-ns-lab' }, 'Project', wrap(projectSel)),
           h('label', { class: 'sx-ns-lab' }, 'Workflow', wrap(workflowSel))),
-        scopeRow);
+        scanOff, scanRow);
     } else if (isEdit) {
       whatSec = h('section', { class: 'sx-ns-sec' }, stepHead('sx-ns-q-what', 'What should run?'),
         h('p', { class: 'sx-ns-task-text', text: st.task }),
-        targetLabel ? h('p', { class: 'sx-ns-hint', text: targetLabel }) : null);
+        targetLabel ? h('p', { class: 'sx-ns-hint', text: targetLabel }) : null, scanRow);
     }
 
     const presetBox = h('div', { class: 'sx-ns-presets', role: 'group', 'aria-label': 'When' },
@@ -373,16 +383,41 @@ export function openScheduleDialog({
       }
     }
 
+    let scannedTarget = null; let scanSizeRead = null; let scanSeq = 0;
+    function pickScanRuns(size) {
+      scanSeq++;
+      scanSizeRead = null;
+      st.scanRuns = size;
+    }
+    function readScanSize() {
+      const project = scans() ? targetObj() : null;
+      if (project === scannedTarget) return;
+      scannedTarget = project;
+      pickScanRuns(SCAN_DEFAULT);
+      if (!project || typeof loadScanSize !== 'function') return;
+      const my = scanSeq;
+      scanSizeRead = Promise.resolve(project).then(loadScanSize).then((size) => {
+        if (closed || my !== scanSeq || !isScanSize(size)) return;
+        st.scanRuns = size;
+        guard.fill(paint);
+      }, () => {});
+    }
+    function settleScan() {
+      for (const w of workflowList) {
+        if (!w.scansRuns) continue;
+        const o = [...workflowSel.options].find((x) => x.value === w.id);
+        o.disabled = onWorkspace();
+        o.title = onWorkspace() ? SCAN_WORDS.NO_PROJECT : HINDSIGHT_LIST_TEXT;
+      }
+      const left = onWorkspace() && scans();
+      if (left) { st.workflowId = DEFAULT_WORKFLOW_ID; workflowSel.value = DEFAULT_WORKFLOW_ID; }
+      if (left || !onWorkspace()) scanOff.hidden = !left;
+    }
+
     function paintWhat() {
-      if (!isNew) return;
-      const on = scoped();
-      taskIn.hidden = on;
-      scopeRow.hidden = !on;
-      for (const b of scopeBox.querySelectorAll('[data-scope]')) b.setAttribute('aria-pressed', String(b.dataset.scope === st.scope));
-      const t = targetObj();
-      const label = t && t.kind !== 'workspace' ? t.label : '';
-      scopeHint.textContent = !label ? '' : st.scope === 'project' ? `Defragments the memory of ${label}.`
-        : `Defragments global memory; it runs on ${label}.`;
+      if (isNew) { settleScan(); readScanSize(); taskIn.hidden = scans(); }
+      scanRow.hidden = !scans();
+      paintScanSizes(scanSeg, st.scanRuns);
       if (branchLab) branchLab.hidden = !canBranch();
     }
 
@@ -489,10 +524,10 @@ export function openScheduleDialog({
     });
     if (taskIn) taskIn.addEventListener('input', () => { st.task = taskIn.value; update(); });
     if (projectSel) projectSel.addEventListener('change', () => { st.target = projectSel.value; update(); });
-    if (workflowSel) workflowSel.addEventListener('change', () => { st.workflowId = workflowSel.value; update(); });
-    if (scopeBox) scopeBox.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-scope]');
-      if (b) { st.scope = b.dataset.scope; update(); }
+    if (workflowSel) workflowSel.addEventListener('change', () => { st.workflowId = workflowSel.value; scanOff.hidden = true; update(); });
+    scanSeg.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (b) { pickScanRuns(Number(b.textContent)); update(); }
     });
     optsBox.addEventListener('change', (e) => {
       const lab = e.target.closest('.sx-ns-opt');
@@ -524,9 +559,8 @@ export function openScheduleDialog({
     });
 
     function refusal() {
-      if (isNew && !scoped() && !st.task.trim()) return 'Describe what should run.';
+      if (isNew && !scans() && !st.task.trim()) return 'Describe what should run.';
       if (isNew && !targetObj()) return 'Schedules run in a project. Add one on the Projects page first.';
-      if (isNew && scoped() && targetObj()?.kind === 'workspace') return 'A memory defragment runs in one project. Pick a project.';
       if (st.preset === 'once') {
         const ms = onceInstant();
         if (ms == null) return 'Pick a date and a time.';
@@ -557,11 +591,11 @@ export function openScheduleDialog({
       if (chosen) out.sync = chosen;
       if (isNew) {
         const t = targetObj();
-        out.task = scoped() ? '' : st.task.trim();
+        out.task = scans() ? '' : st.task.trim();
         out.target = t.kind === 'workspace' ? { kind: 'workspace', workspaceId: t.workspaceId } : { kind: 'project', projectDir: t.projectDir };
         out.workflowId = st.workflowId;
-        if (scoped()) out.memoryScope = st.scope;
       }
+      if (scans()) out.scanRuns = st.scanRuns;
       return out;
     }
     okBtn.addEventListener('click', async (e) => {
@@ -573,6 +607,10 @@ export function openScheduleDialog({
       st.busy = true; st.err = '';
       paint();
       let answer;
+      if (scanSizeRead) {
+        await scanSizeRead;
+        result.scanRuns = st.scanRuns;
+      }
       try { answer = await submit(result); } catch { answer = null; }
       if (closed) return;
       st.busy = false;
@@ -605,7 +643,7 @@ export function openScheduleDialog({
     const subAtOpen = st.sub;
     guard = guardModal(modal, { kind: 'form', close: () => finish(null), busy: () => st.busy,
       isDirty: () => guard.changed() || (isRepeat() && st.sub !== subAtOpen) }).opened();
-    ((taskIn && !taskIn.hidden ? taskIn : null) || scopeRow?.querySelector('[aria-pressed="true"]')
+    ((taskIn && !taskIn.hidden ? taskIn : null) || (scanRow.hidden ? null : scanSeg.querySelector('[aria-pressed="true"]'))
       || presetBox.querySelector('[aria-pressed="true"]'))?.focus();
   });
 }

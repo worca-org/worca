@@ -40,6 +40,6 @@ export const CAPABILITY_FALLBACKS = Object.freeze({
   skills: 'no Skill tool over .claude/skills; skills are not injected',
   mcpTools: 'no MCP servers are attached (a node that needs MCP tools is refused)',
   permissionRules: 'guardrail allow/deny rules and the host-guard hook cannot be enforced (the host-guard preamble still is)',
-  subagentSystemPrompt: 'the memory block reaches the main agent only; sub-agents get none',
+  subagentSystemPrompt: 'the lines of the memory reach the main agent only; sub-agents get none',
   turnBudget: "no harness-native turn or spend cap; worca's own caps still apply",
 });

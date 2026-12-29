@@ -21,7 +21,7 @@ A review runs on code someone else wrote, and a checkout can commit its own Clau
 **What it loads and what it does not**
 
 - Not loaded: `.claude/settings.json`, `.claude/settings.local.json`, the servers in `.mcp.json`, `.claude/agents`, `.claude/commands` and the checkout's skills.
-- Still applied: Worca's own inline `--settings` (the host guard, the guardrail rules and the memory-usage hook).
+- Still applied: Worca's own inline `--settings` (the host guard and the guardrail rules).
 - The agent gets no `Skill` tool and no `--plugin-dir`.
 
 **How to turn it on**
@@ -72,7 +72,7 @@ the checkout, and quote it in an issue. It can write where the run's permission 
 agent is offered `Read`, `Grep`, `Glob`, `Write` and `Edit` only, and the hook refuses any `Bash`, `Skill`, `WebFetch`
 or MCP call.
 
-**What the checkout's own instructions become.** Measured against the real CLI: a checkout's `CLAUDE.md`, its `.claude/rules` and its skills are not read at all. The agent works without the project's instructions, so anything it must know has to be in the prompt. Worca's own memory rules, delivered as project rules, follow the same row: they are not read either.
+**What the checkout's own instructions become.** Measured against the real CLI: a checkout's `CLAUDE.md`, its `.claude/rules` and its skills are not read at all. The agent works without the project's instructions, so anything it must know has to be in the prompt. Worca's own [memory](memory.md) stays out too: an agent that writes only its outputs gets no lines of it and corrects none.
 
 **Limit.** The mode does not stop an agent's own tools (Bash) from running the checkout's code. That is decided by the reviewer agents' tool lists and, under the Confined set, by the read scope, which leaves `Bash` out.
 

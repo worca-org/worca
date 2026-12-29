@@ -12,7 +12,7 @@ export { AskFileError, ASK_FILE_LIMITS, createAskFileReader } from './file-reade
 const THREAD_RE = /^ask_[0-9a-f]{8}$/;
 const MESSAGE_RE = /^askm_[0-9a-f]{8}$/;
 const DESIGN_OUTSIDE = "outside this chat's files";
-const SKILLS_OUTSIDE = "outside this chat's worktrees, attachments and memory and this turn's skills";
+const SKILLS_OUTSIDE = "outside this chat's worktrees and attachments and this turn's skills";
 
 const normalAbs = (p) => typeof p === 'string' && isAbsolute(p) && resolve(p) === p;
 
@@ -32,7 +32,7 @@ function designRootsOf(home, design) {
 
 export function askFileRoots({ home = worcaHome(), threadId, skillRoot = null, design = null } = {}) {
   if (typeof threadId !== 'string' || !THREAD_RE.test(threadId)) return [];
-  const roots = [...designRootsOf(home, design), join(home, 'ask', threadId, 'wt'), join(home, 'ask', threadId, 'att'), join(home, 'ask', 'memory')];
+  const roots = [...designRootsOf(home, design), join(home, 'ask', threadId, 'wt'), join(home, 'ask', threadId, 'att')];
   if (typeof skillRoot === 'string' && isAbsolute(skillRoot) && resolve(skillRoot) === skillRoot
     && dirname(skillRoot) === join(home, 'ask', threadId, 'skills') && MESSAGE_RE.test(basename(skillRoot))) roots.push(skillRoot);
   return roots;

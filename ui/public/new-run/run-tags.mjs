@@ -1,5 +1,6 @@
 import { formatTag, normaliseTags } from '../../../src/shared/run-tags.mjs';
 import { splitByDimensions, tagsProblemText } from '../../../src/shared/tag-dimensions.mjs';
+import { capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
 import { failedTitle } from '../action-errors.mjs';
 import { safeJson } from '../http.mjs';
 import { createDimensionSlots, createTagInput, fetchTagVocabulary } from '../tag-input.mjs';
@@ -15,11 +16,15 @@ export function createRunTags({ deps, form }) {
 
   let runTagDims = createDimensionSlots(document, []);
 
+  const tagsAreAsked = () => !!state.tagDims?.enforce && !capabilitiesOf(state.workflowId).scansRuns;
+
   function runTagGate() {
-    if (!state.tagDims?.enforce) return null;
+    if (!tagsAreAsked()) return null;
     return tagsProblemText(state.tagDims.dims, normaliseTags([...runTagInput.get(), ...runTagDims.get()]).tags);
   }
   function paintRunTagDimsWarn(reason = null) {
+    const opt = document.querySelector('.run-tags-field .opt');
+    if (opt) opt.textContent = tagsAreAsked() && state.tagDims.dims.some((d) => d.required) ? '· a value for each required key' : '(optional)';
     const warn = document.getElementById('runTagDimsWarn');
     if (!warn) return;
     const gate = reason || runTagGate();
@@ -39,8 +44,6 @@ export function createRunTags({ deps, form }) {
     runTagDims = next;
     const host = document.getElementById('runTagDimsField');
     if (host) host.hidden = !dims.length;
-    const opt = document.querySelector('.run-tags-field .opt');
-    if (opt) opt.textContent = state.tagDims.enforce && dims.some((d) => d.required) ? '· a value for each required key' : '(optional)';
     paintRunTagDimsWarn();
   }
 

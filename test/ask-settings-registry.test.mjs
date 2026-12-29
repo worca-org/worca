@@ -52,7 +52,7 @@ test('list_settings rows: user scope lists the Settings page, never a secret, a 
   const { reg } = setup();
   const out = await reg.list({ scope: 'user' });
   const ids = out.settings.map((r) => r.id);
-  for (const id of ['theme', 'uiLevel', 'pipelineCostLimitUsd', 'sync.beforeRun', 'schedule.graceMin', 'chat.notify.done', 'askMaxTurns', 'models.claude.ask', 'models.claude.memoryDefrag', 'run.engine', 'models.claude.steps.planner', 'workspaceScan.scanEffort', 'updateCheck']) assert.ok(ids.includes(id), id);
+  for (const id of ['theme', 'uiLevel', 'pipelineCostLimitUsd', 'sync.beforeRun', 'schedule.graceMin', 'chat.notify.done', 'askMaxTurns', 'models.claude.ask', 'run.engine', 'models.claude.steps.planner', 'workspaceScan.scanEffort', 'updateCheck']) assert.ok(ids.includes(id), id);
   for (const id of ids) assert.ok(!/^(root|projectsRoot|actions|askWeb|chat\.scriptTools|chat\.channels|nightMode|providers|speech)(\.|$)/.test(id), `never listed: ${id}`);
   assert.ok((await reg.list({ scope: 'user', query: 'sync.' })).settings.every((r) => r.id.startsWith('sync.')));
 });

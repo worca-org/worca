@@ -161,21 +161,3 @@ export function claimForAgent(dir, id, { uid = process.getuid?.() ?? null, mode 
   const pfd = openOwn(dirname(resolve(dir)), constants.O_RDONLY | constants.O_DIRECTORY, uid);
   try { fchmodSync(pfd, (fstatSync(pfd).mode & 0o7777) | 0o1000); } finally { closeSync(pfd); }
 }
-
-export function readOnlyForAgents(root) {
-  const walk = (p) => {
-    let fd;
-    try { fd = openSync(p, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return; }
-    let isDir = false;
-    try {
-      const st = fstatSync(fd);
-      isDir = st.isDirectory();
-      if (st.mode & 0o022) fchmodSync(fd, st.mode & 0o7777 & ~0o022);
-    } catch {} finally { closeSync(fd); }
-    if (!isDir) return;
-    let names = [];
-    try { names = readdirSync(p); } catch {}
-    for (const n of names) walk(join(p, n));
-  };
-  walk(root);
-}

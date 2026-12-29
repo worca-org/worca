@@ -8,6 +8,7 @@ import * as m_history from './history/index.mjs';
 import * as m_images from './images/index.mjs';
 import * as m_marketplace from './marketplace/index.mjs';
 import * as m_mcp_servers from './mcp-servers/index.mjs';
+import * as m_memory from './memory/index.mjs';
 import * as m_models from './models/index.mjs';
 import * as m_network_proxy from './network-proxy/index.mjs';
 import * as m_new_run from './new-run/index.mjs';
@@ -31,7 +32,7 @@ import * as m_workflows from './workflows/index.mjs';
 import * as m_workspace_map from './workspace-map/index.mjs';
 export const ROUTE_SEGMENTS = Object.freeze([
   Object.freeze([...m_runs.SEGMENTS[0], ...m_mcp_servers.SEGMENTS[0], ...m_scheduled_runs.SEGMENTS[0], ...m_settings.SEGMENTS[0], ...m_new_run.SEGMENTS[0], ...m_history.SEGMENTS[0], ...m_statistics.SEGMENTS[0], ...m_projects.SEGMENTS[0], ...m_team_metrics.SEGMENTS[0], ...m_workspace_map.SEGMENTS[0], ...m_team_policy.SEGMENTS[0]]),
-  Object.freeze([...m_workspace_map.SEGMENTS[1], ...m_chat.SEGMENTS[1], ...m_marketplace.SEGMENTS[1], ...m_runs.SEGMENTS[1], ...m_git_automations.SEGMENTS[1], ...m_tool_panel.SEGMENTS[1], ...m_terminal.SEGMENTS[1], ...m_projects.SEGMENTS[1], ...m_actions.SEGMENTS[1], ...m_browser_extension.SEGMENTS[1], ...m_history.SEGMENTS[1], ...m_shell.SEGMENTS[1], ...m_settings.SEGMENTS[1], ...m_images.SEGMENTS[1], ...m_sound.SEGMENTS[1], ...m_models.SEGMENTS[1], ...m_feature_flags.SEGMENTS[1], ...m_speech.SEGMENTS[1], ...m_workflows.SEGMENTS[1], ...m_network_proxy.SEGMENTS[1], ...m_setup_assistant.SEGMENTS[1], ...m_run_presets.SEGMENTS[1], ...m_guardrails.SEGMENTS[1], ...m_scripts.SEGMENTS[1]]),
+  Object.freeze([...m_workspace_map.SEGMENTS[1], ...m_chat.SEGMENTS[1], ...m_marketplace.SEGMENTS[1], ...m_runs.SEGMENTS[1], ...m_git_automations.SEGMENTS[1], ...m_tool_panel.SEGMENTS[1], ...m_terminal.SEGMENTS[1], ...m_projects.SEGMENTS[1], ...m_actions.SEGMENTS[1], ...m_browser_extension.SEGMENTS[1], ...m_history.SEGMENTS[1], ...m_shell.SEGMENTS[1], ...m_settings.SEGMENTS[1], ...m_images.SEGMENTS[1], ...m_sound.SEGMENTS[1], ...m_memory.SEGMENTS[1], ...m_models.SEGMENTS[1], ...m_feature_flags.SEGMENTS[1], ...m_speech.SEGMENTS[1], ...m_workflows.SEGMENTS[1], ...m_network_proxy.SEGMENTS[1], ...m_setup_assistant.SEGMENTS[1], ...m_run_presets.SEGMENTS[1], ...m_guardrails.SEGMENTS[1], ...m_scripts.SEGMENTS[1]]),
   Object.freeze([]),
   Object.freeze([...m_mcp_servers.SEGMENTS[3]]),
   Object.freeze([...m_skills.SEGMENTS[4], ...m_new_run.SEGMENTS[4], ...m_runs.SEGMENTS[4], ...m_chat.SEGMENTS[4]]),

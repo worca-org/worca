@@ -1,12 +1,13 @@
 import { PORT_ID_RE, KINDS, KEYED_KINDS, NODE_ID_RE, LIMITS, PARAMS_PORT, SESSION_ID_RE, SESSION_MODES, SESSION_LABEL_MAX,
   SESSION_SETTING_KEYS, MAX_SESSION_MEMBERS, SESSION_MIN_MEMBERS } from './constants.mjs';
-import { portsOf, findPort, resolveOrOutType, EXTRA_INPUTS_MAX } from './ports.mjs';
+import { portsFnFor, portsOf, findPort, resolveOrOutType, EXTRA_INPUTS_MAX } from './ports.mjs';
 import { classifyLoops } from './loops.mjs';
 import { sessionsOf, consecutiveIssue } from './sessions.mjs';
 import { roleReviewOf, roleReviewIssues } from './role-review-step.mjs';
 import { lintShell } from '../shell-lint.mjs';
 import { MODEL_ENGINE_NAMES } from '../engine-switch.mjs';
 import { paramValueError, effectiveScriptParams, mockErrors, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, pythonMissingSentence, wirableParams, WIRABLE_PARAM_TYPES } from './script-meta.mjs';
+import { GONE_AGENT_KEY, goneStepText } from '../workflow-capabilities.mjs';
 import { isObj } from '../is.mjs';
 
 const ARITY_SET = new Set(['and', 'or', 'combine']);
@@ -55,6 +56,17 @@ export function formatIssue(issue) {
   return `${issue?.code || '?'}: ${issue?.message || ''}${where}`;
 }
 
+export const blocksSaving = (issue) => issue?.gone !== true;
+
+const GONE_STEP_PORTS = portsFnFor({ [GONE_AGENT_KEY]: { inputs: [{ id: 'task', type: 'md' }], outputs: [{ id: 'report', type: 'md' }, { id: 'done', type: 'void' }] } });
+
+function withGonePorts(portsFn) {
+  return (node) => {
+    const gone = node?.kind === 'agent' && goneStepText(node.key) && !portsOf(portsFn, node).known;
+    return gone ? { ...GONE_STEP_PORTS(node), known: false } : portsFn(node);
+  };
+}
+
 function limitIssue(template, limits) {
   const n = Array.isArray(template?.nodes) ? template.nodes.length : 0;
   const w = Array.isArray(template?.wires) ? template.wires.length : 0;
@@ -63,7 +75,8 @@ function limitIssue(template, limits) {
   return null;
 }
 
-function buildContext(template, portsFn, limits) {
+function buildContext(template, readPorts, limits) {
+  const portsFn = withGonePorts(readPorts);
   const nodes = (Array.isArray(template?.nodes) ? template.nodes : []).filter(isObj);
   const wires = (Array.isArray(template?.wires) ? template.wires : []).filter(isObj);
   const nodeById = new Map();
@@ -160,7 +173,9 @@ export const RULES = [
       if (!KEYED_KINDS.includes(n.kind) || !n.key) continue;
       const p = portsFor(n.id);
       const what = n.kind;
-      if (!p.known) add(`unknown ${what} "${n.key}"; no such key in the registry`, { nodeId: n.id });
+      const gone = !p.known && what === 'agent' ? goneStepText(n.key) : null;
+      if (gone) add(gone, { nodeId: n.id, gone: true });
+      else if (!p.known) add(`unknown ${what} "${n.key}"; no such key in the registry`, { nodeId: n.id });
       else if (!p.ported && p.meta?.configPortsMissing) {
         add(`script "${n.key}" takes its ports per card; add them in the inspector`, { nodeId: n.id, incomplete: true });
       } else if (!p.ported && p.meta?.configPortsInvalid) {

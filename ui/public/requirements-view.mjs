@@ -35,7 +35,7 @@ const FILTERS = Object.freeze([
 const NOTE_CLAMP = 200;
 const FOLDED = ['flow', 'edgeCases', 'rules', 'outOfScope'];
 const KEYS = ['A', 'B', 'C', 'D'];
-const forBuilds = (id) => { const { decidesTopology, takesMemoryScope } = capabilitiesOf(id); return !decidesTopology && !takesMemoryScope; };
+const forBuilds = (id) => { const { decidesTopology, scansRuns } = capabilitiesOf(id); return !decidesTopology && !scansRuns; };
 const ITEM_MAX = 10000;
 
 export { age, sizeLabel as sizeText, uploadBatches };

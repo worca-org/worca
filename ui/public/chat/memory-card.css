@@ -1,0 +1,8 @@
+.ask-memory{display:flex;gap:12px;min-width:0;font-size:var(--fs-body);line-height:var(--lh-body);}
+.ask-memory > .status-dot{margin-top:calc((1lh - 8px) / 2);}
+.ask-memory-body{display:grid;flex:1 1 auto;gap:8px;min-width:0;}
+.ask-memory-title,.ask-memory-line,.ask-memory-quiet,.ask-memory-row{min-width:0;overflow-wrap:anywhere;}
+.ask-memory-line{font-weight:500;}
+.ask-memory-quiet{color:var(--ink-2);}
+.ask-memory-row{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel);}
+.ask-memory-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;}

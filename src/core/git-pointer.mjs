@@ -29,6 +29,17 @@ export async function worktreeEntryOf(folder) {
   } catch { return null; }
 }
 
+export function worktreeEntryOfSync(path) {
+  const small = { maxBytes: 64 * 1024 };
+  try {
+    const pointer = gitPointerIn(readRegularTextSync(join(path, '.git'), small));
+    if (!pointer) return null;
+    const entry = realFrom(path, pointer);
+    const back = withoutLineEnd(readRegularTextSync(`${entry}/gitdir`, small));
+    return realFrom(entry, back) === realFrom(path, '.git') ? entry : null;
+  } catch { return null; }
+}
+
 const commonOf = (gitDir) => (existsSync(`${gitDir}/commondir`)
   ? realFrom(gitDir, withoutLineEnd(readRegularTextSync(`${gitDir}/commondir`, { follow: true }))) : gitDir);
 // Why: Git passes over a .git folder that fails this and takes the repository above it.
