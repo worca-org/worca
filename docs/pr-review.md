@@ -643,7 +643,7 @@ Repository secrets:
 | Name | Meaning |
 | --- | --- |
 | `PR_REVIEW_ANTHROPIC_API_KEY` | The model key. Give it a key of its own with a spend limit: the egress proxy covers programs that honour `HTTPS_PROXY`, not raw sockets. |
-| `PR_REVIEW_ANTHROPIC_API_KEY_2` to `_5` | Optional further model keys. Each run of the review, reply and conflict-fix workflows takes the next key that is set (`ci/pick-key.sh`: the run number plus the attempt, modulo the number of set keys). Only the step that starts the model has the keys, its container gets only the chosen one, and the job summary names the turn. A refused key or a reached limit stops the run as with one key; running all its jobs again takes the next key. Anthropic's rate limits are set for the organization, so keys of one organization share them. The cost limit and the monthly budget hold for all keys together. |
+| `PR_REVIEW_ANTHROPIC_API_KEY_2` to `_5` | Optional further model keys. The runs of the review, reply and conflict-fix workflows go round the keys that are set (`ci/pick-key.sh`: the run number plus the attempt, modulo the number of set keys). Only the step that starts the model has the keys, its container gets only the chosen one, and the job summary names the turn. A refused key or a reached limit stops the run as with one key; the README says how to go on with the next one. Anthropic's rate limits and monthly spend cap are set for the organization, so keys of one organization share them. The cost limit and the monthly budget hold for all keys together. |
 | `PR_REVIEW_APP_PRIVATE_KEY` | The reviewer app's private key, the whole `.pem` text. Only the token step of the Post job gets it. |
 
 To pin the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the release you
@@ -757,7 +757,7 @@ In a ruleset, a required `PR review` check can be tied to the app. The fallback 
 
 ### Keys in an environment
 
-Set the repository variable `PR_REVIEW_ENVIRONMENT` to the name of a GitHub environment, and every job that holds a key runs in it. Put the two keys in the environment's secrets, the Worca variables in its variables, and give it one deployment branch rule that names the default branch. Then a workflow on another branch does not get the keys.
+Set the repository variable `PR_REVIEW_ENVIRONMENT` to the name of a GitHub environment, and every job that holds a key runs in it. Put the keys in the environment's secrets, the Worca variables in its variables, and give it one deployment branch rule that names the default branch. Then a workflow on another branch does not get the keys.
 
 It needs a protected default branch, and a plan that has environments for private repositories. Only an admin can edit the environment. The setup check reads the names and says what is wrong. The steps are in the plugin's README, under "Keep the keys in an environment (recommended)".
 

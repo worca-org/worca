@@ -35,7 +35,7 @@ export const SETTINGS = Object.freeze([
   v('PR_REVIEW_APP_ID', false, null, "The reviewer app's Client ID or App ID. Set it together with PR_REVIEW_APP_PRIVATE_KEY.", 'Iv1.0123456789abcdef'),
   v('PR_REVIEW_ENVIRONMENT', false, null, 'The GitHub environment that holds the keys. Recommended.', 'pr-review'),
   s('PR_REVIEW_ANTHROPIC_API_KEY', true, null, 'The model key, with a spend limit of its own.', 'a key from the Anthropic console'),
-  ...MORE_KEYS.map((name) => s(name, false, null, 'A further model key. The runs take turns with every key that is set.', 'a key from the Anthropic console')),
+  ...MORE_KEYS.map((name) => s(name, false, null, 'A further model key. The runs go round the keys that are set.', 'a key from the Anthropic console')),
   s('PR_REVIEW_APP_PRIVATE_KEY', false, null, "The reviewer app's private key, the whole .pem text.", 'the text of the .pem file'),
 ]);
 
