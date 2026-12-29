@@ -52,8 +52,15 @@ function compile(source, flags, label, errors) {
 }
 
 function checkGate(o, e) {
-  unknownKeys(o, ['version', 'skip', 'size', 'liveCheck', 'reviewers', 'questions'], '', e);
+  unknownKeys(o, ['version', 'skip', 'size', 'liveCheck', 'reviewers', 'questions', 'tests'], '', e);
   const { skip, size, liveCheck, reviewers, questions } = o;
+  if ('tests' in o) {
+    if (!isObj(o.tests)) e.push('"tests" must be an object');
+    else {
+      unknownKeys(o.tests, ['ask'], 'tests: ', e);
+      if (typeof o.tests.ask !== 'boolean') e.push('tests: "ask" must be true or false');
+    }
+  }
   if (!isObj(skip)) e.push('"skip" is required');
   else {
     unknownKeys(skip, ['docsOnly', 'paths', 'maxChangedLines'], 'skip: ', e);

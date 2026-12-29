@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "tests": {"ask":false},
   "skip": {"docsOnly":true,"paths":[],"maxChangedLines":0},
   "size": {
     "ignore": ["test/**","docs/**","plans/**","**/*.md","**/*shrinkwrap*","**/*lock*.{json,yaml,yml}"],

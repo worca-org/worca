@@ -57,6 +57,7 @@ Drop an issue when any of these holds, and give a one-line reason that starts wi
 - `not in this change`: the code is not changed or made worse by the pull request;
 - `style`: it is about style, formatting or naming taste;
 - `too small`: a `minor` or `suggestion` that no user, operator or maintainer would notice if it stayed. Typical: no test for a line of wiring or a message, a parse test that skips one more case, a doc line for a new option, a limit that is off by a detail;
+- `the project asks for no tests`: the scan has `asksForTests: false` and the issue only says a test is missing or asks for one, in any wording. Still kept: an old test weakened, skipped or deleted without a reason; a test that is red because of the change; a test that asserts nothing, or reaches the real home folder or the network; CI and gate files.
 - `duplicate of <title>`: another kept issue already says it;
 - `duplicate of an earlier point`: the issue repeats a point in the input `earlier`, also in other words or at another line.
 

@@ -216,8 +216,9 @@ A link that stays inside the checkout changes nothing.
 
 The criteria are three JSON files in `.worca/pr-review/` on the base branch:
 
-- `gate.json`: the skip rules, the size bands, the live-check paths, which reviewers run and when, and the questions
-  asked of certain changes.
+- `gate.json`: the skip rules, the size bands, the live-check paths, which reviewers run and when, the questions
+  asked of certain changes, and `tests` (`{ "ask": true }` by default; `false` when the project asks for no new tests: the
+  gate drops its test questions and `notCovered`, and no review asks for a test).
 - `areas.json`: named areas with their paths, and the sensitive paths with the reason each one matters.
 - `tripwires.json`: patterns that flag a line in the diff, each with a lens, a severity, paths to skip and the rule it
   breaks.
@@ -235,6 +236,8 @@ A PR never changes its own criteria. The gate reads them from the base branch on
 
 This repository keeps its own `gate.json`, `areas.json` and `tripwires.json` in `.worca/pr-review/`. Each one replaces
 the plugin's default as a whole.
+
+`tests.ask` is `false`: this repository keeps its test suite small, so a review here never asks for a new test.
 
 `skip.maxChangedLines` is `0`, so every pull request is reviewed and the cost limit per review bounds a large one:
 `PR_REVIEW_COST_LIMIT_USD` in the GitHub job, and the review rule's Cost cap per run in Worca

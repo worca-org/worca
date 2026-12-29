@@ -6,6 +6,7 @@ const MAX_TEXT = 110;
 const MAX_PART = 2000;
 const PART_OVERLAP = 200;
 const COMMENT = /^\s*(?:\/\/|\/\*|\*|#|<!--|--\s)/;
+const TEST_GLOB = /(?:^|\/)(?:tests?|__tests__)\/|[.{,](?:test|spec)[.},]/;
 const NO_HASH_COMMENT = /\.(?:js|mjs|cjs|ts|tsx|jsx|css|scss|html|vue|svelte)$/i;
 
 export function isCommentLine(path, text) {
@@ -112,7 +113,9 @@ export function scanDiff(files, criteria, map = null) {
   const all = tripwireHits(files, tripwires.tripwires);
   const hits = all.slice(0, MAX_HITS);
 
+  const asksNoTests = gate.tests?.ask === false;
   const questions = gate.questions
+    .filter((q) => !(asksNoTests && q.lens === 'tests' && (q.unless || []).some((g) => TEST_GLOB.test(g))))
     .map((q) => ({ q, on: paths.filter((p) => anyMatch(p, q.when)) }))
     .filter(({ q, on }) => on.length > 0 && !paths.some((p) => anyMatch(p, q.unless)))
     .map(({ q, on }) => ({ id: q.id, lens: q.lens, text: q.text, paths: on }));
@@ -145,10 +148,11 @@ export function scanDiff(files, criteria, map = null) {
     reviewers,
     skip: skipRule(paths, addedLines + removedLines, gate, areaIds),
   };
-  if (mapped) {
+  if (mapped && !asksNoTests) {
     const uncovered = notCoveredOf(paths, map, areas.areas);
     result.notCovered = { count: uncovered.length, paths: uncovered.slice(0, MAX_HITS) };
   }
   if (all.length > MAX_HITS) result.hitsCapped = true;
+  if (asksNoTests) result.asksForTests = false;
   return result;
 }

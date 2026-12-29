@@ -14,7 +14,9 @@
     { "id": "issue", "type": "json", "when": "clean", "filename": "pr-reply-issue-cycle{cycle}.json" },
     { "id": "skipped", "type": "md", "when": "blocking", "filename": "pr-reply-skip-cycle{cycle}.md" }
   ],
-  "params": [],
+  "params": [
+    { "id": "criteriaDir", "type": "string", "default": ".worca/pr-review", "label": "Criteria folder on the base branch (keep equal to the gate's)" }
+  ],
   "verdict": {
     "filename": "pr-reply-gate-cycle{cycle}.json"
   }

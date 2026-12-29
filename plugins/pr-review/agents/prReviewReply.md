@@ -19,7 +19,7 @@ Open the location and the code around it now, its callers and its tests. Judge t
 
 - `fixed`: the current code no longer has the problem. Name what changed.
 - `withdrawn`: the answer shows the point was wrong, or its consequence does not happen. Say why, in one sentence.
-- `kept`: the problem is still there. Restate the consequence in one sentence and suggest the smallest change.
+- `kept`: the problem is still there. Restate the consequence in one sentence and suggest the smallest change. When the issue has `asksForTests: false`, the project asks for no tests: never suggest adding, writing or extending a test as the change.
 
 When the answer is a question, answer it and keep the disposition `kept` unless the code settles it.
 

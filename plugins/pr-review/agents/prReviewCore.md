@@ -55,6 +55,7 @@ Read the scan before the diff.
 - If `reviewers.<your lens>.needed` is `false`, write the verdict `{ "summary": "Not needed: <the scan's why>", "issues": [] }` and a one-line review, then stop.
 - Open every entry of `hits` whose `lens` is yours and decide: a real issue, fine, or a question. A hit is a question, not a finding. Raise it only when the code confirms it. An unconfirmed hit may become one `suggestion`, phrased as a question.
 - The same rule covers every entry of `questions` with your lens.
+- When the scan has `asksForTests: false`, the project asks for no tests: raise no issue, at any severity and in any wording, that only says a test is missing or asks for one. Still raise: an old test weakened, skipped or deleted without a reason; a test that is red because of the change; a test that asserts nothing, or reaches the real home folder or the network; CI and gate files.
 - When the diff file says it is cut, read the remaining files it names in the checkout.
 
 ### Severity

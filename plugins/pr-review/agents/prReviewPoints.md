@@ -30,7 +30,7 @@ Read the whole new head, not only the diff. The diff shows only what changed sin
    - `fixed`: the cause is gone or handled. It is not fixed when only the line moved, the text changed or the file was renamed. A deleted file or function counts as fixed when nothing else needs it.
    - `partly`: the cause is handled in some places or some cases, and not in others.
    - `open`: the cause is still there.
-   - `withdrawn`: only when the code shows that the point was wrong, or the reviewer's own earlier answer took it back and the code agrees.
+   - `withdrawn`: only when the code shows that the point was wrong, or the reviewer's own earlier answer took it back and the code agrees. Also when the scan has `asksForTests: false` and the point only says a test is missing or asks for one.
 
 In doubt, answer `open`.
 
