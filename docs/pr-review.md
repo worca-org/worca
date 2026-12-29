@@ -93,6 +93,8 @@ For a rule that names its review workflow, a `request_changes` verdict posts the
 
 A `request_changes` verdict with no critical or major issue still gets a synthetic major issue, so the workflow that writes the verdict should list the blocking issue itself. On a native install and on hosted Worca this is the blocking signal.
 
+- `ownText`: `true` posts the verdict as the workflow wrote it. The review is the automation marker line and the `summary`, without the heading "Worca review". An issue's optional `comment` is posted as the text of its line comment, with no severity word added. Points that find no line in the diff, or are folded into the body, go where the summary has the line `<!-- worca:points -->`, else to the end. Cleaning, length limits and the stamp stay as they are. A verdict without `ownText` is posted exactly as before.
+
 Worca does not lift its own block. A GitHub "Request changes" review or an Azure DevOps "Waiting for author" vote stays after a later clean review of the same PR, until a person dismisses the review or resets the vote.
 
 ## Posting a verdict from anywhere: worca pr post
@@ -136,8 +138,15 @@ The `closeThreads` param of the reply script is `true` by default. Set it to `fa
 thread as it is.
 
 The reply is written through `reply.md`, a template in the criteria folder (the same folder rules as the other
-criteria files apply, and the base branch's copy wins). It has three placeholders: `reply` (the agent's text, required),
-`disposition` (a fixed one-line sentence for the disposition) and `title` (the point's title).
+criteria files apply, and the base branch's copy wins). It has four placeholders: `reply` (the agent's text, required),
+`disposition` (the decision line, in bold), `title` (the point's title) and `commit` (the first 7 characters of the checkout's head). The default is `{{disposition}} {{reply}}`.
+The first line is the decision, then at most two sentences:
+
+- **Fixed in `1a2b3c4`.** Thanks!
+- **You're right, I take this back.** The caller already checks for an empty list.
+- **I'd still change this.** The check runs after the write, so an empty list is saved first.
+
+A fixed reply shows the decision line only. The first comment of a thread is read in the older form (`**major**: …`) and in the current one (`**Before we merge · Core**`).
 
 Only an issue posted inline has a thread. An issue that was folded into the review body is answered by a new review
 round, which a conversation comment on the PR queues. In GitHub Actions a reply is answered as described in [Replies from GitHub](#replies-from-github).
@@ -201,7 +210,7 @@ reads each link's own text. A link leaves the checkout when its target is absolu
   diff and the scan on to the reviewers only when there is no such link. With one, no reviewer and no challenge
   starts, and `prReviewAssemble` writes the normal review from it: one major issue per link, in the Security area,
   with the link's path as its location. So the pull request gets a review that requests changes, and the CI check
-  fails. A held review lists no area and has no score: its band reads "Held: not reviewed". The issue's text is the plugin's own; of the pull request's text it holds only the link's path, cleaned, and
+  fails. A held review lists no area and has no score: its band reads "Not reviewed: held". The issue's text is the plugin's own; of the pull request's text it holds only the link's path, cleaned, and
   never the link's target. The gate's skip rules do not apply to such a pull request, so a link cannot ride a
   docs-only change past the review. The `minSeverity` param does not drop this issue; `requestChanges` still decides
   whether it requests changes.
@@ -293,8 +302,9 @@ finding: it becomes an issue only when the code confirms it.
   makes worse, and it is not about style.
 - **Drop,** with a one-line reason: `refuted`, `unsupported`, `no consequence`, `not in this change`, `style` or
   `duplicate of <title>`.
-- **Merge:** issues with one root cause from several lenses become one issue, at the higher severity, with both lenses
-  named (`security+core`).
+- **Merge:** issues with one root cause from several lenses become one issue, at the higher severity, with one lens: the
+  area where the fix lands (`design`, `tests`, `security`, `core`). An issue is a duplicate only when one fix removes both
+  faults; splitting an issue that names two faults is not adding one.
 
 It may lower a severity and never raises one. It never adds an issue of its own. It keeps at most 20 issues. Its
 verdict lists the kept issues in `issues` and every dropped issue, with its reason, in `dropped`.
@@ -331,6 +341,43 @@ When the pull request adds a [link out of the checkout](#links-that-leave-the-ch
 is that link, read from the gate's scan, and a challenge verdict in the run folder is not read.
 
 ### What is posted
+
+A review is short: the first lines say whether the change can go in and what to do, each fault stands once under the area where its fix lands, and the three labels are **Let's pause here** (critical), **Before we merge** (major) and **An idea** (minor and suggestion). The review has one line per point, and the details are on the line in the code. The review is posted with `ownText`, so the heading "Worca review" is not added.
+
+```markdown
+### 76/100 · Needs a change before merge
+
+Nice, focused update, and you're close. One thing needs fixing first: the Orders table took the day off.
+
+- **[ok] Security**
+- **[fix] Core**
+  - **Before we merge:** `sheet.min.js:2`: the Orders table never shows, because the library looks for the rows in the wrong place. Could you try a working build of it?
+- **[!] Tests and gates**
+  - **An idea:** `sheet.min.js:1`: no test loads this library yet. How about a small one that opens the page?
+- **[ok] Design**
+
+**Browser:** 10 of 12 checks passed. Failed: Orders, Console errors. [Screenshots](https://github.com/o/r/actions/runs/1)
+
+Push the fix whenever you're ready and I'll take another look.
+
+Yours,<br>**Worca Reviewer**
+
+<sub>Reviewed `cc50a0c`</sub>
+```
+
+A review with nothing found is a few lines: "Nothing to change. Security, core, tests and design are fine, and all 10 browser checks passed." The comment on a line has the label and area, a one-sentence title with at most two sentences on the cause, the effect, and the next step as a question:
+
+```markdown
+**Before we merge · Core**
+
+**The Orders table never shows.** `mount` stores the rows in `d[3]` but reads `d[9]`, so it stops before the table is added.
+
+**Effect:** every visitor sees an empty Orders page, without an error message.
+
+**Next step:** could you use a working build of the library?
+```
+
+A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. A missing `opening` gets a plain sentence for the state. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was not checked is always said, in one line starting "Not checked:".
 
 Only the issues the challenge kept can be posted. The reviewers' own verdicts are never read. On top of the challenge,
 code rules drop an issue, each with a reason:
@@ -384,13 +431,17 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 |---|---|
 | `{{score}}` | The score, or `–` when no lens applies. |
 | `{{band}}` | The band's name, with "(not fully checked)" when the gate says so: the change needed a browser check and got none, a check did not run, a failed check was not compared with the base, the diff was cut, or the pull request was held. |
-| `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with its counts. Required. |
+| `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with one line under it for each of its points (at most 20). Empty for a review with nothing found. Required. |
 | `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
-| `{{closing}}` | The band's closing line. |
+| `{{closing}}` | The closing sentence, when the review has a point: "Push the fix whenever you're ready." on a line that is marked with a hidden comment, which CI replaces (see [Rechecks after new commits](#rechecks-after-new-commits)). |
+| `{{opening}}` | The opening paragraph: the challenge's `opening` and, when it fits, its `light` line; a plain sentence by state without them. For a review with nothing found, the sentence that names the areas. |
+| `{{signature}}` | `Yours,` and the signature of `voice.json`; empty when the signature is empty. |
+| `{{commit}}` | The first 7 characters of the head commit. |
+| `{{notChecked}}` | The line "Not checked: …" that names what no check covered and what was cut from the diff; empty when there is nothing to say. A template without it gets this text inside `{{evidence}}`. |
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
-| `{{evidence}}` | The browser evidence line (see [Browser evidence (CI)](#browser-evidence-ci)); the line is dropped when it is empty. |
+| `{{evidence}}` | The browser line, for example "Browser: 10 of 12 checks passed. Failed: Orders.", with what did not run or was not compared (see [Browser evidence (CI)](#browser-evidence-ci)). A line whose placeholder is empty is dropped. |
 
 The points themselves are not in the template. The review builder posts each one once: on its line when that line is
 in the diff, in a list otherwise.
@@ -408,15 +459,15 @@ Set these on the assemble node of your own copy of the workflow.
 
 ### Files on the base branch
 
-`score.json` and `comment.md` sit next to the gate's criteria in `.worca/pr-review/` on the base branch. `score.json`
-holds the weights, penalties, caps and bands. Each file replaces the plugin's default as a whole. A file that is not
+`score.json`, `comment.md` and `voice.json` sit next to the gate's criteria in `.worca/pr-review/` on the base branch. `score.json`
+holds the weights, penalties, caps and bands. `voice.json` is `{ "version": 1, "signature": "Worca Reviewer", "tone": "warm" }`: `tone` is `warm` or `plain` (plain leaves out the challenge's `light` line), and the signature is at most 60 characters, cleaned, and empty for no signature lines. Without the file these are the values. The signature stands only under a review and a recheck. A band's `closing` is optional; it has an effect only for a held or not reviewed result, which use the plugin's own sentence. Each file replaces the plugin's default as a whole. A file that is not
 valid falls back to the plugin's default, and a warning names the file and the problem in the run's log and in the
 review's Audit section. A missing file means the default, with no warning. Like the gate's criteria, they are read
 from the base branch only: a PR's own copies are ignored.
 
 ### What the step writes
 
-- **The verdict** (`impl-review`): `summary` (the rendered comment), `issues`, `verdict` (`comment` or
+- **The verdict** (`impl-review`): `summary` (the rendered comment), `ownText` (always `true`), `issues` (each with the `comment` text of its line), `verdict` (`comment` or
   `request_changes`) and `score`. Worca uses `verdict` and `score` only for a rule that names its review workflow; see
   [The verdict and requesting changes](#the-verdict-and-requesting-changes). `request_changes` is written
   together with the critical or major issue that caused it; in a recheck it may stand on earlier open points instead,
@@ -456,7 +507,23 @@ What it says. The step `prReviewPoints` reads the whole new head and says for ea
 partly fixed, still open or taken back. An answer that is not clear leaves the point as it was. The reviewers and the
 challenge never raise an earlier point again, and a fault the fix brings is a new point. The comment comes from the file
 `recheck.md` (the plugin's default, or the project's own in the criteria folder on the base branch): it starts with
-"X of Y points fixed" and lists what is fixed, partly fixed, still open, taken back and new. The score and the wish for
+"X of Y points fixed" and lists what is fixed, partly fixed, still open, taken back and new.
+
+```markdown
+### 3 of 4 points fixed
+
+- **Fixed:** `sheet.min.js:2`, `orders.mjs:14`, `orders.mjs:31`
+- **Still open:**
+  - `sheet.min.js:1` — no test loads this library.
+  - `orders.mjs:40` — the total is not rounded.
+- **New:** none
+
+Yours,<br>**Worca Reviewer**
+
+<sub>Checked `1a2b3c4`</sub>
+```
+
+The browser line, the "Not checked" line and the closing sentence stand there too when there is something to say. The score and the wish for
 changes count the open, partly fixed and new points.
 
 Every review, also a normal one, writes a `points` file (`pr-points-cycle1.json`): the id, severity, lens, title,
@@ -567,6 +634,8 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 
 A neutral check is not published on a commit whose newest non-neutral completed `PR review` check from the posting account (or `github-actions`) is a failure: the earlier result stays, and the job summary says so. When that earlier check cannot be read, no neutral check is published and the step fails. A stamped review with the same key and head from another bot account counts as posted.
 
+A finished review whose check could not be published is completed with "Re-run failed jobs", not with "Re-run all jobs".
+
 An outage never fails the check.
 
 ### Rechecks after new commits
@@ -579,15 +648,17 @@ workflow). A fix run starts a review only when its `Push` job succeeded; a fix t
 **Which review.** The Decide job reads the pull request and the stored result of the last posted review. When that review
 is an ancestor of the new head, the push is a recheck: the workflow `PR_REVIEW_RECHECK_WORKFLOW` looks only at what changed
 and at the earlier points. A rebase or a force push, a missing, expired or broken stored result, or an earlier review without
-points is a full review, and the log of the Decide job says which of these it was. A label, opening or ready for review is always a full review and starts the counters again. When a run is run again after its review was posted, Decide finds the stored result of that run for the live head and starts nothing ("this run already posted its review"), and the Post job answers only the recheck points and dismisses nothing while the review it posted still requests changes. Decide looks through at most 30 artifacts of the pull request that came from elsewhere; past that it fails with a sentence instead of guessing.
+points is a full review, and the log of the Decide job says which of these it was. A label, opening or ready for review is always a full review and starts the counters again. When a run is run again after its review was posted, Decide finds the stored result of that run for the live head and starts nothing ("this run already posted its review"). When the stored result is gone (GitHub removes the files of a run when all its jobs are run again), Decide reads the reviews of the pull request: a review by a bot with Worca's stamp for the live head and the key `GITHUB_RUN_ID` means the same, and a reviews read that fails stops the run. The Post job answers only the recheck points and dismisses nothing while the review it posted still requests changes. Decide looks through at most 30 artifacts of the pull request that came from elsewhere; past that it fails with a sentence instead of guessing.
 
 **Two limits.** `PR_REVIEW_RECHECK_LIMIT` rechecks in a row, and `PR_REVIEW_RECHECK_TOTAL` reviews started by new commits
 in all. The last update says so in its summary: "Paused after 5 rechecks. Take the label worca-review off and set it again
 for a new review." The next push then gets a neutral check, "Review paused", and no review. Setting the label again starts
 a full review and the counters from zero. With `all` and no label on the pull request, the sentence says to set the label.
 
+**The closing sentence.** Decide gives the output `next`: with rechecks on and room below both limits, "Push the fix whenever you're ready and I'll take another look."; otherwise "Push the fix whenever you're ready, then set the label `worca-review` again for another look." (the label of the setting). The Post job puts it in place of the marked line of the review when the review has a point. The pause note goes to the same place and wins. Nothing follows the signature lines. The screenshots link, `[Screenshots](URL of the workflow run)`, is put after the browser line from GitHub's own variables; without them the mark goes away.
+
 **What Post answers.** After a posted review, the Post job answers the earlier points in their own threads: a fixed point
-gets one reply and its thread is collapsed as resolved, a withdrawn point gets one reply that says why and is collapsed as
+gets one reply ("Fixed in `1a2b3c4`. Thanks!") and its thread is collapsed as resolved, a withdrawn point gets one reply ("You're right, I take this back." and the reason) and is collapsed as
 outdated. Points that are still open stay as they are. After a full review, the earlier review's thread comments are collapsed as
 outdated. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. A review that asks for changes also tells a
 maintainer how to dismiss it by hand before a new review. Only the reviewer's own comments and reviews are touched. If GitHub
@@ -674,6 +745,8 @@ budget that cannot be read holds the fix back. A command while another fix runs 
 
 **Approve and run.** A push made with the workflow's own token starts no other workflows. The checks on the new commit
 wait until someone with write access clicks "Approve and run" on the pull request, and the success comment says so.
+
+**The answers.** A success reads: "**Conflict fixed and pushed** as `1a2b3c4`. Files: `a.mjs`, `b.mjs`. The tests passed. Please click "Approve and run" to start CI." A failure or a refusal starts "**Conflict not fixed, nothing was pushed.**", then the reason and, when known, the files in conflict. When there is no conflict, the answer is "**Nothing to fix.**".
 
 ## State labels
 

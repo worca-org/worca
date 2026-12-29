@@ -90,7 +90,7 @@ export function mergeIssues(challengeVerdict, { minSeverity, inRepo } = {}) {
     else {
       const location = repoLocation(raw.location, inRepo);
       const twin = kept.findIndex((k) => norm(k.location) === norm(location) && norm(k.plain) === norm(title));
-      const mine = { severity, lens, area, plain: title, location, consequence, evidence: line(raw.evidence, MAX_EVIDENCE), body: cleanDetail(detail.replace(TRAILING, '')) };
+      const mine = { severity, lens, area, plain: title, location, consequence, evidence: line(raw.evidence, MAX_EVIDENCE), next: typeof raw.next === 'string' ? raw.next.slice(0, 400) : '', body: cleanDetail(detail.replace(TRAILING, '')) };
       if (twin < 0) kept.push(mine);
       else if (SEVERITIES.indexOf(severity) < SEVERITIES.indexOf(kept[twin].severity)) {
         dropped.push({ title: kept[twin].plain, lens: kept[twin].lens, location: cleanText(kept[twin].location), reason: `duplicate of ${title}` });
@@ -108,7 +108,7 @@ export function mergeIssues(challengeVerdict, { minSeverity, inRepo } = {}) {
     return {
       id, severity: k.severity, lens: k.lens, title: `${k.area} · ${k.plain}`,
       detail: `${body}${last && /^[ \t]*$/.test(last[2]) ? tail.slice(1) : tail}`.trimStart(),
-      location: k.location, consequence: k.consequence, evidence: k.evidence,
+      location: k.location, consequence: k.consequence, evidence: k.evidence, next: k.next,
     };
   });
   return { issues, dropped };

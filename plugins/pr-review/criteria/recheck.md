@@ -2,8 +2,12 @@
 
 {{points}}
 
-**{{score}}/100 · {{band}}**
-
 {{evidence}}
 
+{{notChecked}}
+
 {{closing}}
+
+{{signature}}
+
+<sub>Checked `{{commit}}`</sub>

@@ -1,9 +1,15 @@
-Thanks for this change. Here is what the review found.
+### {{score}}/100 · {{band}}
 
-**{{score}}/100 · {{band}}**
+{{opening}}
 
 {{areas}}
 
 {{evidence}}
 
+{{notChecked}}
+
 {{closing}}
+
+{{signature}}
+
+<sub>Reviewed `{{commit}}`</sub>

@@ -161,6 +161,7 @@ export function readPipelineExtras(pipelineId) {
       ...(v.verdict === 'comment' || v.verdict === 'request_changes' ? { verdict: v.verdict } : {}),
       ...(Number.isFinite(v.score) ? { score: v.score } : {}),
       ...(Number.isInteger(v.openBefore) && v.openBefore >= 0 ? { openBefore: v.openBefore } : {}),
+      ...(v.ownText === true ? { ownText: true } : {}),
     };
   });
   const awayAnswers = readNightDecisions(pipelineId);

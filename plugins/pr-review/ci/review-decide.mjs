@@ -161,6 +161,24 @@ export function pauseText({ which, limit, total, label, startAll, labelOn }) {
   return `${first} ${second}`;
 }
 
+export function nextSentence({ settings, inRow, total }) {
+  const room = settings.limit > 0 && settings.total > 0 && inRow < settings.limit && total < settings.total;
+  return room ? "Push the fix whenever you're ready and I'll take another look."
+    : `Push the fix whenever you're ready, then set the label \`${settings.label}\` again for another look.`;
+}
+
+const STAMP_LINE = /^<!-- worca:review head=([0-9a-f]{7,40})(?: key=([A-Za-z0-9._:-]{1,80}))? -->$/;
+
+export async function postedByThisRun({ client, repo, number, head, runId }) {
+  const reviews = await client.reviews({ repo, number });
+  return reviews.some((r) => {
+    if (r.user?.type !== 'Bot') return false;
+    const [marker, stamp] = String(r.body ?? '').split('\n', 2);
+    const m = STAMP_LINE.exec(stamp ?? '');
+    return marker === '<!-- worca:automation -->' && Boolean(m) && String(head).startsWith(m[1]) && m[2] === String(runId);
+  });
+}
+
 const isFork = (pr, repo) => !pr.head?.repo || pr.head.repo.full_name !== repo;
 
 export function precheck({ start, pr, settings, repo }) {
@@ -203,7 +221,7 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
     if (settings.ownWorkflow && !settings.recheckWorkflow) reason = 'PR_REVIEW_WORKFLOW is set without PR_REVIEW_RECHECK_WORKFLOW';
     else {
       const earlier = state.points === null ? null : { version: 1, number: state.number, head: state.head, points: earlierFrom(state.points) };
-      if (!earlier || !parseEarlier(JSON.stringify(earlier)).ok) reason = 'the stored points cannot be used';
+      if (!earlier || !parseEarlier(JSON.stringify(earlier)).ok) reason = 'the last review was held, or its points cannot be used';
       else if (ahead !== true) reason = 'the stored review is not an ancestor of the new head (a rebase or a force push)';
       else {
         const inRow = was.inRow + 1;
@@ -270,6 +288,14 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
       state = await findState({ api, repo, number: start.number, nowMs: now() });
       if (rerun && state?.runId === Number(env.GITHUB_RUN_ID) && state.head === pr.head?.sha) return stop(0, 'PR review: no review: this run already posted its review');
     }
+    if (rerun && pre.pass) {
+      let posted;
+      try {
+        posted = await postedByThisRun({ client: githubClient({ fetch, apiUrl: env.GITHUB_API_URL || 'https://api.github.com', token: env.GH_TOKEN }),
+          repo, number: start.number, head: pr.head?.sha, runId: env.GITHUB_RUN_ID });
+      } catch { return stop(1, '::error::PR review: the reviews of the pull request could not be read'); }
+      if (posted) return stop(0, 'PR review: no review: this run already posted its review');
+    }
     if (push) {
       const atLimit = state && (state.inRow >= settings.limit || state.total >= settings.total);
       if (atLimit && await labelledSince({ api, repo, number: start.number, label: settings.label, sinceMs: state.madeAt })) {
@@ -310,7 +336,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
   Object.assign(out, {
     go: String(go), mode: d.mode, number: String(pr.number ?? ''), url: one(pr.html_url), head: SHA.test(head) ? head : '',
     'base-ref': BASE_REF.test(baseRef) && !baseRef.startsWith('-') ? baseRef : '', title: one(pr.title, 300), author: LOGIN.test(author) ? author : '',
-    fork: String(Boolean(d.fork)), held: one(quiet.quiet ? quiet.text : d.held), 'held-title': quiet.quiet ? QUIET_TITLE : d.held ? PAUSE_TITLE : '', note: one(d.note), 'in-row': String(d.inRow), total: String(d.total),
+    fork: String(Boolean(d.fork)), held: one(quiet.quiet ? quiet.text : d.held), 'held-title': quiet.quiet ? QUIET_TITLE : d.held ? PAUSE_TITLE : '', note: one(d.note), next: one(nextSentence({ settings, inRow: d.inRow, total: d.total })), 'in-row': String(d.inRow), total: String(d.total),
   });
   if (go && env.PR_REVIEW_DECIDE_DIR) {
     mkdirSync(join(env.PR_REVIEW_DECIDE_DIR, 'earlier'), { recursive: true });

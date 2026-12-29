@@ -1,6 +1,7 @@
 import { areaName, cleanText } from './merge.mjs';
+import { pointLine } from './voice.mjs';
 
-export const TEMPLATE_PLACEHOLDERS = ['score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head', 'evidence'];
+export const TEMPLATE_PLACEHOLDERS = ['score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head', 'evidence', 'opening', 'signature', 'commit', 'notChecked'];
 export const RECHECK_PLACEHOLDERS = [...TEMPLATE_PLACEHOLDERS, 'heading', 'points'];
 const MAX_BYTES = 16 * 1024;
 const MAX_CHARS = 20000;
@@ -16,11 +17,15 @@ export function validateTemplate(text, { name = 'comment.md', placeholders = TEM
   return errors.length ? { ok: false, errors } : { ok: true };
 }
 
-const EVIDENCE_LINE = /^[ \t]*\{\{\s*evidence\s*\}\}[ \t]*\n(?:[ \t]*\n)?/gm;
+const RAW = ['areas', 'points', 'opening', 'closing', 'evidence', 'notChecked', 'signature'];
+const DROPPED = RAW.filter((n) => n !== 'points');
+const lineOf = (n) => new RegExp(`^[ \\t]*\\{\\{\\s*${n}\\s*\\}\\}[ \\t]*\\n(?:[ \\t]*\\n)?`, 'gm');
+const lastLineOf = (n) => new RegExp(`\\n[ \\t]*\\{\\{\\s*${n}\\s*\\}\\}[ \\t]*$`);
 
 export function renderComment(text, values) {
-  const source = String(values.evidence ?? '') === '' ? String(text).replace(EVIDENCE_LINE, '').replace(/\n[ \t]*\{\{\s*evidence\s*\}\}[ \t]*$/, '') : String(text);
-  const out = source.replace(PLACEHOLDER, (_, n) => (n === 'areas' || n === 'points' ? String(values[n] ?? '') : cleanText(values[n] ?? (n === 'score' ? '–' : ''))));
+  const source = DROPPED.filter((n) => String(values[n] ?? '') === '')
+    .reduce((s, n) => s.replace(lineOf(n), '').replace(lastLineOf(n), ''), String(text));
+  const out = source.replace(PLACEHOLDER, (_, n) => (RAW.includes(n) ? String(values[n] ?? '') : cleanText(values[n] ?? (n === 'score' ? '–' : ''))));
   return out.length > MAX_CHARS ? out.slice(0, MAX_CHARS) : out;
 }
 
@@ -38,12 +43,25 @@ export function countPhrase(c) {
   ].filter(Boolean).join(', ');
 }
 
-export function renderAreas(lenses) {
+export const orderedLenses = (lenses) => {
   const own = Object.keys(lenses).filter((l) => !ORDER.includes(l)).sort();
-  return [...ORDER.filter((l) => lenses[l]), ...own].filter((l) => lenses[l].applies).map((l) => {
-    const c = lenses[l].counts;
-    const mark = c.critical || c.major ? 'fix' : c.minor || c.suggestion ? '!' : 'ok';
-    const phrase = countPhrase(c);
-    return `- **[${mark}] ${areaName(l)}**${phrase ? ` · ${phrase}` : ''}`;
-  }).join('\n');
+  return [...ORDER.filter((l) => lenses[l]), ...own].filter((l) => lenses[l].applies);
+};
+
+const MAX_POINT_LINES = 20;
+
+export function renderAreas(lenses, points = []) {
+  const keys = orderedLenses(lenses);
+  const rank = (p) => ['critical', 'major', 'minor', 'suggestion'].indexOf(p.severity);
+  const under = (l) => points.filter((p) => String(p.lens ?? 'core').split('+')[0].trim().toLowerCase() === l).sort((a, b) => rank(a) - rank(b));
+  let room = MAX_POINT_LINES;
+  const rows = keys.flatMap((l) => {
+    const mine = under(l);
+    const mark = mine.some((p) => rank(p) <= 1) ? 'fix' : mine.length ? '!' : 'ok';
+    const shown = mine.slice(0, room);
+    room -= shown.length;
+    return [`- **[${mark}] ${areaName(l)}**`, ...shown.map((p) => `  - ${pointLine(p)}`)];
+  });
+  const hidden = keys.reduce((n, l) => n + under(l).length, 0) - (MAX_POINT_LINES - room);
+  return [...rows, ...(hidden > 0 ? [`- and ${hidden} more on the lines`] : [])].join('\n');
 }

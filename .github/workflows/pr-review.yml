@@ -52,6 +52,7 @@ jobs:
       held: ${{ steps.decide.outputs.held }}
       held-title: ${{ steps.decide.outputs.held-title }}
       note: ${{ steps.decide.outputs.note }}
+      next: ${{ steps.decide.outputs.next }}
       in-row: ${{ steps.decide.outputs.in-row }}
       total: ${{ steps.decide.outputs.total }}
       facts-id: ${{ steps.facts.outputs.artifact-id }}
@@ -437,6 +438,7 @@ jobs:
       IN_ROW: ${{ needs.decide.outputs.in-row }}
       TOTAL: ${{ needs.decide.outputs.total }}
       PR_REVIEW_NOTE: ${{ needs.decide.outputs.note }}
+      PR_REVIEW_NEXT: ${{ needs.decide.outputs.next }}
       PR_REVIEW_HELD: ${{ needs.decide.outputs.held }}
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
@@ -528,9 +530,9 @@ jobs:
             -v "$GITHUB_OUTPUT:/work/output" \
             -e GITHUB_STEP_SUMMARY=/work/summary.md \
             -e GH_TOKEN -e HOME=/tmp/home -e WORCA_HOME=/tmp/home \
-            -e PR_URL -e HEAD_SHA -e REPO -e FORK -e PR_REVIEW_COMMENT_ONLY -e PR_REVIEW_BUDGET -e PR_REVIEW_NOTE -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID \
+            -e PR_URL -e HEAD_SHA -e REPO -e FORK -e PR_REVIEW_COMMENT_ONLY -e PR_REVIEW_BUDGET -e PR_REVIEW_NOTE -e PR_REVIEW_NEXT -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID -e GITHUB_SERVER_URL -e GITHUB_REPOSITORY \
             "$PR_REVIEW_IMAGE" sh -c '
-              node /plugin/ci/post-check.mjs --result /work/result --pr "$PR_URL" --head "$HEAD_SHA" --repo "$REPO" --fork "$FORK" --comment-only "$PR_REVIEW_COMMENT_ONLY" --budget "$PR_REVIEW_BUDGET" --key "$GITHUB_RUN_ID" --login "$PR_REVIEW_LOGIN" --note "$PR_REVIEW_NOTE" --outputs /work/output
+              node /plugin/ci/post-check.mjs --result /work/result --pr "$PR_URL" --head "$HEAD_SHA" --repo "$REPO" --fork "$FORK" --comment-only "$PR_REVIEW_COMMENT_ONLY" --budget "$PR_REVIEW_BUDGET" --key "$GITHUB_RUN_ID" --login "$PR_REVIEW_LOGIN" --note "$PR_REVIEW_NOTE" --next "$PR_REVIEW_NEXT" --outputs /work/output
             ' || code=$?
           if [ "$code" = 3 ]; then echo "published=true" >> "$GITHUB_OUTPUT"; fi
           exit "$code"

@@ -6,7 +6,8 @@ import { readBaseFile, DEFAULTS_DIR } from '../gate/criteria.mjs';
 import { linkIssues } from '../gate/scan-checkout.mjs';
 import { mergeIssues, cleanText } from '../assemble/merge.mjs';
 import { scoreReview, validateScoreConfig, lensesOf, SEVERITIES } from '../assemble/score.mjs';
-import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
+import { validateTemplate, renderComment, renderAreas, orderedLenses, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
+import { validateVoice, browserLine, cleanSentence, openingOf, lightOf, signatureLine, lineComment, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { readJudged, decidePoints, splitNew, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
@@ -36,6 +37,8 @@ function challengeVerdict({ dir, inputs, outputs }) {
     : !Array.isArray(v.issues) ? '"issues" is not a list'
       : v.issues.some((i) => !isObj(i) || !SEVERITIES.includes(String(i.severity ?? '').toLowerCase())) ? 'an issue has no known severity' : null;
   if (bad) throw new Error(`prReviewAssemble: ${file} is not a challenge result (${bad}), so no review is written`);
+  v.opening = typeof v.opening === 'string' ? v.opening : '';
+  v.light = typeof v.light === 'string' ? v.light : '';
   return v;
 }
 
@@ -75,6 +78,11 @@ function checkScore(text) {
   try { parsed = JSON.parse(text); } catch (err) { return { ok: false, errors: [`score.json: not valid JSON: ${err.message}`] }; }
   return validateScoreConfig(parsed);
 }
+const checkVoice = (text) => {
+  let parsed;
+  try { parsed = JSON.parse(text); } catch (err) { return { ok: false, errors: [`voice.json: not valid JSON: ${err.message}`] }; }
+  return validateVoice(parsed);
+};
 const checkTemplate = (text) => { const v = validateTemplate(text); return v.ok ? { ok: true, value: text } : v; };
 const checkRecheck = (text) => {
   const v = validateTemplate(text, { name: 'recheck.md', placeholders: RECHECK_PLACEHOLDERS, required: 'points' });
@@ -103,13 +111,12 @@ const diffSentence = (scan, reasons) => {
   const asBinary = bin.length ? `The diff shows these files as binary, so they were not read: ${bin.map(quoted).join(', ')}${moreBin > 0 ? `, and ${moreBin} more` : ''}.` : '';
   return [size, asBinary].filter(Boolean).join(' ');
 };
-const evidenceLine = (scan) => (typeof scan.evidence?.line === 'string' ? scan.evidence.line.replace(/\s+/g, ' ').trim().slice(0, 600) : '');
 const coverageSentence = (scan) => {
   const n = scan.notCovered?.count;
   return Number.isInteger(n) && n > 0 ? `No check covers ${n} changed file${n === 1 ? '' : 's'}.` : '';
 };
-const evidenceText = (scan, reasons) => [evidenceLine(scan), coverageSentence(scan), diffSentence(scan, reasons)].filter(Boolean).join(' ');
-
+const notCheckedText = (scan, reasons) => [coverageSentence(scan), diffSentence(scan, reasons)].filter(Boolean).join(' ');
+const CLOSING_MARK = '<!-- worca:closing -->';
 export default async function ({ inputs, outputs, params, ctx, log }) {
   let scan = null;
   let scanError = null;
@@ -126,6 +133,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const earlier = Array.isArray(scan.recheck?.points) ? scan.recheck.points : null;
   const rechecking = earlier !== null && held.length === 0;
   const template = baseFile({ ...from, file: params.template, fallback: 'comment.md', check: checkTemplate });
+  const voice = baseFile({ ...from, file: 'voice.json', fallback: 'voice.json', check: checkVoice });
   const recheckTemplate = rechecking ? baseFile({ ...from, file: 'recheck.md', fallback: 'recheck.md', check: checkRecheck }) : null;
 
   const merged = mergeIssues(challenge, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
@@ -158,16 +166,34 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const counts = { critical: 0, major: 0, minor: 0, suggestion: 0 };
   for (const i of counted) counts[i.severity] += 1;
   const allPoints = rechecking ? [...decided, ...issues.map(pointOfIssue)] : null;
+  const open = rechecking ? allPoints.some((p) => ['new', 'open', 'partly'].includes(p.status)) : issues.length > 0;
+  const clean = !rechecking && !held.length && counted.length === 0 && s.score !== null;
+  const state = counts.critical ? 'critical' : counts.major ? 'blocking' : s.score >= 90 ? 'good' : 'other';
+  const brief = clean && /\{\{\s*opening\s*\}\}/.test(String(template.value));
+  const opening = rechecking ? ''
+    : held.length || s.score === null ? oneLine(s.closing, 400)
+    : clean ? cleanSentence(orderedLenses(s.lenses), scan.evidence)
+      : [openingOf({ opening: challenge.opening, state }), lightOf({ light: challenge.light, issues: counted, tone: voice.value.tone })].filter(Boolean).join(' ');
+  const notChecked = notCheckedText(scan, checked.reasons);
+  const keepsNotChecked = String((recheckTemplate ?? template).value).match(/\{\{\s*notChecked\s*\}\}/) !== null;
+  const browser = brief && scan.evidence?.status === 'passed' ? '' : browserLine(scan.evidence);
   const values = {
-    score: s.score, band: s.score !== null && checked.notFullyChecked ? `${s.band} (not fully checked)` : s.band, areas: renderAreas(s.lenses), counts: countPhrase(counts) || 'No points', closing: s.closing,
+    score: s.score, band: s.score !== null && checked.notFullyChecked ? `${s.band} (not fully checked)` : s.band,
+    areas: brief ? '' : held.length ? (issues.length ? POINTS_MARK : '') : `${renderAreas(s.lenses, issues)}${issues.length ? `\n\n${POINTS_MARK}` : ''}`,
+    counts: countPhrase(counts) || 'No points',
+    closing: held.length ? '' : `${open ? `${PUSH} ` : ''}${CLOSING_MARK}`,
     dropped: dropped.length, liveCheck: scan.liveCheck?.why ?? '', base: scan.base ?? '', head: String(scan.head ?? '').slice(0, 7),
-    evidence: evidenceText(scan, checked.reasons),
+    evidence: keepsNotChecked || !notChecked ? browser : [browser, `**Not checked:** ${notChecked}`].filter(Boolean).join(' '),
+    notChecked: notChecked ? `**Not checked:** ${notChecked}` : '',
+    opening, signature: signatureLine(voice.value), commit: String(scan.head ?? '').slice(0, 7),
   };
   const heading = rechecking ? recheckHeading(allPoints) : '';
-  const rechecked = rechecking ? { heading, points: recheckLines(allPoints, { room: pointsRoom(recheckTemplate.value, { ...values, heading }) }) } : {};
-  const rendered = renderComment((recheckTemplate ?? template).value, { ...rechecked, ...values }).trim();
+  const newPoints = rechecking && issues.length > 0;
+  const rechecked = rechecking ? { heading, points: `${recheckLines(allPoints, { room: pointsRoom(recheckTemplate.value, { ...values, heading }) })}${newPoints ? `\n\n${POINTS_MARK}` : ''}` } : {};
+  const text = s.score === null && !rechecking && template.source === 'default' ? String(template.value).replace('{{score}}/100 · ', '') : (recheckTemplate ?? template).value;
+  const rendered = renderComment(text, { ...rechecked, ...values }).trim();
   const verdict = verdictWord(params.requestChanges, counted);
-  const criteria = { sources: { score: config.source, template: template.source, ...(rechecking ? { recheck: recheckTemplate.source } : {}) }, warnings };
+  const criteria = { sources: { score: config.source, voice: voice.source, template: template.source, ...(rechecking ? { recheck: recheckTemplate.source } : {}) }, warnings };
 
   const percents = Object.entries(s.lenses).filter(([, l]) => l.applies).map(([k, l]) => `${k} ${l.percent}%`).join(', ');
   writeFileSync(outputs.review.path, [
@@ -199,7 +225,8 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
       : `${issues.length} points; score ${s.score ?? '–'} (${s.band}); ${verdict}`,
     verdict: {
       summary: rendered,
-      issues: issues.map(({ severity, title, detail, location }) => ({ severity, title, detail, location })),
+      ownText: true,
+      issues: issues.map((i) => ({ severity: i.severity, title: i.title, detail: i.detail, location: i.location, comment: lineComment(i) })),
       verdict,
       ...checked,
       ...(s.score === null ? {} : { score: s.score }),

@@ -14,13 +14,14 @@ All five read the code and run nothing. Roles, rules and how to tune, remove or 
 
 The script `prReviewAssemble` builds the review from what the challenge kept: it drops what a code rule refuses,
 scores the rest, renders the comment and writes the verdict Worca posts. Its params are `criteriaDir`, `template`,
-`requestChanges` and `minSeverity`. A project's own `score.json` and `comment.md` live next to the gate's criteria on
-the base branch. See [Assemble, score and the comment](../../docs/pr-review.md#assemble-score-and-the-comment).
+`requestChanges` and `minSeverity`. A project's own `score.json`, `comment.md` and `voice.json` (the signature and the
+tone, `warm` or `plain`) live next to the gate's criteria on the base branch. The review is short and warm: one line per
+point, each point's details on its line in the code, and a verdict with `ownText: true`, so it is posted as written. See [Assemble, score and the comment](../../docs/pr-review.md#assemble-score-and-the-comment).
 
 ## Reply
 
 The workflow `wfp_pr-review_reply` runs the agent `prReviewReply` when someone answers a review thread Worca started.
-Its reply goes into that thread, and the thread is resolved when the point is fixed or withdrawn. Setup and the
+Its reply goes into that thread (a decision line, then at most two sentences), and the thread is resolved when the point is fixed or withdrawn. Setup and the
 `reply.md` template are in [Answers to the review](../../docs/pr-review.md#answers-to-the-review).
 
 ## Guardrails
@@ -38,7 +39,7 @@ major issue of a review that requests changes. A link the base branch already ha
 
 The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text),
 `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and
-`post-check.mjs` (posts the review and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Evidence job runs the scripts in
+`post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Evidence job runs the scripts in
 `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in
 [Reviewing in CI](../../docs/pr-review.md#reviewing-in-ci-github-actions); the job is described in
 [Browser evidence (CI)](../../docs/pr-review.md#browser-evidence-ci). `labels.mjs` sets the optional state labels, as described in [State labels](../../docs/pr-review.md#state-labels).

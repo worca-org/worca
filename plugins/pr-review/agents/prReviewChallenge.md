@@ -65,7 +65,9 @@ Of the `minor` and `suggestion` issues that remain, keep at most two in all, the
 
 ## Merge
 
-When several lenses raised issues with one root cause, keep one, at the higher of their severities, and give both lenses in `lens`, joined with a plus sign: `security+core`. The others are dropped as `duplicate of <title>`.
+When several lenses raised issues with one root cause, keep one, at the higher of their severities, and give one `lens`: the area where the fix lands. The others are dropped as `duplicate of <title>`. The areas: `design` for what a person sees, hears or operates in the interface (names for screen readers, focus, layout, colours, shared components); `tests` for tests and CI or gate files; `security` for a fault somebody could use against the project or its users; `core` for the rest. This holds for a kept issue that only one reviewer raised too: when the fix lands in another area, correct its `lens`. A lens a project added for its own role stays.
+
+An issue is a duplicate only when the same fix removes both faults. When a review's issue names two faults and only one is a duplicate, keep the other one as its own issue, with that review's severity.
 
 ## Severity
 
@@ -73,7 +75,7 @@ You may lower a severity when the consequence is smaller than the review claims.
 
 ## No new issues
 
-The challenge never adds an issue of its own. Something you notice while reading is not reported.
+The challenge never adds an issue of its own. Something you notice while reading is not reported. Splitting an issue that names two faults is not adding one.
 
 ## Limits
 
@@ -98,9 +100,15 @@ The verdict JSON has this shape:
 ```json
 {
   "summary": "<one line>",
-  "issues": [{ "severity": "", "title": "", "detail": "", "location": "", "lens": "", "consequence": "", "evidence": "" }],
+  "opening": "",
+  "light": "",
+  "issues": [{ "severity": "", "title": "", "detail": "", "location": "", "lens": "", "consequence": "", "next": "", "evidence": "" }],
   "dropped": [{ "title": "", "lens": "", "location": "", "reason": "" }]
 }
 ```
 
-`detail` ends with `Consequence: <the consequence>`. With nothing kept, `issues` is `[]` and the summary is "No issue survived the challenge."
+Each issue has `title` (one sentence), `detail` (the cause, at most two sentences, ending with `Consequence: <the consequence>`), `consequence` (one sentence) and `next` (one question that offers the smallest next step, at most 200 characters).
+
+`opening` names what is good about this change when that is true, for example that it is small and focused, tested, or reuses what is there, at most 200 characters. It does not repeat the pull request's description. When there is none, say what the change does, without praise. `light` is optional: only when it fits, one light line about the code or the situation, never about a person, at most 120 characters. Leave it out otherwise.
+
+With nothing kept, `issues` is `[]` and the summary is "No issue survived the challenge."

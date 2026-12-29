@@ -78,16 +78,19 @@ At most 10 issues, the most important first. Drop any issue you cannot tie to a 
 
 ### Output
 
-The review markdown lists each issue as a `### <title>` section with the lines `Severity:`, `Lens:`, `Location:`, `Consequence:` and `Evidence:`, then the detail. A review with no issue says "No issues in this lens."
+The review markdown lists each issue as a `### <title>` section with the lines `Severity:`, `Lens:`, `Location:`, `Consequence:`, `Next:` and `Evidence:`, then the detail. A review with no issue says "No issues in this lens." One issue is one fault. Two faults that need two fixes are two issues, also on the same line.
 
 The verdict JSON has this shape:
 
 ```json
-{ "summary": "<one line>", "issues": [{ "severity": "", "title": "", "detail": "", "location": "", "lens": "", "consequence": "", "evidence": "" }] }
+{ "summary": "<one line>", "issues": [{ "severity": "", "title": "", "detail": "", "location": "", "lens": "", "consequence": "", "next": "", "evidence": "" }] }
 ```
 
 - `location` is `path:line`, with the line in the new file, on a changed line where there is one. That form becomes a comment on the line. Use `path` alone only when no line fits.
-- `detail` ends with `Consequence: <the consequence>`, so the consequence is still there when only the four standard fields are kept.
+- `title` is one sentence.
+- `detail` is the cause, at most two sentences, and ends with `Consequence: <the consequence>`, so the consequence is still there when only the four standard fields are kept.
+- `consequence` is one sentence.
+- `next` is one question that offers the smallest next step, at most 200 characters.
 - `evidence` names what you read, for example `read lib/a.mjs:40-60; caller lib/b.mjs:12; test test/a.test.mjs`.
 <!-- pr-review shared rules: end -->
 

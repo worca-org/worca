@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { cleanText } from './merge.mjs';
 import { SEVERITIES } from './score.mjs';
 import { LIMITS } from '../gate/earlier.mjs';
+import { plainTitle, lower } from './voice.mjs';
 
 const ID = /^[0-9a-f]{12}$/;
 const JUDGED = ['fixed', 'partly', 'open', 'withdrawn'];
@@ -96,13 +97,15 @@ export function capNew(issues, open) {
 export function recheckLines(points, { room = Infinity } = {}) {
   const of = (s) => points.filter((p) => p.status === s);
   const where = (p) => (p.location ? quoted(p.location) : cutTitle(p));
-  const withTitle = (p) => (p.location ? `${quoted(p.location)} — ${cutTitle(p)}` : cutTitle(p));
-  const list = (items, f) => (items.length ? items.map(f).join('; ') : 'none');
+  const plain = (p) => { const t = cutTitle({ title: plainTitle(p) }); return /[.?!]$/.test(t) ? t : `${t}.`; };
+  const withTitle = (p) => (p.location ? `${quoted(p.location)} — ${lower(plain(p))}` : plain(p));
+  const list = (items, f) => (items.length === 0 ? 'none' : items.length === 1 ? f(items[0]) : `\n${items.map((p) => `  - ${f(p)}`).join('\n')}`);
+  const row = (label, text) => `- **${label}:**${text.startsWith('\n') ? '' : ' '}${text}`;
   const rows = [`- **Fixed:** ${of('fixed').length ? of('fixed').map(where).join(', ') : 'none'}`];
-  if (of('partly').length) rows.push(`- **Partly fixed:** ${list(of('partly'), withTitle)}`);
-  rows.push(`- **Still open:** ${list(of('open'), withTitle)}`);
-  if (of('withdrawn').length) rows.push(`- **Taken back:** ${list(of('withdrawn'), withTitle)}`);
-  rows.push(`- **New:** ${list(of('new'), withTitle)}`);
+  if (of('partly').length) rows.push(row('Partly fixed', list(of('partly'), withTitle)));
+  rows.push(row('Still open', list(of('open'), withTitle)));
+  if (of('withdrawn').length) rows.push(row('Taken back', list(of('withdrawn'), withTitle)));
+  rows.push(row('New', list(of('new'), withTitle)));
   const full = rows.join('\n');
   if (full.length <= room) return full;
   const labelled = [['Fixed', 'fixed', where], ['Partly fixed', 'partly', withTitle], ['Still open', 'open', withTitle], ['Taken back', 'withdrawn', withTitle], ['New', 'new', withTitle]];

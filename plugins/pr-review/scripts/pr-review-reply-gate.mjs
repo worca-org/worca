@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { parseThreadTask } from '../reply/thread.mjs';
 import { readBaseFile, validateCriteria } from '../gate/criteria.mjs';
 import { resolveBase } from './pr-review-gate.mjs';
+import { labelSeverity } from '../assemble/voice.mjs';
 import { requireConfined, requireWritesOutputs } from '../gate/scan-checkout.mjs';
 
 const WINDOW = 40;
@@ -17,9 +18,17 @@ function readTask(inputs) {
   try { return readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
-function parseIssue(body) {
+export function parseIssue(body) {
   const clean = body.replace(/<!-- pr-review:issue [0-9a-f]{12} -->/g, '').trim();
   const [first, ...rest] = clean.split('\n');
+  const label = /^\*\*(.+?) · .+\*\*$/.exec(first);
+  const sev = label ? labelSeverity(label[1]) : null;
+  if (sev) {
+    const paragraphs = rest.join('\n').trim().split(/\n{2,}/);
+    const bold = /^\*\*(.+?)\*\*\s*(.*)$/s.exec(paragraphs[0] ?? '');
+    const effect = paragraphs.find((p) => p.startsWith('**Effect:**'));
+    return { severity: sev, title: (bold ? bold[1] : first).trim(), detail: rest.join('\n').trim(), consequence: effect ? effect.slice('**Effect:**'.length).trim() : '' };
+  }
   const m = /^\*\*(\w+)\*\*: (.*)$/.exec(first);
   const detail = rest.join('\n').trim();
   const c = /^Consequence:\s*(.*)$/m.exec(detail);

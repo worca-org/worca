@@ -60,6 +60,7 @@ export async function main(argv) {
         if (last.verdict !== undefined) v.verdict = last.verdict;
         if (last.score !== undefined) v.score = last.score;
         if (last.openBefore !== undefined) v.openBefore = last.openBefore;
+        if (last.ownText === true) v.ownText = true;
         writeFileSync(join(out, 'verdict.json'), JSON.stringify(v));
         try {
           const pointsFile = join(pipelineDir, `pr-points-cycle${last.cycle}.json`);

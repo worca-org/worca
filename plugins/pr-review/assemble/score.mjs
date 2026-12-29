@@ -17,7 +17,7 @@ function numbers(o, name, limits, errors) {
 }
 
 function band(b, name, errors) {
-  if (!isObj(b) || !isStr(b.name) || !isStr(b.closing)) return errors.push(`${name}: "name" and "closing" are required`);
+  if (!isObj(b) || !isStr(b.name) || (b.closing !== undefined && !isStr(b.closing))) return errors.push(`${name}: "name" is required, and "closing" must be text when given`);
   keys(b, name.startsWith('band ') ? ['min', 'name', 'closing'] : ['name', 'closing'], `${name}: `, errors);
 }
 
@@ -51,7 +51,7 @@ export function lensesOf(issue) {
 
 export const NOT_REVIEWED = { name: 'Not reviewed', closing: 'No area of this change was reviewed, so there is no score.' };
 
-export const HELD = { name: 'Held: not reviewed', closing: 'No reviewer was started because this pull request adds a link out of the checkout, so no area was checked and there is no score.' };
+export const HELD = { name: 'Not reviewed: held', closing: 'No reviewer was started because this pull request adds a link out of the checkout, so no area was checked and there is no score.' };
 
 export function scoreReview({ issues, scan, config, held = false, areas = [] }) {
   const critical = issues.filter((i) => i.severity === 'critical').length;

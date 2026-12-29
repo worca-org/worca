@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { githubClient, GithubError } from './threads.mjs';
 import { parsePoints } from '../gate/earlier.mjs';
 import { pointOf } from '../reply/thread.mjs';
+import { oneLine } from '../assemble/voice.mjs';
 
 export const FIXED_MARK = (id) => `<!-- pr-review:fixed ${id} -->`;
 export const WITHDRAWN_MARK = (id) => `<!-- pr-review:withdrawn ${id} -->`;
@@ -53,6 +54,15 @@ export function verdictOf(dir) {
   } catch { return null; }
 }
 
+export function heldOf(dir) {
+  try {
+    const file = join(dir, 'checked.json');
+    if (statSync(file).size > MAX_POINTS_BYTES) return false;
+    const reasons = JSON.parse(readFileSync(file, 'utf8'))?.reasons;
+    return Array.isArray(reasons) && reasons.includes('held');
+  } catch { return false; }
+}
+
 export function planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker, verdict, already = false }) {
   const plan = { replies: [], collapses: [], dismissals: [] };
   const ownRoots = threads.filter((t) => isOwn(t.comments?.[0], login));
@@ -63,8 +73,8 @@ export function planActions({ threads, reviews, points, mode, head, login, key, 
       for (const t of ownRoots.filter((x) => pointOf(x.comments[0].body) === p.id)) {
         const root = t.comments[0];
         if (!t.comments.slice(1).some((c) => isOwn(c, login) && c.body.includes(mark))) {
-          const why = String(p.why ?? '').replace(/\s+/g, ' ').trim().slice(0, 600);
-          const text = fixed ? `Fixed in ${head.slice(0, 7)}.` : why ? `I take this back: ${why}` : 'I take this back.';
+          const why = oneLine(p.why, 600);
+          const text = fixed ? `**Fixed in \`${head.slice(0, 7)}\`.** Thanks!` : `**You're right, I take this back.**${why ? ` ${why}` : ''}`;
           plan.replies.push({ rootId: root.id, body: `${marker}\n${mark}\n${text}` });
         }
         if (!root.isMinimized) plan.collapses.push({ nodeId: root.nodeId, classifier: fixed ? 'RESOLVED' : 'OUTDATED', rootId: root.id });
@@ -120,9 +130,11 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
 
   const pointsRead = readPointsFile(result, head);
   const points = pointsRead.ok ? pointsRead.file : null;
+  const held = heldOf(result);
   mkdirSync(stateOut, { recursive: true });
-  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, mode, inRow, total, points })));
-  if (!points) say('PR review: the result holds no points file, so earlier threads keep their state');
+  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, mode, inRow, total, points: held ? null : points })));
+  if (held) say('PR review: the review was held, so the next push gets a full review');
+  else if (!points) say('PR review: the result holds no points file, so earlier threads keep their state');
 
   const client = githubClient({ fetch, apiUrl: env.GITHUB_API_URL || 'https://api.github.com', graphqlUrl: env.GITHUB_GRAPHQL_URL, token: env.GH_TOKEN });
   let failed = false;

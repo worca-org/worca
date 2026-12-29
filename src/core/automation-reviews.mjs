@@ -79,6 +79,8 @@ export const githubLength = (s) => {
   return n;
 };
 
+export const POINTS_MARK = '<!-- worca:points -->';
+
 export const morePointsLine = (n) => (n === 1 ? '1 more point is not shown.' : `${n} more points are not shown.`);
 
 export const reviewStamp = ({ head, key = null }) => `<!-- worca:review head=${head}${key && STAMP_KEY_RE.test(key) ? ` key=${key}` : ''} -->`;
@@ -124,7 +126,7 @@ const rankOf = (i) => { const r = SEVERITIES.indexOf(normalizeSeverity(i?.severi
 const parts = new WeakMap();
 
 function render(part, mode) {
-  const { head, entries, dropped: before } = part;
+  const { head, entries, dropped: before, own } = part;
   const reserve = githubLength(`\n\n${morePointsLine(entries.length + before)}`);
   const room = REVIEW_BODY_BUDGET - githubLength(head) - reserve;
   const lines = []; const comments = [];
@@ -140,6 +142,14 @@ function render(part, mode) {
     lines.push(e.line); used += add; shown++;
   }
   const dropped = before + entries.length - shown;
+  const headLines = head.split('\n');
+  const at = own ? headLines.indexOf(POINTS_MARK) : -1;
+  if (at >= 0) {
+    const block = [...lines, ...(dropped ? [...(lines.length ? [''] : []), morePointsLine(dropped)] : [])];
+    const empty = !block.length;
+    headLines.splice(at, empty && headLines[at + 1] === '' ? 2 : 1, ...block);
+    return { body: headLines.join('\n'), comments, dropped, entries: entries.slice(0, shown) };
+  }
   const body = [head, ...(lines.length ? ['', ...lines] : []), ...(dropped ? ['', morePointsLine(dropped)] : [])].join('\n');
   return { body, comments, dropped, entries: entries.slice(0, shown) };
 }
@@ -149,26 +159,29 @@ export function buildReview(reviews = [], { files = null, maxInline = 30, verdic
   const issues = last ? last.issues : [];
   const sorted = issues.map((i, n) => ({ i, n })).sort((a, b) => rankOf(a.i) - rankOf(b.i) || a.n - b.n).map((x) => x.i);
   const inFiles = files ? new Set(files) : null;
+  const ownText = last?.ownText === true;
   const entries = []; let inline = 0;
   for (const i of sorted) {
     const sev = String(i.severity || 'note').toLowerCase();
-    const text = cutText(`**${sev}**: ${String(i.title || i.description || i.summary || '').trim()}${i.detail || i.description ? `\n\n${String(i.detail || i.description).trim()}` : ''}`, POINT_LIMIT);
+    const own = ownText && typeof i.comment === 'string' && i.comment.trim();
+    const text = own ? cutText(i.comment, POINT_LIMIT) : cutText(`**${sev}**: ${String(i.title || i.description || i.summary || '').trim()}${i.detail || i.description ? `\n\n${String(i.detail || i.description).trim()}` : ''}`, POINT_LIMIT);
+    const join = (t) => (ownText ? t.replace(/\n\n(?=<!--)/g, ' ') : t).replace(/\n\n/g, ' — ');
     const m = /^([^\s:]+\.[A-Za-z0-9]+|[^\s:]+):(\d+)/.exec(String(i.location || i.file || '').trim().replace(/^`|`$/g, ''));
     if (m && inline < maxInline && (!inFiles || inFiles.has(m[1]))) {
       inline++;
       const comment = { path: m[1], line: Number(m[2]), side: 'RIGHT', body: text };
-      entries.push({ inline: comment, line: `- \`${m[1]}:${m[2]}\` ${text.replace(/\n\n/g, ' — ')}` });
-    } else entries.push({ inline: null, line: `- ${text.replace(/\n\n/g, ' — ')}${i.location ? ` (\`${i.location}\`)` : ''}` });
+      entries.push({ inline: comment, line: `- \`${m[1]}:${m[2]}\` ${join(text)}` });
+    } else entries.push({ inline: null, line: `- ${join(text)}${i.location ? ` (\`${i.location}\`)` : ''}` });
   }
   const summary = last && typeof last.summary === 'string' && last.summary.trim() ? cutText(last.summary.trim(), SUMMARY_LIMIT) : null;
-  const head = [AUTOMATION_MARKER, '### Worca review', '',
-    summary || (issues.length ? `${issues.length} finding${issues.length === 1 ? '' : 's'}.` : 'No findings.')].join('\n');
-  const built = render({ head, entries, dropped: 0 }, 'build');
+  const fallback = summary || (issues.length ? `${issues.length} finding${issues.length === 1 ? '' : 's'}.` : 'No findings.');
+  const head = (ownText ? [AUTOMATION_MARKER, fallback] : [AUTOMATION_MARKER, '### Worca review', '', fallback]).join('\n');
+  const built = render({ head, entries, dropped: 0, own: ownText }, 'build');
   const out = verdictFields
     ? { event: last?.verdict === 'request_changes' ? 'REQUEST_CHANGES' : 'COMMENT', body: built.body, comments: built.comments }
     : { event: 'COMMENT', body: built.body, comments: built.comments };
   if (verdictFields && Number.isFinite(last?.score)) out.score = last.score;
-  parts.set(out, { head, entries: built.entries, dropped: built.dropped });
+  parts.set(out, { head, entries: built.entries, dropped: built.dropped, own: ownText });
   return out;
 }
 
@@ -179,7 +192,7 @@ export function foldReview(review) {
   if (part) {
     const folded = render(part, 'fold');
     const out = { ...base, body: folded.body };
-    parts.set(out, { head: part.head, entries: folded.entries, dropped: folded.dropped });
+    parts.set(out, { head: part.head, entries: folded.entries, dropped: folded.dropped, own: part.own });
     return out;
   }
   const lines = review.comments.map((c) => `- \`${c.path}:${c.line}\` ${c.body.replace(/\n\n/g, ' — ')}`);

@@ -1,9 +1,10 @@
-export const REPLY_PLACEHOLDERS = ['reply', 'disposition', 'title'];
-export const DISPOSITION_LINES = {
-  kept: 'This point still stands.',
-  withdrawn: "I'm withdrawing this point. Thanks for explaining.",
-  fixed: 'This is fixed in the current code. Thanks!',
-};
+export const REPLY_PLACEHOLDERS = ['reply', 'disposition', 'title', 'commit'];
+export const DISPOSITIONS = ['kept', 'withdrawn', 'fixed'];
+
+export function dispositionLine(disposition, { commit = '' } = {}) {
+  if (disposition === 'fixed') return commit ? `**Fixed in \`${commit}\`.** Thanks!` : '**Fixed.** Thanks!';
+  return disposition === 'withdrawn' ? "**You're right, I take this back.**" : "**I'd still change this.**";
+}
 const MAX_BYTES = 8 * 1024;
 const MAX_CHARS = 8000;
 const PLACEHOLDER = /\{\{\s*([^{}]*?)\s*\}\}/g;

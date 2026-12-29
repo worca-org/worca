@@ -1,4 +1,4 @@
-// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--note <text>] [--outputs <file>] [--key <text>] [--login <name>].
+// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--note <text>] [--next <text>] [--outputs <file>] [--key <text>] [--login <name>].
 // Usage: --neutral true --head <sha> --repo <owner/name> --title <text> --summary <text> [--login <name>].
 // Exit: 0 once the check is published or an earlier failed check is kept, 1 when the check-run call fails or the earlier check cannot be read, 2 on a bad argument, 3 when the check is published and the job is worth a re-run.
 import { readFileSync, statSync, mkdtempSync, writeFileSync, appendFileSync } from 'node:fs';
@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parseOutcomeText, checkFor, cleanReason } from './outcome.mjs';
+import { PUSH } from '../assemble/voice.mjs';
 import { parseHeld, budgetCheck } from './budget.mjs';
 
 const MAX_OUTCOME_BYTES = 1024;
@@ -41,22 +42,51 @@ const MAX_NOTE = 1000;
 const MAX_SUMMARY = 20000;
 const DISMISS_LINE = 'To merge before a new review, a maintainer dismisses this review: ⋯ on the review › Dismiss review.';
 
-function postedCopyOf(dir, { commentOnly, note }) {
-  if (!commentOnly && note === undefined) return null;
+const CLOSING_MARK = '<!-- worca:closing -->';
+const SCREENSHOTS_RE = / ?<!-- worca:screenshots -->/;
+const MAX_NEXT = 300;
+const SERVER_RE = /^https:\/\/[A-Za-z0-9.-]+(:\d+)?$/;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const RUN_RE = /^[1-9][0-9]{0,19}$/;
+
+export function runUrlOf(env) {
+  return SERVER_RE.test(env.GITHUB_SERVER_URL ?? '') && REPO_RE.test(env.GITHUB_REPOSITORY ?? '') && RUN_RE.test(env.GITHUB_RUN_ID ?? '')
+    ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null;
+}
+
+export function placeText(summary, { tail = '', next = '', runUrl = null } = {}) {
+  const lines = String(summary).replace(SCREENSHOTS_RE, runUrl ? ` [Screenshots](${runUrl})` : '').split('\n');
+  const at = lines.findIndex((l) => l === CLOSING_MARK || l.endsWith(` ${CLOSING_MARK}`));
+  if (at < 0) return lines.join('\n');
+  const rest = lines[at].replace(CLOSING_MARK, '').trim();
+  const has = rest === PUSH || rest.endsWith(` ${PUSH}`);
+  const before = has ? rest.slice(0, rest.length - PUSH.length).trim() : rest;
+  const text = [before, tail || (has ? next || PUSH : '')].filter(Boolean).join(' ');
+  if (text) lines[at] = text;
+  else lines.splice(at, lines[at + 1] === '' ? 2 : 1);
+  return lines.join('\n');
+}
+
+function postedCopyOf(dir, { commentOnly, note, next, runUrl }) {
   try {
     const file = join(dir, 'verdict.json');
     if (statSync(file).size > MAX_VERDICT_BYTES) return null;
     const obj = JSON.parse(readFileSync(file, 'utf8'));
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    const own = obj.ownText === true;
+    if (!own && !commentOnly && note === undefined) return null;
     const out = { ...obj };
     if (commentOnly) out.verdict = 'comment';
-    if (note !== undefined) {
-      const tail = [note && obj.verdict === 'request_changes' && !commentOnly ? DISMISS_LINE : '', note].filter(Boolean).join('\n');
-      if (tail) {
-        const head = String(obj.summary ?? '').slice(0, Math.max(0, MAX_SUMMARY - tail.length - 2));
-        out.summary = `${head}\n\n${tail}`;
-      }
-    } else if (obj.verdict === 'comment') return null;
+    const tail = note === undefined ? '' : [note && obj.verdict === 'request_changes' && !commentOnly ? DISMISS_LINE : '', note].filter(Boolean).join('\n');
+    if (own) {
+      const summary = String(obj.summary ?? '');
+      const placed = placeText(summary, { tail, next, runUrl }).slice(0, MAX_SUMMARY);
+      out.summary = tail && !summary.includes(CLOSING_MARK)
+        ? `${placed.slice(0, Math.max(0, MAX_SUMMARY - tail.length - 2))}\n\n${tail}` : placed;
+    } else if (tail) {
+      const head = String(obj.summary ?? '').slice(0, Math.max(0, MAX_SUMMARY - tail.length - 2));
+      out.summary = `${head}\n\n${tail}`;
+    } else if (note === undefined && obj.verdict === 'comment') return null;
     const path = join(mkdtempSync(join(tmpdir(), 'pr-review-post-')), 'verdict.json');
     writeFileSync(path, JSON.stringify(out));
     return path;
@@ -106,9 +136,14 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   const fork = arg(argv, '--fork') === 'true';
   const commentOnly = arg(argv, '--comment-only') === 'true';
   const note = arg(argv, '--note');
+  const next = arg(argv, '--next');
   const outputsFile = arg(argv, '--outputs');
   if (note !== undefined && (note.length > MAX_NOTE || /\0/.test(note))) {
     process.stderr.write(`post-check: --note is longer than ${MAX_NOTE} characters\n`);
+    return 2;
+  }
+  if (next !== undefined && (next.length > MAX_NEXT || /\0/.test(next))) {
+    process.stderr.write(`post-check: --next is longer than ${MAX_NEXT} characters\n`);
     return 2;
   }
   if (!result || !pr || !/^[0-9a-f]{40}$/i.test(head ?? '') || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '')) {
@@ -130,7 +165,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   if (!fork) {
     outcome = readOutcome(result);
     if (outcome?.outcome === 'verdict') {
-      const posted = postedCopyOf(result, { commentOnly, note }) || join(result, 'verdict.json');
+      const posted = postedCopyOf(result, { commentOnly, note, next: next ?? '', runUrl: runUrlOf(process.env) }) || join(result, 'verdict.json');
       const key = arg(argv, '--key');
       const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json',
         ...(key ? ['--key', key] : []), ...(login ? ['--as', login] : [])], { encoding: 'utf8' });

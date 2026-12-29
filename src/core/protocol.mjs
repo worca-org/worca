@@ -230,7 +230,8 @@ export function normalizeReview(data) {
     ...(stopped ? { stopped } : {}),
     ...(fixed.length ? { fixed } : {}), ...(checklist ? { checklist } : {}), ...(closed.length ? { closed } : {}),
     ...(verdictWord ? { verdict: verdictWord } : {}), ...(score !== null ? { score } : {}),
-    ...(openBefore !== null ? { openBefore } : {}) };
+    ...(openBefore !== null ? { openBefore } : {}),
+    ...(data.ownText === true ? { ownText: true } : {}) };
 }
 
 function normalizeIssueList(list, withStatus = false) {
@@ -244,6 +245,7 @@ function normalizeIssueList(list, withStatus = false) {
       location: asString(it.location).trim(),
     };
     const status = asString(it.status).trim().toLowerCase();
+    if (typeof it.comment === 'string' && it.comment.trim()) issue.comment = it.comment;
     out.push(withStatus && CLOSED_STATUSES.has(status) ? { ...issue, status } : issue);
   }
   return out;

@@ -334,8 +334,9 @@ async function eventMode({ env, fetch, say }) {
   let basis = (now.labels ?? []).map((l) => l.name);
   for (let replans = 0; ; replans++) {
     const { plan, change, dropped } = await planFor(basis);
+    const lacks = change.missing.length ? ` (the label ${change.missing.map((n) => one(n)).join(', ')} does not exist)` : '';
     if (change.remove.length === 0 && dropped.length === 0 && !change.add) {
-      summaryWriter(env, say)(`PR review labels: ${action}: nothing to change${change.missing.length ? ` (the label ${change.missing.map((n) => one(n)).join(', ')} does not exist)` : ''}`);
+      summaryWriter(env, say)(`PR review labels: ${action}: nothing to change${lacks}`);
       return 0;
     }
     const again = await api.pullRequest({ repo, number: pr.number });
@@ -344,7 +345,7 @@ async function eventMode({ env, fetch, say }) {
     if (sameLabels(latest, basis)) {
       await writeLabels({ api, repo, number: pr.number, change, dropped });
       const off = [...change.remove, ...dropped].map((n) => one(n));
-      summaryWriter(env, say)(`PR review labels: ${action}: ${plan.state ?? 'no state'}${change.add ? `, set ${one(change.add)}` : ''}${off.length ? `, took off ${off.join(', ')}` : ''}`);
+      summaryWriter(env, say)(`PR review labels: ${action}: ${plan.state ?? 'no state'}${change.add ? `, set ${one(change.add)}` : ''}${off.length ? `, took off ${off.join(', ')}` : ''}${lacks}`);
       return 0;
     }
     if (replans >= REPLANS) {

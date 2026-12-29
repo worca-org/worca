@@ -9,8 +9,8 @@ import { parseAzurePrUrl, azurePrUrl } from '../shared/azure-remote.mjs';
 
 export const MAX_VERDICT_BYTES = 1048576;
 export const MAX_ISSUES = 200;
-export const FIELD_LIMITS = { title: 300, location: 300, detail: 8000, summary: 20000 };
-const ISSUE_TEXT_FIELDS = ['severity', 'title', 'detail', 'location', 'status'];
+export const FIELD_LIMITS = { title: 300, location: 300, detail: 8000, summary: 20000, comment: 10000 };
+const ISSUE_TEXT_FIELDS = ['severity', 'title', 'detail', 'location', 'status', 'comment'];
 
 export function runVerdicts(pipelineId) {
   return readPipelineExtras(pipelineId).reviews.filter((r) => r.kind === 'impl' || r.kind === 'impl-review' || !r.kind);
@@ -45,6 +45,7 @@ export function parseVerdictText(text) {
       out.issues.push(c);
     }
   }
+  if (obj.ownText !== undefined && typeof obj.ownText !== 'boolean') return { ok: false, error: '"ownText" must be true or false' };
   if (obj.summary !== undefined) {
     if (typeof obj.summary !== 'string') return { ok: false, error: '"summary" must be text' };
     out.summary = clean(obj.summary);

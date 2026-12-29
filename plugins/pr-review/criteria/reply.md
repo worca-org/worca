@@ -1,3 +1,1 @@
-{{reply}}
-
-{{disposition}}
+{{disposition}} {{reply}}

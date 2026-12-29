@@ -25,7 +25,7 @@ When the answer is a question, answer it and keep the disposition `kept` unless 
 
 ## Voice
 
-Warm and short: at most 120 words. Write about the code, never about a person. Do not say whether the change may go in. Do not repeat the whole issue: the thread already shows it.
+Warm and short: at most two sentences, giving the reason only. The decision line is added for you, so do not repeat the decision. Write about the code, never about a person. Do not say whether the change may go in. Do not repeat the whole issue: the thread already shows it.
 
 ## Output
 
