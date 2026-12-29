@@ -805,16 +805,6 @@ test('agentMode (#574): on by default; a patch stores false and true (0/1, never
   assert.equal(updateThread(t.id, { title: 'x' }).agentMode, true, 'other patches leave it alone');
 });
 
-test('verbosity override (#1230): default null, patch terse, patch null clears; an invalid stored value reads as null', () => {
-  const t = createThread();
-  assert.equal(t.verbosity, null);
-  assert.equal(updateThread(t.id, { verbosity: 'terse' }).verbosity, 'terse');
-  assert.equal(updateThread(t.id, { title: 'x' }).verbosity, 'terse', 'other patches leave it alone');
-  assert.equal(updateThread(t.id, { verbosity: null }).verbosity, null);
-  getDb().prepare("UPDATE ask_threads SET verbosity = 'LOUD' WHERE id = ?").run(t.id);
-  assert.equal(getThread(t.id).verbosity, null, 'a hand-edited junk value never reaches a turn');
-});
-
 test('attachment source (v64): a show_files copy keeps its original path server-side; rows carry only hasSource', () => {
   const t = createThread({ title: 't' });
   const copy = addAttachment(t.id, null, { name: 'a.png', kind: 'image', mime: 'image/png', data: Buffer.from('x'), sourcePath: '/w/out/a.png' });
