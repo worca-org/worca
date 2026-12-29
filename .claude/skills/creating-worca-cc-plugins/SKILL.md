@@ -44,6 +44,7 @@ worca plugin validate ./my-plugin --run-cases                  # lint, then RUN 
 worca script test tidy                                         # one bench run of a linked/installed script
 worca script test tidy --all                                   # its saved cases; exit 1 = a case failed
 worca plugin doctor my-plugin
+worca plugin files my-plugin --project ../app                 # show, then --write, the files the plugin brings
 ```
 
 `link` takes a **dir**, not a name — the name comes from the manifest. Linked plugins refuse `update`.

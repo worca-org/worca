@@ -22,6 +22,7 @@ Usage:
                                                   sample case (runtimes: worca script help)
   worca plugin validate <dir> [--strict] [--run-cases]   Lint a plugin dir (--strict: unknown fields error;
                                                   --run-cases: run every shipped script case)
+  worca plugin files <name> [--project <dir>] [--write] [--replace <path>]… [--json]   Show, then write, the files a plugin brings for a project (never commits)
   worca plugin exec <name> <sourceId> <op> [--args '<json>'] [--profile <id>] [--inspect]   Debug one connector op
   worca plugin channel <name> <channelId> [--check] [--inspect]            Run a chat channel worker in the
                                                   foreground (typed lines = simulated inbound); --check runs
@@ -75,6 +76,7 @@ async function printInventory(inv, { out, c }) {
   const notice = await pythonNoticeFor(i.scripts);
   if (notice) out(c('yellow', `  ${notice}`));
   for (const s of i.mcpServers || []) out(`  MCP server: ${s.name} (${s.type}): ${s.command || s.url}`);
+  for (const f of i.projectFiles || []) out(`  project file: ${f.to}${f.starter ? ' (starter)' : ''}`);
   for (const s of i.skills || []) out(`  skill: ${s}`);
   for (const w of i.workflows || []) out(`  workflow: ${w}`);
   if (i.depCount != null) out(`  npm dependencies: ${i.depCount}`);
@@ -335,6 +337,77 @@ async function pluginNewScript(rest, { out, fail }) {
   return 0;
 }
 
+async function pluginFiles(rest, { out, fail }) {
+  const a = argsWith(fail)(rest, ['--project'], ['--write', '--json'], ['--replace']);
+  const name = a._[0];
+  if (!name) fail('Usage: worca plugin files <name> [--project <dir>] [--write] [--replace <path>]… [--json]');
+  const replace = new Set(a.replace || []);
+  if (replace.size && !a.write) fail('--replace needs --write');
+
+  const { readPluginsLock, pluginCurrentDir } = await import('../core/plugins-lock.mjs');
+  if (!Object.hasOwn(readPluginsLock(), name)) throw new Error(`plugin "${name}" is not installed`);
+  const { pluginManifest } = await import('../core/plugin-manifest-read.mjs');
+  const { manifest } = pluginManifest(name);
+  if (!manifest) throw new Error(`the manifest of "${name}" is not valid; run: worca plugin validate <its dir>`);
+  if (!manifest.projectFiles.length) {
+    out(`${name} brings no project files`);
+    return 0;
+  }
+
+  const fsMod = await import('node:fs');
+  const lib = await import('../core/plugin-files.mjs');
+  const wanted = resolve(process.cwd(), a.project || '.');
+  let project;
+  try { project = fsMod.realpathSync(wanted); } catch { project = wanted; }
+  const topProblem = lib.gitTopProblem(project);
+  if (topProblem) { process.stderr.write(`${topProblem}\n`); return 2; }
+
+  const { files, notes } = lib.readPluginFiles(fsMod.realpathSync(pluginCurrentDir(name)), manifest);
+  const rows = lib.projectFileRows(project, files);
+  const badReplace = lib.replaceProblem(rows, replace, name);
+  if (badReplace) { process.stderr.write(`${badReplace}\n`); return 2; }
+
+  const done = a.write ? lib.writeProjectFiles(project, rows, files, replace) : null;
+  const shownNotes = notes === null ? null : lib.shownText(notes);
+  const actionOf = (row) => {
+    if (!done) return null;
+    if (done.refused.some((r) => r.to === row.to)) return 'refused';
+    if (done.written.includes(row.to)) return 'written';
+    if (done.replaced.includes(row.to)) return 'replaced';
+    return done.kept.includes(row.to) ? 'kept' : 'unchanged';
+  };
+  const reasonOf = (row) => done?.refused.find((r) => r.to === row.to)?.reason ?? row.reason;
+  const refused = done ? done.refused : rows.filter((r) => r.state === 'refused');
+
+  if (a.json) {
+    const written = done ? [...done.written, ...done.replaced] : [];
+    const listed = rows.map((r) => ({
+      to: r.to, from: r.from, starter: r.starter, state: r.state, action: actionOf(r),
+      ...(actionOf(r) === 'refused' || r.state === 'refused' ? { reason: reasonOf(r) } : {}),
+      ...(r.diff ? { diff: r.diff } : {}),
+    }));
+    process.stdout.write(`${JSON.stringify({ plugin: name, project, write: !!a.write, files: listed, written, notes: shownNotes }, null, 2)}\n`);
+    return refused.length ? 1 : 0;
+  }
+
+  for (const r of rows) {
+    out(`  ${r.state.padEnd(9)}  ${r.to}${r.starter ? '  (starter)' : ''}`);
+    for (const l of r.diff || []) out(`    ${l}`);
+  }
+  for (const r of refused) process.stderr.write(`${r.reason}\n`);
+  if (!done) {
+    out('nothing written; add --write to write the new files');
+  } else {
+    for (const to of done.written) out(`wrote ${to}`);
+    for (const to of done.replaced) out(`replaced ${to}`);
+    for (const to of done.kept) out(`kept ${to} (different; replace it with --replace ${to})`);
+    const n = done.written.length + done.replaced.length;
+    out(`${n} ${n === 1 ? 'file' : 'files'} written; they are not committed`);
+  }
+  if (shownNotes) { out('notes:'); out(shownNotes); }
+  return refused.length ? 1 : 0;
+}
+
 export async function cmdPlugin(argv, { out, c, fail }) {
   const pluginArgs = argsWith(fail);
   const verb = argv[0];
@@ -412,6 +485,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           const s = store.mcpInventoryRow(n, m.mcpServers[n]);
           out(`  MCP server: ${s.name} (${s.type}): ${s.command || s.url}`);
         }
+        for (const f of m.projectFiles || []) out(`  project file: ${f.to}${f.starter ? ' (starter)' : ''}`);
         if (m.setup?.node) out('  setup: npm ci --prefix <versionDir> --ignore-scripts --omit=dev');
         if (m.setup?.python) out('  setup: uv sync --project <versionDir>');
         if (!(await confirmPlugin('Install?', !!a.yes, { out, c }))) {
@@ -488,9 +562,12 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           return 0;
         }
         const purge = verb === 'purge' || !!a.purge;
+        const { pluginManifest } = await import('../core/plugin-manifest-read.mjs');
+        const brings = (pluginManifest(name).manifest?.projectFiles || []).map((f) => f.to);
         await store.uninstallPlugin(name, { purge });
         out(`removed ${name}`);
         out(purge ? 'data/ purged (config, secrets, state)' : `data/ kept; remove it with: worca plugin purge ${name}`);
+        if (brings.length) out(`files it could bring stay in your projects, none were removed: ${brings.join(', ')}`);
         return 0;
       }
 
@@ -568,6 +645,9 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         printIgnored(r.ignored, { out, c });
         return 0;
       }
+
+      case 'files':
+        return await pluginFiles(rest, { out, fail });
 
       case 'init':
         return await pluginInit(rest, { out, fail });

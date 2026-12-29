@@ -41,7 +41,7 @@ Subcommands:
   pause <id>                  Gracefully pause a live run; resume with: worca resume <id>
   doctor                      Reconcile crashed runs, sweep leftover run roots, check node-pty's spawn-helper and the terminal shell.
   plugin <cmd> [...]          Manage plugins: add|install|list|update|remove|purge|enable|
-                              disable|doctor|link|reimport|init|validate|exec. See: worca plugin help
+                              disable|doctor|link|reimport|init|validate|exec|files. See: worca plugin help
   marketplace <cmd> [...]     Manage plugin marketplaces: add|list|refresh|remove. See: worca marketplace help
   readiness [--project <key|path>] [--engine <name>]... [--json] [--force]
                               Check how ready a repo is for the tools it uses. Exit 0 ready/partial, 2 not-ready, 1 error.
