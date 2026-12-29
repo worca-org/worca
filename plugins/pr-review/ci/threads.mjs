@@ -21,17 +21,19 @@ export function ownLogin({ appSlug } = {}) {
 }
 
 const COMMENT_FIELDS = `databaseId id body createdAt isMinimized authorAssociation author { login __typename }`;
-const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:${THREAD_PAGE},after:$after){pageInfo{hasNextPage endCursor}nodes{id isResolved path line originalLine comments(first:${COMMENT_PAGE}){pageInfo{hasNextPage endCursor}nodes{${COMMENT_FIELDS}}}}}}}}`;
-const MORE_QUERY = `query($id:ID!,$after:String){node(id:$id){... on PullRequestReviewThread{comments(first:${COMMENT_PAGE},after:$after){pageInfo{hasNextPage endCursor}nodes{${COMMENT_FIELDS}}}}}}`;
+const REVIEW_FIELDS = ' pullRequestReview { databaseId }';
+const threadsQuery = (fields) => `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:${THREAD_PAGE},after:$after){pageInfo{hasNextPage endCursor}nodes{id isResolved path line originalLine comments(first:${COMMENT_PAGE}){pageInfo{hasNextPage endCursor}nodes{${fields}}}}}}}}`;
+const moreQuery = (fields) => `query($id:ID!,$after:String){node(id:$id){... on PullRequestReviewThread{comments(first:${COMMENT_PAGE},after:$after){pageInfo{hasNextPage endCursor}nodes{${fields}}}}}}`;
 const MINIMIZE = 'mutation($id:ID!,$classifier:ReportedContentClassifiers!){minimizeComment(input:{subjectId:$id,classifier:$classifier}){minimizedComment{isMinimized}}}';
 
-function commentWithRestLogin(c) {
+function commentWithRestLogin(c, withReview) {
   const login = String(c?.author?.login ?? 'ghost');
   const bot = c?.author?.__typename === 'Bot';
   return {
     id: c.databaseId, nodeId: c.id, body: String(c.body ?? ''),
     user: { login: bot && !login.endsWith('[bot]') ? `${login}[bot]` : login, type: bot ? 'Bot' : 'User' },
     author_association: c.authorAssociation ?? 'NONE', created_at: c.createdAt, isMinimized: Boolean(c.isMinimized),
+    ...(withReview ? { review_id: c.pullRequestReview?.databaseId ?? null } : {}),
   };
 }
 
@@ -77,14 +79,15 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
       const list = await rest('GET', `/repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=100`, 'looking up the pull request');
       return Array.isArray(list) ? list : [];
     },
-    async reviewThreads({ repo, number }) {
+    async reviewThreads({ repo, number, withReviewIds = false }) {
       const what = 'reading the review threads';
       const { owner, name } = splitRepo(repo);
+      const fields = withReviewIds ? `${COMMENT_FIELDS}${REVIEW_FIELDS}` : COMMENT_FIELDS;
       const threads = [];
       let after = null;
       for (let page = 0; ; page++) {
         if (page >= MAX_PAGES) throw new GithubError(`more than ${MAX_PAGES} pages ${what}`, { what });
-        const data = await graphql(THREADS_QUERY, { owner, name, number, after }, what);
+        const data = await graphql(threadsQuery(fields), { owner, name, number, after }, what);
         const conn = data?.repository?.pullRequest?.reviewThreads;
         if (!conn || !Array.isArray(conn.nodes)) throw new GithubError(`the answer to ${what} had no threads`, { what });
         for (const t of conn.nodes) {
@@ -92,13 +95,13 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
           let cursor = t.comments?.pageInfo?.hasNextPage ? t.comments.pageInfo.endCursor : null;
           for (let more = 0; cursor; more++) {
             if (more >= MAX_PAGES) throw new GithubError(`more than ${MAX_PAGES} pages of comments ${what}`, { what });
-            const d = await graphql(MORE_QUERY, { id: t.id, after: cursor }, what);
+            const d = await graphql(moreQuery(fields), { id: t.id, after: cursor }, what);
             const c = d?.node?.comments;
             if (!c || !Array.isArray(c.nodes)) throw new GithubError(`the answer to ${what} had no comments`, { what });
             comments.push(...c.nodes);
             cursor = c.pageInfo?.hasNextPage ? c.pageInfo.endCursor : null;
           }
-          const mapped = comments.map(commentWithRestLogin);
+          const mapped = comments.map((c) => commentWithRestLogin(c, withReviewIds));
           threads.push({ nodeId: t.id, id: mapped[0]?.id, isResolved: Boolean(t.isResolved), path: t.path ?? null, line: t.line ?? t.originalLine ?? null, comments: mapped });
         }
         if (!conn.pageInfo?.hasNextPage) break;
@@ -137,6 +140,25 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
         if (new URL(next).origin !== root.origin) throw new GithubError(`a next page of ${what} left the API`, { what });
         url = next;
       }
+    },
+    async reviews({ repo, number }) {
+      const what = 'reading the pull request reviews';
+      let url = `${prefix}/repos/${repo}/pulls/${number}/reviews?per_page=100`;
+      const items = [];
+      for (let page = 0; ; page++) {
+        if (page >= MAX_ISSUE_PAGES) throw new GithubError(`more than ${MAX_ISSUE_PAGES} pages ${what}`, { what });
+        const res = await send(url, { method: 'GET' }, what);
+        const json = await jsonOf(res, what);
+        if (!Array.isArray(json)) throw new GithubError(`the answer to ${what} was not a list`, { what });
+        items.push(...json.map((r) => ({ id: r.id, state: String(r.state ?? ''), body: String(r.body ?? ''), user: { login: r.user?.login ?? 'ghost', type: r.user?.type ?? 'User' } })));
+        const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers?.get?.('link') ?? '')?.[1];
+        if (!next) return items;
+        if (new URL(next).origin !== root.origin) throw new GithubError(`a next page of ${what} left the API`, { what });
+        url = next;
+      }
+    },
+    async dismissReview({ repo, number, id, message }) {
+      await rest('PUT', `/repos/${repo}/pulls/${number}/reviews/${id}/dismissals`, 'dismissing a review', { body: { message, event: 'DISMISS' } });
     },
     async addIssueComment({ repo, number, body }) {
       const json = await rest('POST', `/repos/${repo}/issues/${number}/comments`, 'posting a comment', { body: { body } });

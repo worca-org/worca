@@ -52,8 +52,9 @@ what was checked or failed, or that the change was not tested in a browser.
 `workflows/recheck.json` looks at a pull request again after new commits. The task names an earlier review folder
 holding `earlier.json`; the gate `prReviewRecheckGate` reads only the files changed since the earlier head, and
 `prReviewPoints` says for each earlier point whether it is fixed. The comment comes from `criteria/recheck.md`, and
-every review writes a `points` file. GitHub starts no recheck yet. See
-[Recheck after new commits](../../docs/pr-review.md#recheck-after-new-commits).
+every review writes a `points` file. GitHub starts a recheck after new commits. See
+[Recheck after new commits](../../docs/pr-review.md#recheck-after-new-commits) and
+[Rechecks after new commits](../../docs/pr-review.md#rechecks-after-new-commits).
 
 ## Measure
 

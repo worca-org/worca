@@ -1,5 +1,5 @@
 // Usage: --worca-app <dir> --log <file> --exit <n> --out <dir>. Always exits 0.
-import { readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { outcomeOfRun, pipelineDirOf } from './outcome.mjs';
@@ -49,6 +49,10 @@ export async function main(argv) {
         if (last.verdict !== undefined) v.verdict = last.verdict;
         if (last.score !== undefined) v.score = last.score;
         writeFileSync(join(out, 'verdict.json'), JSON.stringify(v));
+        try {
+          const pointsFile = join(pipelineDir, `pr-points-cycle${last.cycle}.json`);
+          if (statSync(pointsFile).size <= MAX_CHECKED_BYTES) copyFileSync(pointsFile, join(out, 'points.json'));
+        } catch {}
       }
     }
   } catch (e) {

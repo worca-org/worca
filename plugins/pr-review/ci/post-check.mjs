@@ -1,4 +1,4 @@
-// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--key <text>] [--login <name>].
+// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--note <text>] [--outputs <file>] [--key <text>] [--login <name>].
 // Usage: --neutral true --head <sha> --repo <owner/name> --title <text> --summary <text> [--login <name>].
 // Exit: 0 once the check is published or an earlier failed check is kept, 1 when the check-run call fails or the earlier check cannot be read, 2 on a bad argument, 3 when the check is published and the job is worth a re-run.
 import { readFileSync, statSync, mkdtempSync, writeFileSync, appendFileSync } from 'node:fs';
@@ -37,15 +37,29 @@ function readVerdictField(dir) {
   } catch { return undefined; }
 }
 
-function commentCopyOf(dir) {
+const MAX_NOTE = 1000;
+const MAX_SUMMARY = 20000;
+const DISMISS_LINE = 'To merge before a new review, a maintainer dismisses this review: ⋯ on the review › Dismiss review.';
+
+function postedCopyOf(dir, { commentOnly, note }) {
+  if (!commentOnly && note === undefined) return null;
   try {
     const file = join(dir, 'verdict.json');
     if (statSync(file).size > MAX_VERDICT_BYTES) return null;
     const obj = JSON.parse(readFileSync(file, 'utf8'));
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.verdict === 'comment') return null;
-    const out = join(mkdtempSync(join(tmpdir(), 'pr-review-post-')), 'verdict.json');
-    writeFileSync(out, JSON.stringify({ ...obj, verdict: 'comment' }));
-    return out;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    const out = { ...obj };
+    if (commentOnly) out.verdict = 'comment';
+    if (note !== undefined) {
+      const tail = [note && obj.verdict === 'request_changes' && !commentOnly ? DISMISS_LINE : '', note].filter(Boolean).join('\n');
+      if (tail) {
+        const head = String(obj.summary ?? '').slice(0, Math.max(0, MAX_SUMMARY - tail.length - 2));
+        out.summary = `${head}\n\n${tail}`;
+      }
+    } else if (obj.verdict === 'comment') return null;
+    const path = join(mkdtempSync(join(tmpdir(), 'pr-review-post-')), 'verdict.json');
+    writeFileSync(path, JSON.stringify(out));
+    return path;
   } catch { return null; }
 }
 
@@ -91,6 +105,12 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   const repo = arg(argv, '--repo');
   const fork = arg(argv, '--fork') === 'true';
   const commentOnly = arg(argv, '--comment-only') === 'true';
+  const note = arg(argv, '--note');
+  const outputsFile = arg(argv, '--outputs');
+  if (note !== undefined && (note.length > MAX_NOTE || /\0/.test(note))) {
+    process.stderr.write(`post-check: --note is longer than ${MAX_NOTE} characters\n`);
+    return 2;
+  }
   if (!result || !pr || !/^[0-9a-f]{40}$/i.test(head ?? '') || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '')) {
     process.stderr.write('post-check: --result, --pr, a 40-hex --head and an owner/name --repo are required\n');
     return 2;
@@ -103,13 +123,14 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   }
 
   let outcome = null;
+  let outputsFailed = false;
   let post;
   let verdictField;
   if (held && !fork) return publish(spawn, repo, head, { conclusion: 'neutral', ...budgetCheck(held) }, { login });
   if (!fork) {
     outcome = readOutcome(result);
     if (outcome?.outcome === 'verdict') {
-      const posted = (commentOnly && commentCopyOf(result)) || join(result, 'verdict.json');
+      const posted = postedCopyOf(result, { commentOnly, note }) || join(result, 'verdict.json');
       const key = arg(argv, '--key');
       const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json',
         ...(key ? ['--key', key] : []), ...(login ? ['--as', login] : [])], { encoding: 'utf8' });
@@ -120,6 +141,13 @@ export async function main(argv, { spawn = spawnSync } = {}) {
       const last = err.split('\n').map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
       const reason = cleanReason(typeof json.error === 'string' && json.error ? json.error : last.replace(/^worca: /, ''));
       if (reason) process.stderr.write(`post-check: worca pr post: ${reason}\n`);
+      const event = String(json.event ?? json.postedEvent ?? json.review?.event ?? '');
+      if (outputsFile && json.ok && (json.posted || json.alreadyPosted) && /^[A-Z_]{1,32}$/.test(event)) {
+        try { appendFileSync(outputsFile, `posted=true\nevent=${event}\nalready=${json.alreadyPosted === true}\n`); } catch (e) {
+          outputsFailed = true;
+          process.stderr.write(`::error::PR review: the step outputs file could not be written (${cleanReason(e.message)}), so the next steps do not know the review was posted\n`);
+        }
+      }
       post = { exit, json, reason, mismatch: exit === 2 && /Unknown option '--/.test(err) };
       verdictField = readVerdictField(dirname(posted));
     }
@@ -127,7 +155,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
 
   const check = checkFor({ fork, outcome, post, verdictField });
   const code = publish(spawn, repo, head, check, { login });
-  return code === 0 && check.retry ? 3 : code;
+  return code === 0 && (check.retry || outputsFailed) ? 3 : code;
 }
 
 function publish(spawn, repo, head, check, { login } = {}) {

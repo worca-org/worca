@@ -21,7 +21,7 @@ export const TALLY_NAME = 'pr-review-budget-tally';
 const isMissingWorkflow = (e) => e instanceof BudgetReadError && e.status === 404;
 
 export const PLUGIN_WORKFLOWS = Object.freeze([
-  Object.freeze({ file: 'pr-review.yml', event: 'pull_request_target', job: 'Review', decide: 'Budget', countsWaiting: true }),
+  Object.freeze({ file: 'pr-review.yml', event: ['pull_request_target', 'workflow_run'], job: 'Review', decide: 'Budget', countsWaiting: true }),
   Object.freeze({ file: 'pr-review-reply.yml', event: 'workflow_run', job: 'Answer', decide: 'Decide', countsWaiting: false }),
   Object.freeze({ file: 'pr-review-fix.yml', event: 'issue_comment', job: 'Resolve', decide: 'Decide', countsWaiting: false }),
 ]);
@@ -273,20 +273,24 @@ async function readRun({ api, repo, entry, run, runId, runAttempt, capUsd }) {
 }
 
 async function entryState({ api, repo, entry, runId, runAttempt, capUsd, nowMs, startIso, startDate, seen, known }) {
-  const listRuns = (created) => api.listAll(`/repos/${repo}/actions/workflows/${entry.file}/runs?event=${entry.event}&created=${encodeURIComponent(created)}&per_page=100`, 'workflow_runs');
-  let listed;
-  try {
-    listed = await listRuns(`>=${startDate}`);
-    if ((listed.total ?? 0) > MAX_RUNS) {
+  const listRuns = (event, created) => api.listAll(`/repos/${repo}/actions/workflows/${entry.file}/runs?event=${event}&created=${encodeURIComponent(created)}&per_page=100`, 'workflow_runs');
+  const listEvent = async (event) => {
+    let part = await listRuns(event, `>=${startDate}`);
+    if ((part.total ?? 0) > MAX_RUNS) {
       const items = [];
       const lastDay = new Date(nowMs).toISOString().slice(0, 10);
       for (let day = startDate; day <= lastDay; day = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10)) {
-        const part = await listRuns(`${day}..${day}`);
-        if ((part.total ?? 0) > MAX_RUNS) throw new BudgetReadError(`more than ${MAX_RUNS} workflow runs on ${day}`, { kind: 'listing workflow runs' });
-        items.push(...part.items);
+        const one = await listRuns(event, `${day}..${day}`);
+        if ((one.total ?? 0) > MAX_RUNS) throw new BudgetReadError(`more than ${MAX_RUNS} workflow runs on ${day}`, { kind: 'listing workflow runs' });
+        items.push(...one.items);
       }
-      listed = { items };
+      part = { items };
     }
+    return part.items;
+  };
+  const listed = { items: [] };
+  try {
+    for (const event of [].concat(entry.event)) listed.items.push(...await listEvent(event));
   } catch (e) {
     if (isMissingWorkflow(e)) return { spent: 0, unknown: 0, inProgress: 0, attempts: [] };
     throw e;
@@ -346,7 +350,7 @@ export async function findTally({ api, repo, nowMs, workflows = PLUGIN_WORKFLOWS
       const runIdOf = artifact.workflow_run?.id;
       if (!Number.isSafeInteger(runIdOf)) continue;
       const info = await api.getJson(`/repos/${repo}/actions/runs/${runIdOf}`, 'reading a workflow run');
-      const entry = workflows.find((w) => w.decide && info?.path === `.github/workflows/${w.file}` && info?.event === w.event);
+      const entry = workflows.find((w) => w.decide && info?.path === `.github/workflows/${w.file}` && [].concat(w.event).includes(info?.event));
       if (!entry || info.repository?.full_name !== repo) continue;
       const { items: jobs } = await api.listAll(`/repos/${repo}/actions/runs/${runIdOf}/jobs?filter=all&per_page=100`, 'jobs');
       if (!madeInDecideJob(jobs, entry, artifact)) continue;
