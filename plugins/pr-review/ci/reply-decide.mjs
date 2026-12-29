@@ -47,7 +47,7 @@ export function selectThreads(threads, { ownLogin, writers = new Set(), nowMs, m
     const root = t.comments[0];
     if (!root) continue;
     const ours = t.comments.slice(1).filter((c) => isOwn(c, ownLogin));
-    today += ours.filter((c) => timeOf(c) >= dayStart).length;
+    today += ours.filter((c) => timeOf(c) >= dayStart && c.body.search(ANSWER_MARKER) >= 0).length;
     if (!isOwn(root, ownLogin) || !pointOf(root.body) || t.isResolved) continue;
     const comment = dueComment(t, { ownLogin, writers });
     if (!comment) continue;

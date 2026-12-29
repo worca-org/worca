@@ -11,6 +11,7 @@ import { oneLine } from '../assemble/voice.mjs';
 export const FIXED_MARK = (id) => `<!-- pr-review:fixed ${id} -->`;
 export const WITHDRAWN_MARK = (id) => `<!-- pr-review:withdrawn ${id} -->`;
 export const DISMISS_MESSAGE = 'The points that asked for changes are fixed.';
+export const DISMISS_FULL_MESSAGE = 'A new full review asks for no change.';
 
 const MAX_POINTS_BYTES = 1024 * 1024;
 const LOGIN = /^(github-actions|[a-z0-9-]{1,100})\[bot\]$/;
@@ -54,16 +55,16 @@ export function verdictOf(dir) {
   } catch { return null; }
 }
 
-export function heldOf(dir) {
+export function reasonsOf(dir) {
   try {
     const file = join(dir, 'checked.json');
-    if (statSync(file).size > MAX_POINTS_BYTES) return false;
+    if (statSync(file).size > MAX_POINTS_BYTES) return [];
     const reasons = JSON.parse(readFileSync(file, 'utf8'))?.reasons;
-    return Array.isArray(reasons) && reasons.includes('held');
-  } catch { return false; }
+    return Array.isArray(reasons) ? reasons : [];
+  } catch { return []; }
 }
 
-export function planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker, verdict, already = false }) {
+export function planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker, verdict, reasons = [], already = false }) {
   const plan = { replies: [], collapses: [], dismissals: [] };
   const ownRoots = threads.filter((t) => isOwn(t.comments?.[0], login));
   if (mode === 'recheck' && points) {
@@ -98,7 +99,8 @@ export function planActions({ threads, reviews, points, mode, head, login, key, 
     const s = readStamp(r.body);
     return s && s.key === key && head.startsWith(s.head);
   }) : null;
-  if (points && (!already || (posted && posted.state !== 'CHANGES_REQUESTED')) && (verdict === 'request_changes' ? false : verdict ? true : !hasBlocking(points))) {
+  const unread = mode === 'full' ? ['held', 'diff', 'result'] : ['held'];
+  if (points && !unread.some((r) => reasons.includes(r)) && (!already || (posted && posted.state !== 'CHANGES_REQUESTED')) && (verdict === 'request_changes' ? false : verdict ? true : !hasBlocking(points))) {
     plan.dismissals = reviews.filter((r) => isOwn(r, login) && r.state === 'CHANGES_REQUESTED').map((r) => r.id);
   }
   return plan;
@@ -130,7 +132,8 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
 
   const pointsRead = readPointsFile(result, head);
   const points = pointsRead.ok ? pointsRead.file : null;
-  const held = heldOf(result);
+  const reasons = reasonsOf(result);
+  const held = reasons.includes('held');
   mkdirSync(stateOut, { recursive: true });
   writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, mode, inRow, total, points: held ? null : points })));
   if (held) say('PR review: the review was held, so the next push gets a full review');
@@ -156,7 +159,7 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
   if (!(await attempt('reading the review threads', async () => { threads = await client.reviewThreads({ repo, number, withReviewIds: true }); }))) return 1;
   if (!(await attempt('reading the reviews', async () => { reviews = await client.reviews({ repo, number }); }))) return 1;
 
-  const plan = planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker: AUTOMATION_MARKER, verdict: verdictOf(result), already });
+  const plan = planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker: AUTOMATION_MARKER, verdict: verdictOf(result), reasons, already });
   const notReplied = new Set();
   for (const r of plan.replies) {
     if (!(await attempt(`posting the reply in thread ${r.rootId}`, () => client.reply({ repo, number, rootId: r.rootId, body: r.body })))) notReplied.add(r.rootId);
@@ -166,7 +169,7 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
     await attempt(`collapsing thread ${c.rootId}`, () => client.collapse({ nodeId: c.nodeId, classifier: c.classifier }));
   }
   for (const id of plan.dismissals) {
-    try { await client.dismissReview({ repo, number, id, message: DISMISS_MESSAGE }); } catch (e) {
+    try { await client.dismissReview({ repo, number, id, message: mode === 'full' ? DISMISS_FULL_MESSAGE : DISMISS_MESSAGE }); } catch (e) {
       if (e instanceof GithubError && e.status >= 400 && e.status < 500) {
         const text = `PR review: the earlier review ${id} was not dismissed (HTTP ${e.status}). Changes stay requested until a maintainer dismisses it.`;
         say(`::warning::${text}`);

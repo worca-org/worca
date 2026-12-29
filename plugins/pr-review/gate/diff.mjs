@@ -107,10 +107,10 @@ export function parseUnifiedDiff(text, paths = null) {
       else if (line.startsWith('deleted file mode')) cur.status = 'D';
       continue;
     }
-    if (line.startsWith('+') && !line.startsWith('+++')) {
+    if (line.startsWith('+')) {
       cur.added.push({ n, text: line.slice(1) });
       n += 1;
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
+    } else if (line.startsWith('-')) {
       cur.removed.push(line.slice(1));
     } else if (line.startsWith(' ')) {
       n += 1;

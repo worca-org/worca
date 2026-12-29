@@ -105,8 +105,8 @@ export const budgetEditField = (rule) => (rule.action === 'review' ? [{ id: 'mon
 export const budgetLimits = (action, v, { keepEmpty = false } = {}) => (action !== 'review' || (!keepEmpty && !String(v.monthlyBudgetUsd ?? '').trim()) ? {} : { monthlyBudgetUsd: v.monthlyBudgetUsd });
 
 export function reviewOptions(v) {
-  if (v.comments !== 'yes') return {};
-  return { comments: true, ...(v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : {}) };
+  const replies = v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : null;
+  return v.comments === 'yes' || replies ? { comments: true, ...replies } : {};
 }
 
 export function ruleGuardrailField(sets) {

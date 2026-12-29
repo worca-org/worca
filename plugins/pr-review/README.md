@@ -139,8 +139,8 @@ options.
 - By default the review and the check are posted as `github-actions`.
 - Pull requests from forks are not reviewed. The `PR review` check ends neutral and says why.
 - The reviews start from the workflow event `pull_request_target`. Since 2 December 2026 GitHub may block it in a public
-  repository by default. An event policy of the repository or the organization has to allow `pull_request_target` for
-  `pr-review.yml` and `pr-review-labels.yml`, or nothing starts. The workflow file is read from the default branch, so a change to it takes effect after it
+  repository by default. An event policy of the repository or the organization has to allow `pull_request_target` and
+  `workflow_run` for `pr-review.yml` and `pr-review-labels.yml`, or nothing starts. The workflow file is read from the default branch, so a change to it takes effect after it
   is merged.
 - Without an environment, a repository secret is available to every workflow in the repository, so a review is as trusted as the people who can
   push a branch. See Keep the keys in an environment (recommended).

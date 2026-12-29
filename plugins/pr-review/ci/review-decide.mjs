@@ -3,7 +3,8 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createApi, readZipEntry, BudgetReadError } from './budget.mjs';
-import { parsePoints, earlierFrom, parseEarlier } from '../gate/earlier.mjs';
+import { LIMITS, parsePoints, earlierFrom, parseEarlier } from '../gate/earlier.mjs';
+import { pointOf } from '../reply/thread.mjs';
 import { githubClient } from './threads.mjs';
 import { permissionOf } from './fix-decide.mjs';
 import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
@@ -232,6 +233,19 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
   return { ...base, go: true, mode: 'full', inRow: 0, total, note: noteFor(0, total), why: `new commits, a full review (${reason})` };
 }
 
+export function answersOf(threads, id) {
+  const answers = [];
+  for (const { comments: [root, ...rest] } of threads) {
+    if (root?.user?.type !== 'Bot' || pointOf(root.body) !== id) continue;
+    for (const c of rest) {
+      if (c.user.type !== 'Bot' || c.user.login !== root.user.login) continue;
+      const text = c.body.replace(/<!--[\s\S]*?-->/g, '').replaceAll('\0', '').trim().slice(0, LIMITS.answer);
+      if (text) answers.push(text);
+    }
+  }
+  return answers.slice(-LIMITS.answers);
+}
+
 export const PAUSE_TITLE = 'Review paused';
 export const QUIET_TITLE = 'Left to a maintainer';
 
@@ -324,6 +338,15 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
       quiet = await quietCheck({ client: githubClient({ fetch, apiUrl: base, token: env.GH_TOKEN }), fetch, base, token: env.GH_TOKEN, repo, pr, label: settings.label });
     } catch (e) {
       say(`::warning::PR review: the state label settings could not be read (${one(e?.message ?? e, 200)})`);
+    }
+  }
+  if (d.go && d.earlier && !quiet.quiet) {
+    try {
+      const threads = await githubClient({ fetch, apiUrl: env.GITHUB_API_URL || 'https://api.github.com', graphqlUrl: env.GITHUB_GRAPHQL_URL, token: env.GH_TOKEN })
+        .reviewThreads({ repo, number: start.number });
+      for (const p of d.earlier.points) p.answers = answersOf(threads, p.id);
+    } catch (e) {
+      say(`::warning::PR review: the answers in the review threads could not be read (${one(e?.message ?? e, 200)})`);
     }
   }
   const head = String(pr.head?.sha ?? '');

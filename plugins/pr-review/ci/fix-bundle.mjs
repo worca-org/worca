@@ -1,4 +1,4 @@
-// Usage: node fix-bundle.mjs load --worca-app <dir> --from <dir> --dir <repo> --head <sha> --output <file> | outcome --verify <file> --exit <n> --output <file> | push --worca-app <dir> --dir <repo> --branch <name> --head <sha> --base <sha> --commit <sha> --pr <number>
+// Usage: node fix-bundle.mjs load --worca-app <dir> --from <dir> --dir <repo> --head <sha> --output <file> | outcome --verify <file> --exit <n> --output <file> | push --worca-app <dir> --dir <repo> --branch <name> --head <sha> --base <sha> --base-ref <name> --commit <sha> --pr <number>
 import { parseArgs } from 'node:util';
 import { appendFileSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -15,7 +15,7 @@ const BUNDLE_REF = 'refs/heads/worca-fix';
 const SPECS = {
   load: { 'worca-app': { type: 'string' }, from: { type: 'string' }, dir: { type: 'string' }, head: { type: 'string' }, output: { type: 'string' } },
   outcome: { verify: { type: 'string' }, exit: { type: 'string' }, output: { type: 'string' } },
-  push: { 'worca-app': { type: 'string' }, dir: { type: 'string' }, branch: { type: 'string' }, head: { type: 'string' }, base: { type: 'string' }, commit: { type: 'string' }, pr: { type: 'string' } },
+  push: { 'worca-app': { type: 'string' }, dir: { type: 'string' }, branch: { type: 'string' }, head: { type: 'string' }, base: { type: 'string' }, 'base-ref': { type: 'string' }, commit: { type: 'string' }, pr: { type: 'string' } },
 };
 const PUSH_EXIT = { yes: 0, refused: 3, unknown: 1 };
 
@@ -86,9 +86,10 @@ async function push(values) {
   const imp = (file) => import(pathToFileURL(join(app, file)).href);
   const lib = await loadPush(app);
   const { isSafeBranchName } = await imp('src/shared/branch-name.mjs');
-  const { dir, branch, head, base, commit, pr } = values;
-  if (![head, base, commit].every((v) => SHA_RE.test(v)) || !/^\d{1,9}$/.test(pr) || !isSafeBranchName(branch)) return null;
+  const { dir, branch, head, base, 'base-ref': baseRef, commit, pr } = values;
+  if (![head, base, commit].every((v) => SHA_RE.test(v)) || !/^\d{1,9}$/.test(pr) || !isSafeBranchName(branch) || !isSafeBranchName(baseRef)) return null;
   const repo = resolve(dir);
+  const { conflictGit } = await loadMerge(app);
   const address = await lib.remoteAddress({ dir: repo });
   if (address.ok) {
     const read = await lib.credEnv('read', address.fetchUrl);
@@ -97,6 +98,8 @@ async function push(values) {
       if (there.ok && there.sha === commit) return { status: 'yes', reason: '', detail: 'the branch already holds the commit' };
     }
   }
+  const onBase = await conflictGit(['merge-base', '--is-ancestor', base, `refs/remotes/origin/${baseRef}`], { cwd: repo });
+  if (!onBase.ok) return { status: 'refused', reason: 'not-verified', detail: 'the merged commit is not on the base branch' };
   let res = null;
   try { res = await lib.conflictPushFrom({ dir: repo, branch, headSha: head, baseSha: base, commit }); } catch { res = null; }
   if (res?.status === 'yes' || res?.status === 'refused') return { status: res.status, reason: res.reason ?? '', detail: res.detail };
@@ -116,7 +119,7 @@ export async function main(argv, { env = process.env } = {}) {
   try {
     if (!SPECS[part]) throw new Error(`unknown part "${part ?? ''}" (load, outcome or push)`);
     ({ values } = parseArgs({ args: argv.slice(1), options: SPECS[part], strict: true, allowPositionals: false }));
-    const needs = { load: ['worca-app', 'from', 'dir', 'head'], outcome: ['verify', 'exit'], push: ['worca-app', 'dir', 'branch', 'head', 'base', 'commit', 'pr'] }[part];
+    const needs = { load: ['worca-app', 'from', 'dir', 'head'], outcome: ['verify', 'exit'], push: ['worca-app', 'dir', 'branch', 'head', 'base', 'base-ref', 'commit', 'pr'] }[part];
     for (const n of needs) if (!values[n]) throw new Error(`--${n} is required`);
   } catch (err) { process.stderr.write(`pr-review fix-bundle: ${err.message}\n`); return 2; }
   const out = (text) => { if (values.output) appendFileSync(values.output, text); };

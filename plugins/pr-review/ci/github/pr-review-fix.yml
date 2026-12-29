@@ -76,10 +76,21 @@ jobs:
         with:
           node-version: 24
 
+      # Why: counting reads many runs, so a person without write access must not start it; the decision reads the permission again.
+      - name: Who asks?
+        id: asker
+        if: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKER: ${{ github.event.comment.user.login }}
+        run: |
+          permission="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ASKER/permission" --jq .permission)" || permission=unread
+          case "$permission" in admin|write|unread) echo "count=true" >> "$GITHUB_OUTPUT";; esac
+
       # Why: a failed budget read holds the fix back, so the step may fail without failing the job.
       - name: Count this month's fixes
         id: budget
-        if: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD != '' }}
+        if: ${{ steps.asker.outputs.count == 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -532,9 +543,9 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$GITHUB_WORKSPACE/repo:/work/repo" \
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
-            -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 -e GH_TOKEN -e HEAD_REF -e HEAD_SHA -e BASE_SHA -e COMMIT -e NUMBER \
+            -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 -e GH_TOKEN -e HEAD_REF -e HEAD_SHA -e BASE_SHA -e BASE_REF -e COMMIT -e NUMBER \
             "$PR_REVIEW_IMAGE" sh -c '
-              node /plugin/ci/fix-bundle.mjs push --worca-app "$(npm root -g)/@worca/app" --dir /work/repo --branch "$HEAD_REF" --head "$HEAD_SHA" --base "$BASE_SHA" --commit "$COMMIT" --pr "$NUMBER"
+              node /plugin/ci/fix-bundle.mjs push --worca-app "$(npm root -g)/@worca/app" --dir /work/repo --branch "$HEAD_REF" --head "$HEAD_SHA" --base "$BASE_SHA" --base-ref "$BASE_REF" --commit "$COMMIT" --pr "$NUMBER"
             ' > "$out" || code=$?
           cat "$out"
           status="$(tail -n 1 "$out" | jq -r '.status // "unknown"' 2>/dev/null | grep -E '^[a-z-]{1,20}$' || echo unknown)"

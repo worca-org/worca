@@ -385,8 +385,8 @@ code rules drop an issue, each with a reason:
 |---|---|
 | `no title` | The title is empty. |
 | `unknown severity` | The severity is not `critical`, `major`, `minor` or `suggestion`. |
-| `no location` | The location is empty. |
-| `no consequence` | The issue has no `consequence` and its detail has no `Consequence:` line. |
+| `no location` | The location of a `minor` or `suggestion` is empty. A `critical` or `major` stays, without a comment on a line. |
+| `no consequence` | A `minor` or `suggestion` has no `consequence` and its detail has no `Consequence:` line. For a `critical` or `major` the title stands in. |
 | `duplicate of <title>` | Another issue has the same location and title. The one with the higher severity stays. |
 | `below minSeverity` | The severity is under the node's `minSeverity`. |
 | `over the limit` | More than 50 issues were kept. The most severe 50 stay. |

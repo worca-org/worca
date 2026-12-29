@@ -66,6 +66,8 @@ function repoLocation(value, inRepo) {
   return m ? `${path}:${m[2]}${m[3] ? `-${m[3]}` : ''}` : path;
 }
 
+const BLOCKING = ['critical', 'major'];
+
 export function mergeIssues(challengeVerdict, { minSeverity, inRepo } = {}) {
   const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
   const dropped = list(challengeVerdict?.dropped).map((d) => ({ title: line(d.title, MAX_TITLE), lens: line(d.lens, 80), location: line(d.location, 300), reason: line(d.reason, 300) }));
@@ -80,15 +82,16 @@ export function mergeIssues(challengeVerdict, { minSeverity, inRepo } = {}) {
     const detail = typeof raw.detail === 'string' ? raw.detail.replace(/\r\n?/g, '\n').trim() : '';
     const inDetail = [...detail.matchAll(CONSEQUENCE)].pop();
     const trailing = TRAILING.exec(detail);
-    const consequence = (line(raw.consequence) || (trailing ? line(trailing[2]) : '') || (inDetail ? line(inDetail[1]) : '')).slice(0, 1000);
+    const blocks = BLOCKING.includes(severity);
+    const consequence = (line(raw.consequence) || (trailing ? line(trailing[2]) : '') || (inDetail ? line(inDetail[1]) : '') || (blocks ? title : '')).slice(0, 1000);
     const drop = (reason) => dropped.push({ title, lens, location: given, reason });
     if (!title) drop('no title');
     else if (!SEVERITIES.includes(severity)) drop('unknown severity');
-    else if (!given) drop('no location');
+    else if (!given && !blocks) drop('no location');
     else if (!consequence) drop('no consequence');
     else if (SEVERITIES.indexOf(severity) > floor) drop('below minSeverity');
     else {
-      const location = repoLocation(raw.location, inRepo);
+      const location = repoLocation(typeof raw.location === 'string' ? raw.location : '', inRepo);
       const twin = kept.findIndex((k) => norm(k.location) === norm(location) && norm(k.plain) === norm(title));
       const mine = { severity, lens, area, plain: title, location, consequence, evidence: line(raw.evidence, MAX_EVIDENCE), next: typeof raw.next === 'string' ? raw.next.slice(0, 400) : '', body: cleanDetail(detail.replace(TRAILING, '')) };
       if (twin < 0) kept.push(mine);
