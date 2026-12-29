@@ -14,14 +14,17 @@ const MAX_BYTES = 256 * 1024;
 const safeDir = (d) => { const s = String(d || ''); return s && !s.startsWith('/') && !s.startsWith('-') && !s.split('/').includes('..') && !s.includes('\\'); };
 const safeFile = (f) => { const s = String(f || ''); return s && !s.includes('/') && !s.includes('\\') && !s.includes('..') && !s.startsWith('-'); };
 
+const NO_CHALLENGE = /^pr-challenge-none-cycle(\d+)\.md$/;
+
 function cycleOf({ inputs, outputs }) {
   const from = (path, re) => re.exec(basename(String(path ?? '')))?.[1];
-  return from(inputs?.challenged?.path, /^pr-challenged-cycle(\d+)\.md$/) ?? from(outputs?.issues?.path, /^pr-issues-cycle(\d+)\.json$/);
+  return from(inputs?.challenged?.path, /^pr-challenged-cycle(\d+)\.md$/) ?? from(inputs?.challenged?.path, NO_CHALLENGE) ?? from(outputs?.issues?.path, /^pr-issues-cycle(\d+)\.json$/);
 }
 
 function challengeVerdict({ dir, inputs, outputs }) {
   const n = cycleOf({ inputs, outputs });
   if (n === undefined) throw new Error('prReviewAssemble: cannot tell which challenge result to read: the challenged input and the issues output carry no cycle');
+  if (NO_CHALLENGE.test(basename(String(inputs?.challenged?.path ?? '')))) return { issues: [], dropped: [], opening: '', light: '' };
   const file = `pr-challenge-cycle${n}.json`;
   let text;
   try { text = readFileSync(join(dir, file), 'utf8'); } catch (err) {
@@ -40,6 +43,13 @@ function challengeVerdict({ dir, inputs, outputs }) {
   v.opening = typeof v.opening === 'string' ? v.opening : '';
   v.light = typeof v.light === 'string' ? v.light : '';
   return v;
+}
+
+function lookedAt(scan) {
+  const whole = scan.recheck.reviewers ?? scan.reviewers;
+  const lenses = scan.recheck.join?.lenses;
+  if (!lenses) return whole;
+  return Object.fromEntries(Object.keys(whole).map((lens) => [lens, { needed: whole[lens]?.needed !== false && lenses[lens]?.joins === true }]));
 }
 
 function inRepoOf(cwd, base) {
@@ -160,7 +170,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   }
   const counted = rechecking ? [...issues, ...decided.filter((p) => p.status === 'open' || p.status === 'partly')] : all;
   const s = rechecking
-    ? scoreReview({ issues: counted, scan: { ...scan, reviewers: scan.recheck.reviewers ?? scan.reviewers }, config: config.value, areas: decided.flatMap(lensesOf) })
+    ? scoreReview({ issues: counted, scan: { ...scan, reviewers: lookedAt(scan) }, config: config.value, areas: decided.flatMap(lensesOf) })
     : scoreReview({ issues: counted, scan, config: config.value, held: held.length > 0 });
   const checked = checkedFrom(scan);
   const { humour, wording, ideas } = voice.value;

@@ -5,7 +5,8 @@ with a check named `PR review`. Four reviewers read the change, each through one
 fifth keeps only the points the code supports.
 
 A review of a small pull request, with the default models, takes about 3 minutes and costs about 0.30 to 0.45 US dollars. A
-recheck after new commits costs about the same.
+recheck after new commits costs less: one reviewer judges the earlier points and reads the new changes, and a specialist
+joins only when the files changed since the earlier review call for it.
 
 ## What it is
 
@@ -76,6 +77,7 @@ What it reads, runs and writes:
 | --- | --- | --- | --- |
 | When a review starts | `PR_REVIEW_START`, `PR_REVIEW_LABEL` (see [Settings](#settings)) | `label` or `all`; a label name | `label`, `worca-review` |
 | Rechecks | `PR_REVIEW_RECHECK_LIMIT`, `PR_REVIEW_RECHECK_TOTAL` (see [Settings](#settings)) | a number; `0` turns them off | `5`, `15` |
+| Recheck | `.worca/pr-review/gate.json`, `recheck.mode` | `light`, `full` | `light` |
 | Reviewers | `.worca/pr-review/gate.json`, `reviewers` (see [Project rules](#project-rules)) | which run always, which on file paths | security, core and tests always; design on UI files |
 | Skipped files | `gate.json`, `skip` | `docsOnly`, `paths`, `maxChangedLines` | `true`, none, `5000` |
 | Signature, tone | `voice.json`, `signature`, `tone` | text up to 60; `warm` or `plain` | `Worca Reviewer`, `warm` |
@@ -225,7 +227,8 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
 ## Costs
 
 - A review of a small pull request, with the default models, costs about 0.30 to 0.45 US dollars and takes about 3 minutes. A
-  recheck costs about the same.
+  recheck costs less, because a specialist joins only when the changed files call for it. With `recheck.mode` set to `full`,
+  every reviewer that a full review needs joins again.
 - `PR_REVIEW_COST_LIMIT_USD` limits one review. `PR_REVIEW_MONTHLY_BUDGET_USD` limits all reviews of a month. A budget
   turned on in the middle of a month counts the earlier reviews of that month at the cost limit.
 - When the budget is reached, raise it and add the label again. The review does not restart on its own.

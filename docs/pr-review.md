@@ -497,11 +497,30 @@ earlier head, and the gate lists each earlier point with the code at its place n
 the links out stay for the whole pull request. A recheck is never skipped for its size or for docs only: with nothing new to
 read, no reviewer is needed.
 
-What it says. The step `prReviewPoints` reads the whole new head and says for each earlier point whether it is fixed,
-partly fixed, still open or taken back. An answer that is not clear leaves the point as it was. The reviewers and the
-challenge never raise an earlier point again, and a fault the fix brings is a new point. The comment comes from the file
-`recheck.md` (the plugin's default, or the project's own in the criteria folder on the base branch): it starts with
-"X of Y points fixed" and lists what is fixed, partly fixed, still open, taken back and new.
+Who looks at what. One reviewer, `prReviewUpdate`, judges every earlier point against the whole new head (fixed, partly
+fixed, still open or taken back). It also reads the changes since the earlier review through the core and tests lens and
+raises new issues in the same shape as the other reviewers. An answer that is not clear leaves the point as it was.
+
+The four specialists (security, core, tests, design) join only when the files changed since the earlier review call for
+them. The gate decides this in code and writes each decision, with a reason, into the scan as `recheck.join`:
+
+- Security joins when a changed file is a sensitive path of `areas.json`, sits on the path of a security check of
+  `tripwires.json`, or has a security hit or question.
+- Design joins when the full review's rule for design says so for those files.
+- Tests joins when a changed file is a test, CI or gate file, or sits in the criteria folder.
+- Core joins when more than 200 lines or more than 8 files changed, or a changed file is in no area of `areas.json`.
+- In doubt, every reviewer that is needed joins: the diff was cut, left out or shown as binary, the scan holds more checks
+  than it keeps, or a project criteria file was refused.
+- A reviewer that is not needed at all (nothing new to read, or turned off by the project) never joins.
+
+A specialist that does not join starts no model: a script step before it hands the challenge a short "Not needed" review.
+The challenge starts only when some review holds a new issue; otherwise assemble gets an empty challenge result. Areas that
+no reviewer looked at are not named as checked, except those of an earlier point.
+
+With `recheck.mode` set to `full` in `gate.json` on the base branch, every reviewer that a full review needs joins. The
+default is `light`. The reviewers and the challenge never raise an earlier point again, and a fault the fix brings is a new
+point. The comment comes from the file `recheck.md` (the plugin's default, or the project's own in the criteria folder on
+the base branch): it starts with "X of Y points fixed" and lists what is fixed, partly fixed, still open, taken back and new.
 
 ```markdown
 ### 3 of 4 points fixed
@@ -1062,5 +1081,5 @@ The gate hands the browser results to the core, design and challenge reviewers t
 
 ### Recheck
 
-`workflows/recheck.json` looks at a pull request again after new commits. The task names an earlier review folder holding `earlier.json`; the gate `prReviewRecheckGate` reads only the files changed since the earlier head, and `prReviewPoints` says for each earlier point whether it is fixed. The comment comes from `criteria/recheck.md`, and every review writes a `points` file. GitHub starts a recheck after new commits. See [Recheck after new commits](#recheck-after-new-commits) and [Rechecks after new commits](#rechecks-after-new-commits).
+`workflows/recheck.json` looks at a pull request again after new commits. The task names an earlier review folder holding `earlier.json`; the gate `prReviewRecheckGate` reads only the files changed since the earlier head, and `prReviewUpdate` says for each earlier point whether it is fixed and looks for new issues. A specialist joins only when the changed files call for it (`recheck.mode` in `gate.json`, `light` or `full`). The comment comes from `criteria/recheck.md`, and every review writes a `points` file. GitHub starts a recheck after new commits. See [Recheck after new commits](#recheck-after-new-commits) and [Rechecks after new commits](#rechecks-after-new-commits).
 

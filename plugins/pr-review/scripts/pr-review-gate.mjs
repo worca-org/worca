@@ -6,6 +6,7 @@ import { numberDiff, parseNameStatus } from '../gate/diff.mjs';
 import { EARLIER_LINE, readEarlierFile, applyRecheck, renderEarlierMd, parseLoc } from '../gate/earlier.mjs';
 import { codeNow } from './pr-review-reply-gate.mjs';
 import { readEvidence, notFullyCheckedOf } from '../gate/evidence.mjs';
+import { decideJoin } from '../gate/join.mjs';
 import { renderEvidenceMd } from '../ci/evidence/format.mjs';
 
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
@@ -194,7 +195,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const scanned = scanCheckout({
     cwd: ctx.cwd, base, criteriaDir: params.criteriaDir, exec: git, only: recheck?.only ?? null,
   });
-  const { sources, warnings, scan, paths } = scanned;
+  const { sources, warnings, scan, paths, criteria } = scanned;
   let { sections, renames } = scanned;
   for (const w of warnings) log('warn', w);
   const links = linksOut({ top: top.stdout.trim(), exec: git, changed: paths });
@@ -224,6 +225,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   if (binary.length) {
     scan.questions.push({ id: 'binary-text', lens: 'security', text: 'The diff shows these files as binary, so their change is not in the diff. Read them in the checkout and say whether they hide a change.', paths: binary });
   }
+  if (recheck) scan.recheck.join = decideJoin({ scan, criteria, files: recheck.files, criteriaDir: params.criteriaDir, warnings });
   const names = (list) => list.map(plain).join(', ');
   const note = [
     sizeLeft.length + cut.length ? `The diff is cut to ${maxBytes} bytes.` : '',
@@ -266,6 +268,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const roles = Object.entries(scan.reviewers).filter(([, r]) => r.needed).map(([k]) => k).join(', ') || 'none';
   const summary = held ? `held: ${held} link${held === 1 ? '' : 's'} out of the checkout from this pull request; no reviewer is started`
     : `${scan.files} files, +${scan.addedLines} −${scan.removedLines}; ${scan.hits.length} checks hit; reviewers: ${roles}; live check ${scan.liveCheck.required ? `required; evidence ${ev.status}` : 'not needed'}`;
-  const full = recheck ? `${summary}; recheck since ${recheck.earlier.head.slice(0, 7)}: ${recheck.files.length} files` : summary;
+  const joined = recheck ? Object.entries(scan.recheck.join.lenses).filter(([, l]) => l.joins).map(([k]) => k).join(', ') || 'none' : '';
+  const full = recheck ? `${summary}; recheck since ${recheck.earlier.head.slice(0, 7)}: ${recheck.files.length} files; joins: ${joined}` : summary;
   return { summary: full, verdict: { summary: full, issues: [] } };
 }

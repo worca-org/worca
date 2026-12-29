@@ -12,6 +12,7 @@ const MAX_PATTERN = 500;
 const LENSES = ['security', 'core', 'tests', 'design', 'gates'];
 const ROLES = ['security', 'core', 'tests', 'design'];
 const FLAGS = new Set(['i', 'm', 's', 'u']);
+export const RECHECK_MODES = ['light', 'full'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isStr = (v) => typeof v === 'string' && v.length > 0;
@@ -52,13 +53,20 @@ function compile(source, flags, label, errors) {
 }
 
 function checkGate(o, e) {
-  unknownKeys(o, ['version', 'skip', 'size', 'liveCheck', 'reviewers', 'questions', 'tests'], '', e);
+  unknownKeys(o, ['version', 'skip', 'size', 'liveCheck', 'reviewers', 'questions', 'tests', 'recheck'], '', e);
   const { skip, size, liveCheck, reviewers, questions } = o;
   if ('tests' in o) {
     if (!isObj(o.tests)) e.push('"tests" must be an object');
     else {
       unknownKeys(o.tests, ['ask'], 'tests: ', e);
       if (typeof o.tests.ask !== 'boolean') e.push('tests: "ask" must be true or false');
+    }
+  }
+  if ('recheck' in o) {
+    if (!isObj(o.recheck)) e.push('"recheck" must be an object with the key mode');
+    else {
+      for (const k of Object.keys(o.recheck)) if (k !== 'mode') e.push(`recheck: unknown key "${k}" (allowed: mode)`);
+      if ('mode' in o.recheck && !RECHECK_MODES.includes(o.recheck.mode)) e.push('recheck: "mode" must be light or full');
     }
   }
   if (!isObj(skip)) e.push('"skip" is required');
