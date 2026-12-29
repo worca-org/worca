@@ -108,7 +108,8 @@ export function planActions({ threads, reviews, points, mode, head, login, key, 
     return s && s.key === key && head.startsWith(s.head);
   }) : null;
   const unjudged = earlier.some((p) => BLOCKING.includes(p.severity) && !points?.points.some((x) => x.id === p.id));
-  if (points && !unjudged && !['held', 'diff', 'result', 'challenge'].some((r) => reasons.includes(r)) && (!already || (posted && posted.state !== 'CHANGES_REQUESTED')) && (verdict === 'request_changes' ? false : verdict ? true : !hasBlocking(points))) {
+  const allKnown = mode === 'recheck' || earlier.some((p) => BLOCKING.includes(p.severity));
+  if (points && !unjudged && !['held', 'result', 'challenge', ...(allKnown ? [] : ['diff'])].some((r) => reasons.includes(r)) && (!already || (posted && posted.state !== 'CHANGES_REQUESTED')) && (verdict === 'request_changes' ? false : verdict ? true : !hasBlocking(points))) {
     plan.dismissals = reviews.filter((r) => isOwn(r, login) && r.state === 'CHANGES_REQUESTED').map((r) => r.id);
   }
   return plan;

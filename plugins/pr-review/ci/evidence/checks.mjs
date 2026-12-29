@@ -112,9 +112,20 @@ function allowed(allowStatus, r) {
   });
 }
 
-const COVER_JS = `(() => { for (const el of document.querySelectorAll('dialog[open], [aria-modal="true"]')) { if (el.tagName === 'DIALOG' && !el.matches(':modal') && el.getAttribute('aria-modal') !== 'true') continue; if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue; const box = [el, ...el.querySelectorAll('*')].map((x) => x.getBoundingClientRect()).find((r) => r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight); if (!box) continue; const x = (Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2; const y = (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2; const top = document.elementFromPoint(x, y); if (!top || !(el.contains(top) || top.contains(el))) continue; const by = (el.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' '); return (el.getAttribute('aria-label') || by.trim() || el.querySelector('h1,h2,h3')?.textContent || 'no name').replace(/\\s+/g, ' ').trim(); } return null; })()`;
-const coverOf = async (page) => {
-  const name = await page.evaluate(COVER_JS);
+const coverJs = (sel) => `(() => { for (const el of document.querySelectorAll('dialog[open], [aria-modal="true"]')) { if (el.tagName === 'DIALOG' && !el.matches(':modal') && el.getAttribute('aria-modal') !== 'true') continue; if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue; const box = [el, ...el.querySelectorAll('*')].map((x) => x.getBoundingClientRect()).find((r) => r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight); if (!box) continue; const x = (Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2; const y = (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2; const top = document.elementFromPoint(x, y); if (!top || !(el.contains(top) || top.contains(el))) continue; const by = (el.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' '); return (el.getAttribute('aria-label') || by.trim() || el.querySelector('h1,h2,h3')?.textContent || 'no name').replace(/\\s+/g, ' ').trim(); }
+  const el = document.querySelector(${JSON.stringify(sel)});
+  if (!el || getComputedStyle(el).pointerEvents === 'none') return null;
+  const r = el.getBoundingClientRect();
+  const [left, top, right, bottom] = [Math.max(0, r.left), Math.max(0, r.top), Math.min(innerWidth, r.right), Math.min(innerHeight, r.bottom)];
+  if (right <= left || bottom <= top) return null;
+  const hits = [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]].map(([x, y]) => document.elementFromPoint(left + (right - left) * x, top + (bottom - top) * y));
+  if (!hits.every((h) => h && !el.contains(h) && !h.contains(el))) return null;
+  let over = hits[0];
+  while (!over.parentElement.contains(el)) over = over.parentElement;
+  return over.getAttribute('aria-label') || over.querySelector('h1,h2,h3')?.textContent.replace(/\\s+/g, ' ').trim() || over.tagName.toLowerCase() + (over.id ? '#' + over.id : over.classList.length ? '.' + over.classList[0] : '');
+})()`;
+const coverOf = async (page, sel) => {
+  const name = await page.evaluate(coverJs(sel));
   return name ? `${COVERED}"${clean(name, 80)}"` : null;
 };
 
@@ -142,7 +153,7 @@ export async function checkRoute(session, { baseUrl, route, allowStatus = [], sh
       (allowed(allowStatus, r) ? warns : problems).push(`${r.status} ${r.method} ${clean(pathOf(r.url), 60)}`);
     }
     for (const f of w.failures.filter((x) => pathOf(x.url ?? '') !== '/favicon.ico')) problems.push(`request failed: ${clean(pathOf(f.url ?? ''), 60)}`);
-    const cover = problems.length ? null : await coverOf(page);
+    const cover = problems.length ? null : await coverOf(page, sel);
     let note = '';
     if (!problems.length || w.responses.length) {
       try {
@@ -200,7 +211,7 @@ export async function checkNonFunctional(session, { baseUrl, route, widths = [12
     out.push(missing.length ? mk('nf-headers', 'Security headers', 'warn', `missing: ${missing.join(', ')}`) : mk('nf-headers', 'Security headers', 'pass'));
 
     const covered = (cover) => [...out, mk('nf-covered', cleanName(`Quality of ${rt.name ?? rt.path}`), 'not-run', cover)];
-    const before = await coverOf(page);
+    const before = await coverOf(page, rt.selector ?? 'body');
     if (before) return covered(before);
     const plain = out.length;
     const sorted = [...widths].sort((a, b) => a - b);
@@ -227,7 +238,7 @@ export async function checkNonFunctional(session, { baseUrl, route, widths = [12
     await page.send('Emulation.clearDeviceMetricsOverride');
     await media(page, [{ name: 'prefers-color-scheme', value: 'light' }]);
 
-    const after = await coverOf(page);
+    const after = await coverOf(page, rt.selector ?? 'body');
     if (after) { out.length = plain; return covered(after); }
     let bare = 0;
     for (let i = 0; i < 8; i++) {

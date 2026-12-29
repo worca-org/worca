@@ -276,8 +276,9 @@ shows it on each step as "inherit (Deep thinking)".
 
 ## Costs
 
-- With its steps on Everyday tasks, a review of a small pull request cost about 0.30 to 0.45 US dollars and took about 3
-  minutes. On Deep thinking, the default, a review costs more. A recheck costs less than a full review, because a specialist
+- An example, one run each: a full review of the same small pull request, a UI change with browser checks, cost 0.90 US
+  dollars on Deep thinking (Opus 5.5), the default, and 0.33 on Everyday tasks (Sonnet 5.5). On Deep thinking the run took
+  about 7.5 minutes: 2.5 for the review step and 3 for the browser checks. A recheck costs less than a full review, because a specialist
   joins only when the changed files call for it. With `recheck.mode` set to `full`, every reviewer that a full review needs
   joins again.
 - A diff over 512,000 bytes goes on in further files, which the core reviewer reads in full: up to

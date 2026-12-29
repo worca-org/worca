@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { listRunArtifacts, resolveIndexedArtifactForRow } from '../../src/core/runs/artifact-index.mjs';
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
+import { listRunSteps } from '../../src/core/runs/run-state.mjs';
 import { readPipelineStateById } from '../../src/core/runs/run-lookup.mjs';
 import { readReviewVerdict, appendAuditById } from '../../src/core/runs/run-record.mjs';
 import { getProjectByPath } from '../../src/core/projects.mjs';
@@ -194,6 +195,11 @@ const automationDeps = {
     return findPipelineRowById(id)?.status || null;
   },
   pipelineCost: (id) => Number(findPipelineRowById(id)?.total_cost_usd) || 0,
+  pipelineRanNoAgent: (id) => {
+    const row = findPipelineRowById(id);
+    const steps = row ? listRunSteps(row.id) : [];
+    return steps.length > 0 && !steps.some((s) => s.agentKey);
+  },
   pipelineArchived: (id) => {
     try { const row = findPipelineRowById(id); return !row || !!row.archived_at; } catch { return false; }
   },

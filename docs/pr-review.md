@@ -452,6 +452,8 @@ has the weight 10.
 - A lens the gate marked as not needed, and that has no issue, does not apply: its weight goes to the others. A
   project's own lens applies only when it has an issue.
 - Suggestions are not scored.
+- As an average, the score can be high while one point still blocks the merge: one major issue in one area can leave 84. The
+  words next to the score say what is needed.
 - An issue counts in every area its lens names (`core+design` counts in both). The critical and major totals count it once.
 
 The score falls into a band: "Looks good" from 90, "Nearly there" from 75, "Needs some work" from 50,
@@ -568,8 +570,8 @@ What an earlier review could not read. When the diff was cut, a file was left ou
 those files (up to 200 names, and a count of the rest). A recheck names them under "Not checked" and stays "not fully checked" until
 a review has read them: a file counts as read when it changed again and its whole diff was handed over (for a file in a [further file](#a-large-diff): and the core reviewer, or the one that judges the earlier points, names every part with it), and it is dropped when the pull request
 no longer changes it. The count of the rest is never higher than the files that are left. A binary file, or one that
-is too large for the further files too, stays listed as long as the pull request changes it: a person looks at it, dismisses the request for changes
-if there is one, and decides on the merge.
+is too large for the further files too, stays listed as long as the pull request changes it: a person looks at it
+and decides on the merge.
 
 A full review with earlier points. With `"whole": true` in `earlier.json` the same workflow reads the whole pull request again:
 every reviewer a full review needs joins, the earlier head may be gone, and `prReviewUpdate` only judges the earlier points. A point that is judged
@@ -772,7 +774,8 @@ a full review and the counters from zero. With `all` and no label on the pull re
 gets one reply ("Fixed in `1a2b3c4`. Thanks!") and its thread is collapsed as resolved, a withdrawn point gets one reply ("You're right, I take this back." and the reason) and is collapsed as
 outdated. Points that are still open stay as they are. After a full review, the earlier review's thread comments are collapsed as
 outdated, except those of the earlier points it was given. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. It stays when the new
-review was held, when part of the diff was not read, now or in an earlier review, when the result could not be read, and while an earlier critical or major point has no judgement. A review that asks for changes also tells a
+review was held, when the result could not be read, and while an earlier critical or major point has no judgement. When part of the diff was not read, it goes only if the earlier points are known: in a recheck,
+or in a full review that was given an earlier critical or major point. The comment still names what was not read. A review that asks for changes also tells a
 maintainer how to dismiss it by hand before a new review. Only the reviewer's own comments and reviews are touched. If GitHub
 refuses the dismissal, the Post review job says so in its log and in its summary, and the changes stay requested until a
 maintainer dismisses the review. A repeat of the job answers nothing twice.
@@ -1043,7 +1046,9 @@ the base branch, so it should also work with older versions of the app. When it 
 
 **A page under a window.** When an open modal window (`<dialog>` opened as a modal, or `aria-modal="true"`) covers a page, the
 page does not count as tried: its check is `not-run` with "covered by a window: " and the window's name, the screenshot is
-kept, and the comment names the page. The quality checks of that page are left out in the same way.
+kept, and the comment names the page. The quality checks of that page are left out in the same way. The same counts for
+anything else that lies over the whole element of the route's `selector`, such as a loading screen; a bar, a drawer or a toast
+over a part of it does not. Name a `selector` such as `main` for that: with the default `body` only modal windows are seen.
 
 ### The test map
 
