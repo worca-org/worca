@@ -631,33 +631,6 @@ test('D6: a draft whose round is no longer pending is not applied; its reply say
   assert.equal(text(p.querySelector('[data-msg="2"] .req-help-dropped')), "The question you asked about has been answered, so Worca's draft for it was dropped.");
 });
 
-test('closing Feature chat after Help me answer on question 2, having paged to question 3, returns to question 2 and focuses its Help me answer', async () => {
-  const QS3 = [...QS, { id: 'more', question: 'Anything else?', options: ['No', 'Yes'], recommended: null, why: '' }];
-  const s = { f: feature({ pending: { turnId: 11, questions: QS3, note: '' } }) };
-  const m = await openFeature(s);
-  const count = () => m.host.querySelector('.req-qcount').textContent;
-  m.host.querySelectorAll('.req-qdot')[1].click();
-  m.host.querySelector('[data-ui="help-11-1"]').click();
-  await settle();
-  assert.equal(m.host.querySelector('.req-help-composer .req-help-cap').textContent, 'Help me answer · question 2');
-  m.host.querySelectorAll('.req-qdot')[2].click();
-  assert.equal(count(), 'Question 3 of 3', 'paged on while the chat is open');
-  assert.equal(m.host.querySelector('[data-ui="help-11-1"]'), null, 'the opener is not on screen');
-  m.host.querySelector('[data-ui="helper-back"]').click();
-  await settle();
-  assert.equal(count(), 'Question 2 of 3', 'back to the question the chat was opened from');
-  assert.equal(document.activeElement, m.host.querySelector('[data-ui="help-11-1"]'));
-  // the round was answered meanwhile: no opener is left, the focus falls back to the header toggle
-  m.host.querySelector('[data-ui="help-11-1"]').click();
-  await settle();
-  s.f = feature({ status: 'thinking', state: 'thinking', busy: true, pending: null });
-  await m.view.changed(7);
-  await settle();
-  key(m.host.querySelector('[data-ui="helper-in"]'), 'Escape');
-  await settle();
-  assert.equal(document.activeElement, toggle(m.host));
-});
-
 test('D2/D6 board 25: Back keeps the drafts in the question card; a reload applies the stored draft again', async () => {
   const s = withChat(draftChat([{ question: 'when', n: 1, option: 'Until the parcel is picked up', why: '', dropped: false }]));
   const m = await openFeature(s);

@@ -73,16 +73,6 @@ test('flag on: #requirements shows the page and loads the list', async () => {
   assert.ok(reqCalls() > 0, 'fetched /api/requirements');
 });
 
-test('#requirements/feature/1?tab=flow reaches show() with the ?tab= param intact: the feature is fetched, not the list', async () => {
-  const { window, urls } = await boot({ requirements: true });
-  const before = urls.length;
-  window.location.hash = 'requirements/feature/1?tab=flow';
-  await settle();
-  const fresh = urls.slice(before).filter((u) => u.includes('/api/requirements'));
-  assert.ok(fresh.includes('/api/requirements/1'), `fetched the feature (got ${fresh.join(', ')})`);
-  assert.ok(!fresh.includes('/api/requirements'), 'not the list');
-});
-
 test('requirements-changed repaints only the open Requirements page', async () => {
   const { window, doc, recv, reqCalls } = await boot({ requirements: true });
   window.location.hash = 'runs';

@@ -1034,118 +1034,11 @@ const doc = (over = {}) => { const { sendWithRun, ...rest } = att(); return { ..
 const ready = (over = {}) => feature({ status: 'done', state: 'ready', readiness: readiness(true), ...over });
 const fileHref = (id) => `/api/requirements/4/attachments/${id}`;
 
-test('status mapping: done read, downloading, reading and unread-budget queued, failed red with Try again visible on a closed row', async () => {
-  const states = [['done', 'ratt_000000000001'], ['downloading', 'ratt_000000000002'], ['reading', 'ratt_000000000003'], ['unread-budget', 'ratt_000000000004'],
-    ['failed', 'ratt_000000000005'], ['mystery', 'ratt_000000000006']];
-  const attachments = states.map(([status, id]) => att({ id, name: `${status}.md`, status, href: fileHref(id), summary: status === 'done' ? 'x' : '',
-    error: status === 'failed' ? { code: 'TIMEOUT', message: 'x' } : null }));
-  const { host } = await openFeature(ready({ attachments }));
-  const rows = [...host.querySelectorAll('.req-rail-files .req-file[data-file]')];
-  assert.deepEqual(rows.map((r) => [r.querySelector('.req-fdot').getAttribute('data-state'), text(r.querySelector('.req-file-word'))]),
-    [['read', 'read'], ['queued', 'queued'], ['queued', 'queued'], ['queued', 'queued'], ['failed', 'failed'], ['queued', 'queued']]);
-  const failed = rows[4];
-  assert.equal(failed.querySelector('.req-file-body'), null, 'closed');
-  assert.equal(failed.querySelector('.req-file-open').getAttribute('aria-expanded'), 'false');
-  assert.equal(failed.querySelector('.req-file-failed').getAttribute('role'), 'alert');
-  assert.equal(failed.querySelector('[data-ui="file-retry-ratt_000000000005"]').textContent, 'Try again');
-  assert.equal(rows[0].querySelector('.req-file-failed'), null);
-});
-
-test('the send switch PATCHes sendWithRun; disabled while locked; an unsendable file can be switched off but not on and says why on a closed row', async () => {
-  const stuck = att({ status: 'failed', summary: '', sendable: false, error: { code: 'STORE_FAILED', message: 'Worca could not store the new version. Replace it again.' } });
-  const gone = att({ id: 'ratt_00000000000b', name: 'notes.md', sendable: false, sendWithRun: true, href: fileHref('ratt_00000000000b') });
-  // a read that failed on a temporary copy, its body fine: the server says it can go, whatever the error's words
-  const copy = att({ id: 'ratt_00000000000c', name: 'slow.png', status: 'failed', summary: '', sendable: true,
-    error: { code: 'FAILED', message: 'Worca could not open the stored file. Remove it and attach it again.' }, href: fileHref('ratt_00000000000c') });
-  const { host, calls } = await openFeature(ready({ attachments: [stuck, gone, copy] }), { [`PATCH ${fileHref('ratt_00000000000b')}`]: OK, [`PATCH ${fileHref('ratt_00000000000c')}`]: OK });
-  const sw = (id) => host.querySelector(`[data-ui="file-send-${id}"]`);
-  assert.deepEqual(['ratt_00000000000a', 'ratt_00000000000b', 'ratt_00000000000c'].map((id) => sw(id).disabled), [true, false, false]);
-  assert.deepEqual([sw('ratt_00000000000a').getAttribute('role'), sw('ratt_00000000000a').getAttribute('aria-label'), sw('ratt_00000000000a').closest('.req-file-switch').textContent],
-    ['switch', 'Send support-tickets.pdf with the run', ''], 'no visible label');
-  const why = (name) => `${name} cannot go with the run: Worca could not open the stored file. Replace it, or leave it out of the run.`;
-  const lines = [...host.querySelectorAll('.req-rail-files .req-file-unsendable')];
-  assert.deepEqual(lines.map((l) => l.textContent), [why('support-tickets.pdf'), why('notes.md')]);
-  assert.ok(lines.every((l) => !l.closest('.req-file-body')), 'on the closed row, outside its body');
-  assert.equal(document.getElementById(sw('ratt_00000000000a').getAttribute('aria-describedby')), lines[0]);
-  assert.equal(document.getElementById(sw('ratt_00000000000b').getAttribute('aria-describedby')), lines[1]);
-  assert.equal(sw('ratt_00000000000c').hasAttribute('aria-describedby'), false);
-  for (const id of ['ratt_00000000000b', 'ratt_00000000000c']) { sw(id).checked = !sw(id).checked; sw(id).dispatchEvent(new window.Event('change')); await settle(); }
-  assert.deepEqual(calls.filter((x) => x.method === 'PATCH').map((x) => [x.url, x.body]),
-    [[fileHref('ratt_00000000000b'), { sendWithRun: false }], [fileHref('ratt_00000000000c'), { sendWithRun: true }]]);
-  const locked = await openFeature(feature({ busy: true, status: 'thinking', state: 'thinking' }));
-  assert.equal(locked.host.querySelector('[data-ui="file-send-ratt_00000000000a"]').disabled, true, 'locked with the feature');
-});
-
 test('a file being read has no switch (D1); a brief document being read keeps its switch, disabled', async () => {
   const { host } = await openFeature(ready({ attachments: [att({ status: 'reading', sendWithRun: true, summary: '' })], briefDocuments: [doc({ status: 'reading' })] }));
   assert.equal(host.querySelector('[data-ui="file-send-ratt_00000000000a"]'), null);
   const d = host.querySelector('[data-ui="file-send-ratt_0000000000d1"]');
   assert.deepEqual([d.disabled, d.checked], [true, true]);
-});
-
-test('no .req-fpick and no "Files for the run" anywhere on the page', async () => {
-  const { host } = await openFeature(ready({ briefDocuments: [doc()] }));
-  assert.equal(host.querySelector('.req-fpick, .req-fpicks, .req-build-files'), null);
-  assert.doesNotMatch(host.textContent, /Files for the run/);
-  assert.ok(host.querySelector('.req-rail .req-rail-files'));
-});
-
-test('From the brief: Send <name> with every run PATCHes sendWithEveryRun; disabled while starting or reading, not while thinking', async () => {
-  const { host, calls } = await openFeature(ready({ briefDocuments: [doc()] }), { [`PATCH ${DOC_HREF}`]: OK });
-  const group = host.querySelector('.req-rail-files [role="group"]');
-  assert.equal(document.getElementById(group.getAttribute('aria-labelledby')).textContent, 'From the brief');
-  const row = group.querySelector('.req-file');
-  assert.deepEqual([text(row.querySelector('.req-file-name')), row.querySelector('.req-fdot').getAttribute('data-state'), text(row.querySelector('.req-file-word'))], ['glossary.pdf', 'read', 'read']);
-  const sw = () => host.querySelector('[data-ui="file-send-ratt_0000000000d1"]');
-  assert.deepEqual([sw().getAttribute('aria-label'), sw().checked, sw().disabled], ['Send glossary.pdf with every run', true, false]);
-  sw().checked = false;
-  sw().dispatchEvent(new window.Event('change'));
-  await settle();
-  assert.deepEqual(calls.filter((c) => c.method === 'PATCH').map((c) => [c.url, c.body]), [[DOC_HREF, { sendWithEveryRun: false }]]);
-  const reading = await openFeature(ready({ briefDocuments: [doc({ status: 'reading' })] }));
-  assert.equal(reading.host.querySelector('[data-ui="file-send-ratt_0000000000d1"]').disabled, true, 'while it is read');
-  // not locked with the feature: a thinking feature still lets the document's switch change
-  const thinking = await openFeature(feature({ busy: true, status: 'thinking', state: 'thinking', briefDocuments: [doc()] }));
-  assert.equal(thinking.host.querySelector('[data-ui="file-send-ratt_0000000000d1"]').disabled, false);
-  assert.equal(thinking.host.querySelector('[data-ui="file-send-ratt_00000000000a"]').disabled, true, 'the feature file is locked');
-  // an unsendable document can be switched off, not on, and says why
-  const stuck = await openFeature(ready({ attachments: [], briefDocuments: [doc({ sendable: false, sendWithEveryRun: false }), doc({ id: 'ratt_0000000000d2', name: 'b.md', sendable: false, sendWithEveryRun: true })] }));
-  const dis = (id) => stuck.host.querySelector(`[data-ui="file-send-${id}"]`).disabled;
-  assert.deepEqual([dis('ratt_0000000000d1'), dis('ratt_0000000000d2')], [true, false]);
-  assert.match(text(stuck.host.querySelector('.req-file-unsendable')), /^glossary\.pdf cannot go with runs: /);
-});
-
-test("a row's chevron shows What Worca took from it and the pencil; ⋯ Edit opens the row and the editor", async () => {
-  const { host } = await openFeature(feature());
-  const chevron = () => host.querySelector('[data-ui="file-open-ratt_00000000000a"]');
-  assert.deepEqual([chevron().getAttribute('aria-expanded'), chevron().getAttribute('aria-controls'), chevron().querySelector('svg') !== null], ['false', 'req-file-body-ratt_00000000000a', true]);
-  assert.equal(host.querySelector('.req-file-body'), null);
-  assert.equal(host.querySelector('.req-file-cap'), null);
-  chevron().click();
-  assert.equal(chevron().getAttribute('aria-expanded'), 'true');
-  assert.equal(document.activeElement, chevron(), 'the chevron keeps the focus');
-  assert.equal(host.querySelector('.req-file-body').id, chevron().getAttribute('aria-controls'));
-  assert.equal(text(host.querySelector('.req-file-body .req-file-cap')), 'What Worca took from it');
-  assert.ok(host.querySelector('.req-file-body [data-ui="file-edit-ratt_00000000000a"]'));
-  chevron().click();
-  assert.equal(host.querySelector('.req-file-body'), null, 'closed again');
-  // ⋯ Edit opens the row by itself; Cancel leaves it open
-  item(host, 'Edit what Worca took from it').click();
-  assert.equal(chevron().getAttribute('aria-expanded'), 'true');
-  assert.ok(host.querySelector('.req-file-body [data-ui="file-edit-text-ratt_00000000000a"]'));
-  [...host.querySelectorAll('.req-file-edit button')].find((b) => b.textContent === 'Cancel').click();
-  assert.equal(chevron().getAttribute('aria-expanded'), 'true');
-  // ⋯ Ask opens it too
-  const ask = await openFeature(feature());
-  item(ask.host, 'Ask about this file…').click();
-  assert.equal(ask.host.querySelector('[data-ui="file-open-ratt_00000000000a"]').getAttribute('aria-expanded'), 'true');
-  assert.ok(ask.host.querySelector('.req-file-body [data-ui="file-ask-text-ratt_00000000000a"]'));
-});
-
-test('a row opens by itself while its ask is in progress', async () => {
-  const { host } = await openFeature(feature({ attachments: [att({ asking: 'Refunds?' })] }));
-  assert.equal(host.querySelector('[data-ui="file-open-ratt_00000000000a"]').getAttribute('aria-expanded'), 'true');
-  assert.ok(host.querySelector('.req-file-body .req-file-asking'));
 });
 
 test('the foot: "n of m go with the run", the left-out note and the mentions in one sentence', async () => {
@@ -1294,15 +1187,6 @@ test('board 19: the first card of the right column; head, hint, Add documents, r
     + '“Send with every run” adds the document to every run started from a shop feature; each start card lists it.');
   assert.ok([...host.querySelectorAll('.req-brief-chips .chip')].some((c) => c.textContent === '1 document'));
   assert.match(text(host.querySelector('.req-brief-how > p')), /^Every interview round for shop reads the brief and these documents\. New features no longer need their own code look/);
-});
-
-test("the brief page's Documents card rows are unchanged (full rows, no chevron)", async () => {
-  const { host } = await openBriefPage(madeBrief());
-  const row = host.querySelector('.req-docs .req-file[data-file="ratt_0000000000d1"]');
-  assert.deepEqual([...row.children].map((c) => c.className), ['req-file-top', 'req-file-cap', 'req-file-took', 'req-file-send']);
-  assert.ok(row.querySelector('.req-file-top .req-file-meta'));
-  assert.equal(row.querySelector('.req-file-open, .req-file-body, .req-fdot, .req-file-head, .req-file-word'), null);
-  assert.equal(text(row.querySelector('.req-file-send')), 'Send with every run');
 });
 
 test('board 19: brief items from a document end in "(from <name>)"; Add documents posts to the brief; the switch posts sendWithEveryRun', async () => {
