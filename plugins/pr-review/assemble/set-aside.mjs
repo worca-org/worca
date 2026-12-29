@@ -36,17 +36,20 @@ const samePlace = (a, b) => place(a) !== '' && place(a) === place(b);
 function answersOf(raised, given) {
   const answers = new Map();
   const free = new Set(given);
-  const pair = (fits) => {
-    for (const r of raised) {
-      if (answers.has(r)) continue;
+  const pair = (fits, { loose = false } = {}) => {
+    const open = raised.filter((r) => !answers.has(r));
+    const short = (r) => loose && isSerious(r) && open.filter((o) => fits(r, o)).length > given.filter((g) => free.has(g) && fits(r, g)).length;
+    const unclear = new Set(open.filter(short));
+    for (const r of open) {
+      if (unclear.has(r)) continue;
       const hit = [...free].find((g) => fits(r, g));
       if (hit) { answers.set(r, hit); free.delete(hit); }
     }
   };
   pair((r, g) => sameTitle(r, g) && samePlace(r, g) && key(r.lens) === key(g.lens));
   pair((r, g) => sameTitle(r, g) && samePlace(r, g));
-  pair(sameTitle);
-  pair(samePlace);
+  pair(sameTitle, { loose: true });
+  pair(samePlace, { loose: true });
   return answers;
 }
 
