@@ -46,13 +46,14 @@ function createProjectTable(doc) {
   const rows = hx(doc, 'tbody');
   const headRow = hx(doc, 'tr', {}, ['Project', 'Memory'].map((text) => hx(doc, 'th', { scope: 'col', text })), hx(doc, 'th', { scope: 'col' }, hx(doc, 'span', { class: 'sr-only', text: 'Open' })));
   const table = hx(doc, 'table', { class: 'table' }, hx(doc, 'thead', {}, headRow), rows);
+  const card = hx(doc, 'div', { class: 'card memory-projects' }, table);
   const jump = hx(doc, 'button', { class: 'row-btn memory-jump', type: 'button', text: 'Projects' });
   const head = hx(doc, 'div', { class: 'memory-head' }, hx(doc, 'h2', { class: 'section-title' }, jump));
   let shown = '';
 
   function paint(projects) {
     setHidden(head, !projects.length);
-    setHidden(table, !projects.length);
+    setHidden(card, !projects.length);
     if (JSON.stringify(projects) === shown) return;
     shown = JSON.stringify(projects);
     const focused = rows.contains(doc.activeElement) ? doc.activeElement.getAttribute('href') : null;
@@ -62,7 +63,7 @@ function createProjectTable(doc) {
     }));
     if (focused) [...rows.querySelectorAll('a')].find((link) => link.getAttribute('href') === focused)?.focus();
   }
-  return { head, table, jump, paint };
+  return { head, card, jump, paint };
 }
 
 export function createMemoryPage(host, { project = null, runs = () => [], drafts = new Map() } = {}) {
@@ -114,8 +115,8 @@ export function createMemoryPage(host, { project = null, runs = () => [], drafts
 
   const table = project ? null : createProjectTable(doc);
   if (table) {
-    table.jump.addEventListener('click', jumpTo(table.head, table.table));
-    scroller.append(table.head, table.table);
+    table.jump.addEventListener('click', jumpTo(table.head, table.card));
+    scroller.append(table.head, table.card);
   }
   const card = project ? createHindsightCard(doc, { start: startScan, runHref }) : null;
   const textCard = createTextCard(doc);

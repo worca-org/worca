@@ -91,7 +91,7 @@ export function createMemoryList(doc, { where, title, emptyText, write, runHref,
   const head = hx(doc, 'div', { class: 'memory-head' }, hx(doc, 'h2', { class: 'section-title' }, name), addButton);
   const status = hx(doc, 'div', { class: 'memory-status', role: 'status' });
   const body = hx(doc, 'ul', { class: 'memory-rows', 'aria-label': title });
-  const emptyRow = hx(doc, 'li', { class: 'memory-empty', text: emptyText });
+  const emptyRow = hx(doc, 'li', { class: 'card memory-row memory-empty', text: emptyText });
 
   const iconButton = (name, label, act, describedBy, onClick) => {
     const button = makeButton(doc, { icon: name, ariaLabel: label, size: 'small', variant: 'quiet', data: { act }, onClick: () => onClick(button) });
@@ -137,12 +137,13 @@ export function createMemoryList(doc, { where, title, emptyText, write, runHref,
   function detailsOfProof(line, moreId) {
     const runs = line.proof.map(({ runId, title: runTitle, finding }) => {
       const href = runTitle && runHref(runId);
-      const run = href ? hx(doc, 'a', { class: 'link-btn', href, text: runTitle }) : hx(doc, 'span', { text: runTitle || runId });
-      return hx(doc, 'li', {}, run, finding && hx(doc, 'p', { class: 'hint', text: finding }));
+      return hx(doc, 'li', {},
+        hx(doc, 'div', {}, hx(doc, 'p', { class: 'memory-run', text: runTitle || runId }), finding && hx(doc, 'p', { class: 'hint', text: finding })),
+        href && makeButton(doc, { label: 'Open run', ariaLabel: `Open run: ${runTitle}`, size: 'small', href }));
     });
-    return hx(doc, 'div', { class: 'memory-more', id: moreId }, hx(doc, 'div', {},
+    return hx(doc, 'div', { class: 'memory-more memory-proof', id: moreId },
       hx(doc, 'p', { class: 'hint', text: joined(`Seen in ${countOf(line.proof.length, 'run')}`, `added ${shortDay(line.at)}`) }),
-      runs.length > 0 && hx(doc, 'ul', { class: 'memory-runs' }, runs)));
+      runs.length > 0 && hx(doc, 'ul', { class: 'memory-runs' }, runs));
   }
 
   function tagButton(id, label, moreId) {
@@ -178,7 +179,7 @@ export function createMemoryList(doc, { where, title, emptyText, write, runHref,
 
   function rowFor(line, { isRemoved = false } = {}) {
     const { id } = line;
-    if (!rows.has(id)) rows.set(id, { el: hx(doc, 'li', { class: 'memory-row', 'data-line': id }), shown: '' });
+    if (!rows.has(id)) rows.set(id, { el: hx(doc, 'li', { class: 'card memory-row', 'data-line': id }), shown: '' });
     const row = rows.get(id);
     const shown = JSON.stringify([isRemoved, line, open.has(id), notes.get(id) ?? '']);
     if (row.shown !== shown) {
@@ -192,7 +193,7 @@ export function createMemoryList(doc, { where, title, emptyText, write, runHref,
     if (!undo.el) {
       const undoButton = textButton('Undo', 'undo', null, (button) => takeBack(button));
       undo.note = hx(doc, 'p', { class: 'hint err memory-note', role: 'status', hidden: true });
-      undo.el = hx(doc, 'li', { class: 'memory-row memory-forgotten' }, hx(doc, 'p', { class: 'memory-text', text: `Forgotten: ${undo.text}` }), undoButton, undo.note);
+      undo.el = hx(doc, 'li', { class: 'card memory-row memory-forgotten' }, hx(doc, 'p', { class: 'memory-text', text: `Forgotten: ${undo.text}` }), undoButton, undo.note);
     }
     return undo.el;
   }
@@ -265,7 +266,7 @@ export function createMemoryList(doc, { where, title, emptyText, write, runHref,
     editor.hint = hx(doc, 'p', { class: 'hint memory-hint', id: hintId, role: 'status' });
     editor.save = makeButton(doc, { label: 'Save', shape: 'pill', variant: 'primary', tone: 'accent', data: { act: 'save' }, onClick: () => { void saveEditor(editor); } });
     const cancel = makeButton(doc, { label: 'Cancel', shape: 'pill', data: { act: 'cancel' }, onClick: () => cancelEditor(editor) });
-    editor.el = hx(doc, 'li', { class: 'memory-row memory-edit' }, editor.field, editor.save, cancel, editor.hint);
+    editor.el = hx(doc, 'li', { class: 'card memory-row memory-edit' }, editor.field, editor.save, cancel, editor.hint);
     editor.field.addEventListener('input', () => { editor.note = ''; growWithText(editor.field); paintHint(editor); keepInSight(editor); });
     editor.el.addEventListener('keydown', (e) => {
       if (e.isComposing) return;

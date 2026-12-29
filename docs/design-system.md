@@ -722,8 +722,11 @@ Prefer divided rows (`.drows` / `.drow`): rows split by one `--line`, no box per
 24px padding) frames one thing you act on; never a card inside a card. A page list may sit on one card
 that holds its `.drows` (`.card.drows`: Marketplace, Providers, Project settings): the card frames the list, the rows
 keep their divider, and an empty list draws no card. Each Settings section is one such card (`.card.settings-card`,
-760px, centred), and so is the Guardrails list. The Memory page puts no card around its lists: they stand left, the cards
-Hindsight and What agents get right, all in one column on a narrow page. `.drow-wide` puts a wide control
+760px, centred), and so is the Guardrails list. On the Memory page each memory is a
+`.card` of its own (12px 16px, 8px apart) under its list's heading on the page ground. What it opens (the runs it was seen
+in, a fix, a removal) stays in that card under one `--line`, the runs as divided rows that end in a small Open run button. The
+empty list, the open editor and the projects table are such cards too. The lists stand left, the cards Hindsight and What
+agents get right, all in one column on a narrow page. `.drow-wide` puts a wide control
 (a textarea, a table, a path row) under its label at full width; `.drow-stack` holds rich block content (a schedule,
 a preset, a guardrail) with the same divider and padding.
 ### Chat cards

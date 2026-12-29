@@ -47,7 +47,7 @@ export function createHindsightCard(doc, { start, runHref }) {
   const sizes = hx(doc, 'div', { class: 'seg', role: 'group', 'aria-label': 'Runs to scan' });
   const scanButton = makeButton(doc, { label: 'Scan runs and update memory', shape: 'pill', variant: 'primary', tone: 'accent', data: { act: 'scan' }, onClick: () => { void scan(); } });
   const result = hx(doc, 'p', { class: 'hint memory-result', role: 'status' });
-  const openRun = hx(doc, 'a', { class: 'link-btn', text: 'Open the run' });
+  const openRun = makeButton(doc, { label: 'Open the run', shape: 'pill', href: '' });
   const next = hx(doc, 'p', { class: 'hint' });
   const full = hx(doc, 'p', { class: 'hint', text: 'Your own lines fill this list, so Hindsight can only correct. Forget one to make room.' });
   const idle = hx(doc, 'div', { class: 'memory-idle' }, hx(doc, 'div', { class: 'memory-sizes' }, hx(doc, 'span', { 'aria-hidden': 'true', text: 'Runs to scan' }), sizes), scanButton);
