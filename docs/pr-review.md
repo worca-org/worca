@@ -339,7 +339,7 @@ is that link, read from the gate's scan, and a challenge verdict in the run fold
 A review is short: the first lines say whether the change can go in and what to do, each fault stands once under the area where its fix lands, and the three labels are **Let's pause here** (critical), **Before we merge** (major) and **An idea** (minor and suggestion). The review has one line per point, and the details are on the line in the code. The review is posted with `ownText`, so the heading "Worca review" is not added.
 
 ```markdown
-### 76/100 · Needs a change before merge
+### 🔧 76/100 · Needs a change before merge
 
 Nice, focused update, and you're close. One thing needs fixing first: the Orders table took the day off.
 
@@ -428,6 +428,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 
 | Placeholder | Value |
 |---|---|
+| `{{status}}` | One emoji for the state of the pull request: ✅ nothing blocks the merge, 🔧 a change is needed before merge, ⚠️ look at it first (not fully checked, held, a failed browser check, or a score under 90 without a blocking point). The words next to it say the same, and no other emoji is used. A template without it shows none. |
 | `{{score}}` | The score, or `–` when no lens applies. |
 | `{{band}}` | The band's name, with "(not fully checked)" when the gate says so: the change needed a browser check and got none, a check did not run, a failed check was not compared with the base, the diff was cut, or the pull request was held. |
 | `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with one line under it for each of its points (at most 20). Empty for a review with nothing found. Required. |
@@ -530,7 +531,7 @@ the base branch): it starts with "X of Y points fixed" and lists what is fixed, 
 are listed by their place; when two points share one place, by their titles too.
 
 ```markdown
-### 3 of 4 points fixed
+### 🔧 3 of 4 points fixed
 
 - **Fixed:** `sheet.min.js:2`, `orders.mjs:14`, `orders.mjs:31`
 - **Still open:**

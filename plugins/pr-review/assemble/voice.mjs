@@ -154,6 +154,13 @@ export function browserLine(evidence) {
   return reason === bare ? `**Tried in the browser:** ${old}` : `**Not tried in the browser.** ${sentence(upper(old))}`;
 }
 
+export function statusMark({ counts, score, held = false, notFullyChecked = false, evidence = null, openPoints = 0 }) {
+  if (held) return '⚠️';
+  if (counts.critical || counts.major) return '🔧';
+  const good = score === null ? openPoints === 0 : score >= 90;
+  return good && !notFullyChecked && evidence?.status !== 'failed' ? '✅' : '⚠️';
+}
+
 export function cleanSentence(lenses, evidence) {
   const words = lenses.map((l) => l.toLowerCase());
   const list = andList(words);

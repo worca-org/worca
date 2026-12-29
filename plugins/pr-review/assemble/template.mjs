@@ -1,7 +1,7 @@
 import { areaName, cleanText } from './merge.mjs';
 import { pointLine } from './voice.mjs';
 
-export const TEMPLATE_PLACEHOLDERS = ['score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head', 'evidence', 'opening', 'signature', 'commit', 'notChecked'];
+export const TEMPLATE_PLACEHOLDERS = ['status', 'score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head', 'evidence', 'opening', 'signature', 'commit', 'notChecked'];
 export const RECHECK_PLACEHOLDERS = [...TEMPLATE_PLACEHOLDERS, 'heading', 'points'];
 const MAX_BYTES = 16 * 1024;
 const MAX_CHARS = 20000;
