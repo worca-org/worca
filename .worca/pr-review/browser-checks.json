@@ -2,6 +2,7 @@
   "version": 1,
   "setup": "npm ci --ignore-scripts --no-audit --no-fund",
   "start": "node src/cli/worca-cc.mjs ui start --port $PORT --mock",
+  "prepare": ".worca/pr-review/checks/prepare.mjs",
   "readyPath": "/",
   "routes": [
     {
@@ -78,6 +79,16 @@
         "ui/public/settings-index.mjs"
       ],
       "script": ".worca/pr-review/checks/settings.mjs"
+    },
+    {
+      "id": "profile",
+      "name": "Profile menu by mouse and keyboard",
+      "when": [
+        "ui/public/account-menu.mjs",
+        "ui/public/usage-view.mjs",
+        "ui/public/side-flyout.mjs"
+      ],
+      "script": ".worca/pr-review/checks/profile.mjs"
     },
     {
       "id": "projects",

@@ -32,6 +32,9 @@ const CONTROL_RE = /[\u0000-\u0009\u000b-\u001f\u007f]/
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
+export const COVERED = 'covered by a window: '
+export const isCovered = (c) => c?.status === 'not-run' && typeof c.detail === 'string' && c.detail.startsWith(COVERED)
+
 export function statusOfChecks(checks) {
   if (checks.some((c) => c.status === 'fail')) return 'failed'
   return checks.some((c) => c.status === 'pass') ? 'passed' : 'error'

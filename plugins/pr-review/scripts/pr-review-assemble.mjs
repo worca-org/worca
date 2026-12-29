@@ -7,7 +7,7 @@ import { linkIssues } from '../gate/scan-checkout.mjs';
 import { mergeIssues, cleanText } from '../assemble/merge.mjs';
 import { scoreReview, validateScoreConfig, lensesOf, SEVERITIES } from '../assemble/score.mjs';
 import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
-import { validateVoice, allPassed, browserLine, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
+import { validateVoice, allPassed, browserLine, isUntried, quote, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { stateOf } from '../assemble/state.mjs';
 import { readJudged, decidePoints, splitNew, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
@@ -123,12 +123,13 @@ const diffSentence = (scan, reasons) => {
   return [size, asBinary].filter(Boolean).join(' ');
 };
 const coverageSentence = (scan) => {
-  const n = scan.notCovered?.count;
+  const n = (scan.notCovered?.count ?? 0) - (isUntried(scan.evidence) ? scan.evidence.untried.count : 0);
   return Number.isInteger(n) && n > 0 ? `No browser check covers ${n} changed file${n === 1 ? '' : 's'}.` : '';
 };
 const notCheckedText = (scan, reasons) => {
+  const unknown = scan.conflict?.status === 'unknown' ? `I could not tell whether this pull request has a conflict with ${quote(scan.conflict.base)}.` : '';
   const [coverage, diff] = [coverageSentence(scan), diffSentence(scan, reasons)];
-  return [coverage ? `**Good to know:** ${coverage}` : '', diff ? `**Not checked:** ${diff}` : ''].filter(Boolean).join('\n\n');
+  return [coverage ? `**Good to know:** ${coverage}` : '', diff || unknown ? `**Not checked:** ${[diff, unknown].filter(Boolean).join(' ')}` : ''].filter(Boolean).join('\n\n');
 };
 const CLOSING_MARK = '<!-- worca:closing -->';
 export default async function ({ inputs, outputs, params, ctx, log }) {
@@ -186,7 +187,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const allPoints = rechecking ? [...decided, ...shown.map(pointOfIssue)] : null;
   const heading = rechecking ? recheckHeading(allPoints) : '';
   const state = stateOf({
-    scored: s, config: config.value, issues: counted, shown: counted.filter((i) => shown.includes(i) || !issues.includes(i)), evidence: scan.evidence, reasons: checked.reasons, held: held.length > 0,
+    scored: s, config: config.value, issues: counted, shown: counted.filter((i) => shown.includes(i) || !issues.includes(i)), evidence: scan.evidence, reasons: checked.reasons, held: held.length > 0, conflict: scan.conflict,
     recheck: rechecking ? { heading, fresh: shown.filter((i) => i.severity === 'critical' || i.severity === 'major').length } : null,
   });
   const open = rechecking ? allPoints.some((p) => ['new', 'open', 'partly'].includes(p.status)) : shown.length > 0;

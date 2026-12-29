@@ -433,15 +433,18 @@ The emoji, the title and the first sentence of a review come from one state, so 
 | Held: a link out of the checkout | 🔧 Not reviewed yet: a change is needed first | No reviewer was started because this pull request adds a link out of the checkout, so … | Changes requested |
 | A critical or major point | 🔧 78/100 · Needs a change before merge | One change is needed before merge. | Changes requested |
 | A browser check failed | ⚠️ Needs a look: a browser check failed | The code review found nothing to change, but Orders failed in the browser. Can you check it before merging? | Reviewed: a browser check failed |
+| A conflict with the base branch | ⚠️ Needs a look: conflict with dev | This can't be merged yet: it has a conflict with `dev` in `a.mjs`. Please merge `dev` into your branch, fix the conflict and push. The code review found nothing to change. | Reviewed: conflict with the base branch |
 | No area was reviewed | ⚠️ Not reviewed | No area of this change was reviewed, so there is no score. | No area of this change was reviewed |
 | Not fully checked | ⚠️ Needs a look: not fully checked | I could not check everything: some browser checks did not run. The part I checked needs no change. Can you look at the rest before merging? | Reviewed: not fully checked |
 | Score below the first band | ⚠️ 88/100 · 6 small points to look at | Nothing blocks the merge, but 6 small points are worth a look first. | Reviewed: small points to look at |
 | Everything else | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
 
 - A failure that was there before the pull request, and a warning, are not a failed check here. A failed check that could not be compared with the base is "not fully checked".
+- **A conflict** is found by git itself in the checkout (`git merge-tree`, nothing is written), so the answer does not depend on how far GitHub is. With a critical or major point, or a failed check, that state stays first and the conflict follows in the next sentence. When git cannot tell, the comment says "I could not tell whether this pull request has a conflict with `dev`". The comment offers `/worca fix conflicts` only where `PR_REVIEW_FIX_CONFLICTS` is `true`.
+- **A changed part nobody tried:** when browser checks ran and the test map has no entry for a changed interface file, the comment names the file and says it was not tried in the browser, and the heading reads "Looks good (changed part not tried in the browser)".
 - The state changes no score and blocks nothing. When the review only comments, the check of a review with a critical or major point says "Reviewed: a change is needed before merge", and that of a held one "Not reviewed yet: a change is needed first".
 - A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "✅ 3 of 4 points fixed, nothing blocks the merge".
-- The state label follows the same facts: a critical or major point and a held review give `changes`; a failed check, a change no area of which was reviewed, or a review that is not fully checked never gives `ready`. For small points the project's own `ready.score` decides.
+- The state label follows the same facts: a critical or major point, a held review and a conflict give `changes`; a failed check, a change no area of which was reviewed, or a review that is not fully checked never gives `ready`. For small points the project's own `ready.score` decides.
 
 ### The comment template
 
@@ -839,7 +842,7 @@ and nothing else changes. A file that cannot be used is named in the run (`::err
 | opened, reopened, ready for review; the review label is set | `waiting` (for `from: asked` only once a review was asked for) |
 | new commits | the `ready` label goes at once, whether or not a review starts; `waiting` as above |
 | any event but close, on a head this reviewer has not reviewed (no review of its own with the Worca stamp on that commit) | the `ready` label goes |
-| review posted, a critical or major point is open, or the reviewer requests changes | `changes` |
+| review posted, a critical or major point is open, the reviewer requests changes, or GitHub says there is a conflict | `changes` |
 | review posted, nothing blocking, every condition holds | `ready` |
 | review posted, nothing blocking, a condition is missing | `waiting` |
 | merged or closed | `done`, only when a state label of the sets is on the pull request |
@@ -858,7 +861,7 @@ Left out of the checks: the jobs of this workflow run, the check "PR review" and
 
 **Where the files are read.** `labels.json` and `areas.json` come from the folder `.worca/pr-review` on the base branch.
 
-**The check "PR review state"** is on the head, written by the workflow's own token: the title is "Ready", "Waiting for review" or "Changes requested". The summary names the commit, the time (UTC), each condition that is missing in plain words, and each label that the repository does not have. It is `success` for ready and `neutral` otherwise, so it never blocks a merge.
+**The check "PR review state"** is on the head, written by the workflow's own token: the title is "Ready", "Reviewed, not ready to merge yet", "Reviewed, conflict to fix" or "Changes requested". The summary names the commit, the time (UTC), each condition that is missing in plain words, and each label that the repository does not have. It is `success` for ready and `neutral` otherwise, so it never blocks a merge.
 
 **Permissions.** The job "State label" in `pr-review.yml` has `contents: read`, `pull-requests: write`, `checks: write`, `statuses: read` and `actions: read`, and no secret. The workflow `pr-review-labels.yml` has `pull-requests: write` and `contents: read`, checks out only the plugin scripts at the pinned ref and never the pull request's code. Both run on GitHub only, and pull requests from forks and drafts get no label.
 
@@ -926,6 +929,7 @@ it is not valid, it ends `error` with the reason `invalid-config`.
 | `version` | none, must be `1` | The format version. |
 | `setup` | blank | A shell command that installs and builds, run once. |
 | `start` | none, required | A shell command that starts the app. It gets `PORT`. |
+| `prepare` | none | A `.mjs`, `.cjs` or `.js` file of the base branch, run with `node` once the app answers and before the checks (see below). |
 | `url` | `http://127.0.0.1:{port}/` | The address of the app. The host must be `127.0.0.1` or `localhost`. |
 | `readyPath` | `/` | The path polled until the app answers. |
 | `timeouts.setupMs` | 600000 | The most `setup` may take. |
@@ -960,6 +964,14 @@ An example:
 }
 ```
 
+**Getting the app ready.** `prepare` brings a fresh app to the point where a person would start working, for example past its
+first-run windows. It gets `PR_REVIEW_BASE_URL`, has 60 s, and runs again for the base app when that is started. It comes from
+the base branch, so it should also work with older versions of the app. When it fails, the checks still run.
+
+**A page under a window.** When an open modal window (`<dialog>` opened as a modal, or `aria-modal="true"`) covers a page, the
+page does not count as tried: its check is `not-run` with "covered by a window: " and the window's name, the screenshot is
+kept, and the comment names the page. The quality checks of that page are left out in the same way.
+
 ### The test map
 
 `browser-checks.json` on the base branch may hold the key `checks`: a fixed map from changed paths to the checks they need,
@@ -985,7 +997,7 @@ also for a change that touches no interface file. No model decides anything and 
 Exactly one of `page` and `script` is set. At most 40 entries.
 
 A `script` entry may act as a user. The helper at `PR_REVIEW_USER_LIB` finds a control by its role and visible name,
-clicks and types with real input events, waits with a time limit and a plain message, and `trouble()` reports at the end
+clicks, hovers and types with real input events, reads a control's tip, waits with a time limit and a plain message, and `trouble()` reports at the end
 what a person would notice: an error, something still busy, text cut off at the edge. No model clicks freely: the script
 is fixed and comes from the base branch.
 
@@ -1028,6 +1040,11 @@ await page.close();
 | It fails twice on the head and passes on the base | `fail` | new in this pull request: it failed twice on the head and passed on the base branch. |
 | The base could not be compared | `fail` | the head's detail, then "; not compared with the base: " and the reason (the base could not be built, the checks ran out of time, the base gave no result for it, the base did not run it, it was not confirmed by a repeat) |
 
+- **Warnings of the quality checks are compared too.** When one warns, the job runs it on the base app. The same or more there
+  gives the detail "already on the base: the base branch shows the same."; fewer there gives "; the base branch shows less: "
+  and the base's detail; no base result gives "; not compared with the base". The comment lists the first kind under "There before this pull request too". The status stays `warn`.
+- **Which base.** For these comparisons the base app is built from the commit the branch started from (`git merge-base`), so a
+  later fix on the base is not held against an older branch. The scripts and the config still come from the tip of the base branch.
 - **Limits.** At most 12 map checks run per pull request, in map order; the rest are `not-run` ("over the limit of 12 map
   checks per pull request"). Each run of one entry gets 180 s, within the job's `checksMs`; an entry that hits its own cap is
   `not-run` ("it ran out of its 180 s") and the job goes on. The map never blocks: only a plain `fail` makes the result
@@ -1105,6 +1122,7 @@ Performance never fails: a slower page is something for a person to look at.
 - The comment has a short block, `{{evidence}}`, in fixed wording, written without a model. The first line counts: only a check that passed counts as passed, and warnings have their own number. "Worked" names at most six things: the project's own checks first (a map entry by its `name`, when none of its results failed or was left out and what it does passed without a warning), then the pages, phone width and dark mode. Warnings come with a short reason. Warnings, failed, not compared and not run are named (at most three each, then "and N more"). A line with nothing to say is left out. In your own template, keep an empty line after the placeholder. A warning changes neither the score nor the verdict.
 - The link opens the run's page; the screenshots are a download there, under Artifacts. Without screenshots there is no link.
 - The checks run together with the pull request's code, so they are a help and not a proof. The reviewers still read the code.
+- When the test map has no entry for a changed interface file, the block adds "The changed part was not tried in the browser" with the file names (at most three). A project with its own `functional.command` does not get this line, because the job cannot know what the command covers.
 - When the pull request changes the checks themselves (`browser-checks.json`, the `checks` folder or a script the map or `functional.command` names by its path), the block says so in one sentence, and that the checks that ran are the ones on the base branch. With a `functional.command`, which runs from the pull request, it says that the changed version may have run. A command behind an npm script is not looked into.
 - When the live check is required and there are no usable results (missing, not configured, or an error), the line says so and why. When no live check was required and no results passed or failed, the line is left out.
 

@@ -86,11 +86,12 @@ function validateChecks(list, errors) {
 export function validateEvidenceConfig(obj) {
   const errors = [];
   if (!isObj(obj)) return { ok: false, errors: ['browser-checks.json must be an object'] };
-  unknownKeys(obj, ['version', 'setup', 'start', 'url', 'readyPath', 'timeouts', 'routes', 'allowStatus', 'functional', 'nonfunctional', 'performance', 'checks'], 'browser-checks.json', errors);
+  unknownKeys(obj, ['version', 'setup', 'start', 'prepare', 'url', 'readyPath', 'timeouts', 'routes', 'allowStatus', 'functional', 'nonfunctional', 'performance', 'checks'], 'browser-checks.json', errors);
   if (obj.version !== 1) errors.push('version: must be 1');
   const setup = obj.setup ?? '';
   if (typeof setup !== 'string') errors.push('setup: must be a string');
   if (typeof obj.start !== 'string' || !obj.start.trim()) errors.push('start: a command is required');
+  if (obj.prepare !== undefined && !validScript(obj.prepare)) errors.push('prepare: must be a relative .mjs, .cjs or .js path inside the repository');
   const url = obj.url ?? 'http://127.0.0.1:{port}/';
   if (typeof url !== 'string') errors.push('url: must be a string');
   else {
@@ -174,7 +175,7 @@ export function validateEvidenceConfig(obj) {
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
-    value: { version: 1, setup, start: obj.start, url, readyPath, timeouts, routes, allowStatus, functional, nonfunctional, performance, ...(checks ? { checks } : {}) },
+    value: { version: 1, setup, start: obj.start, ...(obj.prepare ? { prepare: obj.prepare } : {}), url, readyPath, timeouts, routes, allowStatus, functional, nonfunctional, performance, ...(checks ? { checks } : {}) },
   };
 }
 

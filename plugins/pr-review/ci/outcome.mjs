@@ -53,6 +53,7 @@ const REVIEWED = {
   changes: 'Reviewed: a change is needed before merge',
   held: 'Not reviewed yet: a change is needed first',
   failed: 'Reviewed: a browser check failed',
+  conflict: 'Reviewed: conflict with the base branch',
   unchecked: 'Reviewed: not fully checked',
   unreviewed: 'No area of this change was reviewed',
   small: 'Reviewed: small points to look at',

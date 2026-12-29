@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, sep } from 'node:path';
-import { scanCheckout, linksOut, linkIssues, requireConfined, requireWritesOutputs, DIFF_ARGS } from '../gate/scan-checkout.mjs';
+import { scanCheckout, conflictOf, linksOut, linkIssues, requireConfined, requireWritesOutputs, DIFF_ARGS } from '../gate/scan-checkout.mjs';
 import { numberDiff, parseNameStatus } from '../gate/diff.mjs';
 import { EARLIER_LINE, readEarlierFile, applyRecheck, renderEarlierMd, parseLoc } from '../gate/earlier.mjs';
 import { codeNow } from './pr-review-reply-gate.mjs';
 import { changesChecks, notFullyCheckedOf, readEvidence, triedOf } from '../gate/evidence.mjs';
 import { decideJoin } from '../gate/join.mjs';
-import { renderEvidenceMd } from '../ci/evidence/format.mjs';
+import { isCovered, renderEvidenceMd } from '../ci/evidence/format.mjs';
 
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
 const SENTENCE = 'Review this pull request.';
@@ -200,6 +200,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   for (const w of warnings) log('warn', w);
   const links = linksOut({ top: top.stdout.trim(), exec: git, changed: paths });
   scan.linksOut = links;
+  scan.conflict = conflictOf({ base, run: (args) => runGit(ctx.cwd, args) });
   const held = linkIssues(links).length;
   if (held) scan.skip = null;
   for (const l of links) log('warn', `link out of the checkout: ${plain(l.path)} -> ${plain(l.target)}${l.fromPr ? ' (from this pull request)' : ' (already on the base branch)'}`);
@@ -253,10 +254,13 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
       : '# Earlier points\n\nNo earlier review was named, so this is a normal review.\n', 'utf8');
   }
   const checked = notFullyCheckedOf({ liveRequired: scan.liveCheck.required, summary: ev, diffCut: scan.diffCut, held: held > 0 });
+  const untried = scan.liveCheck.untried ?? [];
   const evidenceScan = {
     status: ev.status, line: ev.line, failed: ev.failed.concat(ev.notCompared), counts: ev.counts, notCompared: ev.notCompared, notRun: ev.notRun,
     total: ev.counts.pass + ev.counts.fail + ev.counts.warn + ev.counts.notRun,
     ...triedOf(evidence, scanned.map), checksChanged: changesChecks(paths, params.criteriaDir, scanned.map, scanned.command), ownCommand: Boolean(scanned.command),
+    coveredChecks: (evidence?.checks ?? []).filter(isCovered).map((c) => c.name),
+    ...(untried.length && !scanned.command ? { untried: { count: untried.length, paths: untried.slice(0, 20) } } : {}),
     screenshots: Boolean(evidence?.screenshots?.length || evidence?.checks?.some((c) => c.screenshot)),
   };
   writeFileSync(outputs.scan.path, `${JSON.stringify({ version: 1, base, head, criteria: { sources, warnings }, ...scan, evidence: evidenceScan, ...checked }, null, 2)}\n`, 'utf8');

@@ -9,7 +9,7 @@ import { toolsProblem } from './host.mjs';
 import { findChrome as realFindChrome, launchChrome as realLaunchChrome, connect as realConnect } from './cdp.mjs';
 import { checkNonFunctional, checkPerformance, checkRoute } from './checks.mjs';
 import { loadEvidenceConfig, MAP_ENTRY_MS, MAP_MAX_RUN, MAP_SCRIPT_CHECKS } from './config.mjs';
-import { settleRepeat, stripOwnLabels } from './repeat.mjs';
+import { isOpenWarning, settleRepeat, settleWarnings, stripOwnLabels } from './repeat.mjs';
 import { MAX_CHECKS, MAX_SCREENSHOTS, parseEvidenceText, statusOfChecks, checkError, EVIDENCE_VERSION, EVIDENCE_MAX_BYTES } from './format.mjs';
 import { DEFAULT_CRITERIA_DIR } from '../labels-config.mjs';
 import { liveCheckOf } from '../../gate/scan-checkout.mjs';
@@ -17,6 +17,8 @@ import { liveCheckOf } from '../../gate/scan-checkout.mjs';
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
 const HEAD = /^[0-9a-f]{40}$/;
 const LOG_KEEP = 200 * 1024;
+const PREPARE_MS = 60000;
+const WARNINGS_LEAVE_MS = 60000;
 const FLAGS = ['checkout', 'base-ref', 'head', 'out'];
 const USER_FLAGS = ['app-user', 'checks-user'];
 const USER_NAME = /^[a-z_][a-z0-9_-]{0,31}$/;
@@ -210,7 +212,6 @@ export async function main(argv, deps = {}) {
   mkdirSync(home, { recursive: true });
 
   const groups = [];
-  let baseDir = null;
   const shots = [];
   let checks = [];
   let verdict = { status: null, reason: null };
@@ -341,6 +342,13 @@ export async function main(argv, deps = {}) {
     return { reason: exited ? 'start-failed' : 'not-ready' };
   }
 
+  function baseScript(dir, script) {
+    try {
+      const real = realpathSync(join(dir, script));
+      return statSync(real).isFile() && real.startsWith(realpathSync(dir) + sep) ? real : null;
+    } catch { return null; }
+  }
+
   function makeCopy(dir, rev) {
     const sha = String(d.exec(['rev-parse', '--verify', `${rev}^{commit}`], checkout)).trim();
     d.exec(['clone', '--local', '--no-hardlinks', '--no-checkout', '--quiet', '-c', 'core.hooksPath=/dev/null', '--', checkout, dir], checkout);
@@ -382,30 +390,31 @@ export async function main(argv, deps = {}) {
     const config = loaded.config;
 
     let baseTree = null;
-    let baseRecord = null;
+    const copies = [];
     const entriesById = new Map((config.checks ?? []).map((e) => [e.id, e]));
     const matched = (live.checks ?? []).map((id) => entriesById.get(id)).filter(Boolean);
+    const copyOfBase = (name, rev) => {
+      const dir = userRoot ? join(userRoot, 'checks', name) : join(tmp, name);
+      makeCopy(dir, rev);
+      const copy = { dir, record: null };
+      copies.push(copy);
+      try { copy.record = recordTree(dir, d.exec(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], dir)); } catch {}
+      return dir;
+    };
     const ensureBaseTree = () => {
       baseTree ??= (async () => {
         try {
-          const dir = userRoot ? join(userRoot, 'checks', 'base') : join(tmp, 'base');
-          makeCopy(dir, `origin/${baseRef}`);
-          baseDir = dir;
-          try { baseRecord = recordTree(dir, d.exec(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], dir)); } catch { baseRecord = null; }
-          return { dir };
+          return { dir: copyOfBase('base', `origin/${baseRef}`) };
         } catch { return { error: 'the base could not be built' }; }
       })();
       return baseTree;
     };
     const baseChanged = () => {
-      if (!baseDir) return false;
-      if (baseRecord === null) return true;
       try {
-        for (const [rel, hash] of baseRecord) if (hashPath(baseDir, rel) !== hash) return true;
-        return false;
+        return copies.some(({ dir, record }) => record === null || [...record].some(([rel, hash]) => hashPath(dir, rel) !== hash));
       } catch { return true; }
     };
-    const needsBase = matched.some((e) => e.script) || config.routes.length > 0 || matched.some((e) => e.page)
+    const needsBase = Boolean(config.prepare) || matched.some((e) => e.script) || config.routes.length > 0 || matched.some((e) => e.page)
       || (config.performance.enabled && config.performance.compareBase);
     if (users) {
       userRoot = mkdtempSync(join(tmpdir(), 'pr-review-evidence-users-'));
@@ -430,8 +439,19 @@ export async function main(argv, deps = {}) {
       if (s.code !== 0) { await write('error', 'setup-failed'); return 0; }
     }
 
+    // Why: a page the script could not get ready is still named by the check that finds it covered.
+    const prepareApp = async (url, logName) => {
+      if (!config.prepare) return;
+      const tree = await ensureBaseTree();
+      const abs = tree.error || baseChanged() ? null : baseScript(tree.dir, config.prepare);
+      if (!abs) { console.log('pr-review browser checks: the prepare script is not on the base branch'); return; }
+      const r = await runCommand(`node "${abs}"`, tree.dir, env({ PORT: '0', PR_REVIEW_BASE_URL: url }, 'checks'), join(out, logName), PREPARE_MS, 'checks');
+      if (r.code !== 0) console.log(`pr-review browser checks: the prepare script ${r.timedOut ? 'ran out of time' : `ended with code ${r.code}`}`);
+    };
+
     const app = await startApp(config, projectDir, 'app.log');
     if (!app.base) { await write('error', app.reason); return 0; }
+    await prepareApp(app.base, 'prepare.log');
 
     if (!chromePath) { await write('error', 'browser-missing'); return 0; }
     chrome = await d.launchChrome({ chrome: chromePath, userDataDir: join(tmp, 'chrome') });
@@ -486,9 +506,19 @@ export async function main(argv, deps = {}) {
 
     let baseAppUrl = null;
     let baseAppTry = null;
+    // Why: a branch that is behind its base is compared with the commit it started from, so a later fix on the base is not held against it.
+    const startTree = async () => {
+      const tip = String(d.exec(['rev-parse', '--verify', `origin/${baseRef}^{commit}`], checkout)).trim();
+      const from = String(d.exec(['merge-base', `origin/${baseRef}`, 'HEAD'], checkout)).trim();
+      if (!HEAD.test(from) || from === tip) return ensureBaseTree();
+      const dir = copyOfBase('start', from);
+      if (users) await d.handOver(checksUser, [dir]);
+      return { dir };
+    };
     const ensureBaseApp = () => {
       baseAppTry ??= (async () => {
-        const tree = await ensureBaseTree();
+        let tree;
+        try { tree = await startTree(); } catch { tree = { error: 'the base could not be built' }; }
         if (tree.error) return tree;
         if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         if (config.setup.trim()) {
@@ -498,6 +528,7 @@ export async function main(argv, deps = {}) {
         }
         const started = await startApp(config, tree.dir, 'base-app.log', 'checks');
         if (!started.base) return { error: 'the base could not be built' };
+        await prepareApp(started.base, 'base-prepare.log');
         if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         baseAppUrl = started.base;
         return { base: started.base };
@@ -520,6 +551,17 @@ export async function main(argv, deps = {}) {
     };
 
     const changedBase = (u) => notRun(u, BASE_CHANGED);
+
+    const compareWarnings = async (u, list) => {
+      if (u.compare !== 'warnings' || !list.some(isOpenWarning)) return list;
+      const cap = Math.min(realDeadline - Date.now(), deadline - d.now()) - WARNINGS_LEAVE_MS;
+      if (cap <= 0) return settleWarnings(list, null);
+      const got = await withinTime(async () => {
+        const b = await ensureBaseApp();
+        return b.error ? null : phase(u, 'base', b.base);
+      }, cap);
+      return settleWarnings(list, Array.isArray(got) && !baseChanged() ? got : null);
+    };
 
     const repeatUnit = async (u) => {
       const first = await phase(u, 'first', app.base);
@@ -568,7 +610,7 @@ export async function main(argv, deps = {}) {
       const over = i >= MAP_MAX_RUN ? `over the limit of ${MAP_MAX_RUN} map checks per pull request` : null;
       if (entry.page) {
         return {
-          id: `${entry.id}-route`, kind: 'functional', name: entry.name, route: entry.page.path, managed: true, entry: true, skip: over,
+          id: `${entry.id}-route`, kind: 'functional', name: entry.name, route: entry.page.path, managed: true, compare: 'warnings', entry: true, skip: over,
           run: async (url, { phase: ph, scope }) => {
             const shot = ph === 'first' ? saveShot('', scope) : undefined;
             const route = { path: entry.page.path, name: entry.name, selector: entry.page.selector };
@@ -593,12 +635,7 @@ export async function main(argv, deps = {}) {
       const u = { id: `${entry.id}-exit`, kind: 'functional', name: entry.name };
       const tree = await ensureBaseTree();
       if (tree.error) return [notRun(u, 'the base branch could not be checked out')];
-      let abs = null;
-      try {
-        const real = realpathSync(join(tree.dir, entry.script));
-        const root = realpathSync(tree.dir);
-        if (statSync(real).isFile() && real.startsWith(root + sep)) abs = real;
-      } catch {}
+      const abs = baseScript(tree.dir, entry.script);
       if (!abs) return [notRun(u, 'the script is not on the base branch')];
       let compareUrl = baseAppUrl;
       let headUrl = url;
@@ -624,10 +661,10 @@ export async function main(argv, deps = {}) {
 
     if (config.nonfunctional.enabled) {
       config.nonfunctional.routes.forEach((p, i) => units.push({
-        id: `nf-${i + 1}`, kind: 'nonfunctional', name: `Quality ${p}`, route: p,
-        run: async () => {
+        id: `nf-${i + 1}`, kind: 'nonfunctional', name: `Quality ${p}`, route: p, managed: true, compare: 'warnings',
+        run: async (url, { phase: ph, scope }) => {
           const prefix = i === 0 ? '' : `r${i + 1}-`;
-          const list = await checkNonFunctional(session, { baseUrl: app.base, route: p, widths: config.nonfunctional.widths, saveShot: saveShot(prefix) });
+          const list = await checkNonFunctional(scope.session, { baseUrl: url, route: p, widths: config.nonfunctional.widths, saveShot: ph === 'first' ? saveShot(prefix, scope) : undefined });
           return list.map((c) => ({ ...c, id: `${prefix}${c.id}`.slice(0, 60), ...(c.screenshot ? { screenshot: `${prefix}${c.screenshot}` } : {}) }));
         },
       }));
@@ -702,7 +739,10 @@ export async function main(argv, deps = {}) {
         continue;
       }
       let result = null;
-      if (u.managed) result = await repeatUnit(u);
+      if (u.managed) {
+        result = await repeatUnit(u);
+        if (result) result = await compareWarnings(u, result);
+      }
       else {
         try {
           result = await withinTime(u.run);

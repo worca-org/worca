@@ -149,7 +149,7 @@ export function missingConditions(config, facts) {
   else if (facts.checked.failedNew > 0) out.push({ key: 'checked', text: 'A browser check failed as new.', waitable: false });
   if (facts.checked.state === 'unreviewed') out.push({ key: 'checked', text: 'No area of this change was reviewed.', waitable: false });
   if (facts.otherChangesRequested.length > 0) out.push({ key: 'requested', text: 'A review by another reviewer requests changes.', waitable: false });
-  if (facts.mergeable === false) out.push({ key: 'conflict', text: 'The pull request has a conflict.', waitable: false });
+  if (facts.mergeable === false) out.push({ key: 'conflict', text: `The pull request has a conflict${facts.base ? ` with ${one(facts.base)}` : ''}.`, waitable: false, certain: true });
   else if (facts.mergeable !== true) out.push({ key: 'conflict', text: 'GitHub did not say whether the pull request has a conflict.', waitable: false });
   out.push(...checkGaps(ready, facts));
   if (ready.approval) {
@@ -176,14 +176,15 @@ export async function quietOf({ config, set, author, labelSetter, people, roleOf
   return { quiet: false, by: null };
 }
 
-const TITLES = { ready: 'Ready', waiting: 'Waiting for review', changes: 'Changes requested' };
+const TITLES = { ready: 'Ready', waiting: 'Reviewed, not ready to merge yet', changes: 'Changes requested' };
+const CONFLICT_TITLE = 'Reviewed, conflict to fix';
 
 export function checkText({ state, head, nowIso, missing, skipped }) {
   const at = `${String(nowIso).slice(0, 10)} ${String(nowIso).slice(11, 16)} UTC`;
   const lines = [`Commit ${head}, checked ${at}.`];
   if (missing.length > 0) lines.push('', 'What is missing:', ...missing.map((m) => `- ${m.text}`));
   if (skipped.length > 0) lines.push('', ...skipped.map((n) => `The label «${one(n)}» does not exist in this repository, so it was not set.`));
-  return { conclusion: state === 'ready' ? 'success' : 'neutral', title: TITLES[state] ?? TITLES.waiting, summary: lines.join('\n') };
+  return { conclusion: state === 'ready' ? 'success' : 'neutral', title: state === 'changes' && missing.some((m) => m.key === 'conflict') ? CONFLICT_TITLE : TITLES[state] ?? TITLES.waiting, summary: lines.join('\n') };
 }
 
 const one = (v, max = 300) => String(v ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, max);
@@ -441,7 +442,7 @@ async function reviewMode({ argv, env, fetch, now, sleep, say }) {
     const deadline = now() + (config.ready?.waitMinutes ?? 0) * 60000;
     for (;;) {
       const f = await facts(seen.pr, seen.reviews);
-      missing = missingConditions(config, { ...f.base, mergeable, ...(await f.volatile()) });
+      missing = missingConditions(config, { ...f.base, base: values['base-ref'], mergeable, ...(await f.volatile()) });
       if (missing.length === 0) { state = 'ready'; break; }
       state = 'waiting';
       if (missing.some((m) => !m.waitable) || now() >= deadline) break;
@@ -458,9 +459,10 @@ async function reviewMode({ argv, env, fetch, now, sleep, say }) {
   if (gone(before)) return say(goneText), 0;
   if (state === 'ready') {
     const f = await facts(before, await readReviews(api, repo, number));
-    const last = missingConditions(config, { ...f.base, mergeable: await readMergeable({ api, repo, number, first: before.mergeable ?? null, sleep }), ...(await f.volatile()) });
+    const last = missingConditions(config, { ...f.base, base: values['base-ref'], mergeable: await readMergeable({ api, repo, number, first: before.mergeable ?? null, sleep }), ...(await f.volatile()) });
     if (last.length > 0) { state = 'waiting'; missing = last; }
   }
+  if (state === 'waiting' && missing.some((m) => m.key === 'conflict' && m.certain)) state = 'changes';
   if (set.others === true && config.quietAfter) {
     const k = await quietFacts({ api, repo, number, label });
     const q = await quietOf({ config, set, author, labelSetter: k.labelSetter, people: k.people, roleOf });

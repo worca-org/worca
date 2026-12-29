@@ -6,6 +6,7 @@ export const PLAIN_MAX = 240;
 export const LABELS = { critical: "Let's pause here", major: 'Before we merge', minor: 'An idea', suggestion: 'An idea' };
 export const POINTS_MARK = '<!-- worca:points -->';
 export const PUSH = "Push the fix whenever you're ready.";
+export const FIX_MARK = '<!-- worca:fix-conflicts -->';
 export const SCREENSHOTS_MARK = '<!-- worca:screenshots -->';
 const LABEL_SEVERITY = { [LABELS.critical]: 'critical', [LABELS.major]: 'major', [LABELS.minor]: 'minor' };
 const FALLBACK_NEXT = { critical: 'Could you fix this before anything else?', major: 'Could you fix this before we merge?', minor: 'Would you like to change this?', suggestion: 'Would you like to change this?' };
@@ -83,7 +84,7 @@ export function lineComment(issue, { wording = 'simple' } = {}) {
   return [head, ...body, next, mark].join('\n\n');
 }
 
-const quote = (p) => `\`${cleanText(String(p).replace(/[\u0000-\u001f\u007f`]/g, ' ')).slice(0, 80)}\``;
+export const quote = (p) => `\`${cleanText(String(p).replace(/[\u0000-\u001f\u007f`]/g, ' ')).slice(0, 80)}\``;
 
 export function pointLine(issue, { wording = 'simple' } = {}) {
   const label = `**${LABELS[issue.severity] ?? LABELS.minor}:**`;
@@ -112,8 +113,17 @@ const andList = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} an
 const CHECKS_CHANGED = 'This pull request changes the browser checks themselves. The checks that ran are the ones on the base branch.';
 const COMMAND_CHANGED = "This pull request changes the browser checks themselves. The project's own check command runs from the pull request, so it may have run the changed version.";
 
+export const isUntried = (evidence) => (evidence?.untried?.count ?? 0) > 0 && Number.isInteger(evidence?.total) && evidence.total > 0;
+
+function untriedLine(evidence) {
+  const { count, paths } = evidence.untried;
+  const shown = (Array.isArray(paths) ? paths : []).slice(0, SHOWN_NAMES).map(quote);
+  const more = count - shown.length;
+  return `**The changed part was not tried in the browser:** no check covers ${andList(more > 0 ? [...shown, `${more} more`] : shown)}.`;
+}
+
 export const allPassed = (evidence) => evidence?.status === 'passed' && Number.isInteger(evidence.total) && evidence.total > 0
-  && evidence.counts?.pass === evidence.total && evidence.checksChanged !== true;
+  && evidence.counts?.pass === evidence.total && evidence.checksChanged !== true && !isUntried(evidence);
 
 export function browserLine(evidence) {
   if (!evidence) return '';
@@ -122,20 +132,24 @@ export function browserLine(evidence) {
   if ((status === 'passed' || status === 'failed') && Number.isInteger(evidence.total) && evidence.total > 0) {
     const notCompared = Array.isArray(evidence.notCompared) ? evidence.notCompared : [];
     const failed = (Array.isArray(evidence.failed) ? evidence.failed : []).filter((n) => !notCompared.includes(n));
-    const notRun = Array.isArray(evidence.notRun) ? evidence.notRun : [];
+    const notRun = (Array.isArray(evidence.notRun) ? evidence.notRun : []).filter((n) => !(evidence.coveredChecks ?? []).includes(n));
     const worked = Array.isArray(evidence.worked) ? evidence.worked : [];
     const warned = Array.isArray(evidence.warned) ? evidence.warned : [];
+    const before = Array.isArray(evidence.before) ? evidence.before : [];
+    const covered = Array.isArray(evidence.covered) ? evidence.covered : [];
     const warnings = counts.warn ?? 0;
     const row = (label, text) => (text ? `- **${label}:** ${text}` : '');
     const rows = [
       row('Worked', andList(worked.map((n) => oneLine(n, 80)))),
       row(warned.length === 1 ? 'Warning' : 'Warnings', names(warned, 160, '; ')),
+      row('There before this pull request too', names(before, 160, '; ')),
+      row('Covered by a window, so not looked at', names(covered)),
       row('Failed', names(failed)),
       row('Failed, not compared with the base', names(notCompared)),
       row('Not run', names(notRun)),
     ].filter(Boolean);
     const head = `**Tried in the browser:** ${counts.pass ?? 0} of ${evidence.total} checks passed${warnings ? `, ${warnings} warning${warnings === 1 ? '' : 's'}` : ''}.`;
-    return [[head, ...rows].join('\n'), evidence.checksChanged === true ? (evidence.ownCommand === true ? COMMAND_CHANGED : CHECKS_CHANGED) : '', evidence.screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join('\n\n');
+    return [[head, ...rows].join('\n'), isUntried(evidence) ? untriedLine(evidence) : '', evidence.checksChanged === true ? (evidence.ownCommand === true ? COMMAND_CHANGED : CHECKS_CHANGED) : '', evidence.screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join('\n\n');
   }
   const bare = typeof evidence.line === 'string' ? evidence.line.replace(/^Live check: /, '') : '';
   const reason = bare.replace(/^required(, but |; )/, '');
@@ -148,5 +162,6 @@ export function cleanSentence(lenses, evidence) {
   const words = lenses.map((l) => l.toLowerCase());
   const list = andList(words);
   const browser = allPassed(evidence) ? `, and all ${evidence.total} browser checks passed` : '';
-  return list ? `Nothing to change. ${upper(list)} ${words.length > 1 ? 'are' : 'is'} fine${browser}.` : 'Nothing to change.';
+  const what = isUntried(evidence) ? 'Nothing to change in the code' : 'Nothing to change';
+  return list ? `${what}. ${upper(list)} ${words.length > 1 ? 'are' : 'is'} fine${browser}.` : `${what}.`;
 }

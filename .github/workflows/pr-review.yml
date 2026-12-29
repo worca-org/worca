@@ -454,6 +454,7 @@ jobs:
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
       PR_REVIEW_COMMENT_ONLY: ${{ vars.PR_REVIEW_COMMENT_ONLY }}
+      PR_REVIEW_FIX_CONFLICTS: ${{ vars.PR_REVIEW_FIX_CONFLICTS }}
     steps:
       - name: Check the pins
         run: |
@@ -541,7 +542,7 @@ jobs:
             -v "$GITHUB_OUTPUT:/work/output" \
             -e GITHUB_STEP_SUMMARY=/work/summary.md \
             -e GH_TOKEN -e HOME=/tmp/home -e WORCA_HOME=/tmp/home \
-            -e PR_URL -e HEAD_SHA -e REPO -e FORK -e PR_REVIEW_COMMENT_ONLY -e PR_REVIEW_BUDGET -e PR_REVIEW_NOTE -e PR_REVIEW_NEXT -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID -e GITHUB_SERVER_URL -e GITHUB_REPOSITORY \
+            -e PR_URL -e HEAD_SHA -e REPO -e FORK -e PR_REVIEW_COMMENT_ONLY -e PR_REVIEW_FIX_CONFLICTS -e PR_REVIEW_BUDGET -e PR_REVIEW_NOTE -e PR_REVIEW_NEXT -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID -e GITHUB_SERVER_URL -e GITHUB_REPOSITORY \
             "$PR_REVIEW_IMAGE" sh -c '
               node /plugin/ci/post-check.mjs --result /work/result --pr "$PR_URL" --head "$HEAD_SHA" --repo "$REPO" --fork "$FORK" --comment-only "$PR_REVIEW_COMMENT_ONLY" --budget "$PR_REVIEW_BUDGET" --key "$GITHUB_RUN_ID" --login "$PR_REVIEW_LOGIN" --note "$PR_REVIEW_NOTE" --next "$PR_REVIEW_NEXT" --outputs /work/output
             ' || code=$?

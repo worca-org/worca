@@ -30,6 +30,17 @@ export function scanCheckout({ cwd, base, criteriaDir, exec, readMap = loadEvide
   return { criteria: loaded.criteria, map, command: evidence.config?.functional?.command ?? '', sources: loaded.sources, warnings, scan, paths, sections, renames, ...(only ? { wholeReviewers } : {}) };
 }
 
+export function conflictOf({ base, run }) {
+  const name = String(base).replace(/^(?:refs\/remotes\/)?origin\//, '');
+  const r = run(['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', 'HEAD', base]);
+  const [tree, ...rest] = String(r.stdout ?? '').split('\0');
+  if (![0, 1].includes(r.status) || !/^[0-9a-f]{40,64}$/.test(tree)) return { status: 'unknown', base: name };
+  if (r.status === 0) return { status: 'none', base: name };
+  const end = rest.indexOf('');
+  const files = [...new Set(end < 0 ? rest : rest.slice(0, end))];
+  return { status: 'conflict', base: name, count: files.length, files: files.slice(0, 20) };
+}
+
 export const liveCheckOf = (args) => scanCheckout(args).scan.liveCheck;
 
 export function linksOut({ top, exec, changed = [], real = realpathSync.native }) {

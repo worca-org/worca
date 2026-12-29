@@ -1,7 +1,7 @@
-import { ON_BASE, UNSTABLE } from '../ci/evidence/repeat.mjs';
+import { MORE_THAN_BASE, ON_BASE, SAME_ON_BASE, UNSTABLE, WARN_NOT_COMPARED } from '../ci/evidence/repeat.mjs';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
-import { EVIDENCE_MAX_BYTES, evidenceSummary, parseEvidenceText } from '../ci/evidence/format.mjs';
+import { EVIDENCE_MAX_BYTES, evidenceSummary, isCovered, parseEvidenceText } from '../ci/evidence/format.mjs';
 
 export function readBounded(path, max = EVIDENCE_MAX_BYTES + 1) {
   let fd;
@@ -56,10 +56,18 @@ const OVERFLOW = /(?:^|-)nf-overflow-(\d+)-(light|dark)(?:-|$)/;
 const PHONE = 480;
 
 const warningOf = (c) => (c.detail?.startsWith(ON_BASE) ? `${c.name}: already failed before this pull request`
-  : c.detail?.startsWith(UNSTABLE) ? `${c.name}: failed once, then passed when repeated` : plainWarning(c));
+  : c.detail?.startsWith(UNSTABLE) ? `${c.name}: failed once, then passed when repeated`
+    : `${plainWarning(c)}${c.detail?.includes(MORE_THAN_BASE) ? ', more than before this pull request' : c.detail?.endsWith(WARN_NOT_COMPARED) ? ' (not compared with the base)' : ''}`);
+const wasThere = (c) => [ON_BASE, SAME_ON_BASE].some((t) => c.detail?.startsWith(t));
 const plainWarning = (c) => WARNINGS.find(([re]) => c.kind === 'nonfunctional' && re.test(c.id))?.[1]
   ?? (c.kind === 'performance' ? `${c.name}: ${/^worse than base/.test(c.detail ?? '') ? 'slower or heavier than before' : 'could not be measured'}`
     : c.detail ? `${c.name}: ${c.detail}` : c.name);
+
+function coveredOf(checks) {
+  const hits = checks.filter(isCovered);
+  const pages = hits.filter((c) => !/(^|-)nf-covered$/.test(c.id));
+  return [...new Set((pages.length ? pages : hits).map((c) => c.name))];
+}
 
 export function triedOf(evidence, entries) {
   const checks = evidence?.checks ?? [];
@@ -81,7 +89,9 @@ export function triedOf(evidence, entries) {
   const named = [...new Set([...[...own].filter(([, ok]) => ok).map(([e]) => e.name), ...single, ...pages])];
   return {
     worked: [...named.slice(0, MAX_WORKED - looks.length), ...looks],
-    warned: [...new Set(checks.filter((c) => c.status === 'warn').map(warningOf))],
+    warned: [...new Set(checks.filter((c) => c.status === 'warn' && !wasThere(c)).map(warningOf))],
+    before: [...new Set(checks.filter((c) => c.status === 'warn' && wasThere(c)).map(warningOf))],
+    covered: coveredOf(checks),
   };
 }
 

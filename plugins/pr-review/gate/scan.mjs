@@ -129,6 +129,7 @@ export function scanDiff(files, criteria, map = null) {
     required: live.length > 0,
     why: live.length > 0 ? `${live.slice(0, 2).join(', ')} changed` : `only ${[...new Set(areaIds)].join(', ')} changed`,
     paths: live,
+    ...(mapped ? { untried: live.filter((p) => !mappedPaths.has(p)) } : {}),
     ...(mapped ? { checks: mapped.ids } : {}),
   };
 

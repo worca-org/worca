@@ -59,6 +59,10 @@ function pageProbe() {
   return { x, y, inside, disabled, cover };
 }
 
+function pageTip() {
+  return this.closest('[title]')?.title ?? '';
+}
+
 function pageEditable() {
   const a = document.activeElement;
   if (!a) return false;
@@ -244,7 +248,7 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
 
   const find = (role, name, { within, timeout: ms = 0 } = {}) => poll(async () => {
     const { vis } = await locate(role, name, within);
-    if (vis.length === 1) return { done: true, value: stateOf(vis[0]) };
+    if (vis.length === 1) return { done: true, value: { ...stateOf(vis[0]), tip: squash(await call(vis[0], pageTip)) } };
     if (vis.length > 1) return { done: false, why: await ambiguousMessage(role, name, vis) };
     return { done: false, why: 'none' };
   }, ms).catch((e) => {
@@ -260,7 +264,7 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     return { done: true, value: vis[0] };
   }, ms);
 
-  const click = async (role, name, { within } = {}) => {
+  const pointAt = async (role, name, within) => {
     const what = `the ${role} "${shown(name)}"`;
     const at = await poll(async () => {
       const { all, vis } = await locate(role, name, within);
@@ -278,7 +282,19 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
       if (b.cover) return { done: false, why: `${what} is covered by ${b.cover}` };
       return { done: true, value: b };
     }, timeout);
-    const point = { x: at.x, y: at.y };
+    return { what, point: { x: at.x, y: at.y } };
+  };
+
+  const hover = async (role, name, { within } = {}) => {
+    const { what, point } = await pointAt(role, name, within);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
+    last = `resting on ${what}`;
+    acted = true;
+    await sleep(80);
+  };
+
+  const click = async (role, name, { within } = {}) => {
+    const { what, point } = await pointAt(role, name, within);
     if (touch) {
       await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
       await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -401,6 +417,7 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     },
     find,
     click,
+    hover,
     async type(text) {
       if (!(await evalPage(pageEditable))) throw new Error('nothing to type into has the focus');
       await send('Input.insertText', { text });

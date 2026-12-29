@@ -210,7 +210,7 @@ Without a file the plugin's own default applies. Every file below is optional.
 - `reply.md`: the template of a reply in a thread. Example: the one line `{{disposition}} {{reply}}`. Without it, the plugin's default.
 - `voice.json`: the signature, the tone, the light line (`humour`), the wording (`simple` or `technical`) and whether small ideas are shown (`ideas`). Example: `{ "version": 1, "signature": "Reviewer", "tone": "plain", "humour": false, "wording": "technical", "ideas": false }`. Without it, the signature is `Worca Reviewer`, the tone `warm`, `humour` and `ideas` are `true` and the wording `simple`.
 - `labels.json`: state labels. Example: `{ "version": 1, "sets": [ { "id": "all", "others": true, "from": "opened", "labels": { "waiting": "needs-review", "changes": "needs-changes", "ready": "merge-ready", "done": "reviewed" } } ] }`. Without it, no label is set.
-- `browser-checks.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. Without it, no browser job runs. See [Browser checks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#browser-checks-ci).
+- `browser-checks.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. The optional `prepare` names a script that takes the app past its first-run windows. Without the file, no browser job runs. See [Browser checks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#browser-checks-ci).
 - `fix.json`: the tests the conflict fix runs. Example: `{ "version": 1, "setup": "npm ci", "test": "npm test", "timeoutMs": 1800000 }`. Without it, the conflict fix does nothing.
 
 `gate.json` and `voice.json` are written as starters. They hold the plugin's own defaults, so they change nothing. Edit them as
@@ -293,8 +293,8 @@ Each line is a message or a check title you can see, what causes it and what to 
 - "PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount": set a number such as `100`, or remove the variable.
 - "Review paused": the limit of rechecks was reached. Take the label off and set it again for a new review.
 - "Left to a maintainer": a maintainer has already reviewed. Setting the label again asks for a review.
-- The check `PR review state` is the state label check. It never blocks a merge. Its titles are "Ready", "Waiting for review" and
-  "Changes requested". It says which label the repository does not have: "The label ... does not exist in this repository, so it
+- The check `PR review state` is the state label check. It never blocks a merge. Its titles are "Ready", "Reviewed, not ready to
+  merge yet", "Reviewed, conflict to fix" and "Changes requested". It says which label the repository does not have: "The label ... does not exist in this repository, so it
   was not set." Create the label with `gh label create`.
 - "the repository variable PR_REVIEW_APP_ID is set, but the secret PR_REVIEW_APP_PRIVATE_KEY is not": set the key, or
   remove the ID.

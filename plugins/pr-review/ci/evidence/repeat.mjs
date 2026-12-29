@@ -1,9 +1,12 @@
 export const UNSTABLE = 'unstable: it failed, then passed when repeated. ';
 export const ON_BASE = 'already on the base: it fails the same way on the base branch. ';
+export const SAME_ON_BASE = 'already on the base: the base branch shows the same. ';
+export const MORE_THAN_BASE = '; the base branch shows less: ';
+export const WARN_NOT_COMPARED = '; not compared with the base';
 export const NEW_IN_PR = 'new in this pull request: it failed twice on the head and passed on the base branch. ';
 export const NOT_COMPARED = '; not compared with the base: ';
 
-const OWN_LABELS = [UNSTABLE, ON_BASE, NEW_IN_PR].map((t) => t.slice(0, t.indexOf(':')));
+const OWN_LABELS = [UNSTABLE, ON_BASE, SAME_ON_BASE, NEW_IN_PR].map((t) => t.slice(0, t.indexOf(':')));
 
 const lead = (t) => t.replace(/^[\p{Cf}\p{Z}\s]+/u, '');
 const spaced = (t) => t.replace(/[\p{Zs}\p{Cf}]/gu, (c) => (/\p{Cf}/u.test(c) ? '' : ' '));
@@ -35,6 +38,22 @@ function labelled(prefix, own, suffix = '') {
 export const isNotCompared = (c) => c?.status === 'fail' && typeof c.detail === 'string' && c.detail.includes(NOT_COMPARED);
 
 const notCompared = (check, reason) => ({ ...check, status: 'fail', detail: labelled('', check.detail, NOT_COMPARED + reason) });
+
+const amountOf = (c) => Number(/^(\d+) /.exec(c.detail ?? '')?.[1] ?? NaN);
+export const isOpenWarning = (c) => c.status === 'warn' && c.kind === 'nonfunctional' && ![UNSTABLE, ON_BASE].some((t) => c.detail?.startsWith(t));
+
+export function settleWarnings(checks, base) {
+  const onBase = new Map((base ?? []).map((c) => [c.id, c]));
+  return checks.map((c) => {
+    if (!isOpenWarning(c)) return c;
+    const b = onBase.get(c.id);
+    if (!b || b.status === 'not-run') return { ...c, detail: labelled('', c.detail, WARN_NOT_COMPARED) };
+    if (b.status === 'pass') return c;
+    const [now, was] = [amountOf(c), amountOf(b)];
+    const same = b.status === 'fail' || (Number.isNaN(now) || Number.isNaN(was) ? c.detail === b.detail : now <= was);
+    return { ...c, detail: same ? labelled(SAME_ON_BASE, c.detail) : labelled('', c.detail, MORE_THAN_BASE + plainText(b.detail).slice(0, 150)) };
+  });
+}
 
 export function settleRepeat({ first, repeat, base, baseError }) {
   const by = (list) => new Map((list ?? []).map((x) => [x.id, x]));
