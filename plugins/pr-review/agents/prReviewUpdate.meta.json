@@ -1,0 +1,25 @@
+{
+  "key": "prReviewUpdate",
+  "metaVersion": 2,
+  "displayName": "PR review: update",
+  "description": "Says for each earlier review point whether the code now fixes it, and reads the new changes for new issues through the core and tests lens.",
+  "domain": "coding",
+  "agentFile": "prReviewUpdate.md",
+  "runnerType": "verifier",
+  "needsRepo": true,
+  "wantsRequest": true,
+  "mockRole": "reviewer",
+  "promptHints": "For each earlier point, read the whole new head and say whether it is fixed, partly fixed, still open or taken back. Then read the new changes for new core and tests issues.",
+  "inputs": [
+    { "id": "diff", "type": "md" },
+    { "id": "scan", "type": "json" },
+    { "id": "evidence", "type": "md", "required": false },
+    { "id": "earlier", "type": "md" }
+  ],
+  "outputs": [
+    { "id": "judged", "type": "md", "when": "always", "filename": "pr-points-judged-cycle{cycle}.md" },
+    { "id": "review", "type": "md", "when": "always", "filename": "pr-update-review-cycle{cycle}.md" }
+  ],
+  "verdict": { "filename": "pr-points-verdict-cycle{cycle}.json" },
+  "writes": "outputs"
+}

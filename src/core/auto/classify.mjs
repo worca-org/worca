@@ -12,6 +12,7 @@ import { rmSync } from 'node:fs';
 import { join, resolve, isAbsolute } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { writeFilesMcpConfig } from '../engines/codex-files-mcp.mjs';
+import { plainMentions, readScopeHolds, readScopeOver } from '../file-read-guard.mjs';
 
 export const CLASSIFIER_TIMEOUT_MS = 90_000;
 export const REPO_LOOK_TOOLS = Object.freeze(['Read', 'Grep', 'Glob']);
@@ -258,8 +259,10 @@ export async function classifyTask(input, deps = {}) {
     taskText = '', extras = [], fingerprint = '', models = [], humanInLoop = true, feedback = [], priorShape = null, registry = {}, domain = null, requireModel = false,
     model, modelEnv, engine, cwd = process.cwd(), bin, mock = false, signal, envScrub, envAllowlist, maxAttempts = 2, repoLook: lookAsked = false, timeoutMs, bridgeTag = null,
     workspace = null, addDirs = [], askLockdown = false, rates = null, effort = null, givenPlan = false,
+    settingSources, noSettingSources, strictMcpConfig, disableSlashCommands, mentionsAsText, readDirs = null,
   } = input || {};
   const repoLook = !!lookAsked;
+  const lookTools = readDirs ? REPO_LOOK_TOOLS.filter(readScopeHolds) : [...REPO_LOOK_TOOLS];
   const timeout = Number.isFinite(timeoutMs) ? timeoutMs : (repoLook ? REPO_LOOK_TIMEOUT_MS : CLASSIFIER_TIMEOUT_MS);
   const run = deps.run || runClaude;
   const usage = { input_tokens: 0, output_tokens: 0 };
@@ -294,7 +297,9 @@ export async function classifyTask(input, deps = {}) {
         cwd, systemPrompt, prompt, model, modelEnv: onClaude ? (modelEnv ?? resolveModelEnv(model, { tag: bridgeTag || undefined })) : undefined,
         ...(onClaude ? {} : { engine, sandbox: 'read-only', ...(askLockdown ? { askLockdown: true } : {}), ...(mcpConfigPath ? { mcpConfigPath } : {}) }),
         effort: effort || 'medium', permissionMode: 'acceptEdits',
-        allowedTools: repoLook ? [...REPO_LOOK_TOOLS] : [], tools: repoLook ? [...REPO_LOOK_TOOLS] : [],
+        ...(onClaude ? { settingSources, noSettingSources, strictMcpConfig, disableSlashCommands, mentionsAsText } : {}),
+        allowedTools: repoLook ? lookTools : [], tools: repoLook ? lookTools : [],
+        ...(repoLook && readDirs ? { readGuard: readScopeOver(readDirs) } : {}),
         ...(repoLook ? { maxTurns: REPO_LOOK_MAX_TURNS } : {}),
         ...(repoLook && onClaude && addDirs.length ? { addDirs: [...addDirs] } : {}),
         signal: ctrl.signal, bin, mock, envScrub: askLockdown && !onClaude ? true : envScrub, envAllowlist,
@@ -313,7 +318,7 @@ export async function classifyTask(input, deps = {}) {
           if (c != null) costUsd += c;
         }),
       });
-      text = res?.text || '';
+      text = plainMentions(res?.text);
     } catch (err) {
       const up = bridgeTag ? bridgeCostFor(bridgeTag) : null;
       if (up) { forgetBridgeTag(bridgeTag); costUsd += up.costUsd; }

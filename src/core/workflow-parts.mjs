@@ -8,7 +8,7 @@ import { withCommentRule } from './comment-rule.mjs';
 
 export const AGENT_HASH_FIELDS = Object.freeze(['key', 'origin', 'runnerType', 'scope', 'fanOut', 'asksQuestions', 'questionsLocked',
   'questionsDefault', 'promptHints', 'requiresSkills', 'requiresAssets', 'inputs', 'outputs', 'verdict', 'ask', 'sideEffect',
-  'wantsRequest', 'needsRepo', 'workspaceFanOut', 'workspaceStrategy', 'workspaceVariantOf', 'mockRole', 'writesProject']);
+  'wantsRequest', 'needsRepo', 'workspaceFanOut', 'workspaceStrategy', 'workspaceVariantOf', 'mockRole', 'writesProject', 'writes']);
 export const SCRIPT_HASH_FIELDS = Object.freeze(['key', 'origin', 'runtime', 'file', 'command', 'timeoutMs', 'params', 'ports',
   'defaultPorts', 'inputs', 'outputs', 'verdict', 'mock']);
 export const AGENT_HASH_EXCLUDED = Object.freeze({

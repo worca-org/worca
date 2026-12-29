@@ -77,3 +77,17 @@ test('a stop that lands at any point of a pause wins: the run is stopped, never 
 }
 });
 
+
+test('a run says it is paused only after the fixes of its agents are collected, so Resume meets a saved run', async () => {
+  let orch;
+  orch = ENGINES[0].create({
+    projectDir: gitDir(), prompt: 'demo', auto: true, claude: { mock: true },
+    runners: { producer: pausingProducer(() => orch), verifier: okVerifier },
+  });
+  const order = [];
+  const collect = orch._collectFixes.bind(orch);
+  orch._collectFixes = async (...args) => { await collect(...args); if (!args.length) order.push('collected'); };
+  orch.on('state', (s) => { if (s.status === 'paused' && !order.includes('paused')) order.push('paused'); });
+  assert.equal((await orch.run()).status, 'paused');
+  assert.deepEqual(order, ['collected', 'paused']);
+});

@@ -1,0 +1,767 @@
+# Fixes the merge conflicts of a same-repository pull request when a person with write access comments `/worca fix conflicts`.
+#
+# "Can a conflict fix start?" reads the comment, the pull request and the limits, and holds only a read token. Resolve starts Worca on a merge
+# that is already begun and only edits files, then builds the merge commit in code and uploads it as a bundle. It holds the
+# model key and never runs the pull request's code. Test runs the repository's own tests on that bundle with no key and no
+# write token. Push is the only job that writes: it pushes the tested commit to the pull request's own branch.
+# Answer posts the one comment for every refusal and failure. Nothing here merges the pull request.
+# The workflow does nothing until PR_REVIEW_FIX_CONFLICTS, PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF are set.
+name: 'PR review: fix conflicts'
+run-name: 'Fix conflicts of PR #${{ github.event.issue.number }}'
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  decide:
+    name: Can a conflict fix start?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' }}
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      go: ${{ steps.decide.outputs.go }}
+      answer: ${{ steps.decide.outputs.answer }}
+      reason: ${{ steps.decide.outputs.reason }}
+      asker: ${{ steps.decide.outputs.asker }}
+      head: ${{ steps.decide.outputs.head }}
+      base: ${{ steps.decide.outputs.base }}
+      base-ref: ${{ steps.decide.outputs.base-ref }}
+      head-ref: ${{ steps.decide.outputs.head-ref }}
+      login: ${{ steps.decide.outputs.login }}
+      attempt: ${{ steps.decide.outputs.attempt }}
+      pr-url: ${{ steps.decide.outputs.pr-url }}
+    env:
+      PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_MONTHLY_BUDGET_USD: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD }}
+      PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD || '5' }}
+    steps:
+      - name: Check the pins and settings
+        run: |
+          bad=0
+          if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
+            echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_COST_LIMIT_USD" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
+            echo "PR review: PR_REVIEW_COST_LIMIT_USD must be a number"; bad=1
+          fi
+          exit $bad
+
+      - name: Check out the plugin CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          sparse-checkout: |
+            plugins/pr-review
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # Why: counting reads many runs, so a person without write access must not start it; the decision reads the permission again.
+      - name: Who asks?
+        id: asker
+        if: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKER: ${{ github.event.comment.user.login }}
+        run: |
+          permission="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ASKER/permission" --jq .permission)" || permission=unread
+          case "$permission" in admin|write|unread) echo "count=true" >> "$GITHUB_OUTPUT";; esac
+
+      # Why: a failed budget read holds the fix back, so the step may fail without failing the job.
+      - name: Count this month's fixes
+        id: budget
+        if: ${{ steps.asker.outputs.count == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_REVIEW_BUDGET_TALLY: ${{ runner.temp }}/budget/tally.json
+        run: node plugins/pr-review/ci/budget.mjs
+
+      - name: Upload the budget tally
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: pr-review-budget-tally
+          path: ${{ runner.temp }}/budget/tally.json
+          overwrite: true
+          retention-days: 45
+          if-no-files-found: ignore
+
+      - name: Can a conflict fix start?
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIX_BUDGET_SET: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD != '' }}
+          FIX_BUDGET_ALLOWED: ${{ steps.budget.outputs.allowed }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_EVENT_PATH:/work/event.json:ro" \
+            -v "$GITHUB_OUTPUT:/work/output" \
+            -v "$GITHUB_WORKSPACE/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 \
+            -e GH_TOKEN -e GITHUB_REPOSITORY -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW_REF -e GITHUB_API_URL -e GITHUB_SERVER_URL \
+            -e FIX_BUDGET_SET -e FIX_BUDGET_ALLOWED \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/fix-decide.mjs --worca-app "$(npm root -g)/@worca/app" --event /work/event.json --output /work/output
+            '
+
+  resolve:
+    name: Resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [decide]
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.decide.outputs.go == 'true' && needs.decide.outputs.attempt == github.run_attempt }}
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.finish.outputs.status || steps.start.outputs.status }}
+      reason: ${{ steps.finish.outputs.reason || steps.start.outputs.reason }}
+      detail: ${{ steps.finish.outputs.detail || steps.start.outputs.detail }}
+      tests-file: ${{ steps.start.outputs.tests-file }}
+      commit: ${{ steps.finish.outputs.commit }}
+      base: ${{ steps.finish.outputs.base }}
+      bundle-id: ${{ steps.result.outputs.artifact-id }}
+    env:
+      PR_URL: ${{ needs.decide.outputs.pr-url }}
+      HEAD_SHA: ${{ needs.decide.outputs.head }}
+      BASE_REF: ${{ needs.decide.outputs.base-ref }}
+      HEAD_REF: ${{ needs.decide.outputs.head-ref }}
+      PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+      PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD || '5' }}
+    steps:
+      - name: Check the pins and settings
+        run: |
+          bad=0
+          if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
+            echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_COST_LIMIT_USD" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
+            echo "PR review: PR_REVIEW_COST_LIMIT_USD must be a number"; bad=1
+          fi
+          exit $bad
+
+      - name: Set the cost limit
+        run: |
+          echo "FIX_COST_LIMIT_USD=$(awk -v a=5 -v b="$PR_REVIEW_COST_LIMIT_USD" 'BEGIN { print (b + 0 < a) ? b : a }')" >> "$GITHUB_ENV"
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: repo
+          persist-credentials: false
+
+      - name: Check out the plugin CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          path: pr-review-plugin
+          sparse-checkout: plugins/pr-review
+          persist-credentials: false
+
+      - name: Install the plugin
+        run: |
+          mkdir -p "$RUNNER_TEMP/worca/repo" "$RUNNER_TEMP/worca/merge"
+          touch "$RUNNER_TEMP/worca/output" "$RUNNER_TEMP/worca/event.json"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/worca:/work" \
+            -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_GIT=1 \
+            -e PR_REVIEW_PLUGIN_REF -e PR_REVIEW_PLUGIN_REPO -e FIX_COST_LIMIT_USD \
+            "$PR_REVIEW_IMAGE" sh -c '
+              set -e
+              mkdir -p /work/home
+              worca plugin install pr-review --repo "https://github.com/$PR_REVIEW_PLUGIN_REPO" --ref "$PR_REVIEW_PLUGIN_REF" --yes
+              worca config set pipeline-cost-limit "$FIX_COST_LIMIT_USD"
+            '
+
+      - name: Set the git identity
+        run: |
+          git -C repo config user.name 'Worca'
+          git -C repo config user.email 'worca@localhost'
+
+      - name: Prepare the merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=0
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/worca:/work" \
+            -v "$GITHUB_WORKSPACE/repo:/work/repo" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_GIT=1 \
+            -e GH_TOKEN -e PR_URL -e BASE_REF -e HEAD_SHA \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/conflict.mjs prepare --worca-app "$(npm root -g)/@worca/app" --dir /work/repo --pr "$PR_URL" --base "$BASE_REF" --head "$HEAD_SHA" --into /work/merge --id fix --json > /work/prepare.json
+            ' || code=$?
+          echo "$code" > "$RUNNER_TEMP/worca/prepare.exit"
+          cat "$RUNNER_TEMP/worca/prepare.json" || true
+
+      - name: Start the merge
+        id: start
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/worca:/work" \
+            -v "$GITHUB_WORKSPACE/repo:/work/repo" \
+            -v "$GITHUB_EVENT_PATH:/work/event.json:ro" \
+            -v "$GITHUB_OUTPUT:/work/output" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_GIT=1 \
+            -e BASE_REF \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/fix-resolve.mjs start --worca-app "$(npm root -g)/@worca/app" --dir /work/merge --prepared /work/prepare.json --prepare-exit "$(cat /work/prepare.exit)" --event /work/event.json --tests-file .worca/pr-review/fix.json --repo-dir /work/repo --out /work --output /work/output
+            '
+
+      - name: Resolve the conflicts
+        if: steps.start.outputs.stage == 'ready'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
+          WORCA_EGRESS_MODE: allow
+          WORCA_EGRESS_ALLOW: ${{ vars.PR_REVIEW_EGRESS_ALLOW || 'api.anthropic.com' }}
+        run: |
+          set +e
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/worca:/work" \
+            -v "$GITHUB_WORKSPACE/repo:/work/repo" \
+            -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_GIT=1 \
+            -e ANTHROPIC_API_KEY -e WORCA_EGRESS_MODE -e WORCA_EGRESS_ALLOW \
+            "$PR_REVIEW_IMAGE" sh -c '
+              worca --project /work/merge --file /work/task.md --workflow wfp_pr-review_fix --no-human --yes --no-checkout-settings --guardrails confined
+            ' 2>&1 | tee "$RUNNER_TEMP/worca/run.log"
+          echo "${PIPESTATUS[0]}" > "$RUNNER_TEMP/worca/run.exit"
+          exit 0
+
+      - name: Build the merge commit
+        id: finish
+        if: steps.start.outputs.stage == 'ready'
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/worca:/work" \
+            -v "$GITHUB_WORKSPACE/repo:/work/repo" \
+            -v "$GITHUB_OUTPUT:/work/output" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_GIT=1 \
+            -e BASE_REF -e HEAD_REF \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/fix-resolve.mjs finish --worca-app "$(npm root -g)/@worca/app" --dir /work/merge --prepared /work/prepare.json --log /work/run.log --exit "$(cat /work/run.exit)" --out /work/result --output /work/output
+            '
+
+      - name: Upload the result
+        id: result
+        if: steps.finish.outputs.status == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-review-fix-result
+          path: ${{ runner.temp }}/worca/result/
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Record the cost
+        if: always()
+        continue-on-error: true
+        run: |
+          if [ ! -f "$RUNNER_TEMP/worca/run.log" ]; then
+            mkdir -p "$RUNNER_TEMP/worca/cost"
+            printf '%s\n' '{"version":1,"costUsd":0}' > "$RUNNER_TEMP/worca/cost/cost.json"
+            exit 0
+          fi
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/worca:/work" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_GIT=1 \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/export-cost.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --out /work/cost
+            '
+
+      - name: Upload the cost
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-review-cost-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/worca/cost/
+          overwrite: true
+          retention-days: 45
+          if-no-files-found: ignore
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [decide, resolve]
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.resolve.outputs.status == 'yes' && needs.resolve.outputs.bundle-id != '' }}
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.outcome.outputs.result }}
+    env:
+      HEAD_SHA: ${{ needs.decide.outputs.head }}
+      BASE_SHA: ${{ needs.resolve.outputs.base }}
+      COMMIT: ${{ needs.resolve.outputs.commit }}
+      PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+    steps:
+      - name: Check the pins and settings
+        run: |
+          bad=0
+          if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
+            echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
+          fi
+          exit $bad
+
+      - name: Check out the pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.decide.outputs.head }}
+          fetch-depth: 0
+          path: repo
+          persist-credentials: false
+
+      - name: Check out the plugin CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          path: pr-review-plugin
+          sparse-checkout: plugins/pr-review
+          persist-credentials: false
+
+      - name: Download the bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.resolve.outputs.bundle-id }}
+          path: ${{ runner.temp }}/bundle
+
+      - name: Test the merge
+        id: outcome
+        run: |
+          mkdir -p "$RUNNER_TEMP/test"
+          set +e
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE/repo:/src/repo:ro" \
+            -v "$RUNNER_TEMP/bundle:/bundle:ro" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 \
+            -e HEAD_SHA -e BASE_SHA -e COMMIT \
+            "$PR_REVIEW_IMAGE" sh -c '
+              app="$(npm root -g)/@worca/app"
+              mkdir -p /tmp/fix
+              cp -a /src/repo /tmp/fix/repo >&2 || exit 1
+              node /plugin/ci/fix-bundle.mjs load --worca-app "$app" --from /bundle --dir /tmp/fix/repo --head "$HEAD_SHA" >&2 || exit 3
+              node /plugin/ci/conflict.mjs verify --worca-app "$app" --dir /tmp/fix/repo --head "$HEAD_SHA" --base "$BASE_SHA" --commit "$COMMIT" --pr-head "$HEAD_SHA" --tests-file .worca/pr-review/fix.json --json
+            ' | head -c 262144 > "$RUNNER_TEMP/test/verify.json"
+          code="${PIPESTATUS[0]}"
+          set -e
+          [ -s "$RUNNER_TEMP/test/verify.json" ] || rm -f "$RUNNER_TEMP/test/verify.json"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/test:/in:ro" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 -e VERIFY_EXIT="$code" \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/fix-bundle.mjs outcome --verify /in/verify.json --exit "$VERIFY_EXIT" --output /dev/stdout
+            ' | head -c 65536 > "$RUNNER_TEMP/test/result.txt" || true
+          line="$(grep -E '^result=[a-z-]{1,40}$' "$RUNNER_TEMP/test/result.txt" | tail -n 1 || true)"
+          if [ -n "$line" ]; then echo "$line" >> "$GITHUB_OUTPUT"; fi
+
+  push:
+    name: Push
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [decide, resolve, test]
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.test.outputs.result == 'passed' }}
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      status: ${{ steps.push.outputs.status || steps.recheck.outputs.status }}
+      reason: ${{ steps.push.outputs.reason || steps.recheck.outputs.reason }}
+      pushed: ${{ steps.push.outputs.pushed }}
+      answered: ${{ steps.comment.outputs.answered }}
+    env:
+      PR_URL: ${{ needs.decide.outputs.pr-url }}
+      LOGIN: ${{ needs.decide.outputs.login }}
+      NUMBER: ${{ github.event.issue.number }}
+      HEAD_SHA: ${{ needs.decide.outputs.head }}
+      HEAD_REF: ${{ needs.decide.outputs.head-ref }}
+      BASE_REF: ${{ needs.decide.outputs.base-ref }}
+      BASE_SHA: ${{ needs.resolve.outputs.base }}
+      COMMIT: ${{ needs.resolve.outputs.commit }}
+      PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+    steps:
+      - name: Check the pins and settings
+        run: |
+          bad=0
+          if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
+            echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
+          fi
+          exit $bad
+
+      - name: Check the reviewer app settings
+        id: app
+        env:
+          PR_REVIEW_APP_ID: ${{ vars.PR_REVIEW_APP_ID }}
+          PR_REVIEW_APP_KEY_SET: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -z "$PR_REVIEW_APP_ID" ] && [ "$PR_REVIEW_APP_KEY_SET" != "true" ]; then
+            echo "mode=actions" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PR_REVIEW_APP_ID" ] && [ "$PR_REVIEW_APP_KEY_SET" = "true" ]; then
+            echo "mode=app" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PR_REVIEW_APP_ID" ]; then
+            echo "::error::PR review: the repository variable PR_REVIEW_APP_ID is set, but the secret PR_REVIEW_APP_PRIVATE_KEY is not. Set both to post as the reviewer app, or neither to post as github-actions."
+            exit 1
+          else
+            echo "::error::PR review: the secret PR_REVIEW_APP_PRIVATE_KEY is set, but the repository variable PR_REVIEW_APP_ID is not. Set both to post as the reviewer app, or neither to post as github-actions."
+            exit 1
+          fi
+
+      - name: Make the reviewer app token
+        id: app-token
+        if: steps.app.outputs.mode == 'app'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PR_REVIEW_APP_ID }}
+          private-key: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Check out the pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.decide.outputs.head }}
+          fetch-depth: 0
+          path: repo
+          persist-credentials: false
+
+      - name: Check out the plugin CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          path: pr-review-plugin
+          sparse-checkout: plugins/pr-review
+          persist-credentials: false
+
+      - name: Download the bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.resolve.outputs.bundle-id }}
+          path: ${{ runner.temp }}/bundle
+
+      - name: Load the bundle
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/bundle:/bundle:ro" \
+            -v "$GITHUB_WORKSPACE/repo:/work/repo" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 -e HEAD_SHA \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/fix-bundle.mjs load --worca-app "$(npm root -g)/@worca/app" --from /bundle --dir /work/repo --head "$HEAD_SHA"
+            '
+
+      - name: Check the pull request again
+        id: recheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          out="$RUNNER_TEMP/check.json"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 -e GH_TOKEN -e PR_URL -e LOGIN \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/conflict.mjs check --worca-app "$(npm root -g)/@worca/app" --pr "$PR_URL" --login "$LOGIN" --json
+            ' > "$out" || true
+          cat "$out"
+          status="$(jq -r '.status // ""' "$out" 2>/dev/null | grep -E '^[a-z-]{1,20}$' || true)"
+          reason="$(jq -r '.reason // ""' "$out" 2>/dev/null | grep -E '^[a-z-]{0,40}$' || true)"
+          if [ "$status" != yes ]; then
+            echo "status=${status:-unknown}" >> "$GITHUB_OUTPUT"
+            echo "reason=${reason:-pr-unread}" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          if [ "$(jq -r '.pr.base.ref // ""' "$out")" != "$BASE_REF" ]; then
+            echo "status=refused" >> "$GITHUB_OUTPUT"
+            echo "reason=target-changed" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+      - name: Push the merge
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=0
+          out="$RUNNER_TEMP/push.json"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE/repo:/work/repo" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 -e GH_TOKEN -e HEAD_REF -e HEAD_SHA -e BASE_SHA -e BASE_REF -e COMMIT -e NUMBER \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/fix-bundle.mjs push --worca-app "$(npm root -g)/@worca/app" --dir /work/repo --branch "$HEAD_REF" --head "$HEAD_SHA" --base "$BASE_SHA" --base-ref "$BASE_REF" --commit "$COMMIT" --pr "$NUMBER"
+            ' > "$out" || code=$?
+          cat "$out"
+          status="$(tail -n 1 "$out" | jq -r '.status // "unknown"' 2>/dev/null | grep -E '^[a-z-]{1,20}$' || echo unknown)"
+          reason="$(tail -n 1 "$out" | jq -r '.reason // ""' 2>/dev/null | grep -E '^[a-z-]{0,40}$' || true)"
+          if [ "$status" = unknown ] && [ -z "$reason" ]; then reason=push-unknown; fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          if [ "$status" = yes ]; then echo "pushed=$COMMIT" >> "$GITHUB_OUTPUT"; fi
+          exit 0
+
+      - name: Write the answer
+        if: steps.push.outputs.status == 'yes'
+        env:
+          FIX_DECIDE_RESULT: success
+          FIX_DECIDE_GO: ${{ needs.decide.outputs.go }}
+          FIX_DECIDE_ANSWER: ${{ needs.decide.outputs.answer }}
+          FIX_DECIDE_REASON: ${{ needs.decide.outputs.reason }}
+          FIX_DECIDE_BASE_REF: ${{ needs.decide.outputs.base-ref }}
+          FIX_DECIDE_ATTEMPT: ${{ needs.decide.outputs.attempt }}
+          FIX_RESOLVE_RESULT: ${{ needs.resolve.result }}
+          FIX_RESOLVE_STATUS: ${{ needs.resolve.outputs.status }}
+          FIX_RESOLVE_REASON: ${{ needs.resolve.outputs.reason }}
+          FIX_RESOLVE_DETAIL: ${{ needs.resolve.outputs.detail }}
+          FIX_RESOLVE_TESTS_FILE: ${{ needs.resolve.outputs.tests-file }}
+          FIX_RULE_ON: ${{ vars.PR_REVIEW_FIX_CONFLICTS }}
+          FIX_TEST_RESULT: ${{ needs.test.result }}
+          FIX_TEST_VALUE: ${{ needs.test.outputs.result }}
+          FIX_PUSH_RESULT: success
+          FIX_PUSH_STATUS: ${{ steps.push.outputs.status }}
+          FIX_PUSH_REASON: ${{ steps.push.outputs.reason }}
+          FIX_PUSH_ANSWERED: ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/bundle"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP:/work" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 \
+            -e FIX_DECIDE_RESULT -e FIX_DECIDE_GO -e FIX_DECIDE_ANSWER -e FIX_DECIDE_REASON -e FIX_DECIDE_BASE_REF -e FIX_DECIDE_ATTEMPT -e GITHUB_RUN_ATTEMPT \
+            -e FIX_RESOLVE_RESULT -e FIX_RESOLVE_STATUS -e FIX_RESOLVE_REASON -e FIX_RESOLVE_DETAIL -e FIX_RESOLVE_TESTS_FILE -e FIX_RULE_ON -e FIX_TEST_RESULT -e FIX_TEST_VALUE \
+            -e FIX_PUSH_RESULT -e FIX_PUSH_STATUS -e FIX_PUSH_REASON -e FIX_PUSH_ANSWERED \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/fix-answer.mjs --worca-app "$(npm root -g)/@worca/app" --state-env --result /work/bundle --out /work/answer.md
+            '
+
+      - name: Post the comment
+        id: comment
+        if: steps.push.outputs.status == 'yes'
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || '' }}
+          ACTIONS_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          [ -s "$RUNNER_TEMP/answer.md" ] || exit 0
+          post() { GH_TOKEN="$1" gh api --method POST "repos/$REPO/issues/$NUMBER/comments" -F body=@"$RUNNER_TEMP/answer.md" > /dev/null; }
+          if [ -n "$APP_TOKEN" ] && post "$APP_TOKEN"; then
+            echo "answered=true" >> "$GITHUB_OUTPUT"
+          elif post "$ACTIONS_TOKEN"; then
+            echo "answered=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::PR review: the comment could not be posted"
+            exit 1
+          fi
+
+  answer:
+    name: Answer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [decide, resolve, test, push]
+    if: ${{ always() && github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && (needs.decide.outputs.go == 'true' || (vars.PR_REVIEW_FIX_CONFLICTS == 'true' && (needs.decide.outputs.asker == 'person' || needs.decide.result != 'success'))) && needs.push.outputs.answered != 'true' }}
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+    steps:
+      - name: Check the pins and settings
+        run: |
+          bad=0
+          if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
+            echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
+          fi
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
+          fi
+          exit $bad
+
+      - name: Check who asked
+        id: who
+        if: ${{ needs.decide.result != 'success' && github.event.comment.user.type != 'Bot' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          LOGIN: ${{ github.event.comment.user.login }}
+        run: |
+          printf '%s' "$LOGIN" | grep -Eq '^[A-Za-z0-9-]{1,39}$' || exit 0
+          permission="$(gh api "repos/$REPO/collaborators/$LOGIN/permission" --jq '.permission' 2>/dev/null || true)"
+          case "$permission" in
+            admin|write) echo "writer=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "fix-answer: $LOGIN has no confirmed write access, so nothing is posted" ;;
+          esac
+
+      - name: Check the reviewer app settings
+        id: app
+        env:
+          PR_REVIEW_APP_ID: ${{ vars.PR_REVIEW_APP_ID }}
+          PR_REVIEW_APP_KEY_SET: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -z "$PR_REVIEW_APP_ID" ] && [ "$PR_REVIEW_APP_KEY_SET" != "true" ]; then
+            echo "mode=actions" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PR_REVIEW_APP_ID" ] && [ "$PR_REVIEW_APP_KEY_SET" = "true" ]; then
+            echo "mode=app" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PR_REVIEW_APP_ID" ]; then
+            echo "::error::PR review: the repository variable PR_REVIEW_APP_ID is set, but the secret PR_REVIEW_APP_PRIVATE_KEY is not. Set both to post as the reviewer app, or neither to post as github-actions."
+            exit 1
+          else
+            echo "::error::PR review: the secret PR_REVIEW_APP_PRIVATE_KEY is set, but the repository variable PR_REVIEW_APP_ID is not. Set both to post as the reviewer app, or neither to post as github-actions."
+            exit 1
+          fi
+
+      - name: Make the reviewer app token
+        id: app-token
+        if: steps.app.outputs.mode == 'app'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PR_REVIEW_APP_ID }}
+          private-key: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Check out the plugin CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          path: pr-review-plugin
+          sparse-checkout: plugins/pr-review
+          persist-credentials: false
+
+      - name: Download the bundle
+        if: needs.resolve.outputs.bundle-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          artifact-ids: ${{ needs.resolve.outputs.bundle-id }}
+          path: ${{ runner.temp }}/bundle
+
+      - name: Write the answer
+        id: write
+        if: ${{ needs.decide.result == 'success' || steps.who.outputs.writer == 'true' }}
+        env:
+          FIX_DECIDE_RESULT: ${{ needs.decide.result }}
+          FIX_DECIDE_GO: ${{ needs.decide.outputs.go }}
+          FIX_DECIDE_ANSWER: ${{ needs.decide.outputs.answer }}
+          FIX_DECIDE_REASON: ${{ needs.decide.outputs.reason }}
+          FIX_DECIDE_BASE_REF: ${{ needs.decide.outputs.base-ref }}
+          FIX_DECIDE_ATTEMPT: ${{ needs.decide.outputs.attempt }}
+          FIX_RESOLVE_RESULT: ${{ needs.resolve.result }}
+          FIX_RESOLVE_STATUS: ${{ needs.resolve.outputs.status }}
+          FIX_RESOLVE_REASON: ${{ needs.resolve.outputs.reason }}
+          FIX_RESOLVE_DETAIL: ${{ needs.resolve.outputs.detail }}
+          FIX_RESOLVE_TESTS_FILE: ${{ needs.resolve.outputs.tests-file }}
+          FIX_RULE_ON: ${{ vars.PR_REVIEW_FIX_CONFLICTS }}
+          FIX_TEST_RESULT: ${{ needs.test.result }}
+          FIX_TEST_VALUE: ${{ needs.test.outputs.result }}
+          FIX_PUSH_RESULT: ${{ needs.push.result }}
+          FIX_PUSH_STATUS: ${{ needs.push.outputs.status }}
+          FIX_PUSH_REASON: ${{ needs.push.outputs.reason }}
+          FIX_PUSH_ANSWERED: ${{ needs.push.outputs.answered }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bundle"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP:/work" \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 \
+            -e FIX_DECIDE_RESULT -e FIX_DECIDE_GO -e FIX_DECIDE_ANSWER -e FIX_DECIDE_REASON -e FIX_DECIDE_BASE_REF -e FIX_DECIDE_ATTEMPT -e GITHUB_RUN_ATTEMPT \
+            -e FIX_RESOLVE_RESULT -e FIX_RESOLVE_STATUS -e FIX_RESOLVE_REASON -e FIX_RESOLVE_DETAIL -e FIX_RESOLVE_TESTS_FILE -e FIX_RULE_ON -e FIX_TEST_RESULT -e FIX_TEST_VALUE \
+            -e FIX_PUSH_RESULT -e FIX_PUSH_STATUS -e FIX_PUSH_REASON -e FIX_PUSH_ANSWERED \
+            "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/fix-answer.mjs --worca-app "$(npm root -g)/@worca/app" --state-env --result /work/bundle --out /work/answer.md
+            '
+
+      - name: Post the comment
+        id: comment
+        if: ${{ always() && (needs.decide.result == 'success' || steps.who.outputs.writer == 'true') }}
+        env:
+          WRITE_OUTCOME: ${{ steps.write.outcome }}
+          PUSH_RESULT: ${{ needs.push.result }}
+          APP_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || '' }}
+          ACTIONS_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          if [ "$WRITE_OUTCOME" != success ]; then
+            mkdir -p "$RUNNER_TEMP"
+            if [ -n "$PUSH_RESULT" ] && [ "$PUSH_RESULT" != skipped ]; then
+              text="I can't tell whether the merge was pushed: I could not read the branch."
+            else
+              text="I didn't push anything: the run did not finish."
+            fi
+            printf '%s\n' '<!-- worca:automation -->' "$text" > "$RUNNER_TEMP/answer.md"
+          fi
+          [ -s "$RUNNER_TEMP/answer.md" ] || exit 0
+          post() { GH_TOKEN="$1" gh api --method POST "repos/$REPO/issues/$NUMBER/comments" -F body=@"$RUNNER_TEMP/answer.md" > /dev/null; }
+          if [ -n "$APP_TOKEN" ] && post "$APP_TOKEN"; then
+            echo "answered=true" >> "$GITHUB_OUTPUT"
+          elif post "$ACTIONS_TOKEN"; then
+            echo "answered=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::PR review: the comment could not be posted"
+            exit 1
+          fi

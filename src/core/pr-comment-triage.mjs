@@ -100,6 +100,7 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
       allowedTools: [],
       tools: [],
       strictMcpConfig: true,
+      mentionsAsText: true,
       ...(onClaude ? { settingSources: ['project'] } : {}),
       model: model || undefined,
       modelEnv: onClaude ? resolveModelEnv(model, { tag: bridgeTag }) : undefined,

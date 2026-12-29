@@ -75,7 +75,7 @@ test('only an owner, a member or a collaborator starts work, by an approval, a c
   }
   assert.equal(isApproval(c('please /worca approve')), false);
   assert.equal(isApproval(c(`${AUTOMATION_MARKER}\n/worca approve`)), false);
-  assert.equal(isApproval(c('/worca approve', 'OWNER', 'worca-bot'), { ownLogins: ['worca-bot'] }), false);
+  assert.equal(isApproval({ ...c('/worca approve'), id: 7 }, { postedIds: new Set(['7']) }), false);
 });
 
 function harness({ clock = { t: T0 + 120_000 } } = {}) {
@@ -87,7 +87,7 @@ function harness({ clock = { t: T0 + 120_000 } } = {}) {
     now: () => clock.t,
     host: {
       listIssues: async ({ since }) => ({ ok: true, items: gh.items.filter((i) => i.updated_at >= since), etag: 'e1' }),
-      getPr: async ({ number }) => (gh.prs.has(number) ? { ok: true, pr: gh.prs.get(number) } : { ok: false }),
+      getPr: async ({ number }) => ({ ok: true, pr: gh.prs.get(number) || { state: 'open', head: { sha: 'abc1234def' } } }),
       getIssue: async ({ number }) => (gh.issues.has(number) ? { ok: true, issue: gh.issues.get(number) } : { ok: false }),
       listComments: async ({ since }) => ({ ok: true, items: gh.comments.filter((c) => c.updated_at >= since) }),
       comment: async (a) => { gh.posted.push(a); return { ok: true }; },
@@ -97,6 +97,7 @@ function harness({ clock = { t: T0 + 120_000 } } = {}) {
         gh.reviews.push(a); return { ok: true };
       },
       prFiles: async () => ({ ok: true, files: gh.files }),
+      reviewBodies: async () => ({ ok: true, items: [] }),
       fetchPrHead: async ({ number }) => ({ ok: true, ref: `origin/worca-pr-${number}`, remote: 'origin' }),
     },
     ownLogins: async () => ['worca-bot'],

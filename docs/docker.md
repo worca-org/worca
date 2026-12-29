@@ -98,6 +98,7 @@ signature:
 | `rc`, `1.3.0-rc.1` | the newest release candidate |
 | `…-full` | the above plus Python 3, build tools and Chromium (the manual web-UI-testing agent, Python projects, native npm modules, the Architecture (C4) JPEG/PNG export and the Presentation PDF and audit) |
 | `1.3.0-20260921` | a weekly rebuild of that version with the newest Debian packages |
+| `dev`, `dev-1a2b3c4d5` | built by hand from the `dev` branch for the [PR review](pr-review.md) workflows: `linux/amd64` only, not signed |
 
 Verify with cosign 3 or later: images are signed with cosign 3, whose new bundle format cosign 2
 doesn't find; cosign 3 verifies the older images too.
@@ -547,7 +548,7 @@ by default; unreachable under the egress overlay.
 ## Building it yourself
 
 ```bash
-npm run docker:build                      # ghcr.io/worca-org/worca:dev from this checkout
+npm run docker:build                      # ghcr.io/worca-org/worca:dev from this checkout; without it Docker pulls the published dev image
 npm run docker:build -- --variant full
 npm run docker:smoke                      # offline proof: CLI mock run, UI health, Host guard, SIGTERM, volume
 ```

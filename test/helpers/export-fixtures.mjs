@@ -52,6 +52,7 @@ export async function createV2Agent(over = {}) {
   if (over.asksQuestions) meta.asksQuestions = true;
   if (over.scope) meta.scope = over.scope;
   if (over.fanOut) meta.fanOut = true;
+  if (over.writes) meta.writes = over.writes;
   const markdown = over.markdown
     || `---\nname: ${key}\n${over.tools ? `tools: ${over.tools}\n` : ''}---\n# ${over.displayName || key}\nBody.\n`;
   try { await createAgent({ meta, markdown }); }

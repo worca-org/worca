@@ -1,0 +1,26 @@
+{
+  "key": "prReviewJoin",
+  "metaVersion": 2,
+  "displayName": "PR review join",
+  "description": "In a recheck, passes the diff on to one specialist reviewer when the gate says it joins. When it does not, that reviewer never starts and the challenge reads \"Not needed\" for it.",
+  "runtime": "node",
+  "file": "pr-review-join.mjs",
+  "timeoutMs": 60000,
+  "inputs": [
+    { "id": "diff", "type": "md", "required": true },
+    { "id": "scan", "type": "json", "required": true },
+    { "id": "evidence", "type": "md", "required": false }
+  ],
+  "outputs": [
+    { "id": "diff", "type": "md", "when": "clean", "filename": "pr-join-diff-cycle{cycle}.md" },
+    { "id": "scan", "type": "json", "when": "clean", "filename": "pr-join-scan-cycle{cycle}.json" },
+    { "id": "evidence", "type": "md", "when": "clean", "filename": "pr-join-evidence-cycle{cycle}.md" },
+    { "id": "notNeeded", "type": "md", "when": "blocking", "filename": "pr-not-needed-cycle{cycle}.md" }
+  ],
+  "params": [
+    { "id": "lens", "type": "string", "default": "", "label": "The reviewer this step lets in: security, core, tests or design" }
+  ],
+  "verdict": {
+    "filename": "pr-join-cycle{cycle}.json"
+  }
+}

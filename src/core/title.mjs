@@ -9,6 +9,7 @@ import { bridgeCostFor, forgetBridgeTag } from './bridge/telemetry.mjs';
 import { findBridgedEntry, providerReadiness } from './bridge/registry.mjs';
 import { asData } from './requirements/round.mjs';
 import { proseHead, redactHead } from './ask/redact.mjs';
+import { plainMentions } from './file-read-guard.mjs';
 
 const CLI_DEFAULT_LABEL = 'the CLI default model';
 
@@ -166,7 +167,9 @@ export async function auxTextCall({ systemPrompt, prompt, model, engine = null }
       tools: opts.tools ?? (engine ? undefined : []),
       strictMcpConfig: opts.strictMcpConfig ?? (engine ? undefined : true),
       settingSources: opts.settingSources,
+      noSettingSources: opts.noSettingSources,
       disableSlashCommands: opts.disableSlashCommands,
+      mentionsAsText: opts.mentionsAsText,
       mcpConfigPath: opts.mcpConfigPath,
       noSessionPersistence: opts.noSessionPersistence,
       onEvent: normalizingOnEvent((e) => {
@@ -218,7 +221,7 @@ async function titleAttempt(text, model, opts, engine = null) {
       prompt: `Write the title for this task:\n\n<task>\n${asData(text.slice(0, 4000))}\n</task>`,
       model, engine,
     }, opts);
-    const title = parseTitle(out);
+    const title = parseTitle(plainMentions(out));
     if (title === null) return { error: new Error(`the model reply had no readable {"title": …} object: ${redactHead(out, 120)}`) };
     if (!title) return { error: new Error('the model returned an empty reply') };
     if (isRefusalTitle(title)) return { error: new Error(`the model did not write a title: ${redactHead(title, 120)}`) };

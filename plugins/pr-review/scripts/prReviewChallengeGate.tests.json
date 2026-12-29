@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "no-new-issue",
+      "name": "Reviews with no issue do not start the challenge",
+      "params": {},
+      "inputs": {
+        "security": { "text": "# Security review\n\nNot needed: no.\n\nNo issues in this lens.\n" },
+        "core": { "text": "# Core review\n\nNo issues in this lens.\n" },
+        "tests": { "text": "# Tests review\n\nNo issues in this lens.\n" },
+        "design": { "text": "# Design review\n\nNo issues in this lens.\n" },
+        "update": { "text": "# Update review\n\nNo issues in this lens.\n" },
+        "scan": { "text": "{\"version\":1}" }
+      },
+      "cwd": { "kind": "scratch" },
+      "expect": { "verdict": "blocking", "fired": ["none"] }
+    },
+    {
+      "id": "new-issue",
+      "name": "A review that holds an issue starts the challenge",
+      "params": {},
+      "inputs": {
+        "security": { "text": "# Security review\n\nNo issues in this lens.\n" },
+        "core": { "text": "### It breaks\n\nSeverity: major\nLens: core\n" },
+        "tests": { "text": "# Tests review\n\nNo issues in this lens.\n" },
+        "design": { "text": "# Design review\n\nNo issues in this lens.\n" },
+        "update": { "text": "# Update review\n\nNo issues in this lens.\n" },
+        "scan": { "text": "{\"version\":1}" }
+      },
+      "cwd": { "kind": "scratch" },
+      "expect": { "verdict": "clean", "fired": ["scan", "core"] }
+    },
+    {
+      "id": "bold-severity",
+      "name": "A bold Severity line still starts the challenge",
+      "params": {},
+      "inputs": {
+        "security": { "text": "### Token leaks into the log\n\n**Severity:** critical\n" },
+        "core": { "text": "# Core review\n\nNo issues in this lens.\n" },
+        "tests": { "text": "# Tests review\n\nNo issues in this lens.\n" },
+        "design": { "text": "# Design review\n\nNo issues in this lens.\n" },
+        "update": { "text": "# Update review\n\nNo issues in this lens.\n" },
+        "scan": { "text": "{\"version\":1}" }
+      },
+      "cwd": { "kind": "scratch" },
+      "expect": { "verdict": "clean", "fired": ["scan", "core"] }
+    }
+  ]
+}

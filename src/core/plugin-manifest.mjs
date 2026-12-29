@@ -13,6 +13,8 @@ import { normalizeCases } from '../shared/graph/script-cases.mjs';
 import { normalizeAskBlock, validateFormDef } from '../shared/forms/form-def.mjs';
 import { ASK_LIMITS } from '../shared/forms/catalog.mjs';
 import { validateMcpDefinition } from './mcp/definitions.mjs';
+import { PROJECT_FILE_LIMITS, projectPathProblem, pluginPathProblem } from './plugin-files.mjs';
+import { regularFileUnder } from './regular-file.mjs';
 
 export const PLUGIN_NAME_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 export const SOURCE_TIMEOUT_MIN_MS = 5_000;
@@ -22,7 +24,8 @@ const KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const SOURCE_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const FIELD_TYPES = new Set(['text', 'select']);
 const INPUT_TYPES = new Set(['text', 'select', 'remote-select', 'task-browser']);
-const KNOWN_TOP = new Set(['name', 'version', 'description', 'author', 'homepage', 'license', 'engines', 'taskSources', 'chatChannels', 'setup', 'models', 'modelSecrets', 'mcpServers', 'worca']);
+const KNOWN_TOP = new Set(['name', 'version', 'description', 'author', 'homepage', 'license', 'engines', 'taskSources', 'chatChannels', 'setup', 'models', 'modelSecrets', 'mcpServers', 'projectFiles', 'projectNotes', 'worca']);
+const KNOWN_PROJECT_FILE = new Set(['from', 'to', 'starter']);
 
 const BUILTIN_AGENTS_DIR = fileURLToPath(new URL('../../agents/', import.meta.url));
 
@@ -496,6 +499,36 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
     }
   }
 
+  const projectFiles = [];
+  if (raw.projectFiles !== undefined) {
+    if (!Array.isArray(raw.projectFiles) || raw.projectFiles.length > PROJECT_FILE_LIMITS.files) {
+      errors.push(`${where}: "projectFiles" must be an array of at most ${PROJECT_FILE_LIMITS.files} entries`);
+    } else {
+      const seen = new Set();
+      raw.projectFiles.forEach((f, i) => {
+        const at = `${where}: projectFiles[${i}]`;
+        if (!f || typeof f !== 'object' || Array.isArray(f)) { errors.push(`${at} must be an object`); return; }
+        collectUnknown(f, KNOWN_PROJECT_FILE, at, warnings);
+        const fromBad = pluginPathProblem(f.from);
+        if (fromBad) errors.push(`${at}: "from" ${fromBad}`);
+        const toBad = projectPathProblem(f.to);
+        if (toBad) errors.push(`${at}: "to" ${toBad}`);
+        if (f.starter !== undefined && typeof f.starter !== 'boolean') errors.push(`${at}: "starter" must be true or false`);
+        if (fromBad || toBad) return;
+        const key = f.to.normalize('NFC').toLowerCase();
+        if (seen.has(key)) errors.push(`${where}: duplicate projectFiles "to" "${f.to}" (paths are case-insensitive)`);
+        seen.add(key);
+        projectFiles.push({ from: f.from.startsWith('./') ? f.from.slice(2) : f.from, to: f.to, starter: f.starter === true });
+      });
+    }
+  }
+  let projectNotes = null;
+  if (raw.projectNotes !== undefined) {
+    const bad = pluginPathProblem(raw.projectNotes);
+    if (bad) errors.push(`${where}: "projectNotes" ${bad}`);
+    else projectNotes = raw.projectNotes.startsWith('./') ? raw.projectNotes.slice(2) : raw.projectNotes;
+  }
+
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
@@ -504,7 +537,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
       name, version,
       description: str(raw.description), author: str(raw.author),
       homepage: str(raw.homepage), license: str(raw.license),
-      engines: { worcaApi }, setup, taskSources, chatChannels, models, modelSecrets, mcpServers,
+      engines: { worcaApi }, setup, taskSources, chatChannels, models, modelSecrets, mcpServers, projectFiles, projectNotes,
     },
   };
 }
@@ -566,6 +599,13 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
         else if (!existsSync(join(absDir, p))) push('error', `mcpServers "${n}": ${p} not found`);
         else if (isCommand && !statSync(join(absDir, p)).isFile()) push('error', `mcpServers "${n}": ${p} is not a file`);
       }
+    }
+    const onDisk = [...manifest.projectFiles.map((f, i) => [`projectFiles[${i}]: "from" ${f.from}`, f.from])];
+    if (manifest.projectNotes) onDisk.push([`projectNotes ${manifest.projectNotes}`, manifest.projectNotes]);
+    for (const [label, rel] of onDisk) {
+      const st = regularFileUnder(absDir, rel);
+      if (!st) push('error', `${label} is missing, not a regular file or links out of the plugin dir`);
+      else if (st.size > PROJECT_FILE_LIMITS.bytes) push('error', `${label} is larger than 1 MiB`);
     }
   }
   if (mcpBlockIgnored(raw)) push('warn', `worca-cc-plugin.json: ${MCP_NEEDS_API_5}`);

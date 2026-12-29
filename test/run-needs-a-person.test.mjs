@@ -41,6 +41,9 @@ test('every reason to need a person gives its row and its way out, the most urge
     assert.ok(ids.includes(a.id) && ids.indexOf(a.id) < ids.indexOf(b.id), `${a.id} before ${b.id}, got ${ids}`);
   }));
   assert.ok(pairs > 20);
+  const refused = { end: { why: 'node "clarify" has the tool Bash.' } };
+  assert.equal(runNeeds({ status: 'error', ...refused })[0].text, 'The run failed: node "clarify" has the tool Bash.', 'a run refused at its start says why');
+  assert.equal(runNeeds({ status: 'error', end: { ...refused.end, step: 'Plan' } })[0].text, 'Plan failed.');
   assert.deepEqual(runNeeds(input('done')), []);
   assert.deepEqual(runNeeds(input('done', REASONS[0])), [], 'an ended run asks nothing any more');
 });

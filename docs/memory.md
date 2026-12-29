@@ -136,6 +136,7 @@ and its **Show** lists which lines each agent got ([runs.md](runs.md)).
 | Helpers that an agent starts while it is a helper of a shared session itself | no |
 | The decider of [Away mode](away-mode.md) | yes |
 | Script steps | no |
+| Agents that write only their own outputs ([workflows.md](workflows.md)) | no |
 
 Agents get the lines at their start; a very long session may lose them.
 

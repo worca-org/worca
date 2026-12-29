@@ -1,0 +1,90 @@
+export const SEVERITIES = ['critical', 'major', 'minor', 'suggestion'];
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isStr = (v) => typeof v === 'string' && v.length > 0;
+const amount = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+function keys(o, allowed, where, errors) {
+  for (const k of Object.keys(o)) if (!allowed.includes(k)) errors.push(`${where}unknown key "${k}"`);
+}
+
+function numbers(o, name, limits, errors) {
+  if (!isObj(o)) return errors.push(`"${name}" is required`);
+  keys(o, Object.keys(limits), `${name}: `, errors);
+  for (const [k, max] of Object.entries(limits)) {
+    if (!amount(o[k]) || o[k] > max) errors.push(`${name}: "${k}" must be a number from 0 to ${max}`);
+  }
+}
+
+function band(b, name, errors) {
+  if (!isObj(b) || !isStr(b.name) || (b.closing !== undefined && !isStr(b.closing))) return errors.push(`${name}: "name" is required, and "closing" must be text when given`);
+  keys(b, name.startsWith('band ') ? ['min', 'name', 'closing'] : ['name', 'closing'], `${name}: `, errors);
+}
+
+export function validateScoreConfig(obj) {
+  if (!isObj(obj)) return { ok: false, errors: ['score.json: must be a JSON object'] };
+  const e = [];
+  if (obj.version !== 1) e.push('"version" must be 1');
+  keys(obj, ['version', 'weights', 'otherWeight', 'penalties', 'caps', 'bands', 'blockingBand', 'criticalBand'], '', e);
+  if (!isObj(obj.weights)) e.push('"weights" is required');
+  else for (const [k, v] of Object.entries(obj.weights)) if (!amount(v)) e.push(`weights: "${k}" must be a number, 0 or more`);
+  if (!amount(obj.otherWeight)) e.push('"otherWeight" must be a number, 0 or more');
+  numbers(obj.penalties, 'penalties', { minor: 1, major: 1 }, e);
+  numbers(obj.caps, 'caps', { blockingLens: 1, criticalLens: 1, criticalScore: 100 }, e);
+  if (!Array.isArray(obj.bands) || obj.bands.length === 0) e.push('"bands" must be a non-empty list');
+  else {
+    obj.bands.forEach((b, i) => band(b, `band ${i + 1}`, e));
+    const mins = obj.bands.map((b) => (isObj(b) ? b.min : NaN));
+    if (!mins.every((m) => amount(m) && m <= 100)) e.push('bands: every "min" must be a number from 0 to 100');
+    else if (mins.some((m, i) => i > 0 && m >= mins[i - 1])) e.push('bands must be in descending "min" order');
+    else if (mins.at(-1) !== 0) e.push('the last band\'s "min" must be 0');
+  }
+  band(obj.blockingBand, 'blockingBand', e);
+  band(obj.criticalBand, 'criticalBand', e);
+  return e.length ? { ok: false, errors: e.map((m) => `score.json: ${m}`) } : { ok: true, value: structuredClone(obj) };
+}
+
+export function lensesOf(issue) {
+  const parts = String(issue?.lens ?? '').split('+').map((p) => p.trim().toLowerCase()).filter(Boolean);
+  return parts.length ? [...new Set(parts)] : ['core'];
+}
+
+export const NOT_REVIEWED = { name: 'Not reviewed', closing: 'No area of this change was reviewed, so there is no score.' };
+
+export const HELD = { name: 'Not reviewed yet: a change is needed first', closing: 'No reviewer was started because this pull request adds a link out of the checkout, so no area was checked and there is no score.' };
+
+export function scoreReview({ issues, scan, config, held = false, areas = [] }) {
+  const critical = issues.filter((i) => i.severity === 'critical').length;
+  const major = issues.filter((i) => i.severity === 'major').length;
+  if (held) return { score: null, band: HELD.name, closing: HELD.closing, blocking: critical + major > 0, critical, lenses: {} };
+  const lenses = {};
+  const entry = (lens) => {
+    lenses[lens] ??= { applies: false, weight: config.weights[lens] ?? config.otherWeight, percent: null, counts: { critical: 0, major: 0, minor: 0, suggestion: 0 } };
+    return lenses[lens];
+  };
+  for (const lens of Object.keys(config.weights)) entry(lens).applies = scan?.reviewers?.[lens]?.needed !== false;
+  for (const lens of areas) entry(lens).applies = true;
+  for (const i of issues) {
+    for (const name of lensesOf(i)) {
+      const l = entry(name);
+      l.applies = true;
+      if (i.severity in l.counts) l.counts[i.severity] += 1;
+    }
+  }
+  let points = 0;
+  let weight = 0;
+  for (const l of Object.values(lenses)) {
+    if (!l.applies) continue;
+    const c = l.counts;
+    let p = Math.max(0, 1 - config.penalties.minor * c.minor - config.penalties.major * c.major);
+    if (c.major) p = Math.min(p, config.caps.blockingLens);
+    if (c.critical) p = Math.min(p, config.caps.criticalLens);
+    l.percent = Math.round(p * 100);
+    points += p * l.weight;
+    weight += l.weight;
+  }
+  let score = weight > 0 ? Math.round((points / weight) * 100) : null;
+  if (score !== null && critical) score = Math.min(score, config.caps.criticalScore);
+  const b = critical ? config.criticalBand : major ? config.blockingBand : score === null ? NOT_REVIEWED : config.bands.find((x) => x.min <= score);
+  return { score, band: b.name, closing: b.closing, blocking: critical + major > 0, critical, lenses };
+}

@@ -696,6 +696,16 @@ export const RULES = [
       else if (!(typeof n.config.model === 'string' && n.config.model.trim())) add(`node '${n.id}' config.engine needs config.model beside it`, { nodeId: n.id });
     }
   } },
+
+  { code: 'V35', level: 'E', check({ wires, metaOf, inputPort }, add) {
+    for (const w of wires) {
+      const fromId = w?.from?.node;
+      const toId = w?.to?.node;
+      if (metaOf(fromId)?.writes !== 'outputs') continue;
+      if (!inputPort(toId, w?.to?.port)?.expands) continue;
+      add(`node '${fromId}' writes only its own outputs, so its output '${w?.from?.port}' cannot feed the expanding input '${toId}.${w?.to?.port}'`, { nodeId: fromId, wireId: w.id });
+    }
+  } },
 ];
 
 export function shellWarningIssue(nodeId, count) {

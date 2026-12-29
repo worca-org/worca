@@ -16,7 +16,7 @@ import { resolveRunEnvironment } from './project-env.mjs';
 import { markTerminal, REASON } from '../failure-policy.mjs';
 import { effectiveNightConfig } from '../night/effective.mjs';
 import { firstLine } from '../run-text.mjs';
-import { lockdownFor, claudeOnlyNodeKey } from '../graph/agent-lockdown.mjs';
+import { lockdownFor, claudeOnlyNodeKey, writesOutputsNodeKey } from '../graph/agent-lockdown.mjs';
 
 export function execBackend(host) { return host.execEnvKind === 'local' ? null : getExecBackend(host.execEnvKind); }
 
@@ -38,13 +38,18 @@ export function execEnvDefaultFallback(host) {
   const b = host._execBackend;
   if (!b || !host._execEnvDefault || host.resumeOpts) return;
   // Why: A locked-down step's guards cannot run inside a sandbox, so the run steps aside to the host.
-  const locked = claudeOnlyNodeKey(host._checkNodes());
-  if (!locked && !host._execEnvElsewhere().length) return;
+  const nodes = host._checkNodes();
+  const locked = claudeOnlyNodeKey(nodes);
+  const outputsOnly = writesOutputsNodeKey(nodes);
+  if (!locked && !outputsOnly && !host._execEnvElsewhere().length) return;
   host.execEnvKind = 'local';
   delete host.state.execEnv;
-  host.opts.execEnvFallback = locked
-    ? `the saved ${b.title} default does not apply to a workflow with a locked-down step ("${locked}"); it runs locally`
-    : `the saved ${b.title} default does not apply to a run whose steps use more than one harness; it runs locally`;
+  const why = !locked && outputsOnly
+    ? `a workflow with a step that writes only its own outputs ("${outputsOnly}")`
+    : locked
+      ? `a workflow with a locked-down step ("${locked}")`
+      : 'a run whose steps use more than one harness';
+  host.opts.execEnvFallback = `the saved ${b.title} default does not apply to ${why}; it runs locally`;
 }
 
 export function execEnvStartRefusal(host) {
@@ -64,7 +69,9 @@ export function execEnvPreflight(host) {
   const harness = host._execEnvDefault ? null : remoteHarnessRefusal(b.title, host.claude.engine || 'claude', host._execEnvElsewhere());
   const key = claudeOnlyNodeKey(host._checkNodes());
   const lockdown = key ? `the step "${key}" runs locked down (${lockdownFor(key).why}), and its guards cannot run inside the sandbox. Pick Local for this workflow.` : null;
-  return { errors: [...new Set([...remotePreflight({ title: b.title, ...ctx }), ...own.errors, ...(harness ? [harness] : []), ...(lockdown ? [lockdown] : [])])], warnings: own.warnings };
+  const outKey = writesOutputsNodeKey(host._checkNodes());
+  const outputsOnly = outKey ? `the step "${outKey}" writes only its own outputs, and its guard cannot run inside the sandbox. Pick Local for this workflow.` : null;
+  return { errors: [...new Set([...remotePreflight({ title: b.title, ...ctx }), ...own.errors, ...(harness ? [harness] : []), ...(lockdown ? [lockdown] : []), ...(outputsOnly ? [outputsOnly] : [])])], warnings: own.warnings };
 }
 
 export function sandboxLimit(host, which) { return host._execBackend ? execEnvLimit(host._execBackend, which) : 0; }

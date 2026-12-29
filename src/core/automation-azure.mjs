@@ -1,10 +1,11 @@
-import { adoFetch } from './pr/azure.mjs';
+import { adoFetch, threadReplyRequest } from './pr/azure.mjs';
 import { watchFailure } from './pr/rest.mjs';
 import { azurePrUrl } from '../shared/azure-remote.mjs';
 import { readAzureCredentials } from './azure-credentials.mjs';
 import { createHash } from 'node:crypto';
 import { OWN_IDENTITY_TTL_MS, OWN_IDENTITY_RETRY_MS } from './automation-identity.mjs';
 import { issueEvent, prEvent } from './automations.mjs';
+import { readStamp } from './automation-reviews.mjs';
 
 const enc = encodeURIComponent;
 const COMMENTS_VERSION = '7.1-preview.4';
@@ -63,6 +64,7 @@ export function azurePull(c, pr) {
     created_at: pr.creationDate || null,
     updated_at: pr.creationDate || null,
     pull_request: {},
+    mergeable: pr.mergeStatus === 'conflicts' ? false : pr.mergeStatus === 'succeeded' ? true : null,
     head: { sha: pr.lastMergeSourceCommit?.commitId || null, ref: branchOf(pr.sourceRefName),
       repo: { full_name: pr.forkSource ? `${repoSlug(c)}:fork` : repoSlug(c) } },
     base: { ref: branchOf(pr.targetRefName), repo: { full_name: repoSlug(c) } },
@@ -85,6 +87,22 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
     const c = parseAzureRepo(repo);
     if (!c) throw Object.assign(new Error(`not an Azure DevOps repository: ${repo}`), { kind: 'failed' });
     return c;
+  };
+  const codeIdentity = async (c) => {
+    const { json } = await code('write', `https://dev.azure.com/${enc(c.org)}/_apis/connectionData`, { version: '7.1-preview.1' });
+    const id = json?.authenticatedUser?.id;
+    if (!id) throw new Error('no authenticated user');
+    return id;
+  };
+  const threadComments = (number, t) => {
+    const live = (t.comments || []).filter((x) => x && !x.isDeleted && x.commentType === 'text');
+    const ctx = t.threadContext;
+    const path = ctx?.filePath ? String(ctx.filePath).replace(/^\/+/, '') : undefined;
+    const line = ctx?.rightFileStart?.line;
+    const first = (t.comments || [])[0]?.id;
+    return live.map((x) => ({ id: `${t.id}.${x.id}`, threadId: String(t.id), inReplyTo: x.id === 1 ? null : first,
+      ...(path ? { path } : {}), ...(line != null ? { line } : {}), body: x.content, user: { login: login(x.author) },
+      author_association: 'MEMBER', created_at: x.publishedDate, updated_at: x.lastUpdatedDate, number: Number(number) }));
   };
   const getPullRaw = async (c, number) => (await code('read', `${repoApi(c)}/pullrequests/${Number(number)}`)).json;
 
@@ -133,6 +151,57 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
         return { ok: true, items };
       } catch (e) { return failure(e); }
     },
+    async reviewComments({ repo, since, numbers = [] }) {
+      try {
+        const c = coords(repo);
+        const items = [];
+        for (const n of [...new Set(numbers)].filter(Number.isSafeInteger)) {
+          const { json } = await code('read', `${repoApi(c)}/pullRequests/${n}/threads`);
+          for (const t of Array.isArray(json?.value) ? json.value : []) {
+            if (t?.isDeleted) continue;
+            for (const x of threadComments(n, t)) if (!since || x.updated_at > since) items.push(x);
+          }
+        }
+        return { ok: true, items };
+      } catch (e) { return failure(e); }
+    },
+    async reviewBodies({ repo, number }) {
+      try {
+        const c = coords(repo);
+        const { json } = await code('read', `${repoApi(c)}/pullRequests/${Number(number)}/threads`);
+        const items = [];
+        for (const t of Array.isArray(json?.value) ? json.value : []) {
+          if (t?.isDeleted) continue;
+          const first = (t.comments || []).find((x) => x && !x.isDeleted && (x.commentType === 1 || x.commentType === 'text'));
+          if (first) items.push({ login: login(first.author) || '', body: String(first.content ?? ''), association: 'MEMBER' });
+        }
+        return { ok: true, items };
+      } catch (e) { return failure(e); }
+    },
+    async reviewThread({ repo, number, threadId }) {
+      try {
+        const c = coords(repo);
+        const { json: t } = await code('read', `${repoApi(c)}/pullRequests/${Number(number)}/threads/${Number(threadId)}`);
+        const comments = threadComments(number, t);
+        return { ok: true, thread: { id: String(t.id), number: Number(number), path: comments[0]?.path, line: comments[0]?.line, comments } };
+      } catch (e) { return failure(e); }
+    },
+    async replyInThread({ repo, number, threadId, body }) {
+      try {
+        const c = coords(repo);
+        const { json } = await code('write', `${repoApi(c)}/pullRequests/${Number(number)}/threads/${Number(threadId)}/comments`,
+          { method: 'POST', body: threadReplyRequest(body) });
+        return { ok: true, ...(json?.id != null ? { id: json.id } : {}) };
+      } catch (e) { return failure(e); }
+    },
+    async setThreadState({ repo, number, threadId, state }) {
+      try {
+        const c = coords(repo);
+        await code('write', `${repoApi(c)}/pullRequests/${Number(number)}/threads/${Number(threadId)}`,
+          { method: 'PATCH', body: { status: state === 'fixed' ? 2 : 4 } });
+        return { ok: true };
+      } catch (e) { return failure(e); }
+    },
     async issueComments({ repo, number }) {
       return this.listComments({ repo, since: null, numbers: [Number(number)] });
     },
@@ -170,19 +239,54 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
         return { ok: true, ...(json?.id != null ? { id: json.id } : {}) };
       } catch (e) { return failure(e); }
     },
-    async review({ repo, number, review }) {
+    async review({ repo, number, review, stamp = null }) {
+      let added = 0;
       try {
         const c = coords(repo);
         const threads = `${repoApi(c)}/pullRequests/${Number(number)}/threads`;
-        await code('write', threads, { method: 'POST', body: { comments: [{ parentCommentId: 0, content: review.body, commentType: 1 }], status: 4 } });
-        for (const x of review.comments || []) {
-          try {
-            await code('write', threads, { method: 'POST', body: { comments: [{ parentCommentId: 0, content: x.body, commentType: 1 }], status: 1,
-              threadContext: { filePath: `/${String(x.path).replace(/^\/+/, '')}`, rightFileStart: { line: x.line, offset: 1 }, rightFileEnd: { line: x.line, offset: 1 } } } });
-          } catch {}
+        const have = new Set();
+        const want = readStamp(review.body);
+        let summaryThere = false;
+        if (stamp) {
+          const { json } = await code('read', threads);
+          for (const t of Array.isArray(json?.value) ? json.value : []) {
+            if (t?.isDeleted) continue;
+            const first = (t.comments || []).find((x) => x && !x.isDeleted && (x.commentType === 1 || x.commentType === 'text'));
+            if (first) have.add(String(first.content ?? ''));
+            const got = !t.threadContext && first ? readStamp(first.content) : null;
+            if (got && want && got.head === want.head && got.key === want.key) summaryThere = true;
+          }
         }
-        return { ok: true };
-      } catch (e) { return failure(e); }
+        if (!summaryThere && !have.has(review.body)) {
+          await code('write', threads, { method: 'POST', body: { comments: [{ parentCommentId: 0, content: review.body, commentType: 1 }], status: 4 } });
+          added++;
+        }
+        const lines = review.comments || [];
+        let failed = 0;
+        for (const x of lines) {
+          const content = stamp ? `${x.body}\n\n${stamp}` : x.body;
+          const placed = `\`${x.path}:${x.line}\`\n\n${content}`;
+          if (have.has(content) || have.has(placed)) continue;
+          const bodyOf = (text) => ({ comments: [{ parentCommentId: 0, content: text, commentType: 1 }], status: 1 });
+          const threadContext = { filePath: `/${String(x.path).replace(/^\/+/, '')}`, rightFileStart: { line: x.line, offset: 1 }, rightFileEnd: { line: x.line, offset: 1 } };
+          try {
+            // Why: Azure refuses a line it cannot place every time, so that comment goes to the pull request itself.
+            await code('write', threads, { method: 'POST', body: { ...bodyOf(content), threadContext } })
+              .catch((e) => { if (failure(e).status !== 400) throw e; return code('write', threads, { method: 'POST', body: bodyOf(placed) }); });
+            added++;
+          } catch { failed++; }
+        }
+        let vote;
+        if (review.event === 'REQUEST_CHANGES') {
+          try {
+            const id = await codeIdentity(c);
+            await code('write', `${repoApi(c)}/pullRequests/${Number(number)}/reviewers/${encodeURIComponent(id)}`, { method: 'PUT', version: '7.1', body: { vote: -5 } });
+            vote = { ok: true, value: -5 };
+          } catch (e) { vote = { ok: false, error: failure(e).error }; }
+        }
+        if (failed) return { ok: false, status: null, error: `${failed} of ${lines.length} line comments were not posted`, added };
+        return { ok: true, added, ...(vote ? { vote } : {}) };
+      } catch (e) { return { ...failure(e), added }; }
     },
     async prFiles({ repo, number }) {
       try {

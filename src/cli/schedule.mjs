@@ -235,6 +235,7 @@ async function requestFromFlags(flags, { projectDir, extras, promptText, stageId
     ...(flags.onSourceBranch ? { sameAsSource: true } : {}),
     ...(flags.scanRuns ? { scanRuns: flags.scanRuns } : {}),
     ...(flags.noMemory ? { noMemory: true } : {}),
+    ...(flags.noCheckoutSettings ? { noCheckoutSettings: true } : {}),
     ...(flags.humanInLoop === false ? { humanInLoop: false } : {}),
     ...(flags.nightMode ? { nightMode: true } : {}),
 

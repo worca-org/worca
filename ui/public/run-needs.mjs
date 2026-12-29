@@ -171,7 +171,8 @@ export function runNeeds(input) {
   }
   if (parked && str(pause.line)) out.push(need('paused', 'pause', str(pause.line)));
   if (status === 'error') {
-    out.push(need('failed', 'alert', `${end.step ? `${str(end.step)} failed.` : 'The run failed.'}${finishedAt(end)}`, { actions: [openLogs(x)] }));
+    const why = str(end.why);
+    out.push(need('failed', 'alert', `${end.step ? `${str(end.step)} failed.` : why ? `The run failed: ${why.replace(/\.$/, '')}.` : 'The run failed.'}${finishedAt(end)}`, { actions: [openLogs(x)] }));
   }
   if (status === 'stopped') {
     const byReviewer = !!str(end.reviewStop);
