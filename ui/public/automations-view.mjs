@@ -131,6 +131,13 @@ export function ruleGuardrailField(sets) {
     options: sets.map((s) => ({ value: s.id, text: s.name || s.id })) };
 }
 
+export function replyWorkflowField(workflows) {
+  const answering = (Array.isArray(workflows) ? workflows : []).filter((w) => w.answersThreads === true);
+  if (!answering.length) return null;
+  return { id: 'replyWorkflowId', label: 'Answer review threads with (PR review rules that run again on comments)', value: 'none',
+    options: [{ value: 'none', text: 'None' }, ...answering.map((w) => ({ value: w.id, text: w.name }))] };
+}
+
 export function ruleGuardrailsId(values) {
   const v = values || {};
   const named = (v.workflowId && v.workflowId !== DEFAULT_WORKFLOW_ID)

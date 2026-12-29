@@ -1,4 +1,5 @@
 import { loadAgentRegistry } from '../../../src/core/agent-registry.mjs';
+import { answersThreads } from '../../../src/core/automation-reviews.mjs';
 import { listModels } from '../../../src/core/config.mjs';
 import { flagEnabled } from '../../../src/core/flags.mjs';
 import { gitAvailable } from '../../../src/core/git-available.mjs';
@@ -6,6 +7,7 @@ import { DEFAULT_WORKFLOW_ID, PR_FIX_WORKFLOW_ID, capabilitiesOf } from '../../.
 import { exportWorkflowToMarketplace } from '../../../src/core/marketplace-publish.mjs';
 import { defragWorkflowView, resolveDefragModel } from '../../../src/core/memory-defrag-model.mjs';
 import { HELPER_ENGINES } from '../../../src/core/model-env.mjs';
+import { loadScriptRegistry } from '../../../src/core/script-registry.mjs';
 import { jobSlotPair } from '../../../src/core/settings-cascade.mjs';
 import { ON_CONFLICT_MODES, RESOLUTION_CHOICES, exportWorkflow, exportWorkflowPlugin } from '../../../src/core/workflow-export.mjs';
 import { exportGraphJson, importGraphWorkflow, isExportUse, nodeDefaultsError, saveGraphWorkflow, workflowFileSlug } from '../../../src/core/workflow-share.mjs';
@@ -39,9 +41,10 @@ app.get('/api/workflows', async (req, res) => {
     return res.json({ workflows: all.filter((w) => w.archivedAt) });
   }
   const registry = loadAgentRegistry(ctx.AGENTS_DIR);
+  const scripts = loadScriptRegistry({ agentKeys: Object.keys(registry) });
   res.json({ workflows: [GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW,
     ...(await listWorkflows())]
-    .map((wf) => ({ ...wf, needsRepo: graphNeedsRepo(wf, registry) })) });
+    .map((wf) => ({ ...wf, needsRepo: graphNeedsRepo(wf, registry), answersThreads: answersThreads(wf, { registry, scripts }) })) });
 });
 
 app.get('/api/workflows/:id', async (req, res) => {

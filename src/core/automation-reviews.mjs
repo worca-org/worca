@@ -3,12 +3,32 @@ import { getDb, tx } from './db.mjs';
 import { WATCH_MARKER } from './pr-watch.mjs';
 import { SEVERITIES, normalizeSeverity } from '../shared/graph/verdict.mjs';
 import { isFixCommand } from './pr-resolve.mjs';
+import { registryPortsFn } from './graph/registry-ports.mjs';
+import { reviewKindOf } from './runs/run-record.mjs';
 import {
   AUTOMATION_MARKER, CONVERSATION_LIMITS, TRUSTED_ASSOCIATIONS, activityLadder, baseSubject, commentActivity, debounceMsOf, forgeOfRepo, getCursor, getEvent,
   isBotComment, isOwnComment, isTriggerComment, isTrustedCommenter, latestRound, postedCommentIds, quote, setCursor,
 } from './automations.mjs';
 
 export const REVIEW_GUARDRAILS = 'confined';
+export const REPLY_VERDICT_KINDS = Object.freeze(['impl', 'impl-review']);
+
+export function answersThreads(workflow, { registry = {}, scripts = {} } = {}) {
+  try {
+    const nodes = Array.isArray(workflow?.nodes) ? workflow.nodes : [];
+    const ports = registryPortsFn(registry, scripts);
+    const writesVerdict = nodes.some((n) => {
+      if (n?.kind !== 'agent' && n?.kind !== 'script') return false;
+      const file = String(ports(n)?.verdict?.filename || '');
+      const stem = file.replace('-cycle{cycle}.json', '').replace(/\.json$/, '');
+      return Boolean(stem) && REPLY_VERDICT_KINDS.includes(reviewKindOf(stem));
+    });
+    const outputsOnly = nodes.filter((n) => n?.kind === 'agent').every((n) => registry[n.key]?.writes === 'outputs');
+    return writesVerdict && outputsOnly;
+  } catch {
+    return false;
+  }
+}
 
 export function reviewRuleNamesWorkflow(rule) {
   return rule?.event === 'pr.opened' && rule.action === 'review' && Boolean(rule.workflowId || rule.options?.replyWorkflowId);

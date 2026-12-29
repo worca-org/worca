@@ -57,7 +57,7 @@ export function githubPermissionOps(ghApi) {
   return {
     permission: async ({ repo, login }) => {
       const r = await ghApi({ repo, path: `repos/${repo}/collaborators/${encodeURIComponent(String(login || ''))}/permission` });
-      if (r.ok) return { ok: true, role: String(r.json?.role_name || r.json?.permission || '').toLowerCase() };
+      if (r.ok) return { ok: true, role: String(r.json?.permission || '').toLowerCase() };
       return r.status === 404 ? { ok: true, role: '' } : { ok: false, error: r.error || 'failed' };
     },
   };

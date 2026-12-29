@@ -8,7 +8,7 @@ import { budgetActionError, budgetStatus, budgetWords, withBudget } from './auto
 import { DEFAULT_WORKFLOW_ID } from '../shared/workflow-capabilities.mjs';
 import { WATCH_MARKER } from './pr-watch.mjs';
 import { reviewCommentOf } from './automation-github.mjs';
-import { commentBlocks, createReviewFollowUps, REVIEW_GUARDRAILS, reviewRuleGuardrails, reviewRuleNamesWorkflow } from './automation-reviews.mjs';
+import { answersThreads, commentBlocks, createReviewFollowUps, REVIEW_GUARDRAILS, reviewRuleGuardrails, reviewRuleNamesWorkflow } from './automation-reviews.mjs';
 import { outerBraces } from './protocol.mjs';
 import { parseJsonOr } from './json-file.mjs';
 import { proseHead, redactAskText } from './ask/redact.mjs';
@@ -110,7 +110,14 @@ export function optionsError(raw, { event, action } = {}) {
   if (raw == null) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) return 'options must be an object';
   if (raw.comments !== undefined && typeof raw.comments !== 'boolean') return 'options.comments must be true or false';
-  const prReviewRule = event === 'pr.opened' && action === 'review'; if (raw.fixConflicts !== undefined && raw.fixConflicts !== null && (typeof raw.fixConflicts !== 'boolean' || (raw.fixConflicts && !(prReviewRule && raw.comments === true)))) return raw.fixConflicts === true || raw.fixConflicts === false ? 'fixConflicts needs a pull request review rule that runs again on comments' : 'options.fixConflicts must be true or false'; if (raw.fixTestsFile !== undefined && raw.fixTestsFile !== null && raw.fixTestsFile !== '') { const fe = typeof raw.fixTestsFile === 'string' ? repoFileError(raw.fixTestsFile.trim()) : 'must be a string'; if (fe) return `options.fixTestsFile: ${fe}`; }
+  const prReviewRule = event === 'pr.opened' && action === 'review';
+  if (raw.fixConflicts !== undefined && raw.fixConflicts !== null && (typeof raw.fixConflicts !== 'boolean' || (raw.fixConflicts && !(prReviewRule && raw.comments === true)))) {
+    return raw.fixConflicts === true || raw.fixConflicts === false ? 'fixConflicts needs a pull request review rule that runs again on comments' : 'options.fixConflicts must be true or false';
+  }
+  if (raw.fixTestsFile !== undefined && raw.fixTestsFile !== null && raw.fixTestsFile !== '') {
+    const fe = typeof raw.fixTestsFile === 'string' ? repoFileError(raw.fixTestsFile.trim()) : 'must be a string';
+    if (fe) return `options.fixTestsFile: ${fe}`;
+  }
   if (raw.comments === true && !(event === 'issue.opened' && (action === 'run' || action === 'triage')) && !prReviewRule) {
     return 'options.comments works on "Issue opened" rules that run a workflow, and on "PR opened" review rules';
   }
@@ -188,10 +195,15 @@ export function limitsError(raw) {
 export function reviewRuleWorkflowId(action, workflowId) {
   return action === 'review' && typeof workflowId === 'string' && workflowId.trim() === DEFAULT_WORKFLOW_ID ? null : workflowId;
 }
-export function replyWorkflowError(options) {
+export function replyWorkflowError(options, { workflow = null, registry = {}, scripts = {} } = {}) {
   const id = options?.replyWorkflowId;
-  return typeof id === 'string' && id.trim() === DEFAULT_WORKFLOW_ID
-    ? 'options.replyWorkflowId needs a reply workflow: Default (wf_default) is the coding workflow, not a reply workflow' : null;
+  if (typeof id === 'string' && id.trim() === DEFAULT_WORKFLOW_ID) {
+    return 'options.replyWorkflowId needs a reply workflow: Default (wf_default) is the coding workflow, not a reply workflow';
+  }
+  if (workflow && !answersThreads(workflow, { registry, scripts })) {
+    return `options.replyWorkflowId: ${workflow.name || workflow.id} cannot answer review threads. A workflow that answers review threads writes the review verdict and its agents change no code.`;
+  }
+  return null;
 }
 export function validateRule(body = {}, { scope = 'project' } = {}) {
   const b = body && typeof body === 'object' ? body : {};
@@ -937,9 +949,11 @@ export function fixComment({ prUrl = null, prs = null, error = null, forge = 'gi
   return [AUTOMATION_MARKER, prUrl ? `Worca created a draft pull request for this ${it}: ${prUrl}` : `Worca could not create a pull request: ${error || 'the run did not finish'}.`].join('\n');
 }
 
-export function isApproval(comment, { postedIds = new Set() } = {}) {
+export function isApproval(comment, { ownLogins = [], postedIds = new Set() } = {}) {
   const body = String(comment?.body || '');
   if (!APPROVE_RE.test(body) || body.includes(AUTOMATION_MARKER)) return false;
+  const login = String(comment?.user?.login || '').toLowerCase();
+  if (login && ownLogins.some((l) => l && String(l).toLowerCase() === login)) return false;
   if (comment?.id != null && postedIds.has(String(comment.id))) return false;
   return TRUSTED_ASSOCIATIONS.includes(String(comment?.author_association || '').toUpperCase());
 }
@@ -1638,11 +1652,12 @@ export function createAutomationEngine(deps = {}) {
       numbers: waiting.map((w) => w.number) });
     if (!r?.ok) return;
     let max = since;
+    const own = await ownLogins(target.repo);
     for (const c of r.items || []) {
       if (c.updated_at > max) max = c.updated_at;
       const number = Number(String(c.issue_url || '').split('/').pop());
       const e = waiting.find((w) => w.number === number && w.status === 'awaiting-approval');
-      if (e && isApproval(c, { postedIds: postedCommentIds(target.repo, [c.id]) }) && c.created_at >= e.updatedAt) await approve(e.id, { by: byOf(target.repo, c.user?.login) });
+      if (e && isApproval(c, { ownLogins: own, postedIds: postedCommentIds(target.repo, [c.id]) }) && c.created_at >= e.updatedAt) await approve(e.id, { by: byOf(target.repo, c.user?.login) });
     }
     setCursor(key, 'comments', { since: max });
   }
@@ -1695,7 +1710,7 @@ export function createAutomationEngine(deps = {}) {
       if (item.kind === 'event') n += (await handleEvent(item.ev, { via: 'webhook', headOnly: item.headOnly })).length;
       else if (item.kind === 'review-comment') n += await followUps.handleReviewComment(item, { via: 'webhook' });
       else if (item.kind === 'comment') {
-        if (!isApproval(item.comment, { postedIds: postedCommentIds(item.repo, [item.comment.id]) })) { n += await handleComment(item, { via: 'webhook', on: item.on }); continue; }
+        if (!isApproval(item.comment, { ownLogins: await ownLogins(item.repo), postedIds: postedCommentIds(item.repo, [item.comment.id]) })) { n += await handleComment(item, { via: 'webhook', on: item.on }); continue; }
         const e = listEvents({ status: 'awaiting-approval', limit: 200 })
           .find((w) => w.repo?.toLowerCase() === item.repo.toLowerCase() && w.number === item.number);
         if (e && (!item.comment.created_at || item.comment.created_at >= e.updatedAt)) {

@@ -153,7 +153,7 @@ import { createDesignActivity } from './design/activity.mjs';
 import { createLevelController, levelAtLeast, currentLevel, keepVisible, LEVEL_INFO } from './ui-level.mjs';
 import { applyFlags, currentFlags, decorateFlagChips, flagOn, onFlagChange } from './flags.mjs';
 import { gitOn, applyGit, onGitChange as onGitFlip, refreshGit, GIT_MISSING_TEXT } from './git-gate.mjs';
-import { renderAutomations, renderAutomationsOverview, ruleGuardrailField, ruleGuardrailsId, budgetEditField, BUDGET_ADD_FIELD, budgetLimits, FIX_CONFLICTS_FIELD, FIX_TESTS_FIELD, reviewOptions } from './automations-view.mjs';
+import { renderAutomations, renderAutomationsOverview, ruleGuardrailField, ruleGuardrailsId, budgetEditField, BUDGET_ADD_FIELD, budgetLimits, FIX_CONFLICTS_FIELD, FIX_TESTS_FIELD, reviewOptions, replyWorkflowField } from './automations-view.mjs';
 import { createTagInput, fetchTagVocabulary } from './tag-input.mjs';
 import { createFlagsView, bindFlagSwitch } from './flags-view.mjs';
 import { createFlyout } from './side-flyout.mjs';
@@ -5620,7 +5620,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
   const [r, wf] = await Promise.all([mcpApi('GET', `/api/automations?${q}`), mcpApi('GET', '/api/workflows')]);
   if (stale() || !sec.isConnected) return;
   if (!r.ok) { sec.replaceChildren(automationsErr(r)); return; }
-  const workflows = (wf.ok && Array.isArray(wf.data?.workflows) ? wf.data.workflows : []).map((w) => ({ id: w.id, name: w.name || w.id }));
+  const workflows = (wf.ok && Array.isArray(wf.data?.workflows) ? wf.data.workflows : []).map((w) => ({ id: w.id, name: w.name || w.id, answersThreads: w.answersThreads === true }));
   const workflowNames = Object.fromEntries([[DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME], ...workflows.map((w) => [w.id, w.name])]);
   const fail = automationsFail;
   const lim = r.data.defaultLimits || {};
@@ -5652,6 +5652,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
     onOpenRun: (ev) => openRun(ev, r.data),
     onAddRule: async () => {
       const guardrailField = ruleGuardrailField((await mcpApi('GET', '/api/guardrails')).data?.guardrails);
+      const replyField = replyWorkflowField(workflows);
       const v = await promptModal({ title: 'Add rule', confirmLabel: 'Add rule', fields: [
         { id: 'when', label: 'When', value: 'issue.opened:propose', options: [
           { value: 'issue.opened:propose', text: 'An issue is opened → triage, then propose a fix or a plan', group: 'Issues' },
@@ -5666,8 +5667,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         { id: 'labels', label: 'Only with these labels', placeholder: 'bug, regression', hint: 'Comma separated; empty: any.' },
         { id: 'excludeLabels', label: 'Skip issues with these labels', placeholder: 'status: in progress, wontfix', hint: 'Comma separated. Any one of them stops the rule.' },
         { id: 'comments', label: 'Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
-        { id: 'replyWorkflowId', label: 'Answer review threads with (PR review rules that run again on comments)', value: 'none',
-          options: [{ value: 'none', text: 'None' }, ...workflows.filter((w) => w.id !== DEFAULT_WORKFLOW_ID).map((w) => ({ value: w.id, text: w.name }))] },
+        ...(replyField ? [replyField] : []),
         FIX_CONFLICTS_FIELD, FIX_TESTS_FIELD,
         { id: 'debounceMinutes', label: 'Wait for quiet (minutes)', placeholder: '3 with comments, else 0', hint: 'A run starts only after this long without a new issue or trusted comment.' },
         { id: 'labelMap', label: 'Labels for the workflow\'s values (comment and labels rule)', placeholder: 'needs-info = status: needs clarification; S = size: S',

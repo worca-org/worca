@@ -17,7 +17,7 @@ import { runShellStep } from './workflow-tests/shell-step.mjs';
 
 export const RESOLVE_LIMITS = Object.freeze({ attemptsPerPr: 2, perDay: 10, capUsd: 5, lineChars: 300, files: 50, staleMs: 10 * 60_000, pausedMs: 60 * 60_000, unreadMs: 60 * 60_000, gitMs: 120_000, fetchMs: 10 * 60_000 });
 export const COMMAND_TEXT = '/worca fix conflicts';
-export const WRITE_ROLES = Object.freeze(['admin', 'maintain', 'write']);
+export const WRITE_ROLES = Object.freeze(['admin', 'write']);
 
 const ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const SHA_RE = /^[0-9a-f]{40,64}$/i;

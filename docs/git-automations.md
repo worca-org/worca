@@ -34,7 +34,7 @@ projects and workspaces automate what, how events arrive, and the latest activit
   - a **question**, or **unclear**: no run. One comment says so, or asks for the details that are missing.
 
   It posts the plan as an issue comment and stops. No code is changed until a person approves:
-  **Approve** in Worca, or a `/worca approve` comment on the issue from a collaborator
+  **Approve** in Worca, or a `/worca approve` comment on the issue from a collaborator, never from Worca's own login
   (OWNER, MEMBER or COLLABORATOR). The fix then implements the approved plan (no new planning), reviews it,
   and opens a draft PR as below.
 - **New issue → full fix.** Worca fixes the issue, opens a **draft** pull request whose description says
@@ -92,7 +92,7 @@ and optionally:
 - **Re-run on comments** (`options.comments`, "Issue opened" rules that run a workflow): a trusted author's new comment
   starts another round. See [Comments and debounce](#comments-and-debounce). A "PR created or ready" review rule
   also takes `options.replyWorkflowId`, the workflow that answers review threads (see
-  [Answers to the review](pr-review.md#answers-to-the-review)). `replyWorkflowId: wf_default` is refused (Default is the coding workflow); a `workflowId` of `wf_default` on a review rule is saved as none.
+  [Answers to the review](pr-review.md#answers-to-the-review)). `replyWorkflowId: wf_default` is refused (Default is the coding workflow). `replyWorkflowId` must name a workflow that can answer review threads: one that writes the review verdict and whose agents change no code. The Add rule dialog offers only those and leaves the field out when there is none. Another id is refused when it is saved. Rules saved earlier keep working unchanged; a `workflowId` of `wf_default` on a review rule is saved as none.
 - **Fix merge conflicts** (`options.fixConflicts`, "PR created or ready" review rules that re-run on comments, GitHub only,
   off by default): when a review finds the pull request in conflict with its base branch, it ends with an offer, and a
   collaborator with write access can reply `/worca fix conflicts`. See [On pull requests](#on-pull-requests).
@@ -271,7 +271,7 @@ only get that plain line, and Azure DevOps comments are not read for the command
 
 - The command is the first line of a new comment, exactly `/worca fix conflicts`. Only the very first line counts: a later line, a blank line before it, quoted text, code blocks, inline code, edited
   comments and Worca's own comments never count, and the command never starts a review round.
-- Permission is read from GitHub for the commenter: admin, maintain or write. Anyone else gets no answer, only an
+- Permission is read from GitHub's plain permission for the commenter: admin or write. GitHub reports maintain as write, and a custom role as the base role it builds on. Anyone else gets no answer, only an
   entry in the rule's events. It is read again just before the run starts.
 - Refusals answer with one comment each: a fork, a closed or merged pull request, no conflict any more, Watch PR already
   at work, 2 attempts on the pull request, 10 attempts a day, one at a time per rule, the monthly review budget, a
@@ -284,9 +284,9 @@ only get that plain line, and Azure DevOps comments are not read for the command
   (for example `.worca/pr-review/fix.json`), read from the base branch only. Its keys are `version` (1), `test`, an
   optional `setup` and an optional `timeoutMs` (1 second to 2 hours, default 30 minutes); any other key is refused. Empty
   means no tests, so nothing is pushed: the start is refused with a reason. Worca has no per-project test command, so
-  the rule names the file. This repository's own file runs `npm run test:related` against each parent of the merge
-  (`--base HEAD^1`, then `--base HEAD^2`), which picks the tests of the files the merge brought in. When no test
-  relates to them it passes without running any, a small gap of this command.
+  the rule names the file. This repository's own file runs `CHECK_BASE=HEAD^2 npm run check && npm test`: the check
+  compares the merge with its second parent, the base branch, and then the whole test suite runs. Every test runs, so a
+  merge whose files no test names is still tested.
 - The tests run on the exact commit that is pushed, in a clone of their own in a temporary folder outside Worca's
   home, with an empty home and a fresh temporary folder, and an environment of only `PATH`, `LANG`, `CI`, `HOME`,
   `TMPDIR`, `GIT_CONFIG_NOSYSTEM` and `GIT_TERMINAL_PROMPT`: no key and no token in the environment, but the rights of

@@ -22,7 +22,7 @@ import { setWatch, getWatch, watchActive } from '../../src/core/pr-watch.mjs';
 import {
   createAutomationEngine, createAutomationRunner, listRules as listAutomationRules, forgeOfRepo, TRIAGE_SYSTEM, triagePrompt, parseTriage, mockTriage, CONVERSATION_LIMITS,
 } from '../../src/core/automations.mjs';
-import { automationNotificationKind, replyFromVerdict } from '../../src/core/automation-reviews.mjs';
+import { REPLY_VERDICT_KINDS, automationNotificationKind, replyFromVerdict } from '../../src/core/automation-reviews.mjs';
 import { runVerdicts } from '../../src/core/pr-post.mjs';
 import { createPrResolver, reviewConflictNote, offerPosted } from '../../src/core/pr-resolve.mjs';
 import { ensureAutomationTemplate, TEMPLATE_FOR_ACTION } from '../../src/core/automation-templates.mjs';
@@ -214,7 +214,7 @@ const automationDeps = {
   planText: automationPlanText,
   issuePictures: (a) => (/^dev\.azure\.com\//i.test(String(a.repo || '')) ? null : automationIssuePictures(a)),
   reviews: runVerdicts,
-  replyVerdict: (id) => replyFromVerdict(readReviewVerdict(id, ['impl', 'impl-review'])),
+  replyVerdict: (id) => replyFromVerdict(readReviewVerdict(id, [...REPLY_VERDICT_KINDS])),
   openDraftPr: (pipelineId) => automationDraftPr(pipelineId),
   workspaceMembers: (id) => automationWorkspaceMembers(id),
   runUrl: () => null,
