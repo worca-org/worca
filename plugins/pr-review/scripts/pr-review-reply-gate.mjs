@@ -26,6 +26,12 @@ export function parseIssue(body) {
   if (sev) {
     const paragraphs = rest.join('\n').trim().split(/\n{2,}/);
     const bold = /^\*\*(.+?)\*\*\s*(.*)$/s.exec(paragraphs[0] ?? '');
+    const lead = /^\*\*(.+)\*\*$/s.exec(paragraphs[0] ?? '');
+    if (lead && (paragraphs[1] ?? '').startsWith('**Detail:** ')) {
+      const text = paragraphs[1].slice('**Detail:** '.length).trim();
+      const first = /^(.+?[.?!])(?=\s|$)/.exec(text);
+      return { severity: sev, title: (first ? first[1] : text).trim(), detail: rest.join('\n').trim(), consequence: lead[1].trim() };
+    }
     const effect = paragraphs.find((p) => p.startsWith('**Effect:**'));
     return { severity: sev, title: (bold ? bold[1] : first).trim(), detail: rest.join('\n').trim(), consequence: effect ? effect.slice('**Effect:**'.length).trim() : '' };
   }

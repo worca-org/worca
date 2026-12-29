@@ -77,9 +77,23 @@ You may lower a severity when the consequence is smaller than the review claims.
 
 The challenge never adds an issue of its own. Something you notice while reading is not reported. Splitting an issue that names two faults is not adding one.
 
+## Consequence
+
+`consequence` is one plain sentence: what goes wrong, for whom, and when. At most 160 characters.
+
+It names no file, function, variable, setting or pattern, holds no code, and uses an everyday word wherever one can replace a special word. A command or a button a person uses may be named.
+
+It says a possible fault as possible ("could"), never larger than the code shows.
+
+`title` and `detail` stay technical and exact.
+
+Good: "A very long file name could make this check hang." Not like this: "The regex in `parseName` backtracks catastrophically on nested quantifiers."
+
+This rule changes nothing about what to raise, keep, drop or merge, or the severity.
+
 ## Limits
 
-At most 20 kept issues, the most severe first. Each kept issue keeps or tightens its `consequence`, keeps its `location` as `path:line` where the review gave a line, and fills `evidence` with what you read.
+At most 20 kept issues, the most severe first. Each kept issue keeps or rewrites its `consequence` so that it follows the Consequence part, keeps its `location` as `path:line` where the review gave a line, and fills `evidence` with what you read.
 
 ## Never
 

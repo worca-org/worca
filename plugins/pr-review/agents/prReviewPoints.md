@@ -34,7 +34,7 @@ Read the whole new head, not only the diff. The diff shows only what changed sin
 
 In doubt, answer `open`.
 
-Each answer has one sentence that names what you read, for example `read lib/a.mjs:40-60 and its caller lib/b.mjs:12; the check is now there`.
+Each answer has at most two sentences. The first says in plain words what it means for people; the second names what you read, for example `read lib/a.mjs:40-60 and its caller lib/b.mjs:12; the check is now there`.
 
 ## Never
 

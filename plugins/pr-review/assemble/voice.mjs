@@ -1,7 +1,8 @@
 import { areaName, cleanText } from './merge.mjs';
 import { lensesOf } from './score.mjs';
 
-export const VOICE_DEFAULT = { version: 1, signature: 'Worca Reviewer', tone: 'warm' };
+export const VOICE_DEFAULT = { version: 1, signature: 'Worca Reviewer', tone: 'warm', humour: true, wording: 'simple', ideas: true };
+export const PLAIN_MAX = 240;
 export const LABELS = { critical: "Let's pause here", major: 'Before we merge', minor: 'An idea', suggestion: 'An idea' };
 export const POINTS_MARK = '<!-- worca:points -->';
 export const PUSH = "Push the fix whenever you're ready.";
@@ -21,10 +22,15 @@ export function validateVoice(obj) {
   const errors = [];
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, errors: ['voice.json: must be a JSON object'] };
   if (obj.version !== 1) errors.push('voice.json: "version" must be 1');
-  for (const k of Object.keys(obj)) if (!['version', 'signature', 'tone'].includes(k)) errors.push(`voice.json: unknown key "${k}"`);
+  for (const k of Object.keys(obj)) if (!['version', 'signature', 'tone', 'humour', 'wording', 'ideas'].includes(k)) errors.push(`voice.json: unknown key "${k}"; the keys are version, signature, tone, humour, wording, ideas`);
   if (obj.signature !== undefined && (typeof obj.signature !== 'string' || obj.signature.length > 60)) errors.push('voice.json: "signature" must be text of at most 60 characters');
   if (obj.tone !== undefined && obj.tone !== 'warm' && obj.tone !== 'plain') errors.push('voice.json: "tone" must be warm or plain');
-  return errors.length ? { ok: false, errors } : { ok: true, value: { signature: obj.signature ?? VOICE_DEFAULT.signature, tone: obj.tone ?? VOICE_DEFAULT.tone } };
+  if (obj.humour !== undefined && typeof obj.humour !== 'boolean') errors.push('voice.json: "humour" must be true or false');
+  if (obj.wording !== undefined && obj.wording !== 'simple' && obj.wording !== 'technical') errors.push('voice.json: "wording" must be simple or technical');
+  if (obj.ideas !== undefined && typeof obj.ideas !== 'boolean') errors.push('voice.json: "ideas" must be true or false');
+  if (errors.length) return { ok: false, errors };
+  const pick = (k) => obj[k] ?? VOICE_DEFAULT[k];
+  return { ok: true, value: { signature: pick('signature'), tone: pick('tone'), humour: pick('humour'), wording: pick('wording'), ideas: pick('ideas') } };
 }
 
 export function oneLine(text, max) {
@@ -60,33 +66,45 @@ export function nextOf(issue) {
 const titleOf = (issue) => sentence(oneLine(plainTitle(issue), 300));
 const areaOf = (issue) => lensesOf(issue).map(areaName).join(' + ');
 
-export function lineComment(issue) {
+export function plainOf(issue) {
+  const raw = String(issue?.consequence ?? '').trim();
+  if (!raw || raw.includes('\n') || Array.from(raw).length > PLAIN_MAX) return '';
+  return sentence(oneLine(raw, PLAIN_MAX));
+}
+
+export function leftOutLine(n) {
+  if (!n) return '';
+  return n === 1 ? "1 small idea was left out, as this project's settings ask." : `${n} small ideas were left out, as this project's settings ask.`;
+}
+
+export function lineComment(issue, { wording = 'simple' } = {}) {
   const cause = oneLine(String(issue.detail ?? '').replace(CONSEQUENCE_TAIL, ''), 400);
-  const effect = sentence(lower(oneLine(issue.consequence, 400)));
-  return [
-    `**${LABELS[issue.severity] ?? LABELS.minor} · ${areaOf(issue)}**`,
-    `**${titleOf(issue)}**${cause ? ` ${cause}` : ''}`,
-    ...(effect ? [`**Effect:** ${effect}`] : []),
-    `**Next step:** ${lower(nextOf(issue))}`,
-    `<!-- pr-review:issue ${issue.id} -->`,
-  ].join('\n\n');
+  const plain = wording === 'simple' ? plainOf(issue) : '';
+  const head = `**${LABELS[issue.severity] ?? LABELS.minor} · ${areaOf(issue)}**`;
+  const next = `**Next step:** ${lower(nextOf(issue))}`;
+  const mark = `<!-- pr-review:issue ${issue.id} -->`;
+  const body = plain
+    ? [`**${plain}**`, `**Detail:** ${titleOf(issue)}${cause ? ` ${cause}` : ''}`]
+    : [`**${titleOf(issue)}**${cause ? ` ${cause}` : ''}`];
+  return [head, ...body, next, mark].join('\n\n');
 }
 
 const quote = (p) => `\`${cleanText(String(p).replace(/[\u0000-\u001f\u007f`]/g, ' ')).slice(0, 80)}\``;
 
-export function pointLine(issue) {
+export function pointLine(issue, { wording = 'simple' } = {}) {
   const label = `**${LABELS[issue.severity] ?? LABELS.minor}:**`;
+  const text = (wording === 'simple' && plainOf(issue)) || titleOf(issue);
   return issue.location
-    ? `${label} ${quote(issue.location)}: ${lower(titleOf(issue))} ${nextOf(issue)}`
-    : `${label} ${titleOf(issue)} ${nextOf(issue)}`;
+    ? `${label} ${quote(issue.location)}: ${lower(text)} ${nextOf(issue)}`
+    : `${label} ${text} ${nextOf(issue)}`;
 }
 
 export function openingOf({ opening, state }) {
   return oneLine(opening, 200) || OPENINGS[state] || OPENINGS.other;
 }
 
-export function lightOf({ light, issues = [], rechecking = false, held = false, tone = 'warm' }) {
-  if (rechecking || held || tone === 'plain') return '';
+export function lightOf({ light, issues = [], rechecking = false, held = false, tone = 'warm', humour = true }) {
+  if (rechecking || held || tone === 'plain' || humour === false) return '';
   if (issues.some((i) => i.severity === 'critical' || lensesOf(i).includes('security'))) return '';
   return oneLine(light, 120);
 }

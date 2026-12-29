@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { cleanText } from './merge.mjs';
 import { SEVERITIES } from './score.mjs';
 import { LIMITS } from '../gate/earlier.mjs';
-import { plainTitle, lower } from './voice.mjs';
+import { plainTitle, plainOf, lower } from './voice.mjs';
 
 const ID = /^[0-9a-f]{12}$/;
 const JUDGED = ['fixed', 'partly', 'open', 'withdrawn'];
@@ -94,10 +94,10 @@ export function capNew(issues, open) {
   return { fresh, dropped };
 }
 
-export function recheckLines(points, { room = Infinity } = {}) {
+export function recheckLines(points, { room = Infinity, wording = 'simple' } = {}) {
   const of = (s) => points.filter((p) => p.status === s);
   const where = (p) => (p.location ? quoted(p.location) : cutTitle(p));
-  const plain = (p) => { const t = cutTitle({ title: plainTitle(p) }); return /[.?!]$/.test(t) ? t : `${t}.`; };
+  const plain = (p) => { const t = cutTitle({ title: (wording === 'simple' && plainOf(p)) || plainTitle(p) }); return /[.?!]$/.test(t) ? t : `${t}.`; };
   const withTitle = (p) => (p.location ? `${quoted(p.location)} — ${lower(plain(p))}` : plain(p));
   const list = (items, f) => (items.length === 0 ? 'none' : items.length === 1 ? f(items[0]) : `\n${items.map((p) => `  - ${f(p)}`).join('\n')}`);
   const row = (label, text) => `- **${label}:**${text.startsWith('\n') ? '' : ' '}${text}`;

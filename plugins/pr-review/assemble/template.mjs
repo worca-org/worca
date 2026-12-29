@@ -50,7 +50,7 @@ export const orderedLenses = (lenses) => {
 
 const MAX_POINT_LINES = 20;
 
-export function renderAreas(lenses, points = []) {
+export function renderAreas(lenses, points = [], { wording = 'simple' } = {}) {
   const keys = orderedLenses(lenses);
   const rank = (p) => ['critical', 'major', 'minor', 'suggestion'].indexOf(p.severity);
   const under = (l) => points.filter((p) => String(p.lens ?? 'core').split('+')[0].trim().toLowerCase() === l).sort((a, b) => rank(a) - rank(b));
@@ -60,7 +60,7 @@ export function renderAreas(lenses, points = []) {
     const mark = mine.some((p) => rank(p) <= 1) ? 'fix' : mine.length ? '!' : 'ok';
     const shown = mine.slice(0, room);
     room -= shown.length;
-    return [`- **[${mark}] ${areaName(l)}**`, ...shown.map((p) => `  - ${pointLine(p)}`)];
+    return [`- **[${mark}] ${areaName(l)}**`, ...shown.map((p) => `  - ${pointLine(p, { wording })}`)];
   });
   const hidden = keys.reduce((n, l) => n + under(l).length, 0) - (MAX_POINT_LINES - room);
   return [...rows, ...(hidden > 0 ? [`- and ${hidden} more on the lines`] : [])].join('\n');

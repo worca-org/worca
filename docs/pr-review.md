@@ -359,19 +359,19 @@ Yours,<br>**Worca Reviewer**
 <sub>Reviewed `cc50a0c`</sub>
 ```
 
-A review with nothing found is a few lines: "Nothing to change. Security, core, tests and design are fine, and all 10 browser checks passed, checked in the pull request's own run." The comment on a line has the label and area, a one-sentence title with at most two sentences on the cause, the effect, and the next step as a question:
+A review with nothing found is a few lines: "Nothing to change. Security, core, tests and design are fine, and all 10 browser checks passed, checked in the pull request's own run." The comment on a line has the label and area, the plain sentence in bold (what goes wrong for people), `**Detail:**` with the title and at most two sentences on the cause, and the next step as a question:
 
 ```markdown
 **Before we merge · Core**
 
-**The Orders table never shows.** `mount` stores the rows in `d[3]` but reads `d[9]`, so it stops before the table is added.
+**Every visitor sees an empty Orders page, without an error message.**
 
-**Effect:** every visitor sees an empty Orders page, without an error message.
+**Detail:** The Orders table never shows. `mount` stores the rows in `d[3]` but reads `d[9]`, so it stops before the table is added.
 
 **Next step:** could you use a working build of the library?
 ```
 
-A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. A missing `opening` gets a plain sentence for the state. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was not checked is always said, in one line starting "Not checked:".
+A point's line in the review and a point in a recheck are named by the plain sentence, and by the title when the sentence is empty or longer than 240 characters. A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. A missing `opening` gets a plain sentence for the state. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was not checked is always said, in one line starting "Not checked:".
 
 Only the issues the challenge kept can be posted. The reviewers' own verdicts are never read. On top of the challenge,
 code rules drop an issue, each with a reason:
@@ -454,7 +454,7 @@ Set these on the assemble node of your own copy of the workflow.
 ### Files on the base branch
 
 `score.json`, `comment.md` and `voice.json` sit next to the gate's criteria in `.worca/pr-review/` on the base branch. `score.json`
-holds the weights, penalties, caps and bands. `voice.json` is `{ "version": 1, "signature": "Worca Reviewer", "tone": "warm" }`: `tone` is `warm` or `plain` (plain leaves out the challenge's `light` line), and the signature is at most 60 characters, cleaned, and empty for no signature lines. Without the file these are the values. The signature stands only under a review and a recheck. A band's `closing` is optional; it has an effect only for a held or not reviewed result, which use the plugin's own sentence. Each file replaces the plugin's default as a whole. A file that is not
+holds the weights, penalties, caps and bands. `voice.json` is `{ "version": 1, "signature": "Worca Reviewer", "tone": "warm", "humour": true, "wording": "simple", "ideas": true }`: `tone` is `warm` or `plain` (plain leaves out the challenge's `light` line), and the signature is at most 60 characters, cleaned, and empty for no signature lines. `humour` is `true` or `false`; `false` drops the light line, within today's limits. `wording` is `simple` or `technical`; `technical` shows the title and the cause without the plain sentence, in the review, the line comments and the recheck. Answers in threads and conflict-fix comments keep their one wording. `ideas` is `true` or `false`; `false` leaves out the `minor` and `suggestion` points from the review and the line comments, with one line saying how many. The score is unchanged, left-out points are not rechecked, and critical and major points are always shown. Without the file, or without a key, these are the values. The signature stands only under a review and a recheck. A band's `closing` is optional; it has an effect only for a held or not reviewed result, which use the plugin's own sentence. Each file replaces the plugin's default as a whole. A file that is not
 valid falls back to the plugin's default, and a warning names the file and the problem in the run's log and in the
 review's Audit section. A missing file means the default, with no warning. Like the gate's criteria, they are read
 from the base branch only: a PR's own copies are ignored.
@@ -1044,7 +1044,7 @@ After the gate, four reviewer agents read the change, each through one lens: `pr
 
 ### Assemble
 
-The script `prReviewAssemble` builds the review from what the challenge kept: it drops what a code rule refuses, scores the rest, renders the comment and writes the verdict Worca posts. Its params are `criteriaDir`, `template`, `requestChanges` and `minSeverity`. A project's own `score.json`, `comment.md` and `voice.json` (the signature and the tone, `warm` or `plain`) live next to the gate's criteria on the base branch. The review is short and warm: one line per point, each point's details on its line in the code, and a verdict with `ownText: true`, so it is posted as written. See [Assemble, score and the comment](#assemble-score-and-the-comment).
+The script `prReviewAssemble` builds the review from what the challenge kept: it drops what a code rule refuses, scores the rest, renders the comment and writes the verdict Worca posts. Its params are `criteriaDir`, `template`, `requestChanges` and `minSeverity`. A project's own `score.json`, `comment.md` and `voice.json` (the signature, the tone, the light line, the wording and the small ideas) live next to the gate's criteria on the base branch. The review is short and warm: one line per point, each point's details on its line in the code, and a verdict with `ownText: true`, so it is posted as written. See [Assemble, score and the comment](#assemble-score-and-the-comment).
 
 ### Reply
 

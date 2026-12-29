@@ -70,6 +70,27 @@ What it reads, runs and writes:
 8. Open a pull request and add the label `worca-review`. You should see the jobs of the workflow `PR review` start and,
    a few minutes later, the review and the check `PR review`.
 
+## What you can change
+
+| What you want to change | Where | Choices | Default |
+| --- | --- | --- | --- |
+| When a review starts | `PR_REVIEW_START`, `PR_REVIEW_LABEL` (see [Settings](#settings)) | `label` or `all`; a label name | `label`, `worca-review` |
+| Rechecks | `PR_REVIEW_RECHECK_LIMIT`, `PR_REVIEW_RECHECK_TOTAL` (see [Settings](#settings)) | a number; `0` turns them off | `5`, `15` |
+| Reviewers | `.worca/pr-review/gate.json`, `reviewers` (see [Project rules](#project-rules)) | which run always, which on file paths | security, core and tests always; design on UI files |
+| Skipped files | `gate.json`, `skip` | `docsOnly`, `paths`, `maxChangedLines` | `true`, none, `5000` |
+| Signature, tone | `voice.json`, `signature`, `tone` | text up to 60; `warm` or `plain` | `Worca Reviewer`, `warm` |
+| Light line | `voice.json`, `humour` | `true`, `false` | `true` |
+| Wording | `voice.json`, `wording` | `simple`, `technical` | `simple` |
+| Small ideas | `voice.json`, `ideas` | `true`, `false` | `true` |
+| Comment layout | `comment.md`, `recheck.md` | the placeholders | the plugin's |
+| Ask for changes or only comment | `PR_REVIEW_COMMENT_ONLY` (see [Settings](#settings)) | `true` | not set |
+| Labels and "ready" | `labels.json`, `sets`, `ready` | roles, score, checks, wait | no labels |
+| Costs | `PR_REVIEW_COST_LIMIT_USD`, `PR_REVIEW_MONTHLY_BUDGET_USD` (see [Settings](#settings)) | an amount in USD | `5`, not set |
+| Replies | `PR_REVIEW_REPLIES` (see [Use](#use)) | `false` turns them off | on |
+| Conflict fixes | `PR_REVIEW_FIX_CONFLICTS` and `fix.json` (see [Use](#use)) | `true` | off |
+
+Not configurable, because they keep you safe: pull requests from forks are not reviewed; only people with write access may ask for a conflict fix; only the commit the fix built and tested is pushed; Worca never merges; the keys never reach the pull request's code.
+
 ## Settings
 
 Repository variables and secrets, set in the repository settings. Only the three marked yes are required; every other setting is optional.
@@ -176,7 +197,7 @@ Without a file the plugin's own default applies. Every file below is optional.
 - `comment.md`: the template of the comment. Example: the lines `### {{score}}/100 · {{band}}`, an empty line, `{{opening}}`, `{{areas}}` and `{{closing}}`. Without it, the plugin's default.
 - `recheck.md`: the template of the comment for a recheck after new commits. Example: the lines `### {{heading}}`, an empty line and `{{points}}`. Without it, the plugin's default.
 - `reply.md`: the template of a reply in a thread. Example: the one line `{{disposition}} {{reply}}`. Without it, the plugin's default.
-- `voice.json`: the signature and the tone. Example: `{ "version": 1, "signature": "Reviewer", "tone": "plain" }`. Without it, the signature is `Worca Reviewer` and the tone `warm`.
+- `voice.json`: the signature, the tone, the light line (`humour`), the wording (`simple` or `technical`) and whether small ideas are shown (`ideas`). Example: `{ "version": 1, "signature": "Reviewer", "tone": "plain", "humour": false, "wording": "technical", "ideas": false }`. Without it, the signature is `Worca Reviewer`, the tone `warm`, `humour` and `ideas` are `true` and the wording `simple`.
 - `labels.json`: state labels. Example: `{ "version": 1, "sets": [ { "id": "all", "others": true, "from": "opened", "labels": { "waiting": "needs-review", "changes": "needs-changes", "ready": "merge-ready", "done": "reviewed" } } ] }`. Without it, no label is set.
 - `evidence.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. Without it, no browser job runs. See [Browser evidence](../../docs/pr-review.md#browser-evidence-ci).
 - `fix.json`: the tests the conflict fix runs. Example: `{ "version": 1, "setup": "npm ci", "test": "npm test", "timeoutMs": 1800000 }`. Without it, the conflict fix does nothing.
