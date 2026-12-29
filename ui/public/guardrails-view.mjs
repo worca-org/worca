@@ -128,6 +128,7 @@ function switchRow(doc, cls, on, label, readOnly = false) {
   const row = h(doc, 'div', 'switch-row');
   const sw = h(doc, 'div', `switch ${cls}${on ? ' on' : ''}${readOnly ? ' disabled' : ''}`);
   sw.setAttribute('role', 'switch');
+  sw.setAttribute('aria-label', label);
   sw.setAttribute('aria-checked', String(!!on));
   if (readOnly) sw.setAttribute('aria-disabled', 'true');
   else sw.tabIndex = 0;

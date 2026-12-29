@@ -31,7 +31,7 @@ function stepperNodeLabel(stepper, id) {
   return id && nodes.some((n) => n && n.id === id) ? nodeLabel(stepper, id) : '';
 }
 
-function needEnd(run, { by = '', finishedAtMs = null, reviewStop = '' } = {}) {
+function needEnd(run, { by = '', finishedAtMs = null, reviewStop = '', why = '' } = {}) {
   const rows = Array.isArray(run && run.steps) ? run.steps : [];
   const failed = ledgerRows(run || {}).filter((x) => x && x.status === 'error').pop();
   const step = failed && failed.nodeId ? stepperNodeLabel(run.stepper, failed.nodeId) : '';
@@ -42,7 +42,7 @@ function needEnd(run, { by = '', finishedAtMs = null, reviewStop = '' } = {}) {
       if (Number.isFinite(t) && t > ms) ms = t;
     }
   }
-  return { step, by, reviewStop, at: ms ? clockTime(ms) : '' };
+  return { step, by, reviewStop, why, at: ms ? clockTime(ms) : '' };
 }
 
 function needAsk(r, pq) {
@@ -114,7 +114,7 @@ export function createNeedsRow({ deps }) {
       return { ...common, status,
         ask: openQuestion(r) ? needAsk(r, r.pendingQuestion) : null,
         pause: NEED_PARKED.has(status) ? needPause(r, status, r.stepper) : null,
-        end: RD_TERMINAL.includes(status) ? needEnd(g, { by: needStopBy(r.lastAction), finishedAtMs: r.finishedAtMs, reviewStop: (r.reviewStop || g.reviewStop || {}).reason || '' }) : null,
+        end: RD_TERMINAL.includes(status) ? needEnd(g, { by: needStopBy(r.lastAction), finishedAtMs: r.finishedAtMs, reviewStop: (r.reviewStop || g.reviewStop || {}).reason || '', why: r.failReason || '' }) : null,
         base: null,
         review: files.length ? { sandbox: execEnvTitle(r.execEnv), files } : null,
         network: nw ? { host: String(nw.host || ''), until: dueTime(nw.until) } : null,
