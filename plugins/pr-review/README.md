@@ -272,7 +272,8 @@ Each line is a message or a check title you can see, what causes it and what to 
 - "Review stopped: the cost limit or an error paused it": the run was paused before it finished. Raise `PR_REVIEW_COST_LIMIT_USD` or read the log, then add the label again.
 - "Not posted: the Worca image and the plugin do not match": move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` to one release.
 - "The review result did not validate": the review left a result that could not be used, so nothing was posted. Add the label again.
-- "No review: the gate skipped this pull request or the run wrote none": the gate skipped it (for example a docs-only change) or the run wrote nothing. See `gate.json`.
+- "No review needed: only documentation changed", "No review needed: only files the project leaves out changed", "No review needed: nothing changed against the base branch" or "No review: the change is too large": the skip rules in `gate.json` decided it. Nothing to do, or change `skip` there.
+- "No review: the run wrote none": read the run's log, then add the label again.
 - "Review not posted: the pull request could not be read": GitHub could not be read at that moment. Re-run only the failed job.
 - "Review not posted": the review could not be posted. The summary gives the reason.
 - "Superseded: the pull request has moved on": a newer commit came, so this review was not posted. The newer commit has its own review.

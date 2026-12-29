@@ -24,6 +24,13 @@ function failedNewOf(pipelineDir, cycle) {
   } catch { return null; }
 }
 
+function skipRuleOf(pipelineDir) {
+  try {
+    const file = join(pipelineDir, 'pr-scan-cycle1.json');
+    return statSync(file).size > MAX_CHECKED_BYTES ? null : JSON.parse(readFileSync(file, 'utf8'))?.skip?.rule ?? null;
+  } catch { return null; }
+}
+
 export function readChecked(pipelineDir, cycle) {
   try {
     if (!pipelineDir || !Number.isInteger(cycle) || cycle < 0) return UNREAD;
@@ -74,7 +81,7 @@ export async function main(argv) {
     verdicts = [];
   }
   writeFileSync(join(out, 'checked.json'), JSON.stringify(readChecked(dirFromLog, lastCycle)));
-  writeFileSync(join(out, 'outcome.json'), JSON.stringify(outcomeOfRun({ exitCode, pipelineDir, verdicts })));
+  writeFileSync(join(out, 'outcome.json'), JSON.stringify(outcomeOfRun({ exitCode, pipelineDir, verdicts, skipRule: skipRuleOf(dirFromLog) })));
   return 0;
 }
 

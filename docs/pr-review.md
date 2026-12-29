@@ -637,7 +637,8 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | GitHub API rate limit reached | neutral | GitHub API rate limit reached |
 | Stopped, paused | neutral | Review stopped: the cost limit or an error paused it |
 | Stopped, failed | neutral | Review not available |
-| No review (gate skip or none written) | neutral | No review: the gate skipped this pull request or the run wrote none |
+| Skipped by the rules in `gate.json` | neutral | No review needed: only documentation changed; No review needed: only files the project leaves out changed; No review needed: nothing changed against the base branch; No review: the change is too large |
+| No review written | neutral | No review: the run wrote none |
 | Verdict, post exit 2 | failure | The review result did not validate |
 | Verdict, post exit 1 | neutral | Review not posted |
 | Verdict posted, `request_changes` | failure | Changes requested |
