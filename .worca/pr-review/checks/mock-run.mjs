@@ -1,45 +1,59 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addProject, finishRun, openBrowser, readEnv, results, waitFor, writeThenClean } from './lib.mjs';
+import { randomBytes } from 'node:crypto';
+import { passFirstVisit } from './first-visit.mjs';
+import { addProject, isStop, readEnv, results, steps, userLib, writeThenClean } from './lib.mjs';
 
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 const env = readEnv();
 const r = results(env.out);
 const dir = mkdtempSync(join(tmpdir(), 'pr-review-mock-run-'));
-let browser = null;
-
-const pageState = (b) => waitFor(async () => b.evaluate("(() => { const el = document.querySelector('.run-state-line[data-state]'); return el ? el.dataset.state + '|' + (el.dataset.text || '') : ''; })()"), 20000);
+let page = null;
+const FINISHED = 'No blocking issues flagged';
 
 try {
+  const { openAsUser } = await userLib();
+  const { step, troubles } = steps(r);
+  const suffix = randomBytes(4).toString('hex');
   const { path, added } = await addProject(env.base, dir, 'mock-run-check');
-  if (added.status !== 200) r.fail('start', 'A run starts', `the project was refused (status ${added.status})`);
+  if (added.status !== 200) r.fail('start', 'Start a run from the New run form', `the project was refused (status ${added.status})`);
   else {
-    const run = await finishRun(env.base, path, 'say hi');
-    if (run.error && !run.runId) r.fail('start', 'A run starts', run.error);
-    else {
-      r.pass('start', 'A run starts');
-      if (run.error?.includes('question')) r.fail('gate', 'The run reaches its question');
-      else if (run.error?.includes('answer')) r.fail('gate', 'The run reaches its question', run.error);
-      else r.pass('gate', 'The run reaches its question');
-      if (!run.state || run.state.status !== 'done') r.fail('done', 'The run finishes', `the run ended as ${run.state?.status ?? 'unfinished'}`);
-      else {
-        r.pass('done', 'The run finishes');
-        browser = await openBrowser(env.chrome, dir);
-        await browser.goto(new URL(`/#running/${run.runId}`, env.base).toString());
-        const first = await pageState(browser);
-        await browser.reload();
-        const second = await pageState(browser);
-        const doneWord = (s) => ['done', 'ready', 'merged'].includes(s?.split('|')[0]);
-        if (!first) r.fail('reload', 'The finished run survives a reload', 'the run page does not show the run');
-        else if (!doneWord(first)) r.fail('reload', 'The finished run survives a reload', `the run page shows "${first}", not a finished run`);
-        else if (!second) r.fail('reload', 'The finished run survives a reload', 'the run page is gone after a reload');
-        else if (!doneWord(second)) r.fail('reload', 'The finished run survives a reload', `after a reload the run page shows "${second}"`);
-        else r.pass('reload', 'The finished run survives a reload');
-      }
+    const projectName = added.json?.projects?.find((p) => p.path === path)?.name;
+    page = await openAsUser({ chrome: env.chrome });
+    try {
+      await step('start', 'Start a run from the New run form', async () => {
+        await page.goto(new URL('/', env.base).toString());
+        await passFirstVisit(page);
+        await page.click('button', /^Runs(:|$)/);
+        await page.click('button', 'New run');
+        await page.choose('Project', projectName);
+        await page.click('textbox', 'Describe the software task to build…');
+        await page.type(`say hi ${suffix}`);
+        await page.click('button', 'Start run');
+        if (!(await page.find('button', 'Accept & run', { timeout: 30000 }))) throw new Error('the run page did not offer "Accept & run" in 30 s');
+      });
+      await step('answer', 'Accept the workflow by clicking', async () => {
+        await page.click('button', 'Accept & run');
+        const until = Date.now() + 30000;
+        while (await page.find('button', 'Accept & run')) {
+          if (Date.now() > until) throw new Error('the button "Accept & run" did nothing: it is still there after 30 s');
+          await sleep(200);
+        }
+      });
+      await step('done', 'The run finishes', () => page.see(FINISHED, { timeout: 60000 }));
+      await step('reload', 'Still finished after a reload', async () => {
+        await page.reload();
+        await passFirstVisit(page);
+        await page.see(FINISHED);
+      });
+    } catch (e) {
+      if (!isStop(e)) throw e;
     }
+    troubles(await page.trouble().catch(() => []));
   }
 } catch (e) {
   r.fail('error', 'The mock run check ran', e.message);
 } finally {
-  writeThenClean(r, () => browser?.close(), () => rmSync(dir, { recursive: true, force: true }));
+  writeThenClean(r, () => page?.close(), () => rmSync(dir, { recursive: true, force: true }));
 }

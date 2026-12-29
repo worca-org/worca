@@ -28,7 +28,7 @@
   "checks": [
     {
       "id": "mock-run",
-      "name": "Mock run end to end",
+      "name": "Start and accept a mock run as a user",
       "when": [
         "src/core/engines/**",
         "src/core/runs/**",
@@ -37,6 +37,7 @@
         "ui/server/run-*.mjs",
         "ui/server/live-runs.mjs",
         "ui/public/runs/**",
+        "ui/public/new-run/**",
         "ui/public/run-page/**",
         "ui/public/history/**",
         "src/core/graph/**",
@@ -51,7 +52,7 @@
     },
     {
       "id": "chat",
-      "name": "Chat thread end to end",
+      "name": "Chat as a user at 1280 and 375 px",
       "when": [
         "src/core/ask/**",
         "src/core/chat/**",
@@ -66,6 +67,27 @@
         "ui/public/chat-*.mjs"
       ],
       "script": ".worca/pr-review/checks/chat.mjs"
+    },
+    {
+      "id": "settings",
+      "name": "Settings change survives a reload",
+      "when": [
+        "ui/public/settings/**",
+        "ui/routes/settings/**",
+        "src/core/settings.mjs",
+        "ui/public/settings-index.mjs"
+      ],
+      "script": ".worca/pr-review/checks/settings.mjs"
+    },
+    {
+      "id": "projects",
+      "name": "Add a project with the keyboard",
+      "when": [
+        "ui/public/projects/**",
+        "ui/routes/projects/**",
+        "ui/public/project-*.mjs"
+      ],
+      "script": ".worca/pr-review/checks/projects.mjs"
     },
     {
       "id": "api-runs",

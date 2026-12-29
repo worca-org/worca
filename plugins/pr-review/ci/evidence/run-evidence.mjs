@@ -1,10 +1,10 @@
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { toolsProblem } from './host.mjs';
 import { findChrome as realFindChrome, launchChrome as realLaunchChrome, connect as realConnect } from './cdp.mjs';
 import { checkNonFunctional, checkPerformance, checkRoute } from './checks.mjs';
@@ -267,6 +267,20 @@ export async function main(argv, deps = {}) {
   };
 
   let userRoot = null;
+  let libDir = null;
+  const makeLib = (dir) => {
+    try {
+      mkdirSync(dir, { recursive: true });
+      chmodSync(dir, 0o755);
+      const here = dirname(fileURLToPath(import.meta.url));
+      for (const name of ['user.mjs', 'cdp.mjs']) {
+        copyFileSync(join(here, name), join(dir, name));
+        chmodSync(join(dir, name), 0o644);
+      }
+      return dir;
+    } catch { return null; }
+  };
+  const libEnv = () => (libDir ? { PR_REVIEW_USER_LIB: join(libDir, 'user.mjs') } : {});
   const roleDir = (role) => join(userRoot, role);
   const env = (extra = {}, role = 'app') => ({ PATH: process.env.PATH ?? '', LANG: process.env.LANG ?? 'C.UTF-8', CI: 'true', HOME: userRoot ? join(roleDir(role), 'home') : home, TMPDIR: userRoot ? join(roleDir(role), 'tmp') : tmp, ...extra });
   const userOf = (role) => (role === 'checks' ? checksUser : appUser);
@@ -404,9 +418,11 @@ export async function main(argv, deps = {}) {
       for (const name of ['home', 'tmp', 'handover']) mkdirSync(join(userRoot, 'app', name));
       for (const name of ['home', 'tmp', 'handover']) mkdirSync(join(userRoot, 'checks', name));
       chmodSync(join(userRoot, 'checks', 'handover'), 0o700);
+      libDir = makeLib(join(userRoot, 'checks', 'lib'));
       await d.handOver(appUser, ['pr', 'home', 'tmp', 'handover'].map((n) => join(userRoot, 'app', n)));
-      await d.handOver(checksUser, ['base', 'home', 'tmp', 'handover'].map((n) => join(userRoot, 'checks', n)).filter((p) => existsSync(p)));
+      await d.handOver(checksUser, ['base', 'lib', 'home', 'tmp', 'handover'].map((n) => join(userRoot, 'checks', n)).filter((p) => existsSync(p)));
     }
+    if (!users) libDir = makeLib(join(tmp, 'lib'));
     const projectDir = userRoot ? join(userRoot, 'app', 'pr') : checkout;
 
     if (config.setup.trim()) {
@@ -540,7 +556,7 @@ export async function main(argv, deps = {}) {
         id: 'cmd-not-run', kind: 'functional', name: 'Project checks',
         run: async () => {
           const file = checksFile();
-          const cmdEnv = env({ PORT: '0', PR_REVIEW_BASE_URL: app.base, PR_REVIEW_CHECKS_OUT: file, CHROME_BIN: chromePath });
+          const cmdEnv = env({ PORT: '0', PR_REVIEW_BASE_URL: app.base, PR_REVIEW_CHECKS_OUT: file, CHROME_BIN: chromePath, ...libEnv() });
           const r = await runCommand(config.functional.command, projectDir, cmdEnv, join(out, 'functional.log'), Math.max(1, realDeadline - Date.now()));
           if (r.timedOut) { timedOut = true; return []; }
           return await commandChecks(file, r.code);
@@ -595,7 +611,7 @@ export async function main(argv, deps = {}) {
       }
       if (baseChanged()) { unit.changed = true; return []; }
       const file = checksFile('checks');
-      const scriptEnv = env({ PORT: '0', PR_REVIEW_BASE_URL: headUrl, PR_REVIEW_CHECKS_OUT: file, CHROME_BIN: chromePath, ...(compareUrl ? { PR_REVIEW_COMPARE_URL: compareUrl } : {}) }, 'checks');
+      const scriptEnv = env({ PORT: '0', PR_REVIEW_BASE_URL: headUrl, PR_REVIEW_CHECKS_OUT: file, CHROME_BIN: chromePath, ...libEnv(), ...(compareUrl ? { PR_REVIEW_COMPARE_URL: compareUrl } : {}) }, 'checks');
       const left = Math.max(1, realDeadline - Date.now());
       const r = await runCommand(`node "${abs}"`, tree.dir, scriptEnv, join(out, `${entry.id}.log`), Math.min(entryMs, left), 'checks');
       if (r.timedOut) {

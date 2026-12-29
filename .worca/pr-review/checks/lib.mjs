@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { launchChrome, connect } from '../../../plugins/pr-review/ci/evidence/cdp.mjs';
+import { pathToFileURL } from 'node:url';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const plain = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n);
@@ -139,33 +139,34 @@ export function shapeDiff(a, b) {
   return { removed, added, changed };
 }
 
-export async function openBrowser(chromeBin, tmp) {
-  const chrome = await launchChrome({ chrome: chromeBin, userDataDir: join(tmp, 'chrome') });
-  let session = null;
-  let send;
+export async function userLib() {
+  const path = process.env.PR_REVIEW_USER_LIB;
+  if (!path) throw new Error('PR_REVIEW_USER_LIB is not set; the job gives it to every check script');
   try {
-    session = await connect(chrome);
-    const { targetId } = await session.send('Target.createTarget', { url: 'about:blank' });
-    const { sessionId } = await session.send('Target.attachToTarget', { targetId, flatten: true });
-    send = (method, params = {}) => session.send(method, params, sessionId);
-    await send('Page.enable');
-    await send('Runtime.enable');
+    return await import(pathToFileURL(path).href);
   } catch (e) {
-    try { session?.close(); } catch {}
-    try { chrome.close(); } catch {}
-    throw e;
+    throw new Error(`the helper at ${path} could not be loaded: ${e.message}`);
   }
-  const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.value;
-  const ready = async () => { await sleep(300); await waitFor(async () => (await evaluate('document.readyState')) === 'complete', 15000); };
+}
+
+class Stop extends Error {}
+
+export const isStop = (e) => e instanceof Stop;
+
+export function steps(r, prefix = '', namePrefix = '') {
   return {
-    evaluate,
-    async goto(url) { await send('Page.navigate', { url }); await ready(); },
-    async reload() { await send('Page.reload'); await ready(); },
-    text: async () => String((await evaluate('document.body ? document.body.innerText : ""')) ?? ''),
-    async has(needle, ms = 15000) { return Boolean(await waitFor(async () => (await this.text()).includes(needle), ms)); },
-    close() {
-      try { session.close(); } catch {}
-      try { chrome.close(); } catch {}
+    async step(id, name, fn) {
+      try {
+        await fn();
+        r.pass(`${prefix}${id}`, `${namePrefix}${name}`);
+      } catch (e) {
+        r.fail(`${prefix}${id}`, `${namePrefix}${name}`, e.message);
+        throw new Stop(e.message);
+      }
+    },
+    troubles(findings) {
+      if (!findings.length) r.pass(`${prefix}trouble-0`, `${namePrefix}Nothing looks wrong at the end`);
+      findings.slice(0, 3).forEach((f, i) => r.fail(`${prefix}trouble-${i + 1}`, `${namePrefix}Something looks wrong (${f.kind})`, f.text));
     },
   };
 }

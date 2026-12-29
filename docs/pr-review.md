@@ -949,6 +949,31 @@ also for a change that touches no interface file. No model decides anything and 
 
 Exactly one of `page` and `script` is set. At most 40 entries.
 
+A `script` entry may act as a user. The helper at `PR_REVIEW_USER_LIB` finds a control by its role and visible name,
+clicks and types with real input events, waits with a time limit and a plain message, and `trouble()` reports at the end
+what a person would notice: an error, something still busy, text cut off at the edge. No model clicks freely: the script
+is fixed and comes from the base branch.
+
+```js
+import { writeFileSync } from 'node:fs';
+const { openAsUser } = await import(`file://${process.env.PR_REVIEW_USER_LIB}`);
+const page = await openAsUser({ chrome: process.env.CHROME_BIN });
+const row = { id: 'chat', kind: 'functional', name: 'Send a message', status: 'pass' };
+try {
+  await page.goto(process.env.PR_REVIEW_BASE_URL);
+  await page.click('textbox', 'Message');
+  await page.type('hello');
+  await page.click('button', 'Send');
+  await page.see('hello');
+  await page.reload();
+  await page.see('hello');
+  const [trouble] = await page.trouble();
+  if (trouble) Object.assign(row, { status: 'fail', detail: trouble.text });
+} catch (e) { Object.assign(row, { status: 'fail', detail: e.message }); }
+writeFileSync(process.env.PR_REVIEW_CHECKS_OUT, JSON.stringify([row]));
+await page.close();
+```
+
 - **Scripts come from the base.** The job checks out `origin/<base>` into its own temp folder and runs the script from
   there, with that folder as its working directory. A pull request that edits its own script is judged by the base's
   script; a script missing on the base is `not-run` with the reason. A script gets the variables of the functional command
@@ -1006,6 +1031,7 @@ and the job reports `invalid-config`.
 | `PR_REVIEW_BASE_URL` | The address of the running app. |
 | `PR_REVIEW_CHECKS_OUT` | The file the command writes its result to: a JSON array of checks. |
 | `CHROME_BIN` | The path of the Chrome the job found. |
+| `PR_REVIEW_USER_LIB` | The address of the user helper, readable by the script's user. |
 
 Each check in the array uses the result format below (`id`, `kind`, `name`, `status`, and the optional fields; the job
 prefixes each id with `cmd-` and drops screenshots). A command that exits non-zero with no failed check, or whose output
