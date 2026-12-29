@@ -461,6 +461,7 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
       changed();
       return next;
     }
+    if (out.unread && event.commentAttempts > 0) return postFailed(event, rule, 'review', out);
     if (out.unread) {
       log(`automations: review on ${event.url}: ${out.error}`);
       const n = (unreadCount.get(event.id) || 0) + 1;

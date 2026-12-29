@@ -1552,6 +1552,7 @@ export function createAutomationEngine(deps = {}) {
     const cost = Number(deps.pipelineCost?.(pipelineId)) || 0;
     if (cost && cost !== event.costUsd) event = upd(event.id, { costUsd: cost });
     if (!['done', 'error', 'stopped', 'failed', 'interrupted'].includes(status)) {
+      if (event.reason === 'post-failed') event = upd(event.id, { reason: null });
       if (cost > rule.limits.maxCostUsd && (LIVE_SET.has(status) || status === 'paused')) {
         try { await deps.stopRun?.(pipelineId, 'cost-cap'); } catch (err) { log(`automations: stop ${pipelineId}: ${err?.message || err}`); }
         return fail(event, rule, 'cost-cap', `${fmtUsd(cost, { round: 'fixed' })} of ${fmtUsd(rule.limits.maxCostUsd, { round: 'fixed' })}`);
