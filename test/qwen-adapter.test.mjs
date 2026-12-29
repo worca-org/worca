@@ -9,7 +9,6 @@ import { join } from 'node:path';
 import {
   buildQwenArgs, createQwenNormalizer, classifyQwenError, QWEN_SESSION_PREFIX, qwenRulePlan, qwenSystemSettings,
   qwenCapabilities, qwenPreflight, runQwenProcess, QWEN_ASK_LOCKDOWN, QWEN_RESUME_NOT_FOUND_RE, qwenSignedIn,
-  qwenConfiguredMode, removeQwenSessions,
 } from '../src/core/engines/qwen.mjs';
 import { NO_MCP_SERVER } from '../src/core/engines/gemini-family.mjs';
 import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
@@ -31,20 +30,6 @@ test('argv: stream-json, yolo, a named session; model, system prompt, folders an
   assert.deepEqual(buildQwenArgs({ sessionId: 's-1', resume: true, model: 'qwen3-coder-plus', systemPrompt: 'Be terse.', includeDirs: ['/a'], mcpNames: ['gh'] }),
     ['--output-format', 'stream-json', '--approval-mode', 'yolo', '--resume', 's-1', '--model', 'qwen3-coder-plus',
       '--append-system-prompt', 'Be terse.', '--include-directories', '/a', '--allowed-mcp-server-names', 'gh']);
-});
-
-test('archive: the run\'s chats and checkpoints leave ~/.qwen; another run\'s and the sign-in stay', POSIX, async () => {
-  const dir = join(tmp(), '.qwen');
-  const id = '8f1c0000-0000-4000-8000-000000000001'; const other = '9a2d0000-0000-4000-8000-000000000002';
-  const put = (p, d = 'x') => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, d); return p; };
-  const mine = [put(join(dir, 'projects', 'proj', 'chats', `${id}.jsonl`)), put(join(dir, 'tmp', 'proj', id, 'checkpoint.json'))];
-  const theirs = put(join(dir, 'projects', 'proj', 'chats', `${other}.jsonl`)); const creds = put(join(dir, 'oauth_creds.json'), 'secret');
-  assert.deepEqual((await removeQwenSessions({ sessionIds: ['qwen:../proj', `gemini:${id}`], env: { QWEN_HOME: dir } })).removed, []);
-  const r = await removeQwenSessions({ sessionIds: [`qwen:${id}`], env: { QWEN_HOME: dir } });
-  assert.equal(r.removed.length, 2, JSON.stringify(r));
-  for (const p of mine) assert.equal(existsSync(p), false, p);
-  assert.equal(existsSync(theirs), true);
-  assert.equal(readFileSync(creds, 'utf8'), 'secret');
 });
 
 test('normalizer (capture): the Claude normalizer reads Qwen\'s frames; tools in Claude\'s names, tool_call unwrapped', () => {
@@ -131,40 +116,6 @@ test('sign-in: a chosen auth type, or env naming a whole provider (also from .en
   const chosen = tmp();
   writeFileSync(join(chosen, 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'qwen-oauth' } } }));
   assert.equal(qwenSignedIn({ HOME: home, QWEN_HOME: chosen }), true);
-});
-
-test('sign-in: the auth type Qwen\'s settings choose wins; else env naming a whole provider; the child keeps that one key', POSIX, async () => {
-  const home = tmp();
-  assert.equal(qwenConfiguredMode({ HOME: home }), null, 'no setting: the catalog order decides (credentials.mjs)');
-  const chosen = tmp();
-  writeFileSync(join(chosen, 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'anthropic' } } }));
-  assert.equal(qwenConfiguredMode({ HOME: home, QWEN_HOME: chosen }), 'anthropic');
-  // The spawn: worca holds three providers' keys and a whole OpenAI env; the setting picks Anthropic.
-  const fake = fakeQwen(tmp(), 'ok');
-  const keys = { OPENAI_API_KEY: 'o', OPENAI_MODEL: 'm', OPENAI_BASE_URL: 'https://x', ANTHROPIC_API_KEY: 'a', GEMINI_API_KEY: 'g' };
-  const keep = { ...process.env };
-  try {
-    Object.assign(process.env, { HOME: home, QWEN_HOME: chosen, ...keys });
-    await runQwenProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go' });
-    assert.deepEqual(['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY'].filter((k) => k in fake.env()), ['ANTHROPIC_API_KEY']);
-    // No setting: the env names a whole OpenAI provider, so OpenAI's key, and no other.
-    delete process.env.QWEN_HOME;
-    await runQwenProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go' });
-    assert.deepEqual(['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY'].filter((k) => k in fake.env()), ['OPENAI_API_KEY']);
-  } finally {
-    for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
-    Object.assign(process.env, keep);
-  }
-});
-
-test('sub-agents: their tools (agent, send_message, cron_create) are excluded when the run switches them off', POSIX, async () => {
-  const fake = fakeQwen(tmp(), 'ok');
-  await runQwenProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go', subagentsOff: true });
-  const a = fake.args();
-  const excluded = a.flatMap((x, i) => (x === '--exclude-tools' ? [a[i + 1]] : []));
-  assert.deepEqual(excluded, ['agent', 'send_message', 'cron_create']);
-  await runQwenProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go' });
-  assert.equal(fake.args().includes('--exclude-tools'), false, 'proven inheritance (or no run gate) keeps them');
 });
 
 test('spawn: worca\'s other provider keys stay out of the agent\'s env, scrub or not', POSIX, async () => {

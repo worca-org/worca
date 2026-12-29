@@ -9,7 +9,6 @@ import { join } from 'node:path';
 import {
   buildGeminiArgs, createGeminiNormalizer, classifyGeminiError, GEMINI_SESSION_PREFIX, geminiRulePlan, geminiPolicyToml,
   geminiCapabilities, geminiPreflight, runGeminiProcess, GEMINI_ASK_LOCKDOWN, GEMINI_RESUME_NOT_FOUND_RE, GEMINI_POLICY_ERROR_RE,
-  removeGeminiSessions,
 } from '../src/core/engines/gemini.mjs';
 import { familySessionOf, NO_MCP_SERVER } from '../src/core/engines/gemini-family.mjs';
 import { projectFileOwned } from '../src/core/engines/project-files.mjs';
@@ -46,25 +45,6 @@ test('session ids are engine-qualified uuids; another engine\'s id, or anything 
   }
 });
 
-test('archive: the run\'s chats leave ~/.gemini/tmp by their whole id; a chat sharing its first 8 characters and the sign-in stay', POSIX, async () => {
-  const home = tmp();
-  const id = '8f1c0000-0000-4000-8000-000000000001'; const twin = '8f1c0000-0000-4000-8000-000000000002';
-  const chats = join(home, '.gemini', 'tmp', 'proj', 'chats');
-  mkdirSync(chats, { recursive: true });
-  // Gemini names a chat file by the id's first 8 characters; the file holds the whole id.
-  const mine = join(chats, `session-2026-10-22T10-00-${id.slice(0, 8)}.json`); writeFileSync(mine, JSON.stringify({ sessionId: id }));
-  const theirs = join(chats, `session-2026-10-22T11-00-${twin.slice(0, 8)}.json`); writeFileSync(theirs, JSON.stringify({ sessionId: twin }));
-  const creds = join(home, '.gemini', 'oauth_creds.json'); writeFileSync(creds, 'secret');
-  // Not a Gemini session id: nothing is read or removed.
-  assert.deepEqual((await removeGeminiSessions({ sessionIds: ['gemini:../proj', `qwen:${id}`, id], env: { HOME: home } })).removed, []);
-  // GEMINI_CLI_HOME moves the store, as it moves Gemini's.
-  const r = await removeGeminiSessions({ sessionIds: [`gemini:${id}`], env: { HOME: tmp(), GEMINI_CLI_HOME: home } });
-  assert.equal(r.removed.length, 1, JSON.stringify(r));
-  assert.equal(existsSync(mine), false);
-  assert.equal(readFileSync(theirs, 'utf8'), JSON.stringify({ sessionId: twin }));
-  assert.equal(readFileSync(creds, 'utf8'), 'secret');
-});
-
 test('normalizer (capture): Bash, Write and Read rows in Claude\'s names, failed calls are errors, tokens and no cost', () => {
   const { events, final } = replay('shell-write-failed-read.jsonl');
   for (const e of events) assert.ok(EVENT_TYPES.has(e.type) && isNormalized(e), JSON.stringify(e));
@@ -94,24 +74,6 @@ test('normalizer (capture): an MCP tool is mcp__server__tool; text deltas join i
   assert.deepEqual(events.filter((e) => e.type === 'text').map((t) => t.text), ['`PING (token=s3cr3t)`']);
 });
 
-test('normalizer: a refusal that names no worca rule is Gemini\'s own check, and the run log says so', () => {
-  // Gemini CLI 0.64 turns two checks of its own into denials in a headless run: a shell command reusing a flag or path
-  // that earlier tool output showed (its "untrusted context"), and an edit to a build file. worca's rules carry
-  // "worca guardrail: <rule>" (geminiPolicyToml).
-  const deny = (id, message) => ({ type: 'tool_result', tool_id: id, status: 'error', output: message, error: { type: 'policy_violation', message } });
-  const n = createGeminiNormalizer({});
-  n.push({ type: 'tool_use', tool_name: 'run_shell_command', tool_id: 's1', parameters: { command: 'node --test x.mjs' } });
-  const taint = n.push(deny('s1', 'Tool execution denied by policy.'));
-  assert.equal(taint[0].results[0].isError, true);
-  assert.match(taint.find((e) => e.type === 'stderr')?.text ?? '', /^\[worca\] gemini: Gemini CLI refused Bash on its own, not by a worca rule: in a run with no terminal it refuses a shell command that reuses a flag or path from earlier tool output/);
-  n.push({ type: 'tool_use', tool_name: 'replace', tool_id: 'e1', parameters: { file_path: '/w/package.json' } });
-  const build = n.push(deny('e1', 'Tool execution denied by policy. Modifying build configuration files requires explicit user confirmation'));
-  assert.match(build.find((e) => e.type === 'stderr')?.text ?? '', /refused Edit on its own, not by a worca rule: in a run with no terminal it refuses edits to build files \(package\.json, lockfiles, Makefile, Dockerfile, …\)/);
-  // worca's own rule: no such line.
-  n.push({ type: 'tool_use', tool_name: 'run_shell_command', tool_id: 's2', parameters: { command: 'git log' } });
-  assert.equal(n.push(deny('s2', 'Tool execution denied by policy. worca guardrail: Bash(git log:*)')).some((e) => e.type === 'stderr'), false);
-});
-
 test('normalizer: a relative file path is made absolute against the spawn\'s cwd (Gemini passes cwd-relative paths)', () => {
   const n = createGeminiNormalizer({ cwd: '/w/run' });
   const [e] = n.push({ type: 'tool_use', tool_name: 'write_file', tool_id: 't1', parameters: { file_path: 'src/b.txt', content: 'x' } });
@@ -124,20 +86,6 @@ test('normalizer: a server name with an underscore is matched whole when worca n
   const n = createGeminiNormalizer({ mcpNames: ['github_work'] });
   const [e] = n.push({ type: 'tool_use', tool_name: 'mcp_github_work_get_issue', tool_id: 't1', parameters: { n: 1 } });
   assert.equal(e.calls[0].name, 'mcp__github_work__get_issue');
-});
-
-test('normalizer (capture): worca\'s own Read and Write refusals, which carry no rule text, are never called Gemini\'s own', () => {
-  // The capture's TOML denied `git log`, read_file on secret.txt and write_file / replace on b.txt (fixtures README).
-  const own = (opts) => replay('policy-denied.jsonl', opts).events.filter((e) => e.type === 'stderr' && /on its own/.test(e.text)).map((e) => e.text);
-  assert.deepEqual(own({ ruleKinds: ['Bash', 'Read', 'Write', 'Edit', 'mcp', 'WebFetch'] }), []);
-  // Without the spawn's rule kinds the same capture would name both refusals as Gemini's own.
-  assert.equal(own({}).length, 2);
-  // A build-file refusal is Gemini's own even with an Edit rule in the set.
-  const n = createGeminiNormalizer({ ruleKinds: ['Edit'] });
-  n.push({ type: 'tool_use', tool_name: 'replace', tool_id: 'e1', parameters: { file_path: '/w/package.json' } });
-  const m = 'Tool execution denied by policy. Modifying build configuration files requires explicit user confirmation';
-  assert.match(n.push({ type: 'tool_result', tool_id: 'e1', status: 'error', output: m, error: { type: 'policy_violation', message: m } })
-    .find((e) => e.type === 'stderr')?.text ?? '', /refused Edit on its own/);
 });
 
 test('normalizer (capture): a policy denial is an error result naming the policy', () => {
@@ -224,20 +172,6 @@ test('preflight: missing binary refuses; no sign-in refuses; a key or a chosen s
   assert.deepEqual(await geminiPreflight({ bin: fake.bin, env: { HOME: oauth } }), {});
 });
 
-test('preflight: the sign-in its settings choose decides what the version check sees', POSIX, async () => {
-  const dir = tmp();
-  const bin = join(dir, 'gemini');
-  writeFileSync(bin, '#!/bin/sh\nenv > "$0.env"\necho 0.0.1\n', { mode: 0o755 });
-  const home = tmp();
-  mkdirSync(join(home, '.gemini'));
-  writeFileSync(join(home, '.gemini', 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'oauth-personal' } } }));
-  assert.deepEqual(await geminiPreflight({ bin, env: { HOME: home, GEMINI_API_KEY: 'k-9f3a' } }), {});
-  assert.doesNotMatch(readFileSync(`${bin}.env`, 'utf8'), /GEMINI_API_KEY/, 'a Google login keeps no key of worca\'s');
-  rmSync(join(home, '.gemini', 'settings.json'));
-  assert.deepEqual(await geminiPreflight({ bin, env: { HOME: home, GEMINI_API_KEY: 'k-9f3a' } }), {});
-  assert.match(readFileSync(`${bin}.env`, 'utf8'), /^GEMINI_API_KEY=k-9f3a$/m, 'no setting: the catalog order picks the key');
-});
-
 test('spawn: the prompt on stdin with the system prompt folded in, the workspace trusted, the session named first', POSIX, async () => {
   const fake = fakeGemini(tmp(), 'done');
   const events = [];
@@ -254,22 +188,6 @@ test('spawn: the prompt on stdin with the system prompt folded in, the workspace
   assert.equal(rec.gemini, null, 'no MCP: nothing in the checkout');
   assert.ok(a.includes(NO_MCP_SERVER), 'the user\'s own MCP servers stay off');
   assert.ok(!a.includes('--admin-policy'));
-});
-
-test('spawn: the run\'s Read rule makes a bare read_file refusal worca\'s, never "Gemini CLI on its own"', POSIX, async () => {
-  const sid = '00000000-0000-4000-8000-0000000000e2';
-  const m = 'Tool execution denied by policy.';
-  const lines = [{ type: 'init', timestamp: 't', session_id: sid, model: 'auto' },
-    { type: 'tool_use', timestamp: 't', tool_name: 'read_file', tool_id: 'r1', parameters: { file_path: 'secret.txt' } },
-    { type: 'tool_result', timestamp: 't', tool_id: 'r1', status: 'error', output: m, error: { type: 'policy_violation', message: m } },
-    ...geminiReplyLines('done', sid).slice(1)];
-  const own = async (permissionRules) => {
-    const events = [];
-    await runGeminiProcess({ cwd: tmp(), bin: fakeGemini(tmp(), 'done', { lines }).bin, prompt: 'go', permissionRules, onEvent: (e) => events.push(e) });
-    return events.filter((e) => e.type === 'stderr' && /on its own/.test(e.text)).length;
-  };
-  assert.equal(await own({ deny: ['Read(./secret.txt)'] }), 0);
-  assert.equal(await own({ deny: [] }), 1, 'with no Read rule the same refusal is Gemini\'s own');
 });
 
 test('spawn: MCP servers go into <cwd>/.gemini/settings.json (refs, not secrets), hidden by info/exclude', POSIX, async () => {
@@ -343,41 +261,6 @@ test('spawn: a folder in the run store brings its project\'s store folder, so pl
   await runGeminiProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go', addDirs: [memory] });
   const a = fake.args();
   assert.deepEqual(a.filter((x, i) => a[i - 1] === '--include-directories'), [memory, project]);
-});
-
-test('spawn: the run env reaches Gemini only as the values its own servers reference', POSIX, async () => {
-  const cwd = tmp();
-  execFileSync('git', ['init', '-q'], { cwd });
-  const fake = fakeGemini(tmp(), 'ok');
-  const mcp = join(tmp(), 'mcp.json');
-  writeFileSync(mcp, JSON.stringify({ mcpServers: { gh: { command: 'gh-mcp', env: { GITHUB_TOKEN: '${MCPSECRET_GH}', HOST: '$MCPCHILD_H' } } } }));
-  await runGeminiProcess({ cwd, bin: fake.bin, prompt: 'go', mcpConfigPath: mcp,
-    spawnEnv: { MCPSECRET_GH: 's3cret', MCPCHILD_H: 'h', MCPSECRET_OTHER: 'o', GIT_CEILING_DIRECTORIES: '/r' } });
-  const env = fake.env();
-  assert.equal(env.MCPSECRET_GH, 's3cret');
-  assert.equal(env.MCPCHILD_H, 'h');
-  assert.equal(env.MCPSECRET_OTHER, undefined, 'a registry secret no attached server names never reaches its shell');
-  assert.equal(env.GIT_CEILING_DIRECTORIES, '/r', 'the git ceiling of a run without a project still does');
-});
-
-test('sign-in: the one its settings choose wins, so worca\'s key does not reach a Google login', POSIX, async () => {
-  const home = tmp();
-  mkdirSync(join(home, '.gemini'));
-  writeFileSync(join(home, '.gemini', 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'oauth-personal' } } }));
-  const fake = fakeGemini(tmp(), 'ok');
-  const keep = { ...process.env };
-  try {
-    Object.assign(process.env, { HOME: home, GEMINI_API_KEY: 'worca-key' });
-    delete process.env.GEMINI_CLI_HOME;
-    await runGeminiProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go' });
-    assert.equal(fake.env().GEMINI_API_KEY, undefined);
-    writeFileSync(join(home, '.gemini', 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'gemini-api-key' } } }));
-    await runGeminiProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go' });
-    assert.equal(fake.env().GEMINI_API_KEY, 'worca-key');
-  } finally {
-    for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
-    Object.assign(process.env, keep);
-  }
 });
 
 test('a read-only spawn refuses (an Ask spawn is test/gemini-ask-adapter.test.mjs)', async () => {

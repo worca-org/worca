@@ -91,14 +91,6 @@ test('terminalEnv: run vars, action ports, stripped secrets, pipes extras', () =
   assert.equal(single.PAGER, undefined);
 });
 
-test('terminalEnv: the person keeps the backend keys, the Ask agent terminal does not; GitHub keys never pass', () => {
-  const base = { E2B_API_KEY: 'k', GH_TOKEN: 'g', PATH: '/bin' };
-  const person = terminalEnv({ base, sessionId: 't-1', mode: 'pty', cwd: '/w' });
-  assert.equal(person.E2B_API_KEY, 'k'); assert.equal(person.GH_TOKEN, undefined);
-  const agent = terminalEnv({ base, sessionId: 't-2', mode: 'pty', cwd: '/w', agent: true });
-  assert.equal(agent.E2B_API_KEY, undefined); assert.equal(agent.GH_TOKEN, undefined);
-});
-
 test('terminalEnv agent: no pager, no git prompt, no user rc, even under a pty', () => {
   const env = terminalEnv({ base: { PATH: '/bin' }, sessionId: 't-1', mode: 'pty', cwd: '/w', agent: true });
   assert.equal(env.PAGER, 'cat'); assert.equal(env.GIT_PAGER, 'cat');

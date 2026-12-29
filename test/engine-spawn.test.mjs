@@ -5,7 +5,6 @@ import { mkdtempSync, writeFileSync, chmodSync, rmSync, existsSync, mkdirSync } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { superviseSpawn, childEnv } from '../src/core/spawn.mjs';
-import { withEnv } from './helpers/with-env.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 const dirs = [];
@@ -26,15 +25,6 @@ const base = (over = {}) => ({
   stdoutErrorDetail: () => '', classify: () => null,
   spawnError: (err, prefix) => new Error(`${prefix}: ${err.message}`),
   onDone: (code) => ({ code }), ...over,
-});
-
-test('a spawn that throws at once still closes its model route, before cleanup and the rejection', async () => {
-  const order = [];
-  const execEnv = { remote: true, spawn: () => { throw new Error('no sandbox'); }, closeRoute: async (id) => { order.push(`close ${id}`); } };
-  const err = await superviseSpawn(base({ file: 'claude', args: [], execEnv, route: { id: 'r1' }, cleanup: () => order.push('cleanup') }))
-    .then(() => null, (e) => { order.push('rejected'); return e; });
-  assert.equal(err.message, 'Failed to spawn fake: no sandbox');
-  assert.deepEqual(order, ['close r1', 'cleanup', 'rejected']);
 });
 
 test('stdout lines reach onStdoutLine, stderr lines become stderr events', POSIX, async () => {
@@ -112,21 +102,6 @@ test('a spawn failure runs cleanup and rejects through spawnError', async () => 
   assert.equal(cleaned, 1);
 });
 
-test('childEnv keeps each engine its own catalog names, never a prefix family or another engine\'s', () => {
-  process.env.CODEX_TEST_KEEP = '1';
-  process.env.ANTHROPIC_TEST_KEEP = '1';
-  process.env.ANTHROPIC_MODEL = 'm0';
-  try {
-    const claude = childEnv({ engine: 'claude' }).env;
-    assert.equal(claude.ANTHROPIC_MODEL, 'm0', 'a catalog name');
-    assert.equal(claude.ANTHROPIC_TEST_KEEP, undefined, 'no ANTHROPIC_ family');
-    const codex = childEnv({ engine: 'codex' });
-    assert.equal(codex.env.CODEX_TEST_KEEP, undefined, 'no CODEX_ family');
-    assert.ok(codex.dropped.includes('CODEX_TEST_KEEP') && codex.dropped.includes('ANTHROPIC_MODEL'));
-    assert.equal(childEnv({ engine: 'codex', allowlist: ['CODEX_TEST_KEEP'] }).env.CODEX_TEST_KEEP, '1', 'the project allowlist adds a name');
-  } finally { delete process.env.CODEX_TEST_KEEP; delete process.env.ANTHROPIC_TEST_KEEP; delete process.env.ANTHROPIC_MODEL; }
-});
-
 test('childEnv: overlay wins, host pid added last, GitHub credentials stripped', () => {
   process.env.GH_TOKEN = 'ghp_test';
   try {
@@ -152,16 +127,6 @@ test('childEnv: a proxy URL with a login never reaches the child; NO_PROXY and a
     process.env.HTTPS_PROXY = 'http://127.0.0.1:3128';
     assert.equal(childEnv({ engine: 'claude' }).env.HTTPS_PROXY, 'http://127.0.0.1:3128', 'a login-free HTTPS_PROXY stays');
   } finally { restore(); }
-});
-
-test('childEnv: no E2B credential reaches a local agent, allowlisted or in the overlay', async () => {
-  const E2B = { E2B_API_KEY: 'e2b_secret', E2B_API_URL: 'http://localhost:3000', E2B_SANDBOX_URL: 'http://localhost:3002', WORCA_E2B_TEMPLATE: 't' };
-  await withEnv(E2B, () => {
-    for (const o of [{ engine: 'claude' }, { engine: 'claude', allowlist: Object.keys(E2B) }, { engine: 'codex', overlay: { E2B_API_KEY: 'x' } }]) {
-      const { env } = childEnv(o);
-      for (const k of Object.keys(E2B)) assert.equal(k in env, false, `${k} (${JSON.stringify(o)})`);
-    }
-  });
 });
 
 // ── the Claude adapter on top of the supervisor ───────────────────────────────

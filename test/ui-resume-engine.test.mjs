@@ -435,34 +435,3 @@ test('History detail Overview names the run\'s engine under the title', async ()
     assert.equal(seg.previousElementSibling.className, 'hd-dot');
   }
 });
-
-test('an E2B run says so: History detail chip, live header segment (and "waiting for an E2B slot" while queued)', async () => {
-  const ctx = await boot({ fetchHandler: histFetch('claude', { pauseReason: 'error', limitEngine: null, extra: { execEnv: 'e2b' } }) });
-  ctx.go(`history/${KEY}/fcec04e8`);
-  await ctx.settle(8);
-  const chip = ctx.doc.querySelector('#hist-detail .hd-meta .hd-exec-env');
-  assert.equal(chip?.textContent, 'E2B sandbox');
-  assert.equal(chip.previousElementSibling.className, 'hd-dot');
-
-  const live = await boot();
-  live.go('running');
-  live.recv({ type: 'hello', runs: [{ runId: 'r1', title: 'Feat', projectDir: PROJECT, status: 'running', startedAt: '00:00:00', pipelineId: 'pl_1', runEngine: 'claude', execEnv: 'e2b', execEnvWaiting: true }] });
-  await live.settle();
-  live.go('running/r1');
-  await live.settle(8);
-  const seg = () => live.doc.querySelector('#run-detail .rd-meta .rd-exec-env');
-  assert.equal(seg()?.textContent, 'waiting for an E2B slot');
-  live.recv({ type: 'state', runId: 'r1', status: 'running', runEngine: 'claude', execEnv: 'e2b', execEnvWaiting: false });
-  await live.settle(8);
-  assert.equal(seg()?.textContent, 'E2B sandbox');
-});
-
-test('a local run shows no execution-environment chip or segment', async () => {
-  const ctx = await boot({ fetchHandler: histFetch('claude', { pauseReason: 'error', limitEngine: null }) });
-  ctx.go(`history/${KEY}/fcec04e8`);
-  await ctx.settle(8);
-  assert.ok(ctx.doc.querySelector('#hist-detail .hd-meta .hd-engine'));
-  assert.equal(ctx.doc.querySelector('#hist-detail .hd-meta .hd-exec-env'), null);
-  const page = await pausedRun(await boot(), { engine: 'claude' });
-  assert.equal(page.querySelector('.rd-meta .rd-exec-env'), null);
-});

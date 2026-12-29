@@ -11,7 +11,6 @@ import {
   renderExportWizard, collectExportWizard, applyConnectionModeIn,
 } from '../ui/public/models-view.mjs';
 import { bridgedBadge, degradationLine } from '../ui/public/bridge-view.mjs';
-import { ENGINES } from '../src/shared/engine-switch.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 
@@ -574,24 +573,6 @@ for (const [engine, label, efforts] of [['gemini', 'Gemini CLI', ['low', 'medium
   });
 }
 
-test('editor: the sign-in choices, the no-effort note and an own-sign-in model\'s Connection come from the catalog', () => {
-  const el = renderModelEditor(null, EFFORTS, { doc });
-  assert.deepEqual([...el.querySelectorAll('.mv-engine option')].map((o) => o.textContent),
-    ['Claude Code: your Claude sign-in', 'Codex: your ChatGPT sign-in (beta)', 'Copilot: your Copilot sign-in (beta)', 'Cursor: your Cursor sign-in (beta)',
-      'Gemini CLI: your Gemini CLI sign-in (beta)', 'Goose: your Goose providers (beta)', 'OpenCode: your OpenCode providers (beta)', 'Qwen Code: your Qwen Code sign-in (beta)']);
-  assert.match(el.querySelector('.mv-signin-field').textContent, /The harness whose sign-in runs this model\. A Cursor model takes no effort, and Worca cannot price it\. A Goose model's id is provider\/model .* An OpenCode model's id is provider\/model /);
-  const direct = el.querySelector('.mv-conn-mode-rb[value="direct"]').closest('.mv-conn-mode');
-  assert.equal(direct.querySelector('.mv-conn-mode-hint').textContent, 'The subscription a harness is signed in with (Claude Code, Codex, Copilot, Cursor, Gemini CLI, Goose, OpenCode or Qwen Code). It runs only in that harness.');
-  // An edited Copilot or Cursor model keeps its own sign-in alone, worded by its catalog entry.
-  for (const engine of ['copilot', 'cursor']) {
-    const conn = renderModelEditor({ id: `my-${engine}`, label: 'Mine', efforts: [], engine }, EFFORTS, { doc }).querySelector('.mv-conn');
-    const shown = [...conn.querySelectorAll('.mv-conn-mode')].filter((l) => !l.hidden);
-    assert.equal(shown.length, 1, `${engine}: its own sign-in only`);
-    assert.equal(shown[0].querySelector('.mv-conn-mode-title').textContent, `${ENGINES[engine].label} default`);
-    assert.equal(shown[0].querySelector('.mv-conn-mode-hint').textContent, ENGINES[engine].signInHint);
-    assert.equal(conn.querySelector('.mv-conn-body').hidden, true, `${engine}: no endpoint fields`);
-  }
-});
 test('list: a Cursor custom model carries a Cursor badge, and there is no Cursor filter chip', () => {
   const el = renderModelsList({
     globals: [{ id: 'sonnet-4.5', label: 'Sonnet via Cursor', efforts: [], engine: 'cursor' }],

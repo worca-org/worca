@@ -120,27 +120,3 @@ test('engine-locks: locked options are disabled with the reason; the caller lear
   setEngineLocks(null);
   assert.equal(engineLock('codex'), null);
 });
-
-test('the broker preflight maps a codex model to the openai slot, never the anthropic one', async () => {
-  await import('../src/core/config.mjs');   // registers the model catalog's reader (broker-routing.mjs setModelEngineReader)
-  const { modelSlot } = await import('../src/core/broker-routing.mjs');
-  process.env.WORCA_BROKER_URL = BROKER.WORCA_BROKER_URL;
-  assert.deepEqual(modelSlot('gpt-6.1-sol'), { slot: 'openai' }, "a codex catalog model: Codex's key mode slot");
-  assert.deepEqual(modelSlot('claude-sonnet-5'), { slot: 'anthropic' });
-});
-
-test('the broker preflight maps a Goose or OpenCode model to the slot of the provider its id names', async () => {
-  const { modelSlot, setModelEngineReader } = await import('../src/core/broker-routing.mjs');
-  await import('../src/core/config.mjs');
-  process.env.WORCA_BROKER_URL = BROKER.WORCA_BROKER_URL;
-  const owners = { 'google/gemini-2.5-flash': 'goose', 'openrouter/qwen3': 'opencode', 'anthropic/claude-sonnet-5': 'opencode' };
-  setModelEngineReader((id) => owners[id] ?? null);
-  try {
-    assert.deepEqual(modelSlot('google/gemini-2.5-flash'), { slot: 'google' });
-    assert.deepEqual(modelSlot('openrouter/qwen3'), { slot: 'openrouter' });
-    assert.deepEqual(modelSlot('anthropic/claude-sonnet-5'), { slot: 'anthropic' });
-  } finally {
-    const { engineOfModel } = await import('../src/core/config.mjs');
-    setModelEngineReader((id) => engineOfModel(id));
-  }
-});

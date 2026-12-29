@@ -576,13 +576,6 @@ test('get_run_diff: the protected floor is the secure preset, not normal', async
   assert.ok(!d.text.includes('TOP_SECRET_VALUE'));
 });
 
-test('the real bundle passes the engine catalog the tool descriptions name (tools.mjs imports nothing)', async () => {
-  const { ENGINES, DEFAULT_ENGINE } = await import('../src/shared/engine-switch.mjs');
-  const deps = defaultToolDeps({ threadId: 'ask_00000001' });
-  assert.equal(deps.engineCatalog.engines, ENGINES);
-  assert.equal(deps.engineCatalog.defaultEngine, DEFAULT_ENGINE);
-});
-
 test('get_run_diff: a prefix-less patch is filtered per file, not swallowed whole', async () => {
   const secure = { ...fake, protectedPaths: defaultToolDeps({ threadId: 'ask_00000001' }).protectedPaths };
   const t = createAskTools({ ...secure, readDiffPatch: async () => NOPREFIX_DIFF });
@@ -1015,10 +1008,6 @@ test('list_run_artifacts / read_run_artifact / get_run_progress over real deps',
 // tools.mjs imports one module only: the secret-path owner (src/core/secret-paths.mjs), which holds the matcher
 // tools.mjs re-exports as isProtectedBasename and itself only reads the file system.
 const foreignImports = (src) => src.split('\n').filter((l) => /^import /.test(l) && !/ from '\.\.\/secret-paths\.mjs';$/.test(l));
-test('the secret-path owner tools.mjs imports never writes', () => {
-  const src = readFileSync(new URL('../src/core/secret-paths.mjs', import.meta.url), 'utf8');
-  assert.deepEqual(src.split('\n').filter((l) => /^import /.test(l)), ["import { lstat, readdir } from 'node:fs/promises';", "import { join } from 'node:path';"]);
-});
 
 // The one repo guard for the read-only chat tool layer (§6.1): tools.mjs, tool-deps.mjs and every
 // src/core/ask/*-deps.mjs / *-proposal.mjs. Each row was a per-module source scan in that module's

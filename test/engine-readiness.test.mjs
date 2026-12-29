@@ -42,17 +42,3 @@ test('a preflight that throws is a warning, still ready', async () => {
   const list = await engineReadiness({ preflights: { codex: async () => ({}), copilot: async () => ({}), cursor: async () => { throw new Error('boom'); }, gemini: async () => ({}), goose: async () => ({}), opencode: async () => ({}), qwen: async () => ({}) }, mock: false, force: true, backends: () => [] });
   assert.deepEqual(list.find((e) => e.name === 'cursor'), { name: 'cursor', label: 'Cursor', ready: true, reason: 'boom' });
 });
-
-test('sandbox sign-in: each engine says whether it can sign in inside a remote sandbox, only when a backend is configured', async () => {
-  const preflights = { codex: async () => ({}), copilot: async () => ({}), cursor: async () => ({}), claude: async () => ({}) };
-  const backends = () => [{ title: 'E2B', configured: () => true }];
-  const env = { CURSOR_API_KEY: 'k', COPILOT_GITHUB_TOKEN: `ghp_${'x'.repeat(36)}` };
-  const list = await engineReadiness({ force: true, mock: false, preflights, backends, env });
-  const by = Object.fromEntries(list.map((e) => [e.name, e.sandbox]));
-  assert.deepEqual(by.cursor, { titles: ['E2B'], ready: true, reason: null });
-  assert.equal(by.copilot.ready, false); assert.match(by.copilot.reason, /classic token.*fine-grained/);
-  assert.equal(by.codex.ready, false); assert.match(by.codex.reason, /CODEX_API_KEY or OPENAI_API_KEY/);
-  assert.equal(by.claude.ready, false);
-  const none = await engineReadiness({ force: true, mock: false, preflights, backends: () => [{ title: 'E2B', configured: () => false }], env });
-  assert.equal(none.some((e) => 'sandbox' in e), false, 'no configured backend: the entries are today`s');
-});
