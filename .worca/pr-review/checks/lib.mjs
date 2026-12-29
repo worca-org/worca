@@ -144,7 +144,7 @@ export async function openBrowser(chromeBin, tmp) {
   let session = null;
   let send;
   try {
-    session = await connect(chrome.wsUrl);
+    session = await connect(chrome);
     const { targetId } = await session.send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await session.send('Target.attachToTarget', { targetId, flatten: true });
     send = (method, params = {}) => session.send(method, params, sessionId);

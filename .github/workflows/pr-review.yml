@@ -215,13 +215,24 @@ jobs:
           CHROME="$(command -v google-chrome || command -v google-chrome-stable || true)"
           echo "CHROME_BIN=$CHROME" >> "$GITHUB_ENV"
 
-      - name: Create the evidence user
+      - name: Create the evidence users
         run: |
-          sudo -n useradd --system --user-group --no-create-home --shell /usr/sbin/nologin pr-review-evidence || echo "PR review: the evidence user could not be created"
+          for u in pr-review-app pr-review-checks; do
+            sudo -n useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$u" || echo "PR review: the user $u could not be created"
+          done
+
+      - name: Close the runner to the new users
+        run: |
+          for d in /opt /usr/share /usr/local /usr/lib/jvm; do
+            if [ -d "$d" ]; then sudo -n chmod -R go-w "$d" || echo "PR review: $d could not be closed"; fi
+          done
+          for f in /etc/cron.deny /etc/at.deny; do
+            printf '%s\n' pr-review-app pr-review-checks | sudo -n tee -a "$f" > /dev/null || echo "PR review: $f could not be written"
+          done
 
       - name: Evidence
         run: |
-          node plugins/pr-review/ci/evidence/run-evidence.mjs --checkout pr --base-ref "$BASE_REF" --head "$HEAD_SHA" --user pr-review-evidence --out "$RUNNER_TEMP/pr-review-evidence"
+          node plugins/pr-review/ci/evidence/run-evidence.mjs --checkout pr --base-ref "$BASE_REF" --head "$HEAD_SHA" --app-user pr-review-app --checks-user pr-review-checks --out "$RUNNER_TEMP/pr-review-evidence"
         env:
           CHROME_BIN: ${{ env.CHROME_BIN }}
 

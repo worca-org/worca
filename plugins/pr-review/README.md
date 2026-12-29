@@ -40,7 +40,8 @@ What it reads, runs and writes:
 - **The app key.** Without an environment, the key of the reviewer app is a repository secret. Anyone who can push a branch can use it in a
   workflow of their own and post as the app. Keep it in an environment instead: see Keep the keys in an environment. Do not let the app's review count as the sign-off a branch requires, and give the app
   no more than the two rights the setup names.
-- **Browser checks.** They run the pull request's code as a separate user without sudo or docker, end all of its
+- **Browser checks.** They run the pull request's code as a separate user, and the base branch's scripts as another, both without sudo or
+  docker. They end all of their
   processes before the result is written, and need a runner with password-less `sudo`, such as GitHub's own Ubuntu runners.
 
 ## Install

@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { toolsProblem } from './host.mjs';
 import { findChrome as realFindChrome, launchChrome as realLaunchChrome, connect as realConnect } from './cdp.mjs';
 import { checkNonFunctional, checkPerformance, checkRoute } from './checks.mjs';
 import { loadEvidenceConfig, MAP_ENTRY_MS, MAP_MAX_RUN, MAP_SCRIPT_CHECKS } from './config.mjs';
@@ -17,6 +18,7 @@ const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
 const HEAD = /^[0-9a-f]{40}$/;
 const LOG_KEEP = 200 * 1024;
 const FLAGS = ['checkout', 'base-ref', 'head', 'out'];
+const USER_FLAGS = ['app-user', 'checks-user'];
 const USER_NAME = /^[a-z_][a-z0-9_-]{0,31}$/;
 const FORBIDDEN_GROUPS = ['sudo', 'admin', 'wheel', 'docker'];
 
@@ -28,23 +30,26 @@ function parseArgs(argv) {
   const a = {};
   for (let i = 0; i < argv.length; i += 2) {
     const k = String(argv[i] ?? '').replace(/^--/, '');
-    if (!(FLAGS.includes(k) || k === 'user') || argv[i + 1] === undefined) return { problem: `unknown or incomplete argument "${String(argv[i]).slice(0, 40)}"` };
+    if (!(FLAGS.includes(k) || USER_FLAGS.includes(k)) || argv[i + 1] === undefined) return { problem: `unknown or incomplete argument "${String(argv[i]).slice(0, 40)}"` };
     a[k] = argv[i + 1];
   }
   for (const k of FLAGS) if (!a[k]) return { problem: `--${k} is required` };
   if (!HEAD.test(a.head)) return { problem: '--head must be a 40-character commit id' };
   if (!REF.test(a['base-ref'])) return { problem: '--base-ref is not a valid branch name' };
-  if (a.user !== undefined && !USER_NAME.test(a.user)) return { problem: '--user is not a valid user name' };
+  for (const k of USER_FLAGS) if (a[k] !== undefined && !USER_NAME.test(a[k])) return { problem: `--${k} is not a valid user name` };
+  if ((a['app-user'] === undefined) !== (a['checks-user'] === undefined)) return { problem: '--app-user and --checks-user go together' };
+  if (a['app-user'] !== undefined && a['app-user'] === a['checks-user']) return { problem: '--app-user and --checks-user must differ' };
   return { args: a };
 }
 
 const sudo = (args) => execFileSync('sudo', ['-n', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
-function realUserReady(user) {
+function realUserReady(user, { other } = {}) {
   try {
     sudo(['-u', user, 'true']);
     const groups = execFileSync('id', ['-Gn', user], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).split(/\s+/);
     if (groups.some((g) => FORBIDDEN_GROUPS.includes(g))) return { ok: false, why: 'the user is in a group that gives it more rights' };
+    if (other && groups.includes(other)) return { ok: false, why: "the user is in the other user's group" };
     return { ok: true };
   } catch (e) { return { ok: false, why: String(e?.message ?? e).slice(0, 200) }; }
 }
@@ -63,6 +68,21 @@ export async function realEndUser(user, run = sudo, wait = sleep) {
 function realKill(pid, signal, user) {
   if (!user) return process.kill(pid, signal);
   return sudo(['-u', user, 'kill', `-${String(signal).replace(/^SIG/, '')}`, '--', String(pid)]);
+}
+
+function sudoBuffer(args, timeout = 5000) {
+  return execFileSync('sudo', ['-n', ...args], { stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 1024 * 1024 });
+}
+
+export async function realReadHandover(user, file, run = sudoBuffer) {
+  let buf;
+  try {
+    buf = run(['-u', user, 'dd', `if=${file}`, 'iflag=nofollow,nonblock', 'bs=65536', 'count=5', 'status=none'], 5000);
+  } catch (e) {
+    return /No such file/.test(String(e?.stderr ?? e?.message ?? '')) ? null : { bad: 'the checks file is a link or could not be opened' };
+  }
+  if (buf.length > EVIDENCE_MAX_BYTES) return { bad: `the checks file is larger than ${EVIDENCE_MAX_BYTES} bytes` };
+  return buf.toString('utf8');
 }
 
 const realHandOver = (user, paths) => { sudo(['chown', '-R', '-h', '-P', `${user}:`, ...paths]); };
@@ -171,6 +191,8 @@ export async function main(argv, deps = {}) {
     endUser: realEndUser,
     removeUserRoot: realRemoveRoot,
     handOver: realHandOver,
+    toolsSafe: ({ chrome }) => { const why = toolsProblem({ chrome }); return why ? { ok: false, why } : { ok: true }; },
+    readHandover: realReadHandover,
     ...deps,
   };
   const parsed = parseArgs(argv);
@@ -178,7 +200,9 @@ export async function main(argv, deps = {}) {
     console.error(`pr-review evidence: ${parsed.problem}`);
     return 2;
   }
-  const { checkout, 'base-ref': baseRef, head, out, user } = parsed.args;
+  const { 'base-ref': baseRef, head, out, 'app-user': appUser, 'checks-user': checksUser } = parsed.args;
+  const checkout = resolve(parsed.args.checkout);
+  const users = Boolean(appUser);
   const criteriaDir = DEFAULT_CRITERIA_DIR;
   mkdirSync(out, { recursive: true });
   const tmp = mkdtempSync(join(tmpdir(), 'pr-review-evidence-'));
@@ -186,8 +210,6 @@ export async function main(argv, deps = {}) {
   mkdirSync(home, { recursive: true });
 
   const groups = [];
-  let chrome = null;
-  let session = null;
   let baseDir = null;
   const shots = [];
   let checks = [];
@@ -195,15 +217,30 @@ export async function main(argv, deps = {}) {
 
   let endedOk = null;
   const endUserOnce = async () => {
-    if (!user) return true;
+    if (!users) return true;
     if (endedOk === null) {
-      try { endedOk = (await d.endUser(user)) === true; } catch { endedOk = false; }
+      let app = false;
+      let checksOk = false;
+      try { app = (await d.endUser(appUser)) === true; } catch {}
+      try { checksOk = (await d.endUser(checksUser)) === true; } catch {}
+      endedOk = app && checksOk;
     }
     return endedOk;
   };
 
+  let session = null;
+  let chrome = null;
+  let browserClosed = false;
+  const closeBrowser = async () => {
+    if (browserClosed) return;
+    browserClosed = true;
+    try { session?.close?.(); } catch {}
+    try { await chrome?.close?.(); } catch {}
+  };
+
   const write = async (status, reason = null, { skipEnd = false } = {}) => {
-    if (user && !skipEnd && !(await endUserOnce())) { status = 'error'; reason = 'user-unavailable'; }
+    await closeBrowser();
+    if (users && !skipEnd && !(await endUserOnce())) { status = 'error'; reason = 'user-unavailable'; }
     const body = { version: EVIDENCE_VERSION, status, ...(reason ? { reason } : {}), head, base: baseRef, checks: [], screenshots: [] };
     body.screenshots = shots.slice(0, MAX_SCREENSHOTS);
     for (const c of checks) if (c?.screenshot && !body.screenshots.includes(c.screenshot)) delete c.screenshot;
@@ -230,18 +267,21 @@ export async function main(argv, deps = {}) {
   };
 
   let userRoot = null;
-  const env = (extra = {}) => ({ PATH: process.env.PATH ?? '', LANG: process.env.LANG ?? 'C.UTF-8', CI: 'true', HOME: userRoot ? join(userRoot, 'home') : home, TMPDIR: userRoot ? join(userRoot, 'tmp') : tmp, ...extra });
+  const roleDir = (role) => join(userRoot, role);
+  const env = (extra = {}, role = 'app') => ({ PATH: process.env.PATH ?? '', LANG: process.env.LANG ?? 'C.UTF-8', CI: 'true', HOME: userRoot ? join(roleDir(role), 'home') : home, TMPDIR: userRoot ? join(roleDir(role), 'tmp') : tmp, ...extra });
+  const userOf = (role) => (role === 'checks' ? checksUser : appUser);
 
-  const spawnProject = (cmd, cwd, childEnv, fd) => (user
-    ? d.spawn('sudo', ['-n', '-u', user, 'env', '-i', ...Object.entries(childEnv).map(([k, v]) => `${k}=${v}`), 'sh', '-c', cmd], { cwd, detached: true, stdio: ['ignore', fd, fd] })
+  const spawnProject = (cmd, cwd, childEnv, fd, role = 'app') => (users
+    ? d.spawn('sudo', ['-n', '-u', userOf(role), 'env', '-i', ...Object.entries(childEnv).map(([k, v]) => `${k}=${v}`), 'sh', '-c', cmd], { cwd, detached: true, stdio: ['ignore', fd, fd] })
     : d.spawn('sh', ['-c', cmd], { cwd, env: childEnv, detached: true, stdio: ['ignore', fd, fd] }));
 
   let checksSeq = 0;
-  const checksFile = () => (userRoot ? join(userRoot, 'handover', `checks-${++checksSeq}.json`) : join(mkdtempSync(join(tmp, 'checks-')), 'checks.json'));
+  const checksFile = (role = 'app') => (userRoot ? join(roleDir(role), 'handover', `checks-${++checksSeq}.json`) : join(mkdtempSync(join(tmp, 'checks-')), 'checks.json'));
 
-  const runCommand = (cmd, cwd, childEnv, logFile, timeoutMs) => new Promise((resolve) => {
+  const runCommand = (cmd, cwd, childEnv, logFile, timeoutMs, role = 'app') => new Promise((resolve) => {
     const fd = openSync(logFile, 'a');
-    const child = spawnProject(cmd, cwd, childEnv, fd);
+    const child = spawnProject(cmd, cwd, childEnv, fd, role);
+    child.user = users ? userOf(role) : undefined;
     groups.push(child);
     let timer;
     let done = false;
@@ -259,14 +299,15 @@ export async function main(argv, deps = {}) {
   });
 
   function stopGroup(child) {
-    try { d.kill(-child.pid, 'SIGKILL', user); } catch {}
+    try { d.kill(-child.pid, 'SIGKILL', child.user); } catch {}
   }
 
-  async function startApp(config, cwd, logName) {
+  async function startApp(config, cwd, logName, role = 'app') {
     const port = await freePort();
     const base = config.url.replace('{port}', String(port));
     const fd = openSync(join(out, logName), 'a');
-    const child = spawnProject(config.start, cwd, env({ PORT: String(port) }), fd);
+    const child = spawnProject(config.start, cwd, env({ PORT: String(port) }, role), fd, role);
+    child.user = users ? userOf(role) : undefined;
     try { closeSync(fd); } catch {}
     groups.push(child);
     let exited = false;
@@ -286,11 +327,30 @@ export async function main(argv, deps = {}) {
     return { reason: exited ? 'start-failed' : 'not-ready' };
   }
 
+  function makeCopy(dir, rev) {
+    const sha = String(d.exec(['rev-parse', '--verify', `${rev}^{commit}`], checkout)).trim();
+    d.exec(['clone', '--local', '--no-hardlinks', '--no-checkout', '--quiet', '-c', 'core.hooksPath=/dev/null', '--', checkout, dir], checkout);
+    d.exec(['-c', 'core.hooksPath=/dev/null', 'fetch', '--quiet', 'origin', '+refs/remotes/origin/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], dir);
+    d.exec(['-c', 'core.hooksPath=/dev/null', 'checkout', '--quiet', '--detach', sha], dir);
+  }
+
   try {
-    if (user) {
-      const ready = await d.userReady(user);
-      if (!ready?.ok) {
-        console.log(`pr-review evidence: the user ${user} cannot be used: ${cleanText(ready?.why, 200)}`);
+    if (users) {
+      for (const [name, other] of [[appUser, checksUser], [checksUser, appUser]]) {
+        const ready = await d.userReady(name, { other });
+        if (!ready?.ok) {
+          console.log(`pr-review evidence: the user ${name} cannot be used: ${cleanText(ready?.why, 200)}`);
+          await write('error', 'user-unavailable', { skipEnd: true });
+          return 0;
+        }
+      }
+    }
+    const chromePath = d.findChrome();
+    if (users) {
+      let tools;
+      try { tools = await d.toolsSafe({ chrome: chromePath }); } catch (e) { tools = { ok: false, why: String(e?.message ?? e) }; }
+      if (!tools?.ok) {
+        console.log(`pr-review evidence: a tool the runner runs can be changed by other users: ${cleanText(tools?.why, 200)}`);
         await write('error', 'user-unavailable', { skipEnd: true });
         return 0;
       }
@@ -314,8 +374,8 @@ export async function main(argv, deps = {}) {
     const ensureBaseTree = () => {
       baseTree ??= (async () => {
         try {
-          const dir = join(userRoot ?? tmp, 'base');
-          d.exec(['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', dir, `origin/${baseRef}`], checkout);
+          const dir = userRoot ? join(userRoot, 'checks', 'base') : join(tmp, 'base');
+          makeCopy(dir, `origin/${baseRef}`);
           baseDir = dir;
           try { baseRecord = recordTree(dir, d.exec(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], dir)); } catch { baseRecord = null; }
           return { dir };
@@ -333,17 +393,21 @@ export async function main(argv, deps = {}) {
     };
     const needsBase = matched.some((e) => e.script) || config.routes.length > 0 || matched.some((e) => e.page)
       || (config.performance.enabled && config.performance.compareBase);
-    if (user) {
-      userRoot = mkdtempSync(join(tmpdir(), 'pr-review-evidence-user-'));
+    if (users) {
+      userRoot = mkdtempSync(join(tmpdir(), 'pr-review-evidence-users-'));
       chmodSync(userRoot, 0o755);
+      for (const role of ['app', 'checks']) { mkdirSync(join(userRoot, role)); chmodSync(join(userRoot, role), 0o755); }
     }
     if (needsBase) await ensureBaseTree();
-    if (user) {
-      d.exec(['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', join(userRoot, 'pr'), 'HEAD'], checkout);
-      for (const name of ['home', 'tmp', 'handover']) mkdirSync(join(userRoot, name));
-      await d.handOver(user, ['pr', 'base', 'home', 'tmp', 'handover'].map((n) => join(userRoot, n)).filter((p) => existsSync(p)));
+    if (users) {
+      makeCopy(join(userRoot, 'app', 'pr'), 'HEAD');
+      for (const name of ['home', 'tmp', 'handover']) mkdirSync(join(userRoot, 'app', name));
+      for (const name of ['home', 'tmp', 'handover']) mkdirSync(join(userRoot, 'checks', name));
+      chmodSync(join(userRoot, 'checks', 'handover'), 0o700);
+      await d.handOver(appUser, ['pr', 'home', 'tmp', 'handover'].map((n) => join(userRoot, 'app', n)));
+      await d.handOver(checksUser, ['base', 'home', 'tmp', 'handover'].map((n) => join(userRoot, 'checks', n)).filter((p) => existsSync(p)));
     }
-    const projectDir = userRoot ? join(userRoot, 'pr') : checkout;
+    const projectDir = userRoot ? join(userRoot, 'app', 'pr') : checkout;
 
     if (config.setup.trim()) {
       const s = await runCommand(config.setup, projectDir, env({ PORT: '0' }), join(out, 'setup.log'), config.timeouts.setupMs);
@@ -353,10 +417,9 @@ export async function main(argv, deps = {}) {
     const app = await startApp(config, projectDir, 'app.log');
     if (!app.base) { await write('error', app.reason); return 0; }
 
-    const chromePath = d.findChrome();
     if (!chromePath) { await write('error', 'browser-missing'); return 0; }
     chrome = await d.launchChrome({ chrome: chromePath, userDataDir: join(tmp, 'chrome') });
-    session = await d.connect(chrome.wsUrl);
+    session = await d.connect(chrome);
 
     const saveShot = (prefix = '', scope = null) => async (name, buf) => {
       const file = `${prefix}${name}`;
@@ -413,11 +476,11 @@ export async function main(argv, deps = {}) {
         if (tree.error) return tree;
         if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         if (config.setup.trim()) {
-          const st = await runCommand(config.setup, tree.dir, env({ PORT: '0' }), join(out, 'base-setup.log'), config.timeouts.setupMs);
+          const st = await runCommand(config.setup, tree.dir, env({ PORT: '0' }, 'checks'), join(out, 'base-setup.log'), config.timeouts.setupMs, 'checks');
           if (st.code !== 0) return { error: 'the base could not be built' };
           if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         }
-        const started = await startApp(config, tree.dir, 'base-app.log');
+        const started = await startApp(config, tree.dir, 'base-app.log', 'checks');
         if (!started.base) return { error: 'the base could not be built' };
         if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         baseAppUrl = started.base;
@@ -480,7 +543,7 @@ export async function main(argv, deps = {}) {
           const cmdEnv = env({ PORT: '0', PR_REVIEW_BASE_URL: app.base, PR_REVIEW_CHECKS_OUT: file, CHROME_BIN: chromePath });
           const r = await runCommand(config.functional.command, projectDir, cmdEnv, join(out, 'functional.log'), Math.max(1, realDeadline - Date.now()));
           if (r.timedOut) { timedOut = true; return []; }
-          return commandChecks(file, r.code);
+          return await commandChecks(file, r.code);
         },
       });
     }
@@ -531,16 +594,16 @@ export async function main(argv, deps = {}) {
         compareUrl = b.base;
       }
       if (baseChanged()) { unit.changed = true; return []; }
-      const file = checksFile();
-      const scriptEnv = env({ PORT: '0', PR_REVIEW_BASE_URL: headUrl, PR_REVIEW_CHECKS_OUT: file, CHROME_BIN: chromePath, ...(compareUrl ? { PR_REVIEW_COMPARE_URL: compareUrl } : {}) });
+      const file = checksFile('checks');
+      const scriptEnv = env({ PORT: '0', PR_REVIEW_BASE_URL: headUrl, PR_REVIEW_CHECKS_OUT: file, CHROME_BIN: chromePath, ...(compareUrl ? { PR_REVIEW_COMPARE_URL: compareUrl } : {}) }, 'checks');
       const left = Math.max(1, realDeadline - Date.now());
-      const r = await runCommand(`node "${abs}"`, tree.dir, scriptEnv, join(out, `${entry.id}.log`), Math.min(entryMs, left));
+      const r = await runCommand(`node "${abs}"`, tree.dir, scriptEnv, join(out, `${entry.id}.log`), Math.min(entryMs, left), 'checks');
       if (r.timedOut) {
         if (entryMs < left) return [notRun(u, `it ran out of its ${Math.round(entryMs / 1000)} s`)];
         timedOut = true;
         return null;
       }
-      return commandChecks(file, r.code, { prefix: entry.id, max: MAP_SCRIPT_CHECKS, name: entry.name, silentIsNotRun: true });
+      return await commandChecks(file, r.code, { prefix: entry.id, max: MAP_SCRIPT_CHECKS, name: entry.name, silentIsNotRun: true, role: 'checks' });
     }
 
     if (config.nonfunctional.enabled) {
@@ -576,9 +639,9 @@ export async function main(argv, deps = {}) {
       return text ? { ...rest, detail: text } : rest;
     }
 
-    function commandChecks(file, code, { prefix = 'cmd', max = MAX_CHECKS - 40, name = 'Project checks', silentIsNotRun = false } = {}) {
+    async function commandChecks(file, code, { prefix = 'cmd', max = MAX_CHECKS - 40, name = 'Project checks', silentIsNotRun = false, role = 'app' } = {}) {
       const silent = (detail) => [{ id: `${prefix}-exit`, kind: 'functional', name, status: 'not-run', detail }];
-      const text = readChecksFile(file);
+      const text = role === 'checks' && users ? await d.readHandover(checksUser, file) : readChecksFile(file);
       if (text !== null && typeof text === 'object') return [{ id: `${prefix}-invalid`, kind: 'functional', name, status: 'fail', detail: cleanText(`invalid check output: ${text.bad}`, 400) }];
       if (text === null) {
         if (code === 0 && silentIsNotRun) return silent('the script exited 0 and wrote no checks');
@@ -642,14 +705,12 @@ export async function main(argv, deps = {}) {
     try { await write('error', 'command-failed'); } catch {}
     return 0;
   } finally {
-    try { session?.close?.(); } catch {}
-    try { chrome?.close?.(); } catch {}
+    await closeBrowser();
     for (const g of groups) stopGroup(g);
     if (userRoot) {
       await endUserOnce();
       try { await d.removeUserRoot(userRoot); } catch {}
-      try { d.exec(['-c', 'safe.directory=*', '-c', 'core.hooksPath=/dev/null', 'worktree', 'prune'], checkout); } catch {}
-    } else if (baseDir) { try { d.exec(['worktree', 'remove', '--force', baseDir], checkout); } catch {} }
+    }
     try { rmSync(tmp, { recursive: true, force: true }); } catch {}
   }
 }

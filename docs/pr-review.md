@@ -830,15 +830,27 @@ and no comment line.
 - It holds no secret: no model key and no write token.
 - Its read token is not persisted in the checkout.
 - It uses no cache, so nothing the PR wrote can reach a later run.
-- The PR's code runs as a separate system user, `pr-review-evidence`, made for the job. It has no sudo and is in no
-  `docker` group. When the user cannot be made or used, no PR code runs and the result is `error` with the reason
-  `user-unavailable`.
+- The job makes two system users. `pr-review-app` runs the PR's code: its setup, its app and its own command.
+  `pr-review-checks` runs the base branch's scripts and the base copy's app. Neither has sudo, and neither is in a
+  `docker` group or in the other's group. When a user cannot be made or used, no PR code runs and the result is `error`
+  with the reason `user-unavailable`.
+- The folder the base branch's scripts write their results to belongs to `pr-review-checks` with mode 700, so the app
+  cannot write or read it. The runner reads a result through `sudo` as that user.
+- A workflow step closes the runner to the two users: it removes group and other write rights under `/opt`,
+  `/usr/share`, `/usr/local` and `/usr/lib/jvm`, and denies both users `cron` and `at`.
+- Before any PR code runs, the runner checks the tools it needs: node, git, sudo, Chrome, the folders above them and
+  every folder on `PATH`. None may belong to another user or be writable for others. A sticky folder above a tool is fine.
+  Otherwise the result is `error` with `user-unavailable`.
+- Each copy is a clone of the checkout: detached, with hooks off, and the checkout as its only remote. `git` works in it,
+  and the base branch is there as `origin/main` and the like.
+- Chrome talks to the runner over a pipe and opens no port. It is closed before the result is written.
 - The PR's code runs in a scrubbed environment (`env -i`): only `PATH`, `LANG`, `CI`, a private `HOME` and `TMPDIR`, and the
   variables the step passes by name (`PORT`, and for the project's own command the three below).
-- The folder the output goes to, the scripts and `evidence.json` belong to the runner user. The separate user cannot
-  write them. The PR's code runs in a copy that the separate user owns.
-- The logs of the PR's commands go through file descriptors the runner opens, so the separate user never opens them.
-- Every process of the separate user is ended before the result is written.
+- The folder the output goes to, the scripts and `evidence.json` belong to the runner user. The two users cannot
+  write them. The PR's code runs in a copy that `pr-review-app` owns, and the base branch's scripts in one that
+  `pr-review-checks` owns.
+- The logs of the PR's commands go through file descriptors the runner opens, so the two users never open them.
+- Every process of the two users is ended before the result is written.
 - The one file the project's command writes (`PR_REVIEW_CHECKS_OUT`) is copied by the runner as a regular file only:
   a link, a pipe or a file over 256 KiB is refused and becomes a failed check.
 - It reaches only a server on `127.0.0.1` or `localhost`.
@@ -960,7 +972,7 @@ Exactly one of `page` and `script` is set. At most 40 entries.
   that the diff shows as binary is left out unless its extension is a picture, font, audio, video or PDF; it adds a
   security question and is listed in `diffCut.binary`. The comment names it in its own sentence. The review then reads as
   not fully checked.
-- **Scope.** The app and the scripts run as a separate user who cannot write the result file. The app still decides what its own pages show, and it shares that user with the scripts, so a pass is the pull request's own word, not a proof against a hostile change.
+- **Scope.** The base branch's scripts run as a separate user who cannot write the result of the app under test: `pr-review-checks`, which the app (`pr-review-app`) cannot write to, so the app cannot write a script's result. The app still decides what its own pages show. The result of the project's own command comes from `pr-review-app`, so it is the pull request's own word, not a proof against a hostile change.
 
 The map is read from the base branch, like the other criteria, and an invalid map is not used: the gate records a warning
 and the job reports `invalid-config`.
@@ -986,7 +998,7 @@ is not a valid list of checks, adds one failed functional check, "Project checks
 | Field | Values |
 | --- | --- |
 | `status` | `passed`, `failed`, `not-needed`, `not-configured`, `error` |
-| `reason` | only with `error`: `setup-failed`, `start-failed`, `not-ready`, `browser-missing`, `timeout`, `invalid-config`, `command-failed`, `no-pass` (no check passed), `user-unavailable` (the separate user could not be made or used) |
+| `reason` | only with `error`: `setup-failed`, `start-failed`, `not-ready`, `browser-missing`, `timeout`, `invalid-config`, `command-failed`, `no-pass` (no check passed), `user-unavailable` (a separate user could not be made or used, or a tool the runner runs can be changed by others) |
 | `head` | the 40-character commit the evidence is for; evidence for another commit is refused |
 | `checks[].kind` | `functional`, `nonfunctional`, `performance` |
 | `checks[].status` | `pass`, `fail`, `warn`, `not-run` |
