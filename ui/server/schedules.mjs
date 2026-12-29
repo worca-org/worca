@@ -7,7 +7,7 @@ import { readPipelineForResume } from '../../src/core/runs/run-ownership.mjs';
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
 import { readPromptFile } from '../../src/core/runs/run-create.mjs';
 import { appendAuditById } from '../../src/core/runs/run-record.mjs';
-import { ResumeError, projectDirForKey } from '../../src/core/run-resume.mjs';
+import { ResumeError, goneTextOfPoint, projectDirForKey } from '../../src/core/run-resume.mjs';
 import { workModeOfRow } from '../../src/core/project-kind.mjs';
 import { gitAvailable, GIT_MISSING } from '../../src/core/git-available.mjs';
 import { resumeAfterUsageLimit, scheduleDefaults, runLimits } from '../../src/core/settings.mjs';
@@ -17,7 +17,9 @@ import { findCard as askFindCard } from '../../src/core/ask/store.mjs';
 import { resolveIdentity, isSharedIdentity, byActor } from '../../src/core/identity.mjs';
 import { defaultGuardrailSetId } from '../../src/core/guardrail-store.mjs';
 import { followSeriesCard } from '../../src/core/ask/schedule-card.mjs';
-import { V1_RUN_RETIRED } from '../../src/core/db.mjs';
+import { V1_RUN_RETIRED, getDb } from '../../src/core/db.mjs';
+import { startedWorkflowId } from '../../src/core/memory/gone-step.mjs';
+import { ensureWeeklyScan } from '../../src/core/memory/hindsight.mjs';
 import { isValidSourceRef, branchWithSuffix } from '../../src/core/worktree.mjs';
 import { prAutoFinisher } from '../../src/core/pr-auto-finish.mjs';
 import { readWorkspace } from '../../src/core/workspaces.mjs';
@@ -41,6 +43,9 @@ import {
 } from '../../src/shared/schedule/recurrence.mjs';
 import { REASON } from '../../src/core/failure-policy.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
+import { HINDSIGHT_NAME, HINDSIGHT_WORKFLOW_ID, SCAN_WORDS, isScanSize } from '../../src/shared/hindsight.mjs';
+import { ENDED_SET } from '../../src/shared/run-status.mjs';
+import { capabilitiesOf } from '../../src/shared/workflow-capabilities.mjs';
 
 export function createSchedules(ctx) {
 const TRANSIENT_SOURCE_KINDS = new Set(['network', 'rate-limit', 'timeout']);
@@ -117,6 +122,8 @@ async function validateResumeTarget(pipelineId) {
   }
   if (!saved.resumePoint) return { ok: false, status: 400, body: { error: 'run has no resume point' } };
   if (saved.resumePoint.version !== 2) return { ok: false, status: 409, body: { code: 'ENGINE_RETIRED', error: V1_RUN_RETIRED } };
+  const goneText = goneTextOfPoint(saved.resumePoint);
+  if (goneText) return { ok: false, status: 400, body: { error: goneText } };
   if (saved.row.archived_at) return { ok: false, status: 409, body: { error: 'run is archived' } };
   const reason = saved.resumePoint.pauseReason || null;
   if (TEAM_CAP_PAUSE_REASONS.has(reason)) {
@@ -285,6 +292,8 @@ async function branchProblem(dir, branch, where = '') {
   catch (err) { return { ok: false, error: errText(err), transient: true }; }
 }
 
+const EMPTY_SCANS = new Set(['NOTHING_NEW', 'NO_RUNS']);
+
 async function fireTicket(ticket) {
   const resumePipelineId = resumeTargetOf(ticket);
   if (resumePipelineId) return fireResumeTicket(ticket, resumePipelineId);
@@ -348,17 +357,21 @@ async function fireTicket(ticket) {
     body.featureBranch = branchWithSuffix(body.featureBranch.trim(), stamp);
   }
   const { by: runNowBy = null, source: runNowBySource = null } = RUN_NOW_BY.get(ticket.id) || {}; RUN_NOW_BY.delete(ticket.id);
-  const tagCheck = await applyTagRules({
-    projectDir: ticket.workspaceId ? null : (body.projectDir || ticket.projectDir || null),
-    workspaceId: ticket.workspaceId || null,
-    tags: Array.isArray(body.tags) ? body.tags : [],
-    person: runNowBy || (body.internal && body.internal.startedBy) || null,
-  });
-  if (tagCheck.error) return { ok: false, skip: true, error: tagCheck.error };
-  if (tagCheck.enforced) body.tags = tagCheck.tags;
+  if (!capabilitiesOf(body.workflowId).scansRuns) {
+    const tagCheck = await applyTagRules({
+      projectDir: ticket.workspaceId ? null : (body.projectDir || ticket.projectDir || null),
+      workspaceId: ticket.workspaceId || null,
+      tags: Array.isArray(body.tags) ? body.tags : [],
+      person: runNowBy || (body.internal && body.internal.startedBy) || null,
+    });
+    if (tagCheck.error) return { ok: false, skip: true, error: tagCheck.error };
+    if (tagCheck.enforced) body.tags = tagCheck.tags;
+  }
   const out = await ctx.invokeStartRun(body, { ticket, ...(runNowBy ? { runNowBy, ...(runNowBySource ? { runNowBySource } : {}) } : {}) });
   if (out.status === 200 && out.body && out.body.runId) return { ok: true };
   const error = (out.body && out.body.error) || `the run could not be started (HTTP ${out.status})`;
+  if (EMPTY_SCANS.has(out.body?.code)) return { ok: false, skip: true, quiet: true, error };
+  if (out.body?.code === 'SCAN_RUNNING') return { ok: false, skip: true, error };
   return { ok: false, error, transient: out.status >= 500 };
 }
 
@@ -368,12 +381,30 @@ function liveProbe({ id, pipelineId }) {
   return (!!e && !ctx.SETTLED_RUN.has(String(e.status || ''))) || (!!pid && ctx.isFinishingRun(pid));
 }
 
+function makeWeeklyScan(projectKey, from) {
+  try {
+    if (ensureWeeklyScan(projectKey, from)) ctx.emitChanged('schedules-changed', 'created');
+  } catch (err) { console.error(`[worca-ui] could not schedule Hindsight for ${projectKey}: ${errText(err)}`); }
+}
+
+function makeWeeklyScansAfterDefragment(projects) {
+  for (const { key, createdBy, startedBy, startedBySource } of projects) {
+    makeWeeklyScan(key, { startedBy: startedBy ?? createdBy, startedBySource, evenIfFew: true });
+  }
+}
+
+function makeWeeklyScanAfter(orch, { status, startedBy, startedBySource } = {}) {
+  if (orch.isWorkspace || orch.opts?.workflowTest || !ENDED_SET.has(status)) return;
+  makeWeeklyScan(orch.members?.[0]?.projectKey, { startedBy, startedBySource });
+}
+
 const ranMergeBack = (st) => !!st && [st.branch, ...Object.values(st.branches || {})].some((b) => b && b.mergeBack);
 function afterRunSettled(orch) {
   let card;
   ctx.kickAutomations();
   try {
     const st = orch.getState?.();
+    makeWeeklyScanAfter(orch, st);
     card = Promise.resolve().then(() => prAutoFinisher()?.afterSettled(st)).catch((err) => console.error(`[worca-ui] PR when done failed: ${err?.message || err}`));
     if (ranMergeBack(st)) ctx.emitChanged('pipelines-changed', 'updated');
     if (ranMergeBack(st) || (st?.id && dependentsOfRun({ pipelineId: st.id }).length)) setTimeout(() => { void schedulerTick(); }, 0);
@@ -474,7 +505,17 @@ function withAfter(t) {
   return { ...t, after: { ...t.after, title: p.title || null, status: p.status || null, pipelineId: p.pipelineId || null, ...(p.runningSince != null ? { runningSince: p.runningSince } : {}) } };
 }
 
-async function scheduleVerb(verb, id, body = {}, { by = null, bySource = null } = {}) {
+async function scheduleVerb(...args) {
+  try { return await runScheduleVerb(...args); }
+  catch (err) {
+    if (err?.code !== 'GONE_STEP') throw err;
+    return { status: 409, body: { error: err.message, code: err.code } };
+  }
+}
+
+const ONLY_HINDSIGHT = `Only a schedule of ${HINDSIGHT_NAME} has a number of runs to scan.`;
+
+async function runScheduleVerb(verb, id, body = {}, { by = null, bySource = null } = {}) {
   const found = findScheduleItem(id);
   const out = (status, payload) => ({ status, body: payload });
   if (!found) return out(404, { error: 'schedule not found' });
@@ -482,6 +523,7 @@ async function scheduleVerb(verb, id, body = {}, { by = null, bySource = null } 
   if (verb === 'patch') {
     try {
       if (found.kind === 'once') {
+        if (body.scanRuns !== undefined) return out(400, { error: ONLY_HINDSIGHT });
         const patch = {};
         if (body.scheduledFor != null) {
           const at = checkRunAt(body.scheduledFor, 'scheduledFor');
@@ -535,6 +577,12 @@ async function scheduleVerb(verb, id, body = {}, { by = null, bySource = null } 
       for (const [k, check] of [['maxFailures', checkMaxFailures], ['graceMin', checkGraceMin]]) {
         const v = patch[k] !== undefined ? check(patch[k], k) : { ok: true };
         if (!v.ok) return out(400, { error: v.error });
+      }
+      if (body.scanRuns !== undefined) {
+        const { request, presetId } = getSchedule(found.item.id, { withRequest: true });
+        if (startedWorkflowId(getDb(), { request, presetId }) !== HINDSIGHT_WORKFLOW_ID) return out(400, { error: ONLY_HINDSIGHT });
+        if (!isScanSize(body.scanRuns)) return out(400, { error: SCAN_WORDS.BAD_SIZE });
+        patch.request = { ...request, scanRuns: body.scanRuns };
       }
       const s = updateSchedule(found.item.id, patch, { by: by || undefined });
       if (s && s.askThreadId && s.askCardId && patch.rule) {
@@ -597,7 +645,7 @@ function notifReader(req) {
 
 return {
   SCHEDULER_TICK_MS, parseScheduleRequest, resumeTargetOf, validateResumeTarget, scheduleRequest, releaseAskCard, cancelScheduledResumes,
-  maybeScheduleLimitResume, fireResumeTicket, fireTicket, liveProbe, afterRunSettled, get _schedulerLastTickAt() { return _schedulerLastTickAt; },
+  maybeScheduleLimitResume, fireResumeTicket, fireTicket, liveProbe, afterRunSettled, makeWeeklyScansAfterDefragment, get _schedulerLastTickAt() { return _schedulerLastTickAt; },
   schedulerTick, sweepRunRetention, scheduleRunRetention, get _schedulerTimer() { return _schedulerTimer; }, startScheduler, findScheduleItem,
   withAfter, scheduleVerb, notifReader,
 };

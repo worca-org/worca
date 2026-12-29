@@ -24,5 +24,5 @@ export const PATCHABLE_CARD_TYPES = new Set([
   ...PROPOSAL_CARD_TYPES,
   'receipt', 'run-stop', 'pull-request', 'changes', 'sequence-stop', 'scope-switch', 'command', 'question', 'run-question',
   'workflow', 'canvas-edit', 'workflow-build', 'agent-draft', 'script-draft',
-  'design-round', 'design-questions', 'design-sound', 'design-gate',
+  'design-round', 'design-questions', 'design-sound', 'design-gate', 'memory',
 ]);

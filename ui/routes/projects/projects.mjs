@@ -1,7 +1,6 @@
 import { CloneError } from '../../../src/core/clone-project.mjs';
 import { checkInside } from '../../../src/core/fs-scope.mjs';
 import { gitState } from '../../../src/core/git-available.mjs';
-import { detectTeamMemory, teamMemoryAvailability } from '../../../src/core/memory-team.mjs';
 import { discoverProject } from '../../../src/core/metrics/sync.mjs';
 import { discoverPolicy } from '../../../src/core/policy/sync.mjs';
 import { PROJECT_ADD_STATUS, ProjectAddError, addProjectFolder, createProject, makeGitProject, probeFolder } from '../../../src/core/project-create.mjs';
@@ -74,8 +73,7 @@ async function projectsForApi(list) {
     const otherSide = p.exists ? linkedFolderSide(p.path, side) : null;
     return { ...p, workMode: effectiveWorkMode(p.vcs, available), displayPath: displayPath(p.path), ownedFolder: ownsProjectFolder(p),
       ...(otherSide ? { otherSide } : {}),
-      ...(made ? { nestedRepo: { repoRoot: made.repoRoot, hint: worcaNestedRepoHint(p.path, made) } } : {}),
-      ...(teamMemoryAvailability(p.key).offer ? { teamMemoryOffer: true } : {}) };
+      ...(made ? { nestedRepo: { repoRoot: made.repoRoot, hint: worcaNestedRepoHint(p.path, made) } } : {}) };
   });
 }
 
@@ -114,7 +112,6 @@ app.post('/api/projects', async (req, res) => {
     // Why: Without a catch here a rejected check would end the server.
     discoverPolicy(normalizeProjectPath(body.path), { force: true }).catch(() => {});
     void evaluateAddedProject(normalizeProjectPath(body.path));
-    ctx.detectTeamMemorySoon(normalizeProjectPath(body.path));
     res.json({ projects: await projectsForApi(projects) });
   } catch (err) {
     if (err?.code === 'NESTED_IN_REPO') return res.status(400).json({ error: err.message, code: err.code, partOf: err.partOf, repoRoot: err.repoRoot });
@@ -144,7 +141,6 @@ app.post('/api/projects/bulk', async (req, res) => {
         await evaluateAddedProject(p);
       }
     })();
-    void (async () => { for (const p of addedPaths) await detectTeamMemory(p); })();
   }
   res.json({ projects: await projectsForApi(projects), results });
 });

@@ -67,7 +67,6 @@ test('layer order: project > user > team default > built-in, per key', () => {
 });
 
 const at = (path, value) => path.split('.').reduceRight((inner, key) => ({ [key]: inner }), value);
-const memory = (pick) => (scope) => pick(settings.memoryCaps(scope));
 const LEVELS = [
   { id: 'pipelineCostLimitUsd', a: 5, b: 50, unset: null, reads: { limit: settings.pipelineCostLimitUsd, budget: (scope) => budgetStatus(new Date(), { scope }).pipelineLimitUsd,
     gate: async (scope) => (await teamCapsForTarget({ projectDir: scope })).pipeline.cap } },
@@ -84,12 +83,6 @@ const LEVELS = [
   { id: 'secretPathsUnmask', a: ['.env.example'], b: ['.env.test'], unset: [], reads: {} },
   { id: 'run.engine', key: 'runEngine', a: 'claude', b: 'codex', unset: 'claude', reads: { engine: (projectDir) => resolveRunEngine({ projectDir }).engine } },
   { id: 'run.execEnv', key: 'execEnv', a: 'local', b: 'docker', unset: 'local', reads: { place: (projectDir) => resolveRunExecEnv({ projectDir }).execEnv } },
-  { id: 'memory.softBytesPerFile', a: 100, b: 900, reads: { cap: memory((m) => m.softBytesPerFile) } },
-  { id: 'memory.maxBytesPerFile', a: 200, b: 800, reads: { cap: memory((m) => m.hardBytesPerFile) } },
-  { id: 'memory.maxFilesPerScope', a: 3, b: 70, reads: { cap: memory((m) => m.maxFilesPerScope) } },
-  { id: 'memory.hookMaxChars', a: 50, b: 400, reads: { cap: memory((m) => m.hookMaxChars) } },
-  { id: 'memory.teamMaxFiles', a: 4, b: 60, reads: { cap: memory((m) => m.teamMaxFiles) } },
-  ...['writes', 'files', 'bytesPct', 'alwaysOnBytes'].map((name) => ({ id: `memory.defrag.${name}`, a: 5, b: 90, reads: { threshold: memory((m) => m.defrag[name]) } })),
   ...[['allowCostCapOverride', false, true], ['maxDecisions', 2, 40], ['enabled', false, true]].map(([name, a, b]) => ({ id: `nightMode.${name}`, a, b,
     reads: { away: (projectDir) => effectiveNightConfig(projectDir).config[name], offline: (projectDir) => effectiveNightConfigLocalOnly(projectDir).config[name] } })),
 ];

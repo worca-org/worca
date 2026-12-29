@@ -121,7 +121,7 @@ export function createPolicyLine({ host: el, deps }) {
     renderEngineMcpHint();
   }
   function renderMcpRuns() {
-    const p = capabilitiesOf(state.workflowId).takesMemoryScope ? null : state.mcpPreview;
+    const p = capabilitiesOf(state.workflowId).scansRuns ? null : state.mcpPreview;
     el.mcpRunsField.hidden = !p;
     if (!p) { el.mcpRunsPop.replaceChildren(); return; }
     el.mcpRunsLabel.textContent = mcpRunsLabel(p, state.mcpOptOut);

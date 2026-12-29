@@ -1,12 +1,17 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { createAskTools } from './helpers/ask-tools.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { addLine, readList } from '../src/core/memory/list.mjs';
+
+useTempHome(after);
 
 const AA = 'aa-0000aaaa'; const BB = 'bb-0000bbbb'; const CC = 'cc-0000cccc'; const WS = 'wks-ab-0000abcd';
 const CATALOG = { projects: [AA, BB, CC].map((key) => ({ key, name: key.slice(0, 2), path: `/p/${key}` })), workspaces: [{ id: WS, name: 'AB', projectKeys: [AA, BB] }], workflows: [] };
 const P = (projectKey) => ({ projectKey });
+const linesOf = (where) => readList(where).lines.map((line) => line.text);
 const refused = async (call, why) => assert.equal((await call).ok, false, why);
 
 function gated(scope, { chat = true } = {}) {
@@ -17,8 +22,7 @@ function gated(scope, { chat = true } = {}) {
     ...(chat ? { pinnedScope: () => scope } : {}),
     validateProposal: ok('run'),
     workflow: { propose: async (o) => { seen.push(['workflow', o]); return { ok: true, mode: o.mode }; } },
-    memory: { projectByKey: async (key) => ({ key, name: key, path: `/p/${key}` }), list: async (s) => { seen.push(['list', s]); return []; },
-      read: async () => null, remember: async (s) => { seen.push(['remember', s]); return { created: true, bytes: 1 }; }, forget: async () => true },
+    turnOrigin: 'person', listPeople: async (where) => { seen.push(['people', where]); return [{ name: 'ana', runs: 1 }]; },
     metrics: { validateChange: ok('metrics') }, policy: { validateChange: ok('policy') }, away: { validateChange: ok('away') },
     actions: { validateChange: ok('actions') }, projectChanges: { validateChange: ok('project') }, workspaceChanges: { validateChange: ok('workspace') },
     chatActions: { settings: { check: async (r) => { seen.push(['setting', r]); return { ok: true, def: { id: r.id, scope: r.scope }, project: r.projectKey ? { key: r.projectKey } : null, value: r.value, before: { text: 'a' }, after: { text: 'b' } }; } } },
@@ -64,24 +68,25 @@ test('the scope gate: acting tools refuse a project or workspace outside the cha
       await refused(tools.call('propose_workspace_change', { kind: 'rename', workspaceId: WS, name: 'X' }));
       await refused(tools.call('propose_workspace_change', { kind: 'remove_member', workspaceId: WS, projectKey: AA }), 'the member is in scope, its workspace is not');
       await refused(tools.call('change_setting', { id: 'theme', scope: 'project', projectKey: BB, value: 'dark' }));
-      await assert.rejects(tools.call('remember', { scope: 'project', projectKey: BB, name: 'n', body: 'b' }), { name: 'AskToolError' });
-      await assert.rejects(tools.call('forget', { scope: 'project', projectKey: BB, name: 'n' }), { name: 'AskToolError' });
+      await addLine(BB, { text: 'theirs' });
+      await refused(tools.call('remember', { where: 'project', projectKey: BB, text: 'mine' }));
+      await refused(tools.call('forget', { where: 'project', projectKey: BB, line: 'theirs' }));
       await assert.rejects(tools.call('propose_workflow', { task: 't', projectKey: BB }), { name: 'AskToolError' });
-      assert.deepEqual(seen, []);
+      assert.deepEqual([seen, linesOf(BB)], [[], ['theirs']]);
     } },
-    { name: 'No project, nothing named: memory writes and propose_workflow say there is no project; a workspace create and global memory are no target', run: async () => {
+    { name: 'No project, nothing named: memory writes and propose_workflow say there is no project; a workspace create and the memory for everywhere are no target', run: async () => {
       const { tools, seen } = gated(null);
-      await assert.rejects(tools.call('remember', { scope: 'project', name: 'n', body: 'b' }), { name: 'AskToolError' });
+      await refused(tools.call('remember', { where: 'project', text: 'b' }));
       await assert.rejects(tools.call('propose_workflow', { task: 't' }), { name: 'AskToolError' });
       await tools.call('propose_workspace_change', { kind: 'create', name: 'X', projectKeys: [AA, BB] });
-      await tools.call('remember', { scope: 'global', name: 'g', body: 'b' });
-      assert.deepEqual(seen.map((s) => s[0]), ['workspace', 'remember']);
+      await tools.call('remember', { where: 'everywhere', text: 'for all' });
+      assert.deepEqual([seen.map((s) => s[0]), linesOf('everywhere')], [['workspace'], ['for all']]);
     } },
-    { name: 'reads stay open: list_memory on another project, in No project and in a project chat', run: async () => {
+    { name: 'reads stay open: list_people on another project, in No project and in a project chat', run: async () => {
       for (const scope of [null, P(AA)]) {
         const { tools, seen } = gated(scope);
-        assert.deepEqual(await tools.call('list_memory', { scope: 'project', projectKey: BB }), { project: { projectKey: BB, files: [] } });
-        assert.deepEqual(seen[0], ['list', { kind: 'project', projectKey: BB }]);
+        assert.deepEqual((await tools.call('list_people', { projectKey: BB })).map((person) => person.name), ['ana']);
+        assert.deepEqual(seen[0], ['people', { projectKey: BB }]);
       }
     } },
     { name: 'no scope reader = no chat: nothing is filled and nothing refused (unit fakes, reader-only hosts)', run: async () => {

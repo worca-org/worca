@@ -6,7 +6,6 @@ import { resolveClaudeBin } from '../preflight.mjs';
 import { CLAUDE_CLI } from './cli-specs.mjs';
 import { noticeLine } from '../../shared/cli-finding.mjs';
 import { hostGuardEnabled, hostGuardHookEntry, hostGuardSystemPrompt } from '../host-guard.mjs';
-import { memoryUsageHookEntry } from '../memory-usage.mjs';
 import { readGuardHookEntry, readGuardDecisions, readRootsHookEntry } from '../file-read-guard.mjs';
 import { writeGuardHookEntry } from '../design/write-guard.mjs';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -49,11 +48,10 @@ function extraSettingsOf(extraSettings) {
   return Object.keys(out).length ? out : null;
 }
 
-export function buildSettingsPayload(permissionRules, { hostGuard = false, extraSettings = null, memoryLoadLog = null, readGuard = null, readGuardLog = null, tryGuard = null, signInSettings = null, safetySettings = null, mainThreadGuard = null, writeGuard = null } = {}) {
+export function buildSettingsPayload(permissionRules, { hostGuard = false, extraSettings = null, readGuard = null, readGuardLog = null, tryGuard = null, signInSettings = null, safetySettings = null, mainThreadGuard = null, writeGuard = null } = {}) {
   const hook = buildHookSettings();
   const extra = extraSettingsOf(extraSettings);
   const guard = hostGuard && hostGuardEnabled() ? hostGuardHookEntry() : null;
-  const usage = typeof memoryLoadLog === 'string' && memoryLoadLog ? memoryUsageHookEntry(memoryLoadLog) : null;
   const t = tryPayloadParts(permissionRules, { tryGuard, signInSettings, safetySettings });
   const hasRules = !!t.rules && Object.values(t.rules).some((a) => Array.isArray(a) && a.length);
   if (!hasRules && permissionRules && typeof permissionRules === 'object'
@@ -65,7 +63,7 @@ export function buildSettingsPayload(permissionRules, { hostGuard = false, extra
   const readRoots = writeGuard?.readRoots != null ? readRootsHookEntry(writeGuard.readRoots) : null;
   const hostOnly = Array.isArray(mainThreadGuard?.hooks?.PreToolUse) && mainThreadGuard.hooks.PreToolUse.length
     ? mainThreadGuard.hooks.PreToolUse : null;
-  if (!hook && !hasRules && !guard && !extra && !usage && !read && !t.tg && !t.signIn && !t.safety && !hostOnly && !write) return null;
+  if (!hook && !hasRules && !guard && !extra && !read && !t.tg && !t.signIn && !t.safety && !hostOnly && !write) return null;
   const settings = { ...(extra ?? {}), ...t.top };
   if (hook) settings.hooks = { ...hook.hooks };
   if (guard) {
@@ -78,10 +76,6 @@ export function buildSettingsPayload(permissionRules, { hostGuard = false, extra
     settings.hooks = settings.hooks ?? {};
     settings.hooks.PreToolUse = [...(settings.hooks.PreToolUse ?? []), ...hostOnly];
     settings.disableAllHooks = false;
-  }
-  if (usage) {
-    settings.hooks = settings.hooks ?? {};
-    settings.hooks.InstructionsLoaded = [...(settings.hooks.InstructionsLoaded ?? []), usage];
   }
   if (read) {
     settings.hooks = settings.hooks ?? {};
@@ -301,7 +295,7 @@ export function stageClaudeInvocation(opts, { bin = DEFAULT_BIN, limit = ARGV_IN
 
 export const carryOverModelEnv = (modelEnv) => !bridgeSpawnKey(modelEnv);
 
-export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, permissionMode, model, effort, onEvent, signal, bin, resumeSessionId, mcpConfigPath, mcpServerGrants, permissionRules, envScrub, envAllowlist, modelEnv, spawnEnv: runSpawnEnv, redactValues, disallowedTools, tools, strictMcpConfig, settingSources, disableSlashCommands, includePartialMessages, maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, subagentPromptFile, addDirs, agents, pluginDirs, extraSettings, memoryLoadLog, argvInlineLimit, asAgent, systemPromptMode, readGuard, noSessionPersistence, thinkingDisplay, tryGuard, pluginsOff, runLoadsUserSettings, forwardSubagentText, agentsViaFile, mainThreadGuard, writeGuard, execEnv }) {
+export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, permissionMode, model, effort, onEvent, signal, bin, resumeSessionId, mcpConfigPath, mcpServerGrants, permissionRules, envScrub, envAllowlist, modelEnv, spawnEnv: runSpawnEnv, redactValues, disallowedTools, tools, strictMcpConfig, settingSources, disableSlashCommands, includePartialMessages, maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, subagentPromptFile, addDirs, agents, pluginDirs, extraSettings, argvInlineLimit, asAgent, systemPromptMode, readGuard, noSessionPersistence, thinkingDisplay, tryGuard, pluginsOff, runLoadsUserSettings, forwardSubagentText, agentsViaFile, mainThreadGuard, writeGuard, execEnv }) {
   const carry = pretendTryCarry({ pluginsOff, modelEnv, asAgent, cwd, settingSources, runLoadsUserSettings, permissionRules });
   const baseRedactValues = [...(Array.isArray(redactValues) ? redactValues : []), ...carryRedactValues(carry)];
   let redactor = baseRedactValues.length ? createRedactor(baseRedactValues) : null;
@@ -355,7 +349,7 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
         mcpConfigPath, mcpServerGrants, permissionRules,
         tools, strictMcpConfig, settingSources, disableSlashCommands, includePartialMessages,
         maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, addDirs, disallowedTools, agents,
-        pluginDirs, extraSettings, memoryLoadLog, tryGuard: canary.tryGuard, ...carryStageOpts(carry),
+        pluginDirs, extraSettings, tryGuard: canary.tryGuard, ...carryStageOpts(carry),
         systemPromptMode, readGuard, noSessionPersistence, thinkingDisplay,
         forwardSubagentText, agentsViaFile, mainThreadGuard, writeGuard, subagentPromptFile,
       }, { bin: resolved.bin, limit });

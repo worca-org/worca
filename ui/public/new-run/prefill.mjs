@@ -1,4 +1,6 @@
 import { addedExtrasName, extrasUploadName } from '../../../src/shared/extras-names.mjs';
+import { isScanSize } from '../../../src/shared/hindsight.mjs';
+import { capabilitiesOf, goneWorkflowText } from '../../../src/shared/workflow-capabilities.mjs';
 import { flagOn } from '../flags.mjs';
 
 export function createPrefill({ host: el, deps, form }) {
@@ -73,13 +75,14 @@ export function createPrefill({ host: el, deps, form }) {
     }
     if (p.execEnv) { state.execEnvTouched = true; form.setRunExecEnv(p.execEnv); }
     if (p.engine) { state.engineTouched = true; form.setRunEngine(p.engine); }
-    put(el.prompt, src === 'prompt' ? (p.prompt || '') : '');
+    const scans = capabilitiesOf(p.workflowId).scansRuns;
+    put(el.prompt, src === 'prompt' && !scans ? (p.prompt || '') : '');
     if (el.promptMarkdown && src === 'markdown') put(el.promptMarkdown, p.promptMarkdown);
     form.planPane.set(hasPlan ? p.plan || null : null, hasPlan && p.planShow ? p.planShow : {});
     put(form.planRequestEl, hasPlan ? (p.prompt || '') : '');
     refreshMentionHighlights();
     const titleInput = document.getElementById('title');
-    if (titleInput) put(titleInput, p.title || '');
+    if (titleInput) put(titleInput, scans ? '' : p.title || '');
     form.extrasFiles = [];
     form.renderExtrasPills();
     if (Array.isArray(p.extras) && p.extras.length) {
@@ -92,7 +95,6 @@ export function createPrefill({ host: el, deps, form }) {
       form.extrasFiles = held;
       form.renderExtrasPills();
     }
-    form.setMemoryScope(p.target === 'none' ? 'global' : p.memoryScope);
     await form.loadWorkflowsInto(p.workflowId);
     await form.loadGuardrailsInto(p.guardrailsId);
     if (el.advancedConfig) el.advancedConfig.open = true;
@@ -102,6 +104,10 @@ export function createPrefill({ host: el, deps, form }) {
     if (p.sameAsSource && el.sameAsSource) { el.sameAsSource.checked = true; form.paintSameAsSource(); }
     await applyCardSettings(p, visit);
     if (p.rerun) await applyRerun(p.rerun, visit);
+    if (visit !== router.newFormVisit) return;
+    if (isScanSize(p.scanRuns)) form.pickScanRuns(p.scanRuns);
+    const gone = p.rerun ? null : goneWorkflowText(p.workflowId);
+    if (gone) form.setFormMsg(gone, 'warn');
   }
 
   async function applyPicksOverPreset(c, visit) {

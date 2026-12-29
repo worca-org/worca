@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { gitState, GIT_MISSING } from '../core/git-available.mjs';
 import { workModeOfRow } from '../core/project-kind.mjs';
 import { fmtUsd } from '../shared/format.mjs';
@@ -58,6 +57,9 @@ export async function resumeRun(argv, { out, c, fail, warnCli } = {}) {
     process.stderr.write(`worca resume: ${V1_RUN_RETIRED}\n`);
     return 2;
   }
+  const { ResumeError, goneTextOfPoint, missingCheckout, resumeTargetDirs } = await import('../core/run-resume.mjs');
+  const goneText = goneTextOfPoint(saved.resumePoint);
+  if (goneText) { process.stderr.write(`worca resume: ${goneText}\n`); return 2; }
   try {
     const { sweepV1Runs } = await import('../core/db.mjs');
     const swept = sweepV1Runs();
@@ -81,6 +83,8 @@ export async function resumeRun(argv, { out, c, fail, warnCli } = {}) {
       return 1;
     }
   }
+  const { planWeeklyScan, refusesScanResume } = await import('./hindsight.mjs');
+  if (await refusesScanResume(saved, { out, c })) return 1;
   const { setCostCapOverride, readCostCapOverride } = await import('../core/cost-budget.mjs');
   const { checkBudget, checkTeamTotal } = await import('../core/run-start-checks.mjs');
   const { budget, blocked } = checkBudget();
@@ -98,7 +102,6 @@ export async function resumeRun(argv, { out, c, fail, warnCli } = {}) {
     return 1;
   }
 
-  const { ResumeError, resumeTargetDirs } = await import('../core/run-resume.mjs');
   let projectDir; let workspace;
   try {
     ({ projectDir, workspace } = await resumeTargetDirs(saved, { cwdFallback: true, cwd: process.cwd() }));
@@ -133,15 +136,8 @@ export async function resumeRun(argv, { out, c, fail, warnCli } = {}) {
     resume: saved,
     ...(confirmModel ? { confirmModel } : {}),
   });
-  const branch = saved.row.branch ? JSON.parse(saved.row.branch) : null;
-  if (branch?.worktreeDir && !existsSync(branch.worktreeDir)) {
-    process.stderr.write(`worca resume: worktree missing: ${branch.worktreeDir}\n`);
-    return 1;
-  }
-  if (branch?.workMode === 'folder' && branch.copyDir && !existsSync(branch.copyDir)) {
-    process.stderr.write(`worca resume: copy missing: ${branch.copyDir}\n`);
-    return 1;
-  }
+  const missing = missingCheckout(saved.row);
+  if (missing) { process.stderr.write(`worca resume: ${missing}\n`); return 1; }
   const engineRefusal = await orch.engineResumeRefusal();
   if (engineRefusal) { process.stderr.write(`worca resume: ${engineRefusal.error}\n`); return 1; }
   const execRefusal = orch.execEnvStartRefusal();
@@ -158,6 +154,7 @@ export async function resumeRun(argv, { out, c, fail, warnCli } = {}) {
       : `worca resume: ${id} is no longer resumable (it is ${err.rowStatus})\n`);
     return 1;
   }
+  planWeeklyScan(orch);
   await drainTeamPushes();
   return code;
 }

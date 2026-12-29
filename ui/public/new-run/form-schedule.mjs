@@ -10,9 +10,8 @@ import { NO_ANSWER, postJson, postWithAsks } from '../runs/refusal-retry.mjs';
 import { browserTimeZone } from '../schedule-sheet.mjs';
 import { openScheduleDialog } from '../scheduled-runs/schedule-dialog.mjs';
 import { scheduleHref } from '../scheduled-runs/schedule-links.mjs';
-import { defragRunText } from '../scheduled-runs/schedule-words.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
-import { listWorkflowsApi } from './workflow-picker.mjs';
+import { listWorkflowsApi, preselectedScanSize } from './workflow-picker.mjs';
 
 const scheduleInitialOf = (p) => (p
   ? {
@@ -63,7 +62,7 @@ export function createFormSchedule({ host: el, deps, form }) {
     const od = state.sync.block?.settings?.onDiverged;
     const projectOnDiverged = state.sync.block ? (od === 'fail' ? 'fail' : 'origin') : null;
     return {
-      show: form.syncApplies() && levelAtLeast('advanced'),
+      show: form.syncApplies() && levelAtLeast('advanced') && !capabilitiesOf(state.workflowId).scansRuns,
       beforeRun: state.sync.autoSync,
       shownBeforeRun: form.shownAutoSync(),
       onDiverged: state.runTarget === 'workspace' ? null : projectOnDiverged,
@@ -145,22 +144,19 @@ export function createFormSchedule({ host: el, deps, form }) {
     return { targets, target };
   }
 
-  async function newScheduleWorkflows(target, { want = state.workflowId } = {}) {
+  async function newScheduleWorkflows(want) {
     const workflows = await listWorkflowsApi();
     const auto = 'Auto, Worca picks';
-    if (workflows === null) return [{ id: AUTO_WORKFLOW_ID, label: auto, disabled: false }, { id: DEFAULT_WORKFLOW_ID, label: DEFAULT_WORKFLOW_NAME, disabled: false }];
-    return form.workflowChoices(workflows, { simple: !levelAtLeast('advanced'), want, workspace: false })
-      .map((w) => ({ id: w.id, label: capabilitiesOf(w.id).decidesTopology ? auto : w.label, disabled: w.disabled,
-        ...(capabilitiesOf(w.id).takesMemoryScope ? { memoryScope: true } : {}) }));
+    if (workflows === null) return [{ id: AUTO_WORKFLOW_ID, label: auto }, { id: DEFAULT_WORKFLOW_ID, label: DEFAULT_WORKFLOW_NAME }];
+    return form.workflowChoices(workflows, { simple: !levelAtLeast('advanced'), want })
+      .map(({ id, label }) => ({ id, label: capabilitiesOf(id).decidesTopology ? auto : label, scansRuns: capabilitiesOf(id).scansRuns }));
   }
 
   async function submitNewSchedule(result) {
-    const { task, target, workflowId, memoryScope, sync: _sync, ...when } = result;
+    const { task, target, workflowId, scanRuns, sync: _sync, ...when } = result;
     let body;
-    if (memoryScope) {
-      const name = (state.projects || []).find((p) => p && p.path === target.projectDir)?.name || target.projectDir;
-      const { prompt, title } = defragRunText(memoryScope, name);
-      body = { prompt, title, workflowId, projectDir: target.projectDir, memoryScope, guardrailsId: 'normal', ...when };
+    if (scanRuns) {
+      body = { workflowId, projectDir: target.projectDir, scanRuns, ...when };
     } else {
       body = {
         prompt: task, workflowId,
@@ -187,24 +183,23 @@ export function createFormSchedule({ host: el, deps, form }) {
     } catch {}
     return deps.schedulesView.defaults;
   }
-  async function openNewScheduleDialog(ex = null, { stay = false } = {}) {
+  async function openNewScheduleDialog(ex = null) {
     const my = ++newScheduleSeq;
     const view = document.querySelector('.view[data-view="new"]');
-    const where = stay ? router.currentShownView : 'new';
-    const here = () => my === newScheduleSeq && router.currentShownView === where;
+    const here = () => my === newScheduleSeq && router.currentShownView === 'new';
     try {
       try { await deps.bootProjects; } catch {}
       if (levelAtLeast('advanced')) { try { await withWorkspaces(); } catch {} }
       const { targets, target } = scheduleTargets();
       if (ex?.target && !targets.some((t) => t.value === ex.target)) return;
       const start = ex?.target || target;
-      const workflows = await newScheduleWorkflows(targets.find((t) => t.value === start) || null, { want: ex?.workflowId || state.workflowId });
+      const workflows = await newScheduleWorkflows(ex?.workflowId || state.workflowId);
       const defaults = await newScheduleDefaults();
       if (!here()) return;
       let answer = null;
       const result = await openScheduleDialog({
         mode: 'new', task: ex?.task || '', targets, target: start, workflows, workflowId: ex?.workflowId || state.workflowId,
-        ...(ex?.memoryScope ? { memoryScope: ex.memoryScope } : {}),
+        loadScanSize: (t) => preselectedScanSize((state.projects || []).find((p) => p && p.path === t.projectDir)?.key),
         initial: ex ? ex.pick(Date.now(), browserTimeZone(), defaults) : null,
         defaults,
         loadOptions: fetchAfterOptions, gitOn: gitOn(),
@@ -215,7 +210,7 @@ export function createFormSchedule({ host: el, deps, form }) {
         },
       });
       if (result && answer) location.hash = scheduleHref(answer.scheduleId ? { scheduleId: answer.scheduleId } : { ticketId: answer.runId });
-      else if (!result && here() && !stay) location.hash = 'schedules';
+      else if (!result && here()) location.hash = 'schedules';
     } finally {
       if (my === newScheduleSeq) view?.classList.remove('sched-first');
     }

@@ -9,8 +9,6 @@ import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { addProject, worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
-import { refreshTeamLayer, teamMemoryStatus } from '../src/core/memory-team.mjs';
 import { runTeamGit, _testing as teamGit } from '../src/core/team-branch.mjs';
 import { discoverProject, enableTeamMetrics, writeOutbox, flushSlug, projectMetricsStatus, worktreePath as metricsWorktree, METRICS_BRANCH, _testing as metricsTesting } from '../src/core/metrics/sync.mjs';
 import { readScope, _testing as readTesting } from '../src/core/metrics/read.mjs';
@@ -73,7 +71,6 @@ test('an origin that holds a token and is refused: git\'s words are kept and sho
   const { dir } = await project('token-origin');
   const key = projectKey(dir);
   await enableTeamMetrics(dir, { mode: 'here' });
-  writeProjectSettings({ projectDir: dir }, { 'memory.team': true });
   await writeOutbox('token-origin', makeRecord({ id: 'token0001', project: 'token-origin', actor: 'ada@example.com' }));
   const refused = failed('fatal: could not read Password for \'https://t0ken@git.example.com\': terminal prompts disabled\n');
   answerGit((args) => (['ls-remote', 'fetch', 'push'].includes(args[0]) ? refused : null));
@@ -84,8 +81,6 @@ test('an origin that holds a token and is refused: git\'s words are kept and sho
   assert.equal((await readScope({ kind: 'project', id: key }, { refresh: true })).fetchError, WANT, 'the metrics page');
   assert.equal((await flushSlug('token-origin')).stderr, WANT, 'a flush');
   assert.equal((await projectMetricsStatus({ key, name: 'token-origin', path: dir, exists: true })).lastError, WANT, 'the flush, as it is kept');
-  assert.equal((await refreshTeamLayer(key, { maxAgeMs: 0 })).error, WANT, 'team memory');
-  assert.equal((await teamMemoryStatus(key)).remote.lastFetchError, WANT, 'team memory, as it is kept');
 
   teamGit.reset();
   teamGit.setWorktreeAdd(async () => refused);

@@ -175,7 +175,7 @@ Folder projects and runs without a project run locally, and the run log says why
 - **Same paths.** The worktree, the pipeline folder, the plans/reviews store folders and the run root sit at the
   same absolute paths inside the sandbox as on your machine, so prompts and arguments need no rewriting.
 - **Code in.** A git bundle of the run's branch is cloned in the sandbox, and your uncommitted files and Worca's
-  injected files (skills, memory rules) are laid over it. No GitHub token or remote is involved.
+  injected files (skills) are laid over it. No GitHub token or remote is involved.
 - **Code graph.** The graphify graph agents query (`graphify-out/`) is built in the sandbox, after the clone, by the
   template's own graphify; your machine builds and uploads none. The run log gives its time ("graphify graph built
   in the sandbox in N s"). If it fails, or the template has no graphify (one built before Worca added it), the run
@@ -183,6 +183,9 @@ Folder projects and runs without a project run locally, and the run log says why
 - **Per-step sync.** Before each step, files Worca changed on your machine go up. After each step, the files the
   agent wrote in the run's folders come back, and its code changes come back as a patch applied to your
   worktree. Worca reads the step's result only after that.
+- **Memory.** Agents in a sandbox get the lines of Worca's [memory](memory.md), but they cannot correct one. The names
+  `memory`, `memory-loaded`, `memory-loads`, `memory.json`, `memory-fix` and `memory-lines.md` in the run's folder never
+  come back from a sandbox.
 - **Commits, pushes and PRs stay local.** Worca commits the run's work on your machine at the end of the run,
   exactly as for a local run, but with git hooks off: the code came from the sandbox, and a hook would run it here
   with the server's keys in its environment.
@@ -254,11 +257,11 @@ Folder projects and runs without a project run locally, and the run log says why
   `.gitattributes` comes back like any other file, also one your git ignores: it goes into git's index, because the
   other files were checked with it, and when git does not take it, nothing of the step comes back. `.gitmodules` and
   `.lfsconfig` come back too.
-- **Files worca put in the worktree stay worca's.** The memory rules and skills are never sent back, so a step whose
+- **Files worca put in the worktree stay worca's.** The skills are never sent back, so a step whose
   changes touch them was altered inside the sandbox: the run fails and nothing of that step is applied
   (`EXEC_ENV_INJECTED_CHANGE`; the patch is saved in the pipeline folder).
-- **Uploads never follow a symbolic link.** A link in the pipeline folder, the plans or reviews folder or the memory
-  rules is not sent (the log names it), and a link inside a skill is sent only when it points inside that skill.
+- **Uploads never follow a symbolic link.** A link in the pipeline folder or the plans or reviews folder
+  is not sent (the log names it), and a link inside a skill is sent only when it points inside that skill.
 - **A budget on what comes back.** One step may bring back up to 20,000 files and 2 GiB into the run's folders, and
   a whole run up to 8 GiB (each file up to 128 MiB). Past that the run fails before anything of that step is
   downloaded (`EXEC_ENV_SYNC_BUDGET`).
@@ -352,7 +355,7 @@ The template pins Claude Code (`docker/CLAUDE_CODE_VERSION`) and the codex, copi
 
 A run in a sandbox sends to the E2B server: the run's branch with its whole git history, your uncommitted and
 untracked (not ignored) files, except secret files (see [Secret files](#secret-files)), Worca's injected files
-(skills, memory rules), the run's pipeline folder and plans, and the model calls the agent CLI makes, which pass
+(skills), the run's pipeline folder and plans, and the model calls the agent CLI makes, which pass
 through the relay described below. The model credential (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, or the Codex,
 Copilot or Cursor key) does not go: it stays on the Worca server. The sandbox runs as a user with passwordless sudo
 and has open network access unless the project limits it (see [Outbound network](#outbound-network-egress)), so code
@@ -601,4 +604,4 @@ Each refusal names its cause before the run starts:
 Run failures carry generic codes: `EXEC_ENV_LOST` (the sandbox is gone), `EXEC_ENV_PATCH_REJECTED` (the patch did
 not apply), `EXEC_ENV_MERGE_COMMIT` (the agent committed a merge), `EXEC_ENV_HOOK_CHANGE` (the agent changed git
 hooks), `EXEC_ENV_CONFIG_CHANGE` (the agent changed agent CLI config or an `.mcp.json` server that starts on its own),
-`EXEC_ENV_INJECTED_CHANGE` (the changes touched the memory rules or skills worca put in the worktree) and `EXEC_ENV_SYNC_BUDGET` (too much came back).
+`EXEC_ENV_INJECTED_CHANGE` (the changes touched the skills worca put in the worktree) and `EXEC_ENV_SYNC_BUDGET` (too much came back).

@@ -5,7 +5,6 @@ import { appendAudit } from '../runs/run-record.mjs';
 import { newestPlanPath } from '../runs/artifact-index.mjs';
 import { writeFileAtomic } from '../fs-atomic.mjs';
 import { inRealFolder } from '../real-folder.mjs';
-import { projectKey } from '../store.mjs';
 import {
   nightModeToggleFor, nightModeHereSinceFor, awayPerPerson, personAwayStatus, awayPersonKey,
 } from '../settings.mjs';
@@ -340,7 +339,8 @@ export function createNightDesk(host) {
       res = await runNightAnalysis({
         questions, cwd: host.runCwd || host.workDir || host.projectDir,
         task: host.pipeline?.promptText ?? host.opts.prompt ?? '', planPaths: await host._nightPlanPaths(),
-        memory: await readMemoryText(projectKey(host.projectDir)), criteria: config.criteria,
+        memory: host.memoryOff ? '' : await readMemoryText(host.members.map((m) => m.projectKey), (key) => host.memberByKey.get(key)?.projectName),
+        criteria: config.criteria,
         context: q.kind === 'questions' ? `Asked by ${q.agent || 'an agent'} mid-step.` : '', model: pair.model, effort: pair.effort,
         ...host._helperSpawn(), mock: !!host.claude.mock, envScrub: host.guardrails?.envScrub, signal: host._nightSignal(),
         run: host.opts.nightRunClaude,

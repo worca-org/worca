@@ -9,65 +9,22 @@ import { currentGitState } from '../../../src/core/git-available.mjs';
 import { asPersonMode } from '../../../src/core/github-credentials.mjs';
 import { WORKSPACE_SCAN_DEFAULT_MODELS } from '../../../src/core/graph/builtin-workflows.mjs';
 import { isSharedIdentity, resolveIdentity } from '../../../src/core/identity.mjs';
-import { defragDefaultModel } from '../../../src/core/memory-defrag-model.mjs';
-import { approveProposal, listProposals, rejectProposal } from '../../../src/core/memory-proposals.mjs';
-import { memoryRoot } from '../../../src/core/memory-store.mjs';
-import { queueTeamChanges, teamClientText } from '../../../src/core/memory-team.mjs';
 import { roleAuthState, resolveJobModel, jobScanModels } from '../../../src/core/model-roles.mjs';
 import { roleDefaultsPayload } from '../../../src/core/role-defaults.mjs';
 import { resolveNamingModel } from '../../../src/core/naming.mjs';
 import { resolveNightConfig } from '../../../src/core/night/config.mjs';
 import { syncPluginSlots } from '../../../src/core/plugin-broker-slots.mjs';
 import { resolvePrDescriptionModel } from '../../../src/core/pr-description.mjs';
-import { listProjects, normalizeProjectPath } from '../../../src/core/projects.mjs';
+import { normalizeProjectPath } from '../../../src/core/projects.mjs';
 import { DEFAULT_INTERVIEW_EFFORT } from '../../../src/core/requirements/interview.mjs';
 import { settingsErrorReply } from '../../../src/core/settings-errors.mjs';
-import { actionsSettings, agentGenModel as storedAgentGenModel, askEngineSetting, askEngineUnavailableSetting, askMaxBudgetUsd, askMaxTurns, askModelsSetting, askWeb, chatLinksInPanel, autoGeneratePrDescription, autoTestWorkers, autoWorkflowModel as storedAutoWorkflowModel, chatPrefs, commandSummaryModel as storedCommandSummaryModel, costLimitResetPeriod, debugSpawnEnabled as storedDebugSpawnEnabled, defaultProjectsRoot, designModelsSetting, defaultRoot, dockerSandboxSettingRaw, e2bIntSettingRaw, effectiveDebugSpawn, execEnvSetting, getWorcaRoot, hideBuiltinEngines, hideBuiltinModels, humanRateUsdPerHour, keepAwakeEnabled, memoryCaps, memoryDefragModel, modelRolesSetting, namingModel as storedNamingModel, networkWaitSettings, nightModeSettings, nightModeToggle, nightModeToggleFor, pipelineCostLimitUsd, prDescriptionModel as storedPrDescriptionModel, rawProjectsRoot, requirementsInterviewSetting, resumeAfterUsageLimit, runEngineSetting, runLimits, scheduleDefaults, screensaverSettings, secondOpinionModelSetting, settingsProblem, smartNaming, stepModelsSetting, syncDefaults, theme as storedTheme, titleModel as storedTitleModel, totalCostLimitUsd, updateCheckEnabled, userEnforceTags, userTagDimensions, utilityModelsSetting, workspaceScanModels } from '../../../src/core/settings.mjs';
+import { actionsSettings, agentGenModel as storedAgentGenModel, askEngineSetting, askEngineUnavailableSetting, askMaxBudgetUsd, askMaxTurns, askModelsSetting, askWeb, chatLinksInPanel, autoGeneratePrDescription, autoTestWorkers, autoWorkflowModel as storedAutoWorkflowModel, chatPrefs, commandSummaryModel as storedCommandSummaryModel, costLimitResetPeriod, debugSpawnEnabled as storedDebugSpawnEnabled, defaultProjectsRoot, designModelsSetting, defaultRoot, dockerSandboxSettingRaw, e2bIntSettingRaw, effectiveDebugSpawn, execEnvSetting, getWorcaRoot, hideBuiltinEngines, hideBuiltinModels, humanRateUsdPerHour, keepAwakeEnabled, modelRolesSetting, namingModel as storedNamingModel, networkWaitSettings, nightModeSettings, nightModeToggle, nightModeToggleFor, pipelineCostLimitUsd, prDescriptionModel as storedPrDescriptionModel, rawProjectsRoot, requirementsInterviewSetting, resumeAfterUsageLimit, runEngineSetting, runLimits, scheduleDefaults, screensaverSettings, secondOpinionModelSetting, settingsProblem, smartNaming, stepModelsSetting, syncDefaults, theme as storedTheme, titleModel as storedTitleModel, totalCostLimitUsd, updateCheckEnabled, userEnforceTags, userTagDimensions, utilityModelsSetting, workspaceScanModels } from '../../../src/core/settings.mjs';
 import { describeTitleModel } from '../../../src/core/title.mjs';
 import process from 'node:process';
 import { whereWorcaRuns } from '../../../src/core/security-posture.mjs';
 import { sendMapped } from '../http.mjs';
-import { memoryError } from './memory.mjs';
 
 export function register(app, ctx) {
-async function proposalProject(item) {
-  if (!String(item.scope).startsWith('projects/')) return null;
-  const key = item.scope.slice('projects/'.length);
-  return (await listProjects()).find((p) => p.key === key) || null;
-}
-app.get('/api/memory/proposals', async (req, res) => {
-  try {
-    const runId = typeof req.query.runId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(req.query.runId) ? req.query.runId : null;
-    const projects = new Map((await listProjects()).map((p) => [p.key, p.name]));
-    const proposals = (await listProposals(memoryRoot(), { runId })).map((p) => ({
-      ...p, scopeLabel: p.scope === 'global' ? 'Global' : `Project ${projects.get(p.scope.slice('projects/'.length)) || p.scope.slice('projects/'.length)}`,
-    }));
-    res.json({ proposals });
-  } catch (err) { return memoryError(res, err); }
-});
-app.post('/api/memory/proposals/:id/:action', async (req, res, next) => {
-  if (req.params.action !== 'approve' && req.params.action !== 'reject') return next();
-  try {
-    if (!ctx.teamOriginOk(req, res)) return;
-    const id = String(req.params.id || '');
-    const item = (await listProposals(memoryRoot())).find((p) => p.id === id);
-    if (!item) return res.status(404).json({ error: 'proposal not found' });
-    if (req.params.action === 'reject') {
-      await rejectProposal(memoryRoot(), id);
-      return res.json({ ok: true });
-    }
-    const live = ctx.liveDefragRun(item.scope);
-    if (live) return res.status(409).json({ error: 'a defragment run is live on this memory scope. Wait for it to finish', runId: live.id });
-    const project = await proposalProject(item);
-    if (item.scope !== 'global' && !project) return res.status(404).json({ error: 'the project of this proposal is no longer registered' });
-    const r = await approveProposal(memoryRoot(), id, { caps: memoryCaps(project ? { projectDir: project.path } : null), prepare: teamClientText });
-    if (!r) return res.status(404).json({ error: 'proposal not found' });
-    ctx.emitMemoryChanged(item.scope);
-    if (project) await queueTeamChanges(project.key, [item.name], { source: `run:${item.runId}` }).catch(ctx.teamWarn);
-    res.json({ ok: true, applied: r.applied });
-  } catch (err) { return memoryError(res, err); }
-});
-
 const settingsState = () => ({
   root: getWorcaRoot(), projectsRoot: rawProjectsRoot(),
   projectsRootDefault: defaultProjectsRoot(), default: defaultRoot(),
@@ -100,8 +57,6 @@ const settingsState = () => ({
   uiLevel: ctx.effectiveUiLevel(),
   flags: allFlags(),
   git: (({ available, version }) => ({ available, version }))(currentGitState()),
-  memoryDefrag: memoryDefragModel(),
-  memoryDefragDefault: defragDefaultModel(),
   secondOpinionModel: secondOpinionModelSetting(),
   factoryModels: factoryModelsPayload(),
   roleDefaults: roleDefaultsPayload(),

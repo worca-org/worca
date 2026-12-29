@@ -2,6 +2,7 @@ import { readStoreMeta, projectDirOfRow } from './runs/run-rows.mjs';
 import { roundsOf, roundOrigin } from './run-rounds.mjs';
 import { runLanding, changesCardVerb } from '../shared/run-landing.mjs';
 import { ENDED_SET } from '../shared/run-status.mjs';
+import { capabilitiesOf } from '../shared/workflow-capabilities.mjs';
 import { proseHead } from './ask/redact.mjs';
 
 export { runLanding, changesCardVerb };
@@ -20,7 +21,7 @@ export function runLandingFacts(pipelineId, deps) {
   if (!pipelineId) return null;
   const origin = roundOrigin(pipelineId);
   const row = deps.findPipelineRowById(origin);
-  if (!row || row.target === 'workspace') return null;
+  if (!row || row.target === 'workspace' || capabilitiesOf(parse(row.stepper)?.template?.id).scansRuns) return null;
   const rounds = roundsOf([row.id]).get(row.id) || [];
   return { feature: null, run: { pipelineId: row.id, title: row.title || 'this run', status: row.status, projectDir: row.is_test ? projectDirOfRow(row) : readStoreMeta(row.project_key)?.path ?? null,
     finished: ENDED_SET.has(row.status) && !rounds.some((r) => LIVE_ROUND.has(r.status)),

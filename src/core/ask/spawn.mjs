@@ -14,7 +14,6 @@ export const ASK_BUILTIN_TOOLS = Object.freeze(['Task', 'Read', 'Grep', 'Glob'])
 export const ASK_MCP_GRANTS = Object.freeze(['mcp__worca']);
 export { ASK_DENY_RULES };
 export const ASK_SPAWN_ENV = Object.freeze({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' });
-export const ASK_MEMORY_ENV = Object.freeze({ CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' });
 export const ASK_SKILL_SETTINGS = Object.freeze({ disableSkillShellExecution: true });
 export const ASK_SKILL_MOUNT_SETTINGS = Object.freeze({ disableBundledSkills: true });
 const QUALIFIED_SKILL_RE = /^[a-z][a-z0-9-]{0,31}:(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -43,7 +42,7 @@ const NOTE_TAIL =
   "Never call propose_workflow, propose_run or propose_run_sequence yourself: proposals belong to the assistant's own turn (a sub-agent's call produces no card). " +
   "Never call propose_scope_switch yourself: asking to switch the chat's scope belongs to the assistant's own turn. " +
   "Never call build_workflow, draft_agent or draft_script yourself: drafts and workflow proposals belong to the assistant's own turn (a sub-agent's call produces no card). " +
-  "Never call remember or forget yourself: saving or removing memory belongs to the assistant's own turn (list_memory and read_memory are fine). " +
+  "Never call remember or forget yourself: saving or removing memory belongs to the assistant's own turn. " +
   "Never call save_script or test_script yourself: writing a script or running one belongs to the assistant's own turn (list_scripts and get_script are fine). " +
   'Answer from tool results only; never invent run data; return a short report.';
 
@@ -64,22 +63,24 @@ export function sandboxNote({ web = false, copies = [], commands = false, skills
 export const SANDBOX_NOTE = sandboxNote();
 export const SANDBOX_NOTE_WEB = sandboxNote({ web: true });
 
-export function buildMockMarkers(card) {
-  return `\n\nMOCK_ROLE: ask\nMOCK_ASK_CARD: ${JSON.stringify(card ?? {})}\n`;
+export function buildMockMarkers({ card = null, memory = null } = {}) {
+  return `\n\nMOCK_ROLE: ask\nMOCK_ASK_CARD: ${JSON.stringify(card ?? {})}\n${memory ? `MOCK_ASK_MEMORY: ${JSON.stringify(memory)}\n` : ''}`;
 }
+
+const withMemory = (prompt, memory) => (memory ? `${prompt}\n\n${memory}` : prompt);
+const systemPromptOf = (turn, memory) => withMemory(String(turn.systemPrompt ?? ''), memory?.chat) + (turn.mock ? buildMockMarkers(turn.mock) : '');
 
 function bridgeTokens({ commands = null, proxy = null, tabs = null } = {}) {
   return { ...(commands?.token ? { ASK_COMMAND_TOKEN: commands.token } : {}), ...(proxy?.token ? { ASK_PROXY_TOKEN: proxy.token } : {}),
     ...(tabs?.token ? { ASK_TABS_TOKEN: tabs.token } : {}) };
 }
 
-export function buildAskSpawnOptions({ thread = {}, turn = {}, limits = {}, mcpConfigPath, scratchDir, memoryDir = null, web = null, relayed = false, registry = null, commands = null, proxy = null, tabs = null, skills = null, engine = 'claude', composer = false, git = true, env = process.env } = {}) {
+export function buildAskSpawnOptions({ thread = {}, turn = {}, limits = {}, mcpConfigPath, scratchDir, memory = null, web = null, relayed = false, registry = null, commands = null, proxy = null, tabs = null, skills = null, engine = 'claude', composer = false, git = true, env = process.env } = {}) {
   if (!scratchDir) throw new Error('buildAskSpawnOptions: scratchDir is required');
   if (!mcpConfigPath) throw new Error('buildAskSpawnOptions: mcpConfigPath is required');
   const chat = engine !== 'claude' ? chatDescriptor(engine) : null;
   if (engine !== 'claude' && !chat) throw new Error(`buildAskSpawnOptions: Chat does not run on ${engine}`);
-  if (chat) return buildLockedAskOptions({ chat, thread, turn, mcpConfigPath, scratchDir, web, relayed, commands, proxy, tabs, env, registry });
-  const systemPrompt = String(turn.systemPrompt ?? '') + (turn.mock ? buildMockMarkers(turn.mock.card) : '');
+  if (chat) return buildLockedAskOptions({ chat, thread, turn, memory, mcpConfigPath, scratchDir, web, relayed, commands, proxy, tabs, env, registry });
   const reg = registry && Array.isArray(registry.copies) && registry.copies.length ? registry : null;
   const timeoutEnv = !reg && registry?.env?.MCP_TIMEOUT ? { MCP_TIMEOUT: registry.env.MCP_TIMEOUT } : null;
   const sk = skills && Array.isArray(skills.pluginDirs) && skills.pluginDirs.length ? skills : null;
@@ -90,10 +91,10 @@ export function buildAskSpawnOptions({ thread = {}, turn = {}, limits = {}, mcpC
   return {
     cwd: scratchDir,
     prompt: String(turn.prompt ?? ''),
-    systemPrompt,
+    systemPrompt: systemPromptOf(turn, memory),
     model: turn.model,
     effort: turn.effort,
-    modelEnv: { ...(turn.modelEnv || {}), ...ASK_SPAWN_ENV, ...(memoryDir ? ASK_MEMORY_ENV : {}) },
+    modelEnv: { ...(turn.modelEnv || {}), ...ASK_SPAWN_ENV },
     permissionMode: ASK_PERMISSION_MODE,
     allowedTools: [...builtins, ...skillAllows],
     mcpServerGrants: [...ASK_MCP_GRANTS, ...(reg ? reg.grants : [])],
@@ -113,9 +114,8 @@ export function buildAskSpawnOptions({ thread = {}, turn = {}, limits = {}, mcpC
     includePartialMessages: true,
     maxTurns: limits.maxTurns,
     maxBudgetUsd: limits.maxBudgetUsd ?? null,
-    appendSubagentSystemPrompt: sandboxNote({ web: !!web && web.enabled === true, copies: reg ? reg.copies.map((c) => c.name) : [], commands: !!commands,
-      skills: sk && Array.isArray(sk.names) ? sk.names : [], git }),
-    addDirs: memoryDir ? [memoryDir] : undefined,
+    appendSubagentSystemPrompt: withMemory(sandboxNote({ web: !!web && web.enabled === true, copies: reg ? reg.copies.map((c) => c.name) : [], commands: !!commands,
+      skills: sk && Array.isArray(sk.names) ? sk.names : [], git }), memory?.helper),
     signal: turn.signal,
     onEvent: turn.onEvent,
     ...((reg || timeoutEnv || commands?.token || proxy?.token || tabs?.token) ? { spawnEnv: { ...(reg ? reg.env : timeoutEnv ?? {}), ...bridgeTokens({ commands, proxy, tabs }) } } : {}),
@@ -123,7 +123,7 @@ export function buildAskSpawnOptions({ thread = {}, turn = {}, limits = {}, mcpC
   };
 }
 
-function buildLockedAskOptions({ chat, thread, turn, mcpConfigPath, scratchDir, web, relayed, commands = null, proxy = null, tabs = null, env = process.env, registry = null }) {
+function buildLockedAskOptions({ chat, thread, turn, memory, mcpConfigPath, scratchDir, web, relayed, commands = null, proxy = null, tabs = null, env = process.env, registry = null }) {
   const keyVar = !relayed ? webKeyVar(web) : null;
   const reg = registry && Array.isArray(registry.copies) && registry.copies.length ? registry : null;
   const timeoutEnv = !reg && registry?.env?.MCP_TIMEOUT ? { MCP_TIMEOUT: registry.env.MCP_TIMEOUT } : null;
@@ -132,7 +132,7 @@ function buildLockedAskOptions({ chat, thread, turn, mcpConfigPath, scratchDir, 
     engine: chat.engine,
     cwd: chat.ownFolder && thread.id ? join(scratchDir, chat.engine, String(thread.id)) : scratchDir,
     prompt: String(turn.prompt ?? ''),
-    systemPrompt: String(turn.systemPrompt ?? '') + (turn.mock ? buildMockMarkers(turn.mock.card) : ''),
+    systemPrompt: systemPromptOf(turn, memory),
     model: turn.model,
     effort: turn.effort,
     sandbox: 'read-only',
@@ -170,7 +170,7 @@ export function webMcpEnv(web) {
     ...(s ? { search: { url: s.url, keyHeader: s.keyHeader || '', keyPrefix: s.keyPrefix || '', keyVar: webKeyVar(web) } } : {}) }) };
 }
 
-export function buildMcpConfig({ homeBase, threadId, execPath = process.execPath, serverPath, env = process.env, reader = null, relay = null, web = null, extraServers = null, commands = null, proxy = null, tabs = null, engine = 'claude', model = null, skillRoot = null, designRoots = null, claudeAuth = null, git = undefined, widgets = false, turnOrigin = null }) {
+export function buildMcpConfig({ homeBase, threadId, execPath = process.execPath, serverPath, env = process.env, reader = null, relay = null, web = null, extraServers = null, commands = null, proxy = null, tabs = null, engine = 'claude', model = null, skillRoot = null, designRoots = null, claudeAuth = null, git = undefined, widgets = false, turnOrigin = null, answered = false }) {
   if (!serverPath) throw new Error('buildMcpConfig: serverPath is required');
   if (typeof homeBase !== 'string' || !homeBase.trim()) throw new Error('buildMcpConfig: homeBase is required');
   const base = resolvePath(homeBase);
@@ -201,6 +201,6 @@ export function buildMcpConfig({ homeBase, threadId, execPath = process.execPath
       ...(commands && commands.url ? { WORCA_ASK_COMMANDS: JSON.stringify({ url: commands.url }) } : {}),
       ...(proxy && proxy.url ? { WORCA_ASK_PROXY: JSON.stringify({ url: proxy.url }) } : {}),
       ...(tabs && tabs.url ? { WORCA_ASK_TABS: JSON.stringify({ url: tabs.url, ...(tabs.tabs ? { tabs: true } : {}), ...(tabs.design ? { design: true } : {}) }) } : {}),
-      ...(widgets ? { WORCA_ASK_WIDGETS: '1' } : {}), ...(turnOrigin ? { WORCA_ASK_TURN: turnOrigin } : {}) },
+      ...(widgets ? { WORCA_ASK_WIDGETS: '1' } : {}), ...(turnOrigin ? { WORCA_ASK_TURN: turnOrigin } : {}), ...(answered === true ? { WORCA_ASK_ANSWERED: '1' } : {}) },
   });
 }

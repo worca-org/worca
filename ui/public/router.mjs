@@ -14,7 +14,12 @@ export function splitRoute(target) {
 }
 export function parseSettingsParam(param = '') {
   const [tab, sub] = splitRoute(param);
+  if (tab === 'memory') return [tab, ''];
   return SETTINGS_TABS.includes(tab) ? [tab, sub] : ['general', ''];
+}
+function showsMemory(name, param) {
+  if (name === 'settings') return parseSettingsParam(param)[0] === 'memory';
+  return name === 'projects' && splitRoute(splitRoute(param)[1])[0] === 'memory';
 }
 export function settingsParamFor(tab, sub = '') {
   if (tab === 'general') return sub ? `general/${sub}` : '';
@@ -121,6 +126,7 @@ export function createRouter({ win, doc, views, navLinks, movedRoutes, table, de
     flag('view-workflows', name === 'workflows');
     flag('view-chat', name === 'chat');
     flag('view-design', name === 'design');
+    flag('view-memory', showsMemory(name, param));
 
     for (const [view, row] of Object.entries(table)) if (view !== name) row.otherwise?.();
     if (PANEL_FIRST.has(name)) deps.syncAskSide(name);

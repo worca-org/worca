@@ -9,7 +9,7 @@ import { jsonFileProblem, readJsonToChange } from './json-store.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
 import { join, resolve, dirname } from 'node:path';
 import { availableParallelism } from 'node:os';
-import { defaultRoot, settingsFile, getWorcaRoot, homeGuarded, refuseRealHomeWrite } from './home.mjs';
+import { defaultRoot, settingsFile, getWorcaRoot, homeGuarded, realDataRefused, refuseRealData, refuseRealHomeWrite } from './home.mjs';
 import {
   EFFORTS, effortsForEngine, defaultEffortsFor, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, HELPER_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag, envOptIn,
   OPENCODE_ZEN_RE, AGY_FIXED_EFFORT_RE,
@@ -94,6 +94,7 @@ export function tightenSettingsFileMode({ platform = process.platform, chmod = c
   if (platform === 'win32') return { changed: false, reason: 'windows' };
   if (homeGuarded()) return { changed: false, reason: 'missing' };
   const file = settingsFile();
+  if (realDataRefused(dirname(file), { anew: true })) return { changed: false, reason: 'real-data' };
   let changed = false;
   const tighten = (p) => { const st = stat(p); if (st.isFile() && st.mode & 0o077) { chmod(p, 0o600); changed = true; } };
   let missing = false;
@@ -133,6 +134,7 @@ export async function setWorcaRoot(input) {
     if (existsSync(base) && !statSync(base).isDirectory()) {
       throw new Error('path is not a directory');
     }
+    refuseRealData(join(base, '.worca-cc'));
   }
   (await rootGuard(base))(settingsToChange());
 
@@ -191,7 +193,9 @@ export function defaultProjectsRoot() {
 export function worcaProjectsFolder() {
   const env = process.env.WORCA_HOME;
   const base = env && env.trim() ? env : (getWorcaRoot() || defaultRoot());
-  return join(resolve(base), '.worca-cc', 'projects');
+  const home = join(resolve(base), '.worca-cc');
+  refuseRealData(home);
+  return join(home, 'projects');
 }
 
 export function projectsRootSource() {
@@ -244,98 +248,8 @@ export function contextMaxBytesTotal(scope) {
   return readByteCap('contextMaxBytesTotal', DEFAULT_CONTEXT_MAX_BYTES_TOTAL);
 }
 
-export const DEFAULT_MEMORY_SOFT_BYTES_PER_FILE = 8192;
-export const DEFAULT_MEMORY_HARD_BYTES_PER_FILE = 32768;
-export const DEFAULT_MEMORY_MAX_FILES_PER_SCOPE = 50;
-export const DEFAULT_MEMORY_HOOK_MAX_CHARS = 160;
-export const DEFAULT_MEMORY_TEAM_MAX_FILES = 50;
-
-export const DEFAULT_MEMORY_DEFRAG_WRITES = 10;
-export const DEFAULT_MEMORY_DEFRAG_FILES = 30;
-export const DEFAULT_MEMORY_DEFRAG_BYTES_PCT = 60;
-export const DEFAULT_MEMORY_DEFRAG_ALWAYS_ON_BYTES = 16384;
-
-function memoryBlock() {
-  const block = readSettings().memory;
-  return block && typeof block === 'object' && !Array.isArray(block) ? block : {};
-}
-function readMemoryCap(key, fallback) {
-  const v = memoryBlock()[key];
-  if (v === undefined) return fallback;
-  if (isByteCap(v)) return v;
-  console.warn(`[worca] invalid memory.${key} ${JSON.stringify(v)}; using ${fallback}`);
-  return fallback;
-}
-let warnedDefragBlock = false;
-function readDefragThreshold(key, fallback, { pct = false } = {}) {
-  const d = memoryBlock().defrag;
-  const isBlock = Boolean(d) && typeof d === 'object' && !Array.isArray(d);
-  if (d !== undefined && !isBlock) {
-    if (!warnedDefragBlock) {
-      warnedDefragBlock = true;
-      console.warn(`[worca] invalid memory.defrag ${JSON.stringify(d)}; using the defaults`);
-    }
-    return fallback;
-  }
-  const v = isBlock ? d[key] : undefined;
-  if (v === undefined) return fallback;
-  if (isByteCap(v) && (!pct || v <= 100)) return v;
-  console.warn(`[worca] invalid memory.defrag.${key} ${JSON.stringify(v)}; using ${fallback}`);
-  return fallback;
-}
-
-export function memoryCaps(scope) {
-  return {
-    softBytesPerFile: projectOverride('memory.softBytesPerFile', scope) ?? readMemoryCap('softBytesPerFile', DEFAULT_MEMORY_SOFT_BYTES_PER_FILE),
-    hardBytesPerFile: projectOverride('memory.maxBytesPerFile', scope) ?? readMemoryCap('maxBytesPerFile', DEFAULT_MEMORY_HARD_BYTES_PER_FILE),
-    maxFilesPerScope: projectOverride('memory.maxFilesPerScope', scope) ?? readMemoryCap('maxFilesPerScope', DEFAULT_MEMORY_MAX_FILES_PER_SCOPE),
-    hookMaxChars: projectOverride('memory.hookMaxChars', scope) ?? readMemoryCap('hookMaxChars', DEFAULT_MEMORY_HOOK_MAX_CHARS),
-    teamMaxFiles: projectOverride('memory.teamMaxFiles', scope) ?? readMemoryCap('teamMaxFiles', DEFAULT_MEMORY_TEAM_MAX_FILES),
-    defrag: {
-      writes: projectOverride('memory.defrag.writes', scope) ?? readDefragThreshold('writes', DEFAULT_MEMORY_DEFRAG_WRITES),
-      files: projectOverride('memory.defrag.files', scope) ?? readDefragThreshold('files', DEFAULT_MEMORY_DEFRAG_FILES),
-      bytesPct: projectOverride('memory.defrag.bytesPct', scope) ?? readDefragThreshold('bytesPct', DEFAULT_MEMORY_DEFRAG_BYTES_PCT, { pct: true }),
-      alwaysOnBytes: projectOverride('memory.defrag.alwaysOnBytes', scope) ?? readDefragThreshold('alwaysOnBytes', DEFAULT_MEMORY_DEFRAG_ALWAYS_ON_BYTES),
-    },
-  };
-}
-
-export function teamMemoryEnabled(scope) { return teamMemoryLoad(scope) !== 'local'; }
-export function teamMemoryLoad(scope) {
-  const v = projectOverride('memory.team', scope);
-  return v === true ? 'both' : v === TEAM_MEMORY_ONLY ? 'team' : 'local';
-}
-export const TEAM_MEMORY_ONLY = 'only';
-
-const DEFRAG_MODEL_MAX_LEN = 200;
+const MODEL_ID_MAX_LEN = 200;
 const UNSET_PAIR = Object.freeze({ model: null, effort: null });
-const warnedDefragModel = new Set();
-function warnDefragModelOnce(key, value, tail) {
-  const id = `${key}:${JSON.stringify(value)}`;
-  if (warnedDefragModel.has(id)) return;
-  warnedDefragModel.add(id);
-  console.warn(`[worca] invalid memory.defrag.${key} ${JSON.stringify(value)}; ${tail}`);
-}
-
-export function memoryDefragModel() {
-  if (homeGuarded()) return { ...UNSET_PAIR };
-  const d = memoryBlock().defrag;
-  if (!d || typeof d !== 'object' || Array.isArray(d)) return { ...UNSET_PAIR };
-  const m = d.model;
-  if (m === undefined) return { ...UNSET_PAIR };
-  if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
-    warnDefragModelOnce('model', m, 'defragment runs use the workflow default');
-    return { ...UNSET_PAIR };
-  }
-  const e = d.effort;
-  const effort = typeof e === 'string' && EFFORTS.includes(e) ? e : null;
-  if (e !== undefined && effort === null) warnDefragModelOnce('effort', e, 'defragment runs use the model\'s default effort');
-  return { model: m.trim(), effort };
-}
-
-export function assertMemoryDefragModelInput(input, models = null) {
-  return assertModelPairInput('memoryDefrag', input, models);
-}
 
 function assertModelPairInput(key, input, models) {
   if (input === '' || input === null || input === undefined) return null;
@@ -345,7 +259,7 @@ function assertModelPairInput(key, input, models) {
     if (!blank(input.effort)) throw new Error(`${key}.effort needs a model; an effort without a model means nothing`);
     return null;
   }
-  if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > DEFRAG_MODEL_MAX_LEN) {
+  if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > MODEL_ID_MAX_LEN) {
     throw new Error(`${key}.model must be a catalog model id`);
   }
   const effortIn = typeof input.effort === 'string' ? input.effort.trim() : input.effort;
@@ -363,23 +277,6 @@ function assertModelPairInput(key, input, models) {
     }
   }
   return { model, effort };
-}
-
-export async function setMemoryDefragModel(input, { models = null } = {}) {
-  const pair = assertMemoryDefragModelInput(input, models);
-  const settings = settingsToChange();
-  const memory = isObj(settings.memory) ? { ...settings.memory } : {};
-  const defrag = isObj(memory.defrag) ? { ...memory.defrag } : {};
-  delete defrag.model;
-  delete defrag.effort;
-  if (pair) {
-    defrag.model = pair.model;
-    if (pair.effort) defrag.effort = pair.effort;
-  }
-  if (Object.keys(defrag).length) memory.defrag = defrag; else delete memory.defrag;
-  if (Object.keys(memory).length) settings.memory = memory; else delete settings.memory;
-  await persistSettings(settings);
-  return { memoryDefrag: memoryDefragModel() };
 }
 
 const warnedWorkspaceScan = new Set();
@@ -418,7 +315,7 @@ export function assertWorkspaceScanInput(input, models = null, { allowNullScan =
   const agentModel = s(input.agentModel);
   const agentEffort = s(input.agentEffort);
   if (allowNullScan && (input.scanModel === null || input.scanModel === undefined)) scanModel = null;
-  else if (!scanModel || scanModel.length > DEFRAG_MODEL_MAX_LEN) throw new Error('workspaceScan.scanModel must be a catalog model id');
+  else if (!scanModel || scanModel.length > MODEL_ID_MAX_LEN) throw new Error('workspaceScan.scanModel must be a catalog model id');
   if (!Array.isArray(models) && scanEffort) {
     const list = effortsForEngine(E);
     if (!list.includes(scanEffort)) throw new Error(`workspaceScan.scanEffort must be one of ${list.join(' | ')}`);
@@ -1022,7 +919,7 @@ function projectOverride(id, scope) {
   try { return projectLayerReader(id, scope); } catch { return undefined; }
 }
 
-export const UTILITY_JOBS = Object.freeze(['title', 'classifier', 'overview', 'prDescription', 'memoryDefrag', 'workspaceScan', 'secondOpinion']);
+export const UTILITY_JOBS = Object.freeze(['title', 'classifier', 'overview', 'prDescription', 'workspaceScan', 'secondOpinion']);
 const MODEL_PAIR_MAX_LEN = 200;
 
 function makeModelPair(key, warnTail) {
@@ -1038,7 +935,7 @@ function makeModelPair(key, warnTail) {
     const v = readSettings()[key];
     if (v === undefined || v === null) return { ...UNSET_PAIR };
     const m = isObj(v) ? v.model : undefined;
-    if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
+    if (typeof m !== 'string' || !m.trim() || m.length > MODEL_ID_MAX_LEN) {
       warnOnce(v, warnTail.model);
       return { ...UNSET_PAIR };
     }
@@ -1369,11 +1266,14 @@ export function assertModelRolesInput(input) {
   }
   return out;
 }
+const RETIRED_JOB = 'memoryDefrag';
 export function assertUtilityModelsInput(input) {
   if (!isObj(input)) throw new Error('utilityModels must be { <engine>: { <job>: { model, effort } | null } }');
   const out = {};
-  for (const [engine, jobs] of Object.entries(input)) {
-    if (engine === 'claude') throw new Error("utilityModels.claude: Claude's helper models are the titleModel, autoWorkflowModel, prDescriptionModel and memoryDefrag settings");
+  for (const [engine, sent] of Object.entries(input)) {
+    const jobs = isObj(sent) ? Object.fromEntries(Object.entries(sent).filter(([job]) => job !== RETIRED_JOB)) : sent;
+    if (engine === 'claude' && isObj(sent) && Object.keys(sent).length && !Object.keys(jobs).length) continue;
+    if (engine === 'claude') throw new Error("utilityModels.claude: Claude's helper models are the titleModel, autoWorkflowModel and prDescriptionModel settings");
     if (MODEL_ENGINES.includes(engine) && !HELPER_ENGINES.includes(engine)) throw new Error(`utilityModels.${engine}: ${engineLabel(engine)} runs no helper jobs; on a ${engineLabel(engine)} run they run on Claude (titleModel, autoWorkflowModel, prDescriptionModel)`);
     if (!MODEL_ENGINES.includes(engine)) throw new Error(`utilityModels: unknown engine "${engine}"`);
     if (!isObj(jobs)) throw new Error(`utilityModels.${engine} must be an object of job → { model, effort } | null`);
@@ -1407,8 +1307,6 @@ export function normalizeModelPair(engine, input, label = 'model') {
 export const SETTING_CHECKS = Object.freeze({
   usdCap: (value) => isUsdCap(value), byteCap: (value) => isByteCap(value),
   bool: (value) => typeof value === 'boolean',
-  teamMemory: (value) => typeof value === 'boolean' || value === TEAM_MEMORY_ONLY,
-  pct: (value) => isByteCap(value) && value <= 100,
   askMaxTurns: (value) => isAskMaxTurns(value), askMaxBudgetUsd: (value) => value === null || isAskMaxBudget(value),
   skillMount: (value) => SKILL_MOUNTS.includes(value), engine: (value) => MODEL_ENGINES.includes(value), runEngine: (value) => RUN_ENGINES.includes(value),
   stringArray: (value) => Array.isArray(value) && value.every((item) => typeof item === 'string'),
@@ -1612,7 +1510,7 @@ export function secondOpinionModelSetting() {
   if (homeGuarded()) return null;
   const v = readSettings().secondOpinionModel;
   const m = isObj(v) ? v.model : undefined;
-  if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) return null;
+  if (typeof m !== 'string' || !m.trim() || m.length > MODEL_ID_MAX_LEN) return null;
   return { model: m.trim(), effort: typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : null };
 }
 
@@ -3155,7 +3053,6 @@ export const USER_SETTINGS = Object.freeze([
   own('flags', {}, storedFlags, writeStoredFlags),
   AUTO_WORKFLOW_MODEL,
   PR_DESCRIPTION_MODEL,
-  own('memoryDefrag', UNSET_PAIR, memoryDefragModel, setMemoryDefragModel),
   AGENT_GEN_MODEL,
   NAMING_MODEL,
   COMMAND_SUMMARY_MODEL,
@@ -3186,4 +3083,4 @@ export const USER_SETTINGS = Object.freeze([
 
 export const SETTINGS_POST_KEYS = Object.freeze(USER_SETTINGS.map((row) => row.key));
 
-export const RETIRED_SETTINGS_KEYS = Object.freeze(['guideModel']);
+export const RETIRED_SETTINGS_KEYS = Object.freeze(['guideModel', 'memoryDefrag']);

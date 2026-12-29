@@ -14,7 +14,6 @@ const SAVED = {
   hideBuiltinModels: false,
   humanRateUsdPerHour: 90,
   pipelineCostLimitUsd: 25,
-  memoryDefrag: { model: 'claude-sonnet-5-5', effort: 'medium' },
   nightMode: { enabled: false, graceMinutes: 45, strategy: 'mixed', deciderModel: 'claude-haiku-4-5', deciderEffort: 'high' },
 };
 const CUSTOM = { id: 'live-custom-gw', label: 'Live custom gateway', env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 'live-dummy' } };

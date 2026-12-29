@@ -56,7 +56,7 @@ function pendingStopOf(id) {
   ).get(id)?.id ?? null;
 }
 
-async function stopPaused(row, { json, out, c, commandId = null, consumed = null }) {
+export async function stopPaused(row, { json, out, c, commandId = null, consumed = null }) {
   const title = row.title || row.id;
   // Why: The row reads paused before its owner has let go: stopping now would put two processes on one run.
   const readOwner = () => getDb().prepare('SELECT status, owner_pid, owner_host, heartbeat_at FROM pipelines WHERE id = ?').get(row.id);
@@ -101,10 +101,7 @@ async function stopPaused(row, { json, out, c, commandId = null, consumed = null
     const { byActor } = await import('../core/identity.mjs');
     cancelResumeTicketsFor(row.id, { by: 'local', reason: `the run was stopped${byActor('local')}` });
   } catch {}
-  await Promise.all([
-    import('../core/metrics/sync.mjs').then((m) => m.drainFlushes({ timeoutMs: 30_000 })).catch(() => {}),
-    import('../core/memory-team.mjs').then((m) => m.drainTeamMemoryFlushes({ timeoutMs: 30_000 })).catch(() => {}),
-  ]);
+  await import('../core/metrics/sync.mjs').then((m) => m.drainFlushes({ timeoutMs: 30_000 })).catch(() => {});
   if (json) out(JSON.stringify({ id: row.id, title, action: 'stop', commandId, outcome: 'stop', status: 'stopped', consumed }, null, 2));
   else out(`${c('green', 'Stopped')} ${c('bold', title)}`);
   return 0;

@@ -57,7 +57,7 @@ const SECRET_FLOOR_RULES = Object.freeze(new Set(SECRET_FLOOR));
 const WORCA_STATE_DENY = [
   'Edit(//**/.worca-cc/plugins/**)', 'Edit(//**/.worca-cc/scripts/**)',
   'Edit(//**/.worca-cc/agents/**)', 'Edit(//**/.worca-cc/workflows/**)',
-  'Edit(//**/.worca-cc/policy/**)',
+  'Edit(//**/.worca-cc/policy/**)', 'Edit(//**/.worca-cc/memory/**)',
 ];
 
 export const GUARDRAIL_PRESETS = deepFreeze({

@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import process from 'node:process';
+import { goneWorkflowText } from '../shared/workflow-capabilities.mjs';
 import { argsWith } from './shared.mjs';
 
 const WORKFLOW_HELP = `worca workflow: export a saved workflow (as a Claude Code skill, as
@@ -79,7 +80,7 @@ export async function cmdWorkflow(argv, { out, c, fail }) {
   try {
     switch (verb) {
       case 'list': {
-        const items = [wf.GRAPH_DEFAULT_WORKFLOW, wf.GRAPH_LEAN_WORKFLOW, wf.GRAPH_MEMORY_DEFRAG_WORKFLOW, ...(await wf.listWorkflows())];
+        const items = [wf.GRAPH_DEFAULT_WORKFLOW, wf.GRAPH_LEAN_WORKFLOW, wf.GRAPH_HINDSIGHT_WORKFLOW, ...(await wf.listWorkflows())];
         for (const w of items) out(`${w.id}\t${w.name}\t${(w.domain || 'general')}`);
         return 0;
       }
@@ -122,6 +123,8 @@ export async function cmdWorkflow(argv, { out, c, fail }) {
         const a = pluginArgs(rest, ['--target', '--slug', '--on-conflict', '--format', '--out', '--name', '--marketplace'], ['--global', '--dry-run', '--keep-version', '--draft']);
         const id = a._[0];
         if (!id) fail('Usage: worca workflow export <id> [--format claude|json|plugin] [--global | --target <dir> | --marketplace <id>] [--slug <name>] [--out <file>] [--name <plugin>] [--keep-version] [--draft] [--dry-run] [--on-conflict=skip|overwrite|namespace]');
+        const goneText = goneWorkflowText(id);
+        if (goneText) fail(goneText);
         const format = a.format || 'claude';
         if (!['claude', 'json', 'plugin'].includes(format)) fail(`--format must be claude|json|plugin (got ${format})`);
         if ((a.marketplace || a.draft) && format !== 'plugin') fail('--marketplace and --draft apply only to --format plugin');

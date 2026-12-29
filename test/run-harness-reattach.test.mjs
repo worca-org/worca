@@ -8,8 +8,8 @@ import { metaOf, pausedWorkspace, repo } from './helpers/paused-workspace.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
 import { _setE2bForTests } from '../src/core/exec-env/e2b-sdk.mjs';
-import { GLOBAL_SCOPE, memoryRoot, writeMemory } from '../src/core/memory-store.mjs';
 
 useTempHome(after);
 after(() => _setE2bForTests(null));
@@ -24,7 +24,6 @@ const gone = (id) => assert.deepEqual(
   { ...getDb().prepare('SELECT status, resume_point FROM pipelines WHERE id = ?').get(id) }, { status: 'error', resume_point: null });
 
 test('a resumed workspace whose 2nd checkout is gone ends in error and keeps the others\' work on their branches', async () => {
-  await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'private', 'A private note.\n', { source: 'user' });
   await checkRows(['detached', 'legacy', 'after a step failed'].map((name) => ({ name, run: async () => {
     const broken = name === 'after a step failed';
     const mode = broken ? 'detached' : name;
@@ -32,9 +31,7 @@ test('a resumed workspace whose 2nd checkout is gone ends in error and keeps the
     const [first, second, third] = at;
     writeFileSync(join(first.worktreeDir, 'wip.txt'), 'first\n');
     writeFileSync(join(third.worktreeDir, 'wip.txt'), 'third\n');
-    const rules = join(runCwd, '.claude', 'rules', 'worca');
-    assert.ok(existsSync(rules), 'the pause keeps the notes copy');
-    rmSync(join(rules, '.gitignore'));
+    writeProjectFiles('gemini', runCwd, { '.agents/mcp_config.json': '{}' }, { git: false });
     rmSync(second.worktreeDir, { recursive: true, force: true });
     const saved = (file) => readFileSync(join(orch.pipeline.dir, file), 'utf8');
     const before = broken ? JSON.parse(saved('results.json')).perProject[second.key] : null;

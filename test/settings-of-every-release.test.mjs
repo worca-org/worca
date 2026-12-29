@@ -39,12 +39,12 @@ const ADDED = {
   '1.23.0': { secretVault: { enabled: false }, flags: { runLabels: true, gitAutomations: true } },
 };
 const withoutRemovedFlag = ({ flags: { runTags, ...flags } = {} }) => (runTags ? { flags } : {});
-const NO_LONGER_READ = ['hideBuiltinModelsChosen', 'guideModel'];
+const NO_LONGER_READ = ['hideBuiltinModelsChosen', 'memory', 'guideModel'];
 
 const READS = {
   ...Object.fromEntries(settings.USER_SETTINGS.map((row) => [row.key, row.read])),
   skillMount: settings.skillMount, pythonPath: settings.pythonPath, onboarding: settings.onboardingPrefs, networkProxy: settings.networkProxySettings,
-  scheduleGraceMin: () => settings.scheduleDefaults().graceMin, memory: () => ({ defrag: settings.memoryDefragModel() }), workspaces: () => ({ scan: settings.workspaceScanModels() }),
+  scheduleGraceMin: () => settings.scheduleDefaults().graceMin, workspaces: () => ({ scan: settings.workspaceScanModels() }),
   chatHomePins: () => ({ ada: settings.chatHomePinsFor('ada') }), secretVault: () => ({ enabled: settings.secretVaultSettingOn() }), models: settings.listGlobalModels,
   providers: () => ({ openai: settings.providerConfig('openai'), copilot: { ...copilotTermsOfOldReleases, ...settings.providerConfig('copilot') }, openrouter: settings.openRouterConfig() }),
 };

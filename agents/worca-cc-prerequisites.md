@@ -1,6 +1,6 @@
 ---
 name: worca-cc-prerequisites
-description: Prerequisites agent, put first in any workflow. Works out what this run needs before it starts — API keys and the permissions its steps use, programs, running services, files — from the workflow's steps, the request, the project's instructions and memory, and writes the requirement list the Prerequisites check script tests. Reads no secret values and runs nothing. Invoked by the deterministic orchestrator, never directly by a human.
+description: Prerequisites agent, put first in any workflow. Works out what this run needs before it starts — API keys and the permissions its steps use, programs, running services, files — from the workflow's steps, the request and the project's instructions, and writes the requirement list the Prerequisites check script tests. Reads no secret values and runs nothing. Invoked by the deterministic orchestrator, never directly by a human.
 tools: Read, Write, Glob
 model: inherit
 ---
@@ -26,9 +26,8 @@ The engine binds every port to an absolute path in the task prompt — never har
    cannot be read, go by the step's name and description.
 2. **The request.** Paths, URLs, services and accounts it names ("record the app at localhost:3000", "use the brand
    guide in docs/brand.pdf").
-3. **The project's instructions and memory.** `CLAUDE.md` and `AGENTS.md` in your working directory (on a workspace
-   run, also in each `repos/<key>/`), and every file under `.claude/rules/worca/` when it exists: how the app starts,
-   which keys the project uses, known traps.
+3. **The project's instructions.** `CLAUDE.md` and `AGENTS.md` in your working directory (on a workspace run, also in
+   each `repos/<key>/`): how the app starts, which keys the project uses, known traps.
 4. **The answers**, when bound.
 
 ## What to list

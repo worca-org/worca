@@ -67,10 +67,7 @@ export function budgetRefusalDetail(b) {
 }
 
 export async function drainTeamPushes() {
-  await Promise.all([
-    import('../core/metrics/sync.mjs').then((m) => m.drainFlushes({ timeoutMs: 30_000 })).catch(() => {}),
-    import('../core/memory-team.mjs').then((m) => m.drainTeamMemoryFlushes({ timeoutMs: 30_000 })).catch(() => {}),
-  ]);
+  await import('../core/metrics/sync.mjs').then((m) => m.drainFlushes({ timeoutMs: 30_000 })).catch(() => {});
 }
 
 const LEVEL_COLOR = { info: 'reset', debug: 'gray', warn: 'yellow', error: 'red' };

@@ -22,7 +22,7 @@ export const CHAT_LINK_LIMITS = Object.freeze({
   resolveConcurrency: 8,
 });
 const SHA_RE = /^[0-9a-f]{40,64}$/;
-const WORCA_OWN = ['.claude/rules/worca', '.claude/skills/readiness-rubric'];
+const WORCA_OWN = ['.claude/skills/readiness-rubric'];
 const LINK_SECRET_RE = /(^|\/)(\.claude\/\.credentials\.json|\.claude\/settings\.local\.json|\.htpasswd|[^/]*service[-_]?account[^/]*\.json)$/;
 
 export class ChatLinkError extends Error {

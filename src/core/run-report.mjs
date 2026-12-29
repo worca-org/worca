@@ -16,6 +16,7 @@ import { readGuardrailSet, isBuiltinGuardrailSetId } from './guardrail-store.mjs
 import { GRAPH_DEFAULT_WORKFLOW, AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME }
   from './graph/builtin-workflows.mjs';
 import { SEED_TEMPLATES } from './graph/seed-templates.mjs';
+import { HINDSIGHT_NAME, HINDSIGHT_WORKFLOW_ID } from '../shared/hindsight.mjs';
 import { modelForEngine } from './config.mjs';
 import { describePauseReason } from './failure-policy.mjs';
 import { readRegularText } from './regular-file.mjs';
@@ -41,6 +42,7 @@ const NODE_BOOLS = ['fanOut', 'askQuestions', 'awaitAll'];
 const STOCK_WORKFLOW_NAMES = new Map([
   [GRAPH_DEFAULT_WORKFLOW.id, GRAPH_DEFAULT_WORKFLOW.name],
   [AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME],
+  [HINDSIGHT_WORKFLOW_ID, HINDSIGHT_NAME],
   ...SEED_TEMPLATES.map((t) => [t.id, t.name]),
 ]);
 

@@ -14,7 +14,7 @@ import { projectKey } from '../../src/core/store.mjs';
 import { runEngineOpts } from './run-start-body.mjs';
 
 export function createPresets(ctx) {
-const PRESET_STATUS = { BAD_PRESET: 400, DUPLICATE: 409, NOT_FOUND: 404, NO_RUN_SETUP: 409 };
+const PRESET_STATUS = { BAD_PRESET: 400, GONE: 400, GONE_STEP: 400, DUPLICATE: 409, NOT_FOUND: 404, NO_RUN_SETUP: 409 };
 function sendPresetError(res, err) {
   const status = PRESET_STATUS[err && err.code] || 500;
   res.status(status).json({ error: status === 500 ? 'could not save the preset' : err.message,

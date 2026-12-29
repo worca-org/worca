@@ -6,9 +6,9 @@
 .sx-ns .sx-ns-num{flex:none;width:24px;height:24px;display:inline-grid;place-items:center;border-radius:var(--r-pill);background:var(--ink);color:var(--on-ink);font-size:var(--fs-meta);font-weight:600;}
 .sx-ns-pick{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;}
 .sx-ns-lab{flex:1 1 180px;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:var(--fs-meta);font-weight:500;color:var(--ink-2);}
-.sx-ns-scope{margin-top:12px;display:flex;flex-direction:column;gap:6px;}
-.sx-ns-scope-lab{font-size:var(--fs-meta);font-weight:500;color:var(--ink-2);}
-.sx-ns-scopes{display:flex;flex-wrap:wrap;gap:6px;}
+.sx-ns-scan{margin-top:12px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;}
+.sx-ns-scan-lab{font-size:var(--fs-meta);font-weight:500;color:var(--ink-2);}
+.sx-ns-hint.sx-ns-scan-off{margin-top:6px;}
 
 .sx-ns-presets,.sx-ns-quick{display:flex;flex-wrap:wrap;gap:6px;}
 .sx-ns-opt:has(> input:focus-visible){outline:2px solid var(--ink);outline-offset:2px;}

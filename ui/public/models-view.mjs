@@ -646,9 +646,7 @@ export function deleteRefsSummary(id, refs) {
     return `Remove the override of built-in "${id}"? The built-in entry comes back; nothing else changes.`;
   }
   const list = (key) => (refs && Array.isArray(refs[key]) ? refs[key] : []);
-  const jobs = list('jobs');
-  const defrag = !!(refs && refs.memoryDefrag) && !jobs.some((j) => j && j.engine === 'claude' && j.key === 'memoryDefrag');
-  const n = jobs.length + list('steps').length + list('nodes').length + (defrag ? 1 : 0);
+  const n = list('jobs').length + list('steps').length + list('nodes').length;
   if (!n) return `Delete model "${id}"? No job uses it.`;
   return n === 1
     ? `Delete model "${id}"? This also clears 1 job that uses it.`

@@ -1,6 +1,7 @@
 import { getDb, prepare, tx } from './db.mjs';
 import { projectKey, PROJECT_KEY_RE } from './store.mjs';
 import { AUTO_WORKFLOW_ID, capabilitiesOf } from './graph/builtin-workflows.mjs';
+import { goneWorkflowText } from '../shared/workflow-capabilities.mjs';
 import { loadAgentRegistry, registryToSteps } from './agent-registry.mjs';
 import { EFFORTS, ALL_EFFORTS, MODEL_ENGINES, COPILOT_MODEL_PREFIX, prepareModelEnv, withTierModelEnv, withProviderModesOff, PROVIDER_MODE_ENV_KEYS, isSubagentModelValue, subagentModelIssue, BRIDGE_ROUTING_KEYS, bridgeExcludedTools, isTranslatedApi } from './model-env.mjs';
 import { findBridgedEntry, providerReadiness } from './bridge/registry.mjs';
@@ -13,7 +14,7 @@ import { connectionOf, harnessesOf, runsOn, harnessesLabel, effortsOn, pickEffor
 import { bridgeBaseUrl, bridgeSecret } from './bridge/server.mjs';
 import { copilotBlockHost } from './ghe-host.mjs';
 import { resolveSettingsSecretSync, settingsSecretField, settingsVaultState } from './secrets/settings-resolver.mjs';
-import { providerConfig, listGlobalModels, addGlobalModel, removeGlobalModel, hideBuiltinModels, hideBuiltinEngines, readSettings, settingsToChange, memoryDefragModel, setMemoryDefragModel, modelRolesSetting, assertDesignModelsInput } from './settings.mjs';
+import { providerConfig, listGlobalModels, addGlobalModel, removeGlobalModel, hideBuiltinModels, hideBuiltinEngines, readSettings, settingsToChange, modelRolesSetting, assertDesignModelsInput } from './settings.mjs';
 const readSettingsHideStored = () => { const s = readSettings(); return typeof s.hideBuiltinModels === 'boolean' || s.hideBuiltinModelsChosen === true; };
 import { listPluginModels, allPluginModels, flattenPluginModelEnv } from './plugin-models.mjs';
 import { brokerEnabled } from './broker-client.mjs';
@@ -849,6 +850,11 @@ function readWorkflowsMap(key) {
   return { ...workflows };
 }
 
+function startableId(value) {
+  const id = typeof value === 'string' ? value.trim() : '';
+  return goneWorkflowText(id) ? '' : id;
+}
+
 export async function readRunConfig(projectDir) {
   const key = projectKey(projectDir);
   const row = readConfigRow(key);
@@ -861,9 +867,9 @@ export async function readRunConfig(projectDir) {
   for (const [k, v] of Object.entries(extra)) {
     if (k !== 'webUiTesting' && k !== PR_REMOTES_KEY && k !== TEAM_METRICS_KEY && k !== TEAM_POLICY_KEY && k !== NIGHT_MODE_KEY && k !== SYNC_PREFS_KEY && k !== PROJECT_SETTINGS_KEY && k !== 'humanInLoopSet' && k !== ACTIONS_KEY && k !== ACTIONS_META_KEY && !(k in out)) out[k] = v;
   }
-  const active = row && typeof row.active_workflow_id === 'string' ? row.active_workflow_id.trim() : '';
-  const teamWf = active ? undefined : teamDefault(projectDir, 'workflows.default');
-  out.activeWorkflowId = active || (typeof teamWf === 'string' && teamWf ? teamWf : AUTO_WORKFLOW_ID);
+  const active = startableId(row?.active_workflow_id);
+  const teamWf = active ? '' : startableId(teamDefault(projectDir, 'workflows.default'));
+  out.activeWorkflowId = active || teamWf || AUTO_WORKFLOW_ID;
   if (!active && teamWf) out.activeWorkflowSource = 'team-policy';
   if (row && row.human_in_loop === 0) out.humanInLoop = false;
   else if (!extra.humanInLoopSet && teamDefault(projectDir, 'run.humanInLoop') === false) out.humanInLoop = false;
@@ -972,6 +978,8 @@ export async function resetWorkflowConfig(projectDir, workflowId) {
 export async function setActiveWorkflow(projectDir, workflowId) {
   const key = projectKey(projectDir);
   const active = String(workflowId || '').trim();
+  const gone = goneWorkflowText(active);
+  if (gone) throw new Error(gone);
   tx(() => {
     prepare(`
       INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
@@ -1194,11 +1202,9 @@ export function globalModelRefs(id) {
   if ([PREDEFINED_MODELS, codexBuiltinModels(), COPILOT_BUILTIN_MODELS].some((list) => list.some((m) => m.id.toLowerCase() === lc))) {
     return { predefinedShadow: true, steps: [], nodes: [] };
   }
-  const defrag = memoryDefragModel().model;
   return {
     predefinedShadow: false,
     ...refsForModelId(lc, allProjectConfigRows()),
-    ...(defrag && defrag.toLowerCase() === lc ? { memoryDefrag: true } : {}),
   };
 }
 
@@ -1301,7 +1307,6 @@ export async function removeGlobalModelAndRefs(id) {
       }
     });
   }
-  if (refs.memoryDefrag) await setMemoryDefragModel(null);
   await removeGlobalModel(id);
-  return { clearedSteps, clearedNodes, predefinedShadow: refs.predefinedShadow, ...(refs.memoryDefrag ? { clearedMemoryDefrag: true } : {}) };
+  return { clearedSteps, clearedNodes, predefinedShadow: refs.predefinedShadow };
 }

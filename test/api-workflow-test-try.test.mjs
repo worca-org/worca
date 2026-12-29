@@ -1,11 +1,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { addLine } from '../src/core/memory/list.mjs';
 
 useTempHome(after);
 let homeDir, prevHome, prevEnv, srv, base, runs, _testing, artifacts;
@@ -54,10 +55,11 @@ after(async () => {
   await rm(homeDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
-test('a try of v1 runs v1, is hidden everywhere, sends nothing to tabs or chat, and mounts no memory', { timeout: 180000 }, async () => {
+test('a try of v1 runs v1, is hidden everywhere, sends nothing to tabs or chat, and gets no line of the memory', { timeout: 180000 }, async () => {
   assert.equal((await post('/api/workflows', graph('Try me'))).status, 201);
   assert.equal((await post('/api/workflows/wf_try/versions', { note: 'First' })).status, 201);
   assert.equal((await post('/api/workflows', graph('Try me (draft)'))).status, 201);
+  assert.equal((await addLine('everywhere', { text: 'Never use npm.' })).refused, undefined);
   const attach = _testing.chatNotifier.attach;
   const attached = [];
   _testing.chatNotifier.attach = (orch, o) => { attached.push(o && o.runId); return attach.call(_testing.chatNotifier, orch, o); };
@@ -76,8 +78,8 @@ test('a try of v1 runs v1, is hidden everywhere, sends nothing to tabs or chat, 
     const stepper = JSON.parse(row.stepper);
     assert.deepEqual(stepper.workflowVersion, { no: 1 });
     assert.equal(stepper.template.name, 'Try me');
-    assert.equal(entry.orch.memory, null, 'nothing mounted');
-    assert.equal(existsSync(join(entry.orch.pipeline.dir, 'memory')), false);
+    assert.equal(existsSync(join(entry.orch.pipeline.dir, 'memory-lines.md')), false);
+    assert.deepEqual(readFileSync(join(entry.orch.pipeline.dir, 'executions.ndjson'), 'utf8').trim().split('\n').map((step) => JSON.parse(step).memory), [{ off: true }]);
     assert.ok(!_testing.summarizeRuns().some((r) => r.runId === runId), 'not in the hello');
     assert.ok(!frames.some((f) => f.runId === runId), 'no frame of the try reached a tab');
     assert.ok(!attached.includes(runId), 'no chat notifier');

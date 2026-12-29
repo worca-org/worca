@@ -15,7 +15,7 @@ and update the [catalogue](#catalogue).
 | Level | Who | What it shows |
 |---|---|---|
 | `simple` | New to Worca | The core loop: pick a project, describe the task, watch the run, answer its questions, read the result and its diff. Budget limits. The Workflows view: workflows, agents and scripts. Nothing here can break a run. |
-| `advanced` | Regular use | How a run executes: branches, guardrails, per-agent model and effort, the live log, pull requests, plugins, memory files. |
+| `advanced` | Regular use | How a run executes: branches, guardrails, per-agent model and effort, the live log, pull requests, plugins. |
 | `expert` | Authoring and team setup | Everything: model and guardrail authoring, routing env and secrets, fan-out and loop limits, log filters, per-node run detail, diagnostics, team metrics. |
 
 Levels are **cumulative**. Advanced shows everything Simple shows; Expert shows
@@ -171,7 +171,8 @@ No test checks it: the reviewer does.
 | Runs in (execution environment: Local, E2B sandbox or Local sandbox (Docker)), the chosen sandbox's live status chip (connected · N of cap in use, unreachable, key refused, not set up) and the note when a saved sandbox default does not apply | A; stays visible at every level while a non-Local value is picked (rule 2) |
 | Runs in: on a native install, the note under a Local pick ("Local runs are not sandboxed" with a Choose a setup link) | A, with Runs in |
 | Advanced disclosure: guardrails, human in the loop, per-agent model and effort | A |
-| Per-agent fan-out, sub-agent model, questions; feedback-loop max cycles; "Save as defaults"; memory scope | E |
+| Per-agent fan-out, sub-agent model, questions; feedback-loop max cycles; "Save as defaults" | E |
+| Hindsight picked as the workflow (the picker lists it from A): **Runs to scan** (10, 20, 50, 100) in place of the task, the title, the files, the branches, the pull request and Run without memory | S, whenever it is picked |
 
 The **Auto** workflow option is available for both targets; a project and a workspace.
 
@@ -200,9 +201,8 @@ The **Auto** workflow option is available for both targets; a project and a work
 | Runs list: Delete (the action bar and the row ⋯ menu); Add to group… and Remove from group (the row ⋯ menu); their keys ⌫, G and ⇧G | A |
 | Run page: the Details strip's Group cell of a run in no group, "None" and Add (the list's row menu's Add to group…) | A |
 | Resume menu: Resume at HH:MM (when the limit resets) | A |
-| Run page (one level): the header, with no box (the run's name, then ending the title row the tool group, Terminal, Browser and Files joined, hidden under 760px of the run screen, where ⋯ lists them; Run after, at Advanced, on every run; the run's state buttons, Pause or Resume, the primary, and Stop; the finished run's buttons (see their row); and ⋯; under it the state line on every tab: the mark, the state word, the step and the reason (both hidden on the Overview), the project and when the run started, the person who started it on a shared deployment and the Folder / No project chip), a waiting question above the tabs on every tab, then the tabs, on one line in table order: Overview, Task, Diff/Changes, Artifacts (at Simple only on a run without a project), Memory (a run that changed memory), Actions, Workflow, Q&A, Logs, Sessions, Agents, each at its own level, with "More" only when the line is too narrow, and each count shown at every width; the run card is the Overview tab's body: the Progress card first (its headline, time and cost as large numerals, changes once the run is done, the Away mode share in the cost's label, then the run status line, then the row that needs you), then Now (what runs: its step, model and time, a row per task or step running side by side, the role reviews; where a parked or ended run stopped) or, once the run finished its work, Result (the verdict, the tasks done, the files changed), beside Where the work is, then the Details strip (Labels, Cost tags, Rerun; Group, Sandbox, Worktree at their own levels; the project is the state line's), the blocks the canvas does not draw (the findings, the checklists, the skills) | S |
-| Run page: the Memory tab, after Artifacts, only on a run that changed memory (live from its state, saved from its record), its count the notes it wrote, removed or left waiting for approval; one card, Memory changes (its line: "N notes written by this run · N removed · N refused · N failed · N waiting for approval"), one row per note per execution (the note's path, updated / removed / refused / failed / waiting for approval, the agent), two columns when they fit; a row opens the note in its Memory view (a removed or failed note opens nothing); a refused or failed write alone is listed but makes no tab | A |
-| Task tab (second): the plan and where it came from (first, with Open the plan), the prompt in full as markdown and the Run setup card, which shows each choice at the level the New run form shows it: workflow, Away mode, mock run (S); engine (kept visible when it is not Claude), guardrails, human in the loop, source branch, MCP servers off, code graph, each agent's model and effort (A); each agent's sub-agents and questions, each loop's round budget (E) | S |
+| Run page (one level): the header, with no box (the run's name, then ending the title row the tool group, Terminal, Browser and Files joined, hidden under 760px of the run screen, where ⋯ lists them; Run after, at Advanced, on every run; the run's state buttons, Pause or Resume, the primary, and Stop; the finished run's buttons (see their row); and ⋯; under it the state line on every tab: the mark, the state word, the step and the reason (both hidden on the Overview), the project and when the run started, the person who started it on a shared deployment and the Folder / No project chip), a waiting question above the tabs on every tab, then the tabs, on one line in table order: Overview, Task, Diff/Changes, Artifacts (at Simple only on a run without a project), Actions, Workflow, Q&A, Logs, Sessions, Agents, each at its own level, with "More" only when the line is too narrow, and each count shown at every width; the run card is the Overview tab's body: the Progress card first (its headline, time and cost as large numerals, changes once the run is done, the Away mode share in the cost's label, then the run status line, then the row that needs you), then Now (what runs: its step, model and time, a row per task or step running side by side, the role reviews; where a parked or ended run stopped) or, once the run finished its work, Result (the verdict, the tasks done, the files changed), beside Where the work is, then the Details strip (Labels, Cost tags, Rerun; Group, Sandbox, Worktree at their own levels; the project is the state line's), the blocks the canvas does not draw (the findings, the checklists, the skills) | S |
+| Task tab (second): the plan and where it came from (first, with Open the plan), the prompt in full as markdown and the Run setup card, which shows each choice at the level the New run form shows it: workflow, Away mode, Memory (how many lines the agents got and corrected, with Show), mock run (S); engine (kept visible when it is not Claude), guardrails, human in the loop, source branch, MCP servers off, code graph, each agent's model and effort (A); each agent's sub-agents and questions, each loop's round budget (E) | S |
 | Run progress: on the run page (live and saved) the run status line in the run card's Progress card, under its headline and numerals, in place of the bar: one stop per workflow step, the step it is on, work sent back, the round, and the task cells of a step that fans out (a run whose line has no steps keeps the bar); on the Runs list and the group page the bar under the status line (Plan · Build · Review · Ready, blue / amber / green), its text ("Build · task 2 of 4") in place of "Step: …", the chain's overall bar ("Run 2 of 3"), the Runs list's group bar and group row with its ⌄ | S |
 | Run page: the execution environment in the status line (the sandbox's label, "waiting for a Docker slot", "building the sandbox image, first use…" while the Local sandbox builds its image) and a waiting question's "Answer by HH:MM" line on a sandbox run | all (rule 1) |
 | Run page: the Details strip's Sandbox cell (Overview, live and saved): the sandbox's label, "Waiting for a Docker slot" or "Building the sandbox image, first use…" (its tooltip says why); a Local run has no cell | all |
@@ -243,7 +243,6 @@ The **Auto** workflow option is available for both targets; a project and a work
 | Run page head on a project with no remote: Link remote, How to merge | S |
 | Diff pill, inline comments; Create PR / View PR; "Push <source>" (a run on its source branch, instead of a PR); branch line; Artifacts tab | A |
 | Actions tab, Create PR 'Try it first' button and strip | A |
-| Memory tab, as on the run page (it was the Overview's Memory changes block, at Expert) | A |
 | Create PR dialog: Draft switch, "Will close owner/repo#N" line | A: ungated inside the modal (no `data-min-level`), so they show wherever the modal opens |
 | Running-action pill in the header, sidebar Running actions rows (one tile on the rail) | all (shown only while a service runs) |
 | Mergeability pill; Logs tab; Agents tab; team-metrics status; the Details strip's Worktree cell (Released, Retained or Checked out, then its path's copy button or its note; git runs) | E |
@@ -333,10 +332,7 @@ inside the view.
 | Agent readiness chip (Projects row, project page header) and its report, incl. Not used here / Undo and Recheck | S; status of the project a run starts in; its Settings links open the project Settings tab by deep link |
 | Project page Settings › Chat › Chat runs: source branch, with its branch select while Fixed branch is picked (at Simple it is the only row of the tab: every other card and row there is Advanced or higher) | S |
 | Project Settings tab: Agent readiness card (Detect / Used / Not used per tool, skipped checks) | A |
-| Project Memory tab (view and edit files) | A |
-| Memory: the "Held for review" badge on a file a sandbox run wrote, and its Approve button (Save on any other file) | A; with the Memory tab |
-| Project Memory tab › Team view (Local · Team · Both choice, note states, share existing notes, Compare, Undo seeding); project Settings › Team memory | A |
-| Project page Overview › "Your team shares memory for this repository" (Turn on, Not now); the "team memory available" mark in the Projects list and the workspace wizard's import list | A |
+| Project Memory tab: the lists This project and Everywhere (Add memory, change, forget, Undo, Change back, Bring back), the Hindsight card (Runs to scan, Scan runs and update memory, the last and the next scan) and What agents get with Show | S |
 | Project page Actions tab | A |
 | Project page Automations tab (Auto-handle switches with what each does and its limits, your own rules with Add / Turn off / Delete, each switch's and rule's limits with Edit limits, Waiting (the queue, in order, with Start now and Remove), Recent with Approve and Open run, Check now; a note naming the workspace whose rules take this repository's events over) | A; "Approve" waits on a person, but a `/worca approve` comment on GitHub or Azure DevOps answers it too |
 | Project page Settings › Execution environment: where this project's runs execute, its E2B template field, the Local sandbox (Docker) image and network fields, the environment spec form (Tools rows of mise name + pinned version with Add tool / Remove, Apt packages, Save spec / Clear spec, the server's refusal inline), the last build and Build / Rebuild environment with its log | A |
@@ -346,7 +342,6 @@ inside the view.
 | Workspace page Map tab (coverage, graph, edges, confirm / reject / clear, add / delete manual edges, Regenerate description) | A |
 | Workspace page Actions tab | A |
 | Workspace page Automations tab (the project tab's switches, rules and Recent over every member's repository, the repositories watched, View PR, or View PRs ▾ listing each changed repository's PR) | A; as the project page's |
-| Memory health, Defragment, snapshot restore | E; the health card stays visible when overdue or failing |
 | Projects-row team chips; project page Team tab and its TEAM METRICS / TEAM POLICY cards; KEY card | E |
 | Workspace page Team tab (members table, metrics home, policy home) and its METRICS HOME / POLICY HOME cards | E |
 
@@ -371,10 +366,11 @@ inside the view.
 | General tab: Wait for the network | A |
 | Runs tab: Machine load (runs at once, test workers per run, archive finished runs after) | A |
 | Runs tab: Execution environment (default execution environment; the selected backend's copy, docs links, status chip and "Server: …" line; its Sandboxes at once and Max wait for an answer; for the Local sandbox (Docker) also Memory, CPUs and Processes per sandbox and Container runtime) | E |
-| Guardrails tab (list, details); Memory tab (files) | A |
+| Memory tab: the list Everywhere and the table of projects with Open | S |
+| Guardrails tab (list, details) | A |
 | Presets tab (every preset: Use, Rename, Duplicate, Edit scope, Delete) | A |
 | Automations tab (the overview; delivery, the projects and workspaces that automate something with Open, Waiting across them with Start now and Remove, Recent across them with Approve and Open run) | A |
-| General: spawn diagnostics; Memory tab: the line linking to Helper jobs | E |
+| General: spawn diagnostics | E |
 | Guardrails create / delete | E |
 
 ### Marketplace, Connectors, Models (the Add-ons pages)
@@ -390,7 +386,7 @@ sub-path kept; `#providers/…` and `#settings/providers` land on Models › Pro
 | Connectors page: the Sets, Servers and Skills views | A |
 | Models › Catalogue: search, the All / In use / Needs setup / Just imported chips, the Source filter, the harness groups (Hide built-in models, the ⋯ menu's Default for new runs, the Antigravity group's Merge banner for a model held once per effort), the model panel, Add model (Where it runs, the provider lists), the model form (its Connection and Capabilities and limits folds) and More › Share as plugin | E |
 | Models › Jobs: the Roles tiles (Deep thinking, Everyday tasks, Quick jobs). An empty tile reads `Worca default · <model>` on Claude Code and Codex, or `<tool> decides: Worca can't know which model runs` elsewhere; its picker offers **Let Claude Code decide** (Codex: **Let Codex decide**). The Models nav entry is E, so below Expert they open from the `#models/jobs/roles` address or the top search's Roles row | S |
-| Models › Jobs: the Steps and Helper jobs cards and their Override buttons (Claude Code's helper jobs: Titles, Auto workflow classifier, PR description, Memory defragment, Agent generation, Second-opinion reviewer and, behind their flags, Run naming, Command summaries and Requirements interview), and the Design card behind the `design` flag | A |
+| Models › Jobs: the Steps and Helper jobs cards and their Override buttons (Claude Code's helper jobs: Titles, Auto workflow classifier, PR description, Agent generation, Second-opinion reviewer and, behind their flags, Run naming, Command summaries and Requirements interview), and the Design card behind the `design` flag | A |
 | Models › Jobs: the harness tiles, the harness line's Default for new runs, and each card's Show all. Below Expert the tab shows the default harness | E |
 | Models › Providers: GitHub Copilot (sign-in, Account, Max concurrent requests), OpenRouter, OpenAI-compatible, Anthropic-compatible, Speech, Image generation, Sound, and the rows' Import models | E |
 | Models › Catalogue: a model's "Needs setup" state, and a harness group's "Needs sign-in" or "Needs key" line with its Sign in or Set key button; the New run caption's "needs sign-in" note | all (rule 1; they block a run) |
@@ -486,7 +482,7 @@ missing (`data-needs-git`), at every level.
 | Ask: the project switch card ("Your turn: pick a project") and the "Switched to …" divider | all (rule 4) |
 | Ask: the chevron on a reply's activity line (`Done · 7.4s · …`) | A when it opens tool rows, E when it opens only sub-agents; the line itself shows at every level |
 | Ask: per-agent lane, the context popover's Agents and Worktrees sections, sub-agent logs | E; a run card carrying Chat's per-agent picks shows its lane at every mode (the picks apply at Start) |
-| Chat home: heading, composer, the Build, Review, Design and Automate tabs with their Simple cards (New run, Build workflow, Fix an issue, Research, Write a script, Review a PR, Security review, Review a document, the Design formats, Track a run, Away mode), Your designs on the Design tab (its tiles, More designs, Search designs; design flag on), More actions (Write a script, Add project, Readiness check, Tidy memory, Pinned) | S |
+| Chat home: heading, composer, the Build, Review, Design and Automate tabs with their Simple cards (New run, Build workflow, Fix an issue, Research, Write a script, Review a PR, Security review, Review a document, the Design formats, Track a run, Away mode), Your designs on the Design tab (its tiles, More designs, Search designs; design flag on), More actions (Write a script, Add project, Readiness check, Pinned) | S |
 | Chat home: the Schedule, Chain runs, Watch PRs and Explain a diff cards; More actions › New workspace, Remember something, Find tasks | A; with the page or surface that owns each feature |
 | Chat home: More › Team metrics, Add a model | E; with the Team metrics and Models pages |
 | Getting started: all nine tiles show at every level, ordered Simple → Advanced → Expert; steps 6 and 7 wear "Advanced", steps 8 and 9 "Expert" | S |

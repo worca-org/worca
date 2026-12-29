@@ -128,7 +128,7 @@ const AGENT_METAS = loadAgentRegistry();
 const SCRIPT_METAS = loadScriptRegistry();
 const realPorts = portsFnFor(AGENT_METAS, SCRIPT_METAS);
 const SHIPPED = [...Object.values(builtin).filter((x) => Array.isArray(x?.nodes)), ...SHIPPED_SEEDS.map((s) => s.graph), ...SEED_TEMPLATES];
-const LISTED = [builtin.DEFAULT_WORKFLOW_ID, builtin.LEAN_WORKFLOW_ID, builtin.MEMORY_DEFRAG_WORKFLOW_ID];
+const LISTED = [builtin.DEFAULT_WORKFLOW_ID, builtin.LEAN_WORKFLOW_ID, builtin.GRAPH_HINDSIGHT_WORKFLOW.id];
 
 function everySetting() {
   const tpl = structuredClone(builtin.GRAPH_DEFAULT_WORKFLOW);

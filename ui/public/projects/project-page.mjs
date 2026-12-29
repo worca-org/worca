@@ -2,7 +2,6 @@ import { setRunButton } from '../icons.mjs';
 import { copyFromButton } from '../copy-button.mjs';
 import { jsonFetch, jsonResult, refusalText } from '../http.mjs';
 import { kindChip, projectKind } from '../run-kind.mjs';
-import { MEMORY_TEAM_SUB, renderMemoryViews, renderTeamAvailableLine } from '../memory-view.mjs';
 import { mountProjectMcp } from '../mcp-view.mjs';
 import { BUTTON_DONE_MS, notify, withButton } from '../feedback.mjs';
 import { createSlideDetail } from '../detail-shell.mjs';
@@ -15,12 +14,12 @@ import { GIT_DIALOG, gitActionFor } from '../project-git.mjs';
 import { tagLevel } from '../ui-level.mjs';
 import { gitOn } from '../git-gate.mjs';
 import { readNightForm, renderNightForm } from '../night-mode-form.mjs';
+import { createMemoryPage } from '../memory/memory-page.mjs';
 import { tmPost } from '../team-metrics/metrics-page.mjs';
 import { fetchAwayMode } from '../settings/away-card.mjs';
 import { fetchTitleModelCatalog, testModelRow } from '../models/model-lists.mjs';
 import { $, cssEscape, fmtDate, holdAnim, mcpApi } from '../page-util.mjs';
 import { failedTitle } from '../action-errors.mjs';
-import { safeDecode } from '../settings/memory-controllers.mjs';
 import { LAST_PROJECT_KEY } from './folder-browser.mjs';
 
 const capFirst = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
@@ -34,15 +33,11 @@ export function parseProjParam(param = '') {
   const rest = i === -1 ? '' : s.slice(i + 1);
   const j = rest.indexOf('/');
   const tab = j === -1 ? rest : rest.slice(0, j);
-  const sub = j === -1 ? '' : rest.slice(j + 1);
-  if (tab === 'memory') return { key, tab, sub };
-  return { key, tab: tab === 'away' ? 'settings' : (PROJ_TABS.includes(tab) && tab !== 'overview' ? tab : 'overview'), sub: '', redirected: tab === 'away' };
+  const redirected = tab === 'away' || (tab === 'memory' && j !== -1);
+  return { key, tab: tab === 'away' ? 'settings' : (PROJ_TABS.includes(tab) ? tab : 'overview'), redirected };
 }
-export function projParamFor(key, tab = 'overview', sub = '') {
-  if (tab === 'team' || tab === 'settings' || tab === 'mcp' || tab === 'actions' || tab === 'automations') return `${key}/${tab}`;
-  if (tab !== 'memory') return key;
-  return sub ? `${key}/memory/${encodeURIComponent(sub)}` : `${key}/memory`;
-}
+const TABS_WITH_ADDRESS = new Set(PROJ_TABS.filter((tab) => tab !== 'overview' && tab !== 'away'));
+export const projParamFor = (key, tab = 'overview') => (TABS_WITH_ADDRESS.has(tab) ? `${key}/${tab}` : key);
 
 export const PD_TAB_ICONS = {
   overview: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>',
@@ -108,8 +103,8 @@ export function createProjectPage({ host: el, deps }) {
     state, localStorage, setProjectsMsg, openProjectGitModal, openRunsForProject, paintReadinessHeadChip,
     nestedRepoBadge, confirmModal, renderProjectOptions, setRunTarget, buildPdActions, buildPdAutomations,
     initDetailTabs, detailTabsOf, refreshSyncChips, ensureHistoryLoaded, paintProjectCells, histDetailParam,
-    projectRunsLine, histStatusMeta, memoryApi, refreshProjectsPage, wsIcon, syncRowCells, syncBehindProjects,
-    workspaceById, buildReadinessSettingsCard, createMemoryController, createTeamMemoryController, renderProjectsList,
+    projectRunsLine, histStatusMeta, wsIcon, syncRowCells, syncBehindProjects,
+    workspaceById, buildReadinessSettingsCard, renderProjectsList,
     openPolicyEnableDialog, openTmEnableDialog,
   } = deps;
 
@@ -135,6 +130,7 @@ export function createProjectPage({ host: el, deps }) {
 
   let projDetail = null;
   let projReturnFocus = '';
+  const memoryDrafts = new Map();
 
   function routeProjectDetail(param, { instant = false } = {}) {
     const parsed = parseProjParam(param);
@@ -146,7 +142,7 @@ export function createProjectPage({ host: el, deps }) {
       setProjectsMsg(`project "${parsed.key}" is not registered here`, 'err');
       return;
     }
-    if (projDetail && projDetail.key === parsed.key) { activateProjTab(parsed.tab, parsed.sub); return; }
+    if (projDetail && projDetail.key === parsed.key) { activateProjTab(parsed.tab); return; }
     openProjDetail(p, parsed, { instant });
   }
 
@@ -163,7 +159,7 @@ export function createProjectPage({ host: el, deps }) {
     host.scrollTop = 0;
     const screen = $('#proj-detail-tpl').content.firstElementChild.cloneNode(true);
     host.appendChild(screen);
-    projDetail = { key: p.key, name: p.name, screen, memCtl: null, teamCtl: null, memView: 'notes' };
+    projDetail = { key: p.key, name: p.name, screen };
 
     screen.querySelector('.pd-back').addEventListener('click', () => { void leaveProjDetail(); });
     screen.querySelector('.pd-new').addEventListener('click', () => { newPipelineForProject(p.key); });
@@ -176,7 +172,7 @@ export function createProjectPage({ host: el, deps }) {
     paintProjHeader(screen, p);
     deps.toolPanel?.syncIcons();
     initPdTabs(screen, p);
-    activateProjTab(parsed.tab, parsed.sub);
+    activateProjTab(parsed.tab);
 
     projSlide.open(screen, { instant });
   }
@@ -230,22 +226,20 @@ export function createProjectPage({ host: el, deps }) {
   }
 
   function teardownProjDetail() {
-    if (projDetail && projDetail.memCtl) projDetail.memCtl.destroy();
-    if (projDetail && projDetail.teamCtl) projDetail.teamCtl.destroy();
+    projDetail?.memory?.destroy();
     projDetail = null;
   }
 
   async function leaveProjDetail() {
-    const ctl = projDetail && projDetail.memCtl;
-    if (ctl && ctl.dirty()) {
-      await new Promise((r) => setTimeout(r, 0));
-      if (!projDetail || projDetail.memCtl !== ctl) return;
-      const ok = await confirmModal({
-        title: 'Discard changes',
-        message: 'The memory editor has unsaved changes. Leave the page and discard them?',
-        confirmLabel: 'Discard', danger: true,
-      });
-      if (!ok || !projDetail) return;
+    const memory = projDetail?.memory;
+    if (memory?.isTyped()) {
+      const open = projDetail;
+      // Why: An open dialog would take the same key press as its answer.
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+      if (projDetail !== open) return;
+      const leave = await confirmModal({ title: 'Discard changes', message: 'A line of the memory is not saved yet. Leave the page and discard it?', confirmLabel: 'Discard', danger: true });
+      if (!leave || projDetail !== open) return;
+      memory.discard();
     }
     location.hash = 'projects';
   }
@@ -253,9 +247,8 @@ export function createProjectPage({ host: el, deps }) {
   function closeProjDetail({ instant = false } = {}) {
     const shell = el.projShell;
     if (!shell || !el.projDetail) return;
-    if (!shell.classList.contains('detail-open')) { projReturnFocus = ''; teardownProjDetail(); return; }
-    const { memCtl, teamCtl } = projDetail || {};
-    projDetail = null;
+    teardownProjDetail();
+    if (!shell.classList.contains('detail-open')) { projReturnFocus = ''; return; }
     const back = projReturnFocus;
     projReturnFocus = '';
     projSlide.close({
@@ -264,7 +257,6 @@ export function createProjectPage({ host: el, deps }) {
         const row = back && el.projectsList && el.projectsList.querySelector(`.pl-item[data-key="${cssEscape(back)}"] .pl-row`);
         if (row) row.focus({ preventScroll: true });
       },
-      onClosed: () => { if (memCtl) memCtl.destroy(); if (teamCtl) teamCtl.destroy(); },
     });
   }
 
@@ -291,7 +283,7 @@ export function createProjectPage({ host: el, deps }) {
   const PD_TABS = [
     { key: 'overview', label: 'Overview', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdOverview(sec, key) },
     { key: 'team', label: 'Team', level: 'expert', badge: () => null, visible: () => true, build: (sec, key) => buildPdTeam(sec, key) },
-    { key: 'memory', label: 'Memory', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdMemory(sec, key) },
+    { key: 'memory', label: 'Memory', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdMemory(sec, key) },
     { key: 'settings', label: 'Settings', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdSettings(sec, key) },
     { key: 'mcp', label: 'Sets', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdMcp(sec, key) },
     { key: 'actions', needsGit: true, label: 'Actions', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdActions(sec, key) },
@@ -308,21 +300,15 @@ export function createProjectPage({ host: el, deps }) {
     screen.querySelector('.pd-tabs').addEventListener('click', (e) => {
       const btn = e.target.closest && e.target.closest('button[data-sec]');
       if (!btn || !projDetail) return;
-      const sub = btn.dataset.sec === 'memory' && projDetail.memCtl ? (projDetail.memView === 'team' ? MEMORY_TEAM_SUB : projDetail.memCtl.selectedName()) : '';
-      const target = `projects/${projParamFor(projDetail.key, btn.dataset.sec, sub)}`;
+      const target = `projects/${projParamFor(projDetail.key, btn.dataset.sec)}`;
       if (location.hash.slice(1) !== target) location.hash = target;
     });
   }
-  function activateProjTab(tab, sub = '') {
+  function activateProjTab(tab) {
     const tabs = detailTabsOf(projDetail && projDetail.screen);
     if (!tabs) return;
     tabs.activate(tabs.cells.has(tab) && (gitOn() || !tabs.cells.get(tab).tab.needsGit) ? tab : 'overview');
-    if (tab !== 'memory' || !projDetail.memCtl) return;
-    const name = sub ? safeDecode(sub) : '';
-    if (name === MEMORY_TEAM_SUB) { showProjMemoryView('team'); if (projDetail.teamCtl) void projDetail.teamCtl.load(); return; }
-    showProjMemoryView('notes');
-    const ctl = projDetail.memCtl;
-    void ctl.load(name, { keepDraft: ctl.loaded() && name === ctl.selectedName() });
+    if (tab === 'memory') void projDetail.memory?.load();
   }
 
   function buildPdOverview(sec, key) {
@@ -330,7 +316,6 @@ export function createProjectPage({ host: el, deps }) {
     sec.classList.add('pd-sec-overview');
     const p = projectByKey(key);
     if (!p) return;
-    if (p.teamMemoryOffer) sec.appendChild(tagLevel(pdTeamAvailableLine(key), 'advanced'));
     const grid = document.createElement('div');
     grid.className = 'pd-ov-grid';
 
@@ -362,7 +347,7 @@ export function createProjectPage({ host: el, deps }) {
         grid.appendChild(card);
       }
     }
-    grid.appendChild(tagLevel(pdStatCard('key', 'Key', p.key, `memory scope projects/${p.key}`, { mono: true }), 'expert'));
+    grid.appendChild(tagLevel(pdStatCard('key', 'Key', p.key, '', { mono: true }), 'expert'));
     for (const which of ['metrics', 'policy']) {
       const card = pdStatCard(which, which === 'metrics' ? 'Team metrics' : 'Team policy', '…', 'checking…', { tag: 'button' });
       card.classList.add('pd-ov-link');
@@ -378,31 +363,6 @@ export function createProjectPage({ host: el, deps }) {
     void refreshSyncChips();
   }
 
-  function pdTeamAvailableLine(key) {
-    const line = renderTeamAvailableLine();
-    const fail = (r) => (r.data && r.data.error) || `HTTP ${r.status}`;
-    const busy = (on) => { for (const b of line.querySelectorAll('button')) b.disabled = on; };
-    line.addEventListener('click', async (e) => {
-      const on = e.target.closest && e.target.closest('.mem-team-turn-on');
-      const later = e.target.closest && e.target.closest('.mem-team-not-now');
-      if (!on && !later) return;
-      busy(true);
-      const r = on
-        ? await memoryApi('PATCH', `/api/projects/${encodeURIComponent(key)}/settings`, { 'memory.team': true })
-        : await memoryApi('POST', `/api/memory/team/${encodeURIComponent(key)}/available/dismiss`);
-      if (!r.ok) {
-        busy(false);
-        const title = on ? failedTitle(r.status, 'Team memory is still off', 'Team memory may not have changed')
-          : failedTitle(r.status, 'Not dismissed', 'It may not have been dismissed');
-        notify({ tone: 'err', title, detail: fail(r) });
-        return;
-      }
-      if (on) notify({ tone: 'ok', title: 'Team memory is on', detail: 'Teammates\' notes load into runs and chats. Memory › Team shows them.' });
-      line.remove();
-      void refreshProjectsPage();
-    });
-    return line;
-  }
   function paintPdBranchCards() {
     const pcard = projDetail && projDetail.screen && projDetail.screen.querySelector('.pd-ov-card-branch');
     if (pcard) {
@@ -559,40 +519,7 @@ export function createProjectPage({ host: el, deps }) {
   }
 
   function buildPdMemory(sec, key) {
-    sec.innerHTML = '';
-    sec.classList.add('pd-sec-memory');
-    const msg = document.createElement('p');
-    msg.className = 'form-msg';
-    msg.setAttribute('aria-live', 'polite');
-    const views = renderMemoryViews('notes');
-    const host = document.createElement('div');
-    host.className = 'mem-host';
-    const teamHost = document.createElement('div');
-    teamHost.className = 'mem-team-host';
-    teamHost.hidden = true;
-    sec.append(msg, views, host, teamHost);
-    if (!projDetail) return;
-    if (projDetail.memCtl) projDetail.memCtl.destroy();
-    ensureHistoryLoaded();
-    if (projDetail.teamCtl) projDetail.teamCtl.destroy();
-    projDetail.memCtl = createMemoryController({ host, msgEl: msg, scopeKey: `projects/${key}`, navigate: true });
-    projDetail.teamCtl = createTeamMemoryController({ host: teamHost, msgEl: msg, projectKey: key, current: () => projDetail && projDetail.teamCtl });
-    projDetail.memView = 'notes';
-    views.addEventListener('click', (e) => {
-      const b = e.target.closest && e.target.closest('.mem-view');
-      if (!b || !projDetail || !projDetail.memCtl) return;
-      const sub = b.dataset.view === 'team' ? MEMORY_TEAM_SUB : projDetail.memCtl.selectedName();
-      const target = `projects/${projParamFor(projDetail.key, 'memory', sub)}`;
-      if (location.hash.slice(1) !== target) location.hash = target;
-    });
-  }
-  function showProjMemoryView(view) {
-    const sec = projDetail && projDetail.screen && projDetail.screen.querySelector('.pd-sec[data-sec="memory"]');
-    if (!sec || !sec.querySelector('.mem-team-host')) return;
-    projDetail.memView = view;
-    sec.querySelector('.mem-host').hidden = view === 'team';
-    sec.querySelector('.mem-team-host').hidden = view !== 'team';
-    for (const b of sec.querySelectorAll('.mem-view')) { const on = b.dataset.view === view; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
+    projDetail.memory = createMemoryPage(sec, { project: key, runs: () => deps.runs.values(), drafts: memoryDrafts });
   }
 
   async function deleteProject(p, errEl = null) {

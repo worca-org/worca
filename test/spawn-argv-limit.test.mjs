@@ -39,7 +39,6 @@ test('every settings option reaches Claude Code alike, on a short command line a
     for (const [opts, carried] of [
       [{ hostGuard: true }, 'host-guard'],
       [{ extraSettings: { autoMemoryEnabled: false } }, 'autoMemoryEnabled'],
-      [{ memoryLoadLog: '/loads.jsonl' }, '/loads.jsonl'],
       [{ readGuard: file }, 'one.pdf'],
       [{ readGuard: file, readGuardLog: '/reads.jsonl' }, '/reads.jsonl'],
       [{ tryGuard: { logFile: '/calls.ndjson' } }, 'try-guard'],

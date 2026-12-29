@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { listAllPipelines } from '../runs/run-history.mjs';
 import { lookupPipelineRow, findPipelineRowById, readStoreMeta, runDirForRow } from '../runs/run-rows.mjs';
 import { totalsFor } from '../runs/run-state.mjs';
-import { readMemoryLedger, readRunProgress } from '../runs/run-lookup.mjs';
+import { readRunProgress } from '../runs/run-lookup.mjs';
 import { listRunArtifacts, resolveIndexedArtifactForRow } from '../runs/artifact-index.mjs';
 import { listRunPrIndex, readPrState, readMemberPrStates } from '../runs/run-record.mjs';
 import { parsePrRef, prRefMatches } from '../forge.mjs';
@@ -89,14 +89,6 @@ export async function hasDiffPatch(row) {
   }
 }
 
-export async function readRunMemory(row) {
-  try {
-    const ledger = await readMemoryLedger(await runDirForRow(row));
-    if (!ledger || !ledger.changes.length) return null;
-    return { changes: ledger.changes, totals: ledger.totals };
-  } catch { return null; }
-}
-
 export async function readRunDirections(row) {
   try {
     return directionStates(await readDirections(await runDirForRow(row)));
@@ -128,7 +120,6 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     readStoreMeta,
     readDiffPatch,
     hasDiffPatch,
-    readRunMemory,
     listRunArtifacts: (row, filter) => listRunArtifacts(row.id, filter),
     readRunArtifact: (row, rel) => resolveIndexedArtifactForRow(row, rel),
     readRunProgress: async (row) => {

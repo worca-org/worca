@@ -1,7 +1,7 @@
 import { buildGraphManifest } from '../../shared/graph/manifest.mjs';
 import { cleanText } from '../../shared/graph/assemble.mjs';
 import { slugify } from '../../shared/slug.mjs';
-import { GRAPH_DEFAULT_WORKFLOW, AUTO_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID, workspaceVariants } from '../workflows.mjs';
+import { AUTO_WORKFLOW_ID, isReservedWorkflowId, workspaceVariants } from '../workflows.mjs';
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
@@ -107,7 +107,7 @@ export function sanitizeProposalAnswer(payload, { proposal, models = [], registr
 
 export async function mintAutoWorkflowId(name, exists) {
   let stem = `wf_${slugify(name)}`;
-  if (stem === GRAPH_DEFAULT_WORKFLOW.id || stem === AUTO_WORKFLOW_ID || stem === MEMORY_DEFRAG_WORKFLOW_ID || stem === 'wf_untitled') stem = 'wf_auto-workflow';
+  if (isReservedWorkflowId(stem) || stem === 'wf_untitled') stem = 'wf_auto-workflow';
   let id = stem;
   for (let n = 2; await exists(id); n += 1) id = `${stem}-${n}`;
   return id;

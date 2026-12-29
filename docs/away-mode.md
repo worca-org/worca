@@ -16,7 +16,7 @@ yours. A run you resume counts as yours from then on. A person who has never set
 whole Worca.
 
 When the agent is sure enough of its own recommendation, Worca trusts it. Otherwise a read-only review, on the
-run's engine, scores each option. It can only read files. It weighs each option against your Worca memory, how
+run's engine, scores each option. It can only read files. It weighs each option against the lines of Worca's [memory](memory.md), how
 easily the choice can be undone, scope, the codebase's conventions and cost. If Worca is unsure of an answer, it
 still gives it, but flags it *please check*.
 

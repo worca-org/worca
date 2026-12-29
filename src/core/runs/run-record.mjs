@@ -290,6 +290,21 @@ export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, r
   return obj;
 }
 
+export function listInterruptedRuns() {
+  return getDb().prepare(`SELECT id, project_key, workspace_key, target, workspace_meta, stepper, resume_point
+    FROM pipelines WHERE status = 'interrupted' AND archived_at IS NULL AND deleted_at IS NULL`).all();
+}
+
+export function addFixedLines(pipelineId, stepKey, count) {
+  tx(() => {
+    const row = getDb().prepare('SELECT exec_meta FROM pipeline_steps WHERE pipeline_id = ? AND key = ?').get(pipelineId, stepKey);
+    if (!row) return;
+    const meta = j(row.exec_meta, {});
+    const memory = { ...meta.memory, fixed: (meta.memory?.fixed || 0) + count };
+    getDb().prepare('UPDATE pipeline_steps SET exec_meta = ? WHERE pipeline_id = ? AND key = ?').run(s({ ...meta, memory }), pipelineId, stepKey);
+  });
+}
+
 export function pipelineRowStamp(pipelineId) {
   if (!pipelineId) return null;
   const row = getDb().prepare(`SELECT status,

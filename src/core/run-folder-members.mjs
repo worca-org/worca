@@ -164,8 +164,6 @@ export async function buildFolderResults(host, { stage = false } = {}) {
   if (!r) return;
   if (r.files.length || !stage) {
     const results = assembleResults({ nameStatus: folderNameStatus(r.files), numstat: r.numstat, reviews });
-    const memory = host.memorySummary();
-    if (memory) results.memory = memory;
     await persistResults(host.pipeline.dir, results);
   }
   await host._persist();
@@ -189,8 +187,7 @@ export async function buildFolderWorkspaceResults(host, { stage = false } = {}) 
   if (!members.length && !lost.length) return;
   if (members.some((x) => x.listed) || lost.length || !stage) {
     const perProject = buildPerProject([...members, ...lost]);
-    const memory = host.memorySummary();
-    const results = { summary: rollupSummary(perProject), perProject, ...(memory ? { memory } : {}) };
+    const results = { summary: rollupSummary(perProject), perProject };
     await persistResults(host.pipeline.dir, results);
   }
   await host._persist();

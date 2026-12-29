@@ -1,5 +1,3 @@
-import { ROLE_LABELS, roleOf } from '../../../src/shared/model-roles.mjs';
-import { HELPER_JOBS } from '../../../src/shared/model-jobs.mjs';
 import { mountAlertsCard } from '../alerts.mjs';
 import { jsonFetch, jsonResult } from '../http.mjs';
 import { paintAskMcpBlock } from '../mcp-view.mjs';
@@ -10,7 +8,6 @@ import { loadSecurityStatus } from '../security-status-view.mjs';
 import { renderCredentials } from '../credentials-view.mjs';
 import { fetchJson as proxyFetchJson, mountNetworkProxyCard } from '../settings-network-proxy.mjs';
 import { paintSetupSummary } from '../setup-assistant/summary.mjs';
-import { MODEL_ENGINE_NAMES } from '../../../src/shared/engine-switch.mjs';
 import { paintAboutInto } from '../about-links.mjs';
 import { loadSecretVaultCard } from './secret-vault-card.mjs';
 import { keepVisible } from '../ui-level.mjs';
@@ -26,6 +23,7 @@ import { createSettingsCards, setHintMsg } from './cards.mjs';
 import { fetchTitleModelCatalog, MODEL_GONE_TEXT, MODEL_LIST_GONE } from '../models/model-lists.mjs';
 import { $$, mcpApi, reportStatus } from '../page-util.mjs';
 import { markFound } from '../shell/jump-to.mjs';
+import { createMemoryPage } from '../memory/memory-page.mjs';
 
 const projectsRootFallback = (data) => data.projectsRootDefault || data.default || '';
 
@@ -40,18 +38,6 @@ async function paintCredentials() {
 }
 
 const settingsFieldValue = (node) => (node && node.value ? node.value.trim() : '');
-export function paintMemoryModelLink(data) {
-  const line = document.querySelector('.mem-model-link');
-  const a = line?.querySelector('a');
-  if (!a) return;
-  const named = data && typeof data.runEngine === 'string' ? data.runEngine : '';
-  const engine = MODEL_ENGINE_NAMES.includes(named) ? named : 'claude';
-  const hasJob = (HELPER_JOBS[engine] || []).some((j) => j.key === 'memoryDefrag');
-  const lead = hasJob ? 'a helper job' : `the ${ROLE_LABELS[roleOf('memoryDefrag')]} role`;
-  a.setAttribute('href', hasJob ? `#models/jobs/helpers/${engine}` : `#models/jobs/roles/${engine}`);
-  a.textContent = hasJob ? 'Models › Jobs › Helper jobs' : 'Models › Jobs › Roles';
-  line.replaceChildren(`The model every Memory defragment run uses is ${lead}: `, a, '.');
-}
 
 const SETTINGS_LISTS_CARDS = ['general', 'runs'];
 const SETTINGS_CARD_ENTRY = new Map(SETTING_ENTRIES.filter((e) => e.type === 'card').map((e) => [e.id.slice('card:'.length), e]));
@@ -62,7 +48,7 @@ export function createSettingsView({ host: el, deps }) {
     confirmModal, refreshBudget, repaintJobs, promptModal, paintAwayMenuRow, paintTheme, paintScreensaver,
     syncRunEngine, refreshVersionStatus, paintKeepAwakeRow, paintExtensionInstall, paintExtensionPairings,
     paintTeamCapsReadout, loadProjects, openSetup, scanModelsFrom, paintScanModelPickers, readScanModelPickers,
-    paintScanEffort, wireScanEngineChange, openFolderBrowser, pickFolder, loadPresetsView, loadMemoryTab,
+    paintScanEffort, wireScanEngineChange, openFolderBrowser, pickFolder, loadPresetsView,
     loadFlagsTab, loadGuardrailsView, paintLevelBanner, loadAutomationsView,
   } = deps;
   const life = new window.AbortController();
@@ -178,7 +164,6 @@ export function createSettingsView({ host: el, deps }) {
     setWorcaBox(data.box);
     void refreshVersionStatus();
     setChatSummariesPref(data.chat);
-    paintMemoryModelLink(data);
     setPreviewPortGate(data);
     paintKeepAwakeRow(data.keepAwake !== false);
     setChatLinksPref(data.chatLinksInPanel);
@@ -256,6 +241,7 @@ export function createSettingsView({ host: el, deps }) {
     if (opt && opt.disabled) { fieldError(sel, MODEL_GONE_TEXT); return null; }
     return { workspaceScan: scanPickToSend({ read, engineTouched: wsScanEngineTouched, storedPick: wsScanData.workspaceScan }) };
   }
+  let memoryPage = null;
   const settingsPanes = $$('[data-view="settings"] .settings-pane');
   function paintSettingsHead(tab) {
     const pane = settingsPanes.find((p) => p.dataset.tab === tab);
@@ -296,8 +282,12 @@ export function createSettingsView({ host: el, deps }) {
     if (tab === 'automations') void loadAutomationsView();
     if (tab === 'ask') void paintAskMcpBlock(document.getElementById('ask-mcp-host'), { api: mcpApi });
     if (tab === 'guardrails') loadGuardrailsView(sub);
-    if (tab === 'memory') loadMemoryTab(sub);
+    if (tab === 'memory') loadMemory();
     if (tab === 'experimental') loadFlagsTab(sub);
+  }
+  function loadMemory() {
+    memoryPage ??= createMemoryPage(el.memoryHost);
+    void memoryPage.load();
   }
   function linkedCard(tab, sub) {
     const card = sub ? (document.getElementById(`${sub}-settings-card`) || document.getElementById(sub)) : null;
@@ -410,6 +400,6 @@ export function createSettingsView({ host: el, deps }) {
 
   return {
     paintExecEnvCardSelection, onChannelStatus, paintBudgetReadout, awayCard, loadSharedSettings, loadSettings,
-    showSettingsTab, wire, load: loadSettings, show: showSettingsTab, destroy,
+    showSettingsTab, loadMemory, wire, load: loadSettings, show: showSettingsTab, destroy,
   };
 }

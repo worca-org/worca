@@ -8,6 +8,16 @@ function nodeName(node) {
   return (node && (String(node.label || '').trim() || cap(node.key || node.id))) || 'Agent';
 }
 
+function memoryGiven(steps) {
+  const records = (Array.isArray(steps) ? steps : []).map((step) => step && step.memory).filter(Boolean);
+  const counted = records.filter((m) => Number.isInteger(m.lines));
+  if (!counted.length) return records.some((m) => m.off === true) ? { value: 'Off' } : null;
+  const most = Math.max(...counted.map((m) => m.lines));
+  if (!most) return { value: 'None' };
+  const fixed = counted.reduce((sum, m) => sum + (Number.isInteger(m.fixed) ? m.fixed : 0), 0);
+  return { value: `${most} line${most === 1 ? '' : 's'}${fixed ? `, ${fixed} fixed` : ''}`, action: 'show-memory' };
+}
+
 export function runSetupModel(setup, state) {
   const s = setup && typeof setup === 'object' ? setup : {};
   const st = state && typeof state === 'object' ? state : {};
@@ -20,6 +30,8 @@ export function runSetupModel(setup, state) {
   add('Guardrails', cap(s.guardrailsId || st.guardrailsId), 'advanced');
   if (typeof s.humanInLoop === 'boolean') add('Human in the loop', s.humanInLoop ? 'On: agents may ask you' : 'Off: runs without asking', 'advanced');
   if (s.nightMode === true) add('Away mode', 'On: Worca may answer for you');
+  const memory = memoryGiven(st.steps);
+  if (memory) rows.push({ label: 'Memory', level: 'simple', ...memory });
   const source = s.sourceBranch || (st.branch && typeof st.branch === 'object' ? st.branch.source : '') || '';
   const byKey = s.sourceBranchByKey && typeof s.sourceBranchByKey === 'object' ? Object.entries(s.sourceBranchByKey) : [];
   const branch = byKey.length ? byKey.map(([k, b]) => `${k}: ${b}`).join(' · ') : source;
@@ -58,7 +70,7 @@ export function runSetupModel(setup, state) {
   return { rows, agents, loops };
 }
 
-export function renderRunSetup(doc, model) {
+export function renderRunSetup(doc, model, actions = {}) {
   if (!model || (!model.rows.length && !model.agents.length && !model.loops.length)) return null;
   const card = doc.createElement('section');
   card.className = 'run-setup';
@@ -94,6 +106,7 @@ export function renderRunSetup(doc, model) {
           dd.appendChild(span);
         });
       } else dd.textContent = it.value;
+      if (actions[it.action]) dd.append(actions[it.action]);
       row.append(dt, dd);
       dl.appendChild(row);
     }

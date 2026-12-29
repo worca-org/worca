@@ -267,7 +267,6 @@ export function createAgentForm({ deps }) {
     frag.appendChild(fmField('Side effect', fmSelect('agent-f-sideeffect', [
       { value: '', text: 'none: writes only its output ports' },
       { value: 'code', text: 'code: edits the worktree (implementer tool set)' },
-      { value: 'memory', text: 'memory: edits worca memory only (no Bash)' },
     ], m.sideEffect || '')));
 
     const row4 = document.createElement('div');

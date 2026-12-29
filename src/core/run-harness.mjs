@@ -1,13 +1,16 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join, basename, dirname, resolve, sep, relative } from 'node:path';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 
 import { generateTitle, capTitleWords } from './title.mjs';
+import { HINDSIGHT_NAME, SCAN_WORDS } from '../shared/hindsight.mjs';
+import { ANSWER_FILE, EVIDENCE_FILE, REPORT_FILE, isOvertaken, judgedScan, moveMark, openScan, saveChoice, scanCounts, scanReport, scanTitle } from './memory/hindsight.mjs';
+import { readList } from './memory/list.mjs';
 import { recordClaudeLimit } from './usage-limits.mjs';
 import { createPipeline, today } from './runs/run-create.mjs';
 import {
@@ -27,8 +30,10 @@ import { diffNameStatus, diffNumstat, diffPatch, untrackedFiles, untrackedPatch 
 import { clearStaleGitLocks, staleGitLockNote } from './git-lock.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
 import { mayBeThere, openFolder, removeFolderTree } from './real-folder.mjs';
-import { entryId, gitPathOf, injectedRecordsOf, openCheckout } from './mount-folder.mjs';
-import { copyRegularFile, readRegularText, readRegularTextSync } from './regular-file.mjs';
+import { entryId, gitPathOf, injectedRecordsOf, openCheckout, withOldRules } from './mount-folder.mjs';
+import { PASSES, copyRegularFile, readRegularText, readRegularTextSync } from './regular-file.mjs';
+import { serialQueue } from './graph/human-evidence.mjs';
+import { collectFixes, fixersAmong, notFixedText } from './memory/fixes.mjs';
 import { claimPipelineCommand, discardPendingPipelineCommands, controlCheckIntervalMs } from './pipeline-commands.mjs';
 import { assembleResults, persistResults, persistDiffPatch, buildPerProject, rollupSummary, joinMemberPatches, savedMemberParts } from './results.mjs';
 import { pluginTextLine, reportedAuditLine, reportRunEvent, resolveTaskInput, retryWriteback, sourcePlaceholderTitle, ticketRunTitle } from './sources.mjs';
@@ -50,8 +55,6 @@ import {
 import { hasProjectSetting } from './settings-cascade.mjs';
 import { roleOf, roleAuthState, modelForJob } from './model-roles.mjs';
 import { roleDefaultFor, ROLE_DEFAULT_HARNESSES } from './role-defaults.mjs';
-import { mountDirs, validateMemoryScope, memoryWorkPath, MEMORY_RULES_REL } from './memory-sync.mjs';
-import { memoryRoot } from './memory-store.mjs';
 import { readCostCapOverride, totalWindowSpendUsd, costWindowStart, recordCostDelta, overCapText } from './cost-budget.mjs';
 import {
   readRunManifest, updateRunManifest, appendRunManifestWarnings, rescueModifiedMounts, removeInjectedPaths,
@@ -113,6 +116,7 @@ import { readRunTags } from './run-tags-store.mjs';
 import { missingRequired } from '../shared/tag-dimensions.mjs';
 import { byActor } from './identity.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from './graph/builtin-workflows.mjs';
+import { goneStepText, goneWorkflowText } from '../shared/workflow-capabilities.mjs';
 import { agentIdentity } from './agent-user.mjs';
 import { resolveRegistry, requiredOf, toolNameLimitFor, skipReasonText } from './mcp/registry.mjs';
 import { loadCatalog } from './mcp/catalog.mjs';
@@ -179,7 +183,7 @@ import { nightDeskOf } from './night/harness-night.mjs';
 import * as harnessExec from './exec-env/harness-exec.mjs';
 import * as engineGate from './run-engine-gate.mjs';
 import * as cliFindings from './run-cli-findings.mjs';
-import * as runMemory from './run-memory.mjs';
+import * as engineConfig from './run-engine-config.mjs';
 import * as runFolders from './run-folder-members.mjs';
 import * as codeGraph from './run-code-graph.mjs';
 import * as mergeBases from './run-merge-bases.mjs';
@@ -490,6 +494,15 @@ const PAUSED_STATE_SKIP = new Set([
   'projectDir', 'projectKey', 'resumable', 'scheduledFor', 'scheduleId', 'active', 'gate', 'changes', 'reviewStop',
 ]);
 
+const ANSWER_MAX_BYTES = 1024 * 1024;
+
+async function textOrNothing(path, options) {
+  try { return await readRegularText(path, options); } catch (err) {
+    if (PASSES.has(err?.code)) throw err;
+    return '';
+  }
+}
+
 const CHECKOUT_GONE = 'CHECKOUT_GONE';
 
 const answerKey = (role, attr) => attr?.executionId ?? role;
@@ -555,7 +568,8 @@ export class RunHarness extends EventEmitter {
     this._execEnvRelease = null;
     this._modelForAll = this.opts.claude?.modelForAll === true
       || (savedClaude?.modelForAll === true && !this.opts.claude?.model && this.claude.engine === savedEngine);
-    this._allowUnguardedEngine = !!this.opts.claude?.allowUnguardedEngine
+    this._allowUnguardedEngine = capabilitiesOf(this.opts.resume?.resumePoint?.workflowId || this.opts.workflowId).scansRuns
+      || !!this.opts.claude?.allowUnguardedEngine
       || (savedClaude?.allowUnguardedEngine === true && this.claude.engine === savedEngine);
     const pinnedElsewhere = manifestEngines(this.opts.resume?.resumePoint?.manifest).some((e) => e !== this.claude.engine);
     this._resumeEngineSwitch = this.opts.resume && (this.claude.engine !== savedEngine || (!!this.opts.claude?.engine && pinnedElsewhere))
@@ -654,28 +668,21 @@ export class RunHarness extends EventEmitter {
     this._pauseGate = null;
     this._resumeNodeSessions = null;
     this.resumeOpts = this.opts.resume || null;
-    this.memoryScope = this.opts.memoryScope || this.resumeOpts?.resumePoint?.memoryScope || null;
-    this.memoryOff = !this.memoryScope && !!(this.opts.noMemory || this.resumeOpts?.resumePoint?.noMemory);
+    this.scanRuns = this.opts.scanRuns ?? this.resumeOpts?.resumePoint?.scanRuns ?? null;
+    this._scan = this.resumeOpts?.resumePoint?.scan ?? null;
+    if (this._scansRuns() && !this.resumeOpts) this.opts = { ...this.opts, title: this.opts.title || HINDSIGHT_NAME, titleLocked: true };
+    this.memoryOff = !!(this.opts.noMemory || this.resumeOpts?.resumePoint?.noMemory);
     this.attachedRequirements = attachedList(this.opts.attachedRequirements ?? this.resumeOpts?.resumePoint?.attachedRequirements);
-    {
-      const wf = this.resumeOpts?.resumePoint?.workflowId || this.workflowId;
-      const reason = validateMemoryScope({ workflowId: wf, memoryScope: this.memoryScope, isWorkspace: this.isWorkspace });
-      if (reason) throw new Error(reason);
-    }
+    const goneText = this.resumeOpts ? null : goneWorkflowText(this.workflowId);
+    if (goneText) throw new Error(goneText);
     this.pendingQuestion = null;
     this._asksWaiting = 0;
     this._recovery = null;
     this._askTail = null;
     this._recoverySeq = 0;
     this.agentPrompts = null;
-    this.memory = null;
-    this.memoryBlock = '';
-    this.memoryChanges = [];
-    this._memoryWarned = new Set();
-    this._memoryTail = null;
-    this._memoryWrites = new Map();
     this._toolCallText = new Map();
-    this._memoryUsage = new Map();
+    this._fixesInTurn = serialQueue();
     this._pendingAudits = [];
     this.toolInstruction = '';
     const _gt = Number(this.opts.graphBuildTimeoutMs ?? process.env.WORCA_GRAPH_TIMEOUT_MS);
@@ -720,9 +727,6 @@ export class RunHarness extends EventEmitter {
       branch: this.workMode !== 'git' ? { workMode: this.workMode, runRootMode: 'detached' } : this._earlyBranch(),
       branches: {},
       checkpointRefs: {},
-      memoryMount: null,
-      memory: null,
-      memoryRules: null,
       pauseReason: null,
       pauseDetail: null,
       limitEngine: null,
@@ -733,6 +737,7 @@ export class RunHarness extends EventEmitter {
       subAgents: [],
       directions: null,
     };
+    if (this._scan) this.state.scan = scanCounts(this._scan);
     if (this.workMode !== 'git') this.state.workMode = this.workMode;
     if (this.opts.projectKey) this.state.projectKey = this.opts.projectKey;
     if (this._noProject) this.state.projectName = NO_PROJECT_NAME;
@@ -754,7 +759,9 @@ export class RunHarness extends EventEmitter {
   }
 
   getState() {
-    return JSON.parse(JSON.stringify(this.state));
+    const state = JSON.parse(JSON.stringify(this.state));
+    if (state.resumePoint) delete state.resumePoint.scan;
+    return state;
   }
 
   answer(id, payload, by = null) {
@@ -1067,7 +1074,7 @@ export class RunHarness extends EventEmitter {
             ? { type: 'markdown', promptFile: this.opts.promptFile }
             : { type: 'prompt', prompt: '' });
       const input = await resolveTaskInput(source, { projectDir: this.projectDir });
-      const att = await this._copyTaskAttachments(source, input);
+      const att = this._scansRuns() ? await this._gatherEvidence(input.promptText) : await this._copyTaskAttachments(source, input);
       const ticketTitle = source.type === 'plugin' && !this.opts.titleLocked
         && (!this.opts.title || this.opts.title === sourcePlaceholderTitle(source))
         ? ticketRunTitle(input.sourceMeta) : null;
@@ -1087,6 +1094,7 @@ export class RunHarness extends EventEmitter {
           sourceType: reportMeta ? 'plugin' : source.type,
           sourceMeta: input.sourceMeta || reportMeta,
           extras: att.extras,
+          ...(att.extrasNames ? { extrasNames: att.extrasNames } : {}),
           title: this.opts.title,
           guardrailsId: this.guardrailsId,
           startedBy: this.opts.startedBy || null,
@@ -1122,7 +1130,7 @@ export class RunHarness extends EventEmitter {
       this.logWriter.bind(this.pipeline.dir);
       this._bindTelemetry(this.pipeline.dir);
       recordArtifact(this.pipeline.id, RUN_LOG_KIND, RUN_LOG_FILE);
-      this._logExtrasFailed(this.pipeline.extrasFailed);
+      if (!this._scan) this._logExtrasFailed(this.pipeline.extrasFailed);
       this.state.prompt = this.pipeline.promptText;
       this.state.guardrailsId = this.guardrailsId;
       this.state.startedBy = this.opts.startedBy || null;
@@ -1167,6 +1175,7 @@ export class RunHarness extends EventEmitter {
         );
       }
       for (const line of this._pendingAudits.splice(0)) await appendAudit(this.pipeline.dir, line);
+      if (this._scan) await this._beginScan();
 
       await this._takeRunSlot();
       this._startedReport = this._reportToSource('started');
@@ -1203,7 +1212,6 @@ export class RunHarness extends EventEmitter {
         await this._recordCapabilities();
       }
       this._checkAbort();
-      await this._mountMemory();
       await this._registerEngineConfig();
       await this._startExecEnv();
       this._checkAbort();
@@ -1213,11 +1221,13 @@ export class RunHarness extends EventEmitter {
       await this._persist();
       this._emit('state', this.getState());
       await appendAudit(this.pipeline.dir, `Workflow: **${topology.workflow.name}** (${topology.workflow.id}).`);
+      if (this._scan) await this._scanStep('judge');
       const dispatched = await this._engineRun({ resume: null });
       this._checkAbort();
       if (dispatched === 'paused') return await this._completePaused();
       if (dispatched === 'stopped') return await this._settleStopped();
       await this._finalizeWorkspaceScan();
+      if (this._scan) await this._finalizeHindsight();
       this._checkAbort();
 
       return await this._finishDone();
@@ -1245,6 +1255,8 @@ export class RunHarness extends EventEmitter {
       throw new Error(`resume(): pipeline is "${row.status}", not resumable`);
     }
     if (row.archived_at) throw new Error('resume(): pipeline is archived');
+    const goneText = goneWorkflowText(rp.workflowId);
+    if (goneText) throw new Error(goneText);
     const rehydrated = await this._engineRehydrate(rp);
     if (!rehydrated || typeof rehydrated.audit !== 'string' || !Array.isArray(rehydrated.memberWorktrees)) throw new Error('engine hook contract: _engineRehydrate must return { checkpointRef, memberWorktrees:[], audit }');
     const engineGateNodes = await this._engineResumeGate(rp);
@@ -1402,15 +1414,16 @@ export class RunHarness extends EventEmitter {
       }
 
       mounted = true;
-      await this._mountMemory({ resume: true });
       await this._registerEngineConfig();
       await this._resumeExecEnv();
 
+      if (this._scan) await this._scanStep(this._scan.chosen ? 'save' : 'judge');
       const dispatched = await this._engineRun({ resume: rp, rehydrated });
       this._checkAbort();
       if (dispatched === 'paused') return await this._completePaused();
       if (dispatched === 'stopped') return await this._settleStopped();
       await this._finalizeWorkspaceScan();
+      if (this._scan) await this._finalizeHindsight();
       this._checkAbort();
 
       return await this._finishDone();
@@ -1427,10 +1440,10 @@ export class RunHarness extends EventEmitter {
     this.state.resumePoint = null;
     this._bookend('done', 'done');
     await this._finalizeDirections();
+    await this._collectFixes();
     await this._persist();
     await appendAudit(this.pipeline.dir, `Pipeline finished with status **done**.`);
     await this._buildResults();
-    await this._stampDefrag();
     await this._reportToSource();
     await this._recordRunMetrics('done');
     this._emit('done', { status: 'done', pipelineDir: this.pipeline.dir });
@@ -1470,6 +1483,7 @@ export class RunHarness extends EventEmitter {
     const message = err?.message || String(err);
     this._emit('error', { message, ...(launch && err?.clash ? { clash: err.clash } : {}) });
     if (this.pipeline) {
+      await this._collectFixes();
       await this._persist();
       await appendAudit(this.pipeline.dir, `Pipeline **error**: ${message}`);
       await this._buildResults({ stage: true });
@@ -1484,6 +1498,7 @@ export class RunHarness extends EventEmitter {
   }
 
   async _closeOut({ teardown, execEnv = null, keepPolicy }) {
+    if (this._scan && this.pipeline) this._tellMemoryPages();
     this._stopHeartbeat();
     this._runSlot?.release(); this._runSlot = null;
     await this._stopGraphBuild();
@@ -1677,7 +1692,6 @@ export class RunHarness extends EventEmitter {
         await this._reattachCheckouts(row, rehydrated, { strict: false });
         reattached = true;
         await this._engineCreditParked(rp, this._parkedKeys);
-        await this._reattachMemoryForStop();
         try { await this._registerEngineConfig(); }
         catch (err) { this._log('orchestrator', 'warn', `stop: the engine's checkout config was not registered for removal (${err.message})`); }
       } catch (err) {
@@ -1721,23 +1735,8 @@ export class RunHarness extends EventEmitter {
   }
 
   async _registerLeftMounts() {
-    const warn = (what) => (e) => this._log('orchestrator', 'warn', `resume: the ${what} was not registered for removal (${e?.message || e})`);
-    if (!this.memory) await this._reattachMemoryForStop().catch(warn('memory copy'));
-    await this._registerEngineConfig().catch(warn("engine's checkout config"));
-  }
-
-  async _reattachMemoryForStop() {
-    if (!this.pipeline?.dir) return;
-    const cwd = this.runCwd || null;
-    const dirs = mountDirs({ members: this.members, isWorkspace: this.isWorkspace, memoryScope: this.memoryScope });
-    const ledger = await this._checkedMemoryLedger({ cwd, mount: memoryWorkPath(this.pipeline.dir), dirs });
-    if (!ledger) return;
-    const scope = (this.runRoot && cwd === this.runRoot) ? 'runRoot'
-      : ([...this.workDirs.entries()].find(([, d]) => d === cwd)?.[0] ?? null);
-    if (scope) await this._registerMemoryMount(scope);
-    this.memoryChanges = ledger.changes;
-    this.state.memory = this.memorySummary();
-    this.memory = { root: memoryRoot(), mount: ledger.mount, rules: null, dirs: ledger.dirs, baseline: ledger.baseline };
+    await this._registerEngineConfig()
+      .catch((e) => this._log('orchestrator', 'warn', `resume: the engine's checkout config was not registered for removal (${e?.message || e})`));
   }
 
   _earlyBranch() { return gitSetup.earlyBranch(this); }
@@ -1814,9 +1813,8 @@ export class RunHarness extends EventEmitter {
     if (!checkout) { await this._recordRunWarning(`the checkout at ${dir} ${why}; nothing was removed from it`); return false; }
     const failed = [];
     const refused = await removeInjectedPaths(checkout, this._injectedFor(key, dir), { links: this._mountLinks(key), failed }).finally(() => checkout.close());
-    const left = refused.filter((p) => p !== MEMORY_RULES_REL || this.opts.resume || this._rulesIn === key);
     if (failed.length) await this._recordRunWarning(`${failed.map((f) => `\`${f.path}\` (${f.reason})`).join(', ')} could not be removed from the checkout at the end of the run.`);
-    if (left.length) await this._recordRunWarning(`${left.map((p) => `\`${p}\``).join(', ')} left alone at the end of the run: the way there leaves the checkout through a link worca does not use (only one the project's own folder has too, to a place outside that folder).`);
+    if (refused.length) await this._recordRunWarning(`${refused.map((p) => `\`${p}\``).join(', ')} left alone at the end of the run: the way there leaves the checkout through a link worca does not use (only one the project's own folder has too, to a place outside that folder).`);
     return !failed.length;
   }
 
@@ -2177,7 +2175,9 @@ export class RunHarness extends EventEmitter {
     lost.push(...named);
     lost.push(...(prior?.warnings || []).filter((w) => FOLDER_COPY_WARNING_RE.test(w)));
     if (lost.length) await updateRunManifest(this.runRoot, { warnings: [...rc.warnings, ...lost] });
+    const injectedPaths = withOldRules(rc.injectedPaths, prior);
     await updateRunManifest(this.runRoot, {
+      injectedPaths,
       guardrails: {
         envScrub: !!this.guardrails?.envScrub,
         denyCount: this.guardrailPermissionRules?.deny?.length || 0,
@@ -2185,7 +2185,7 @@ export class RunHarness extends EventEmitter {
         guardrailsId: this.guardrailsId,
       },
     });
-    this.injectedPaths = rc.injectedPaths;
+    this.injectedPaths = injectedPaths;
     for (const key of Object.keys(this.injectedPaths ?? {})) this._noteMounts(key);
     this.mcpConfigPath = rc.mcpConfigPath;
     this.mcpConfigServers = rc.mcpConfigServers || [];
@@ -2414,46 +2414,9 @@ export class RunHarness extends EventEmitter {
     return models;
   }
 
-  _memoryLedgerPath() { return runMemory.memoryLedgerPath(this); }
-  _checkedMemoryLedger(opts) { return runMemory.checkedMemoryLedger(this, opts); }
-  _mountMemory(opts) { return runMemory.mountRunMemory(this, opts); }
-  _mountMemoryUnguarded(opts) { return runMemory.mountRunMemoryUnguarded(this, opts); }
-  _inRulesFolder(cwd, scope, fn) { return runMemory.inRulesFolder(this, cwd, scope, fn); }
-  _mountFrozenMemory(opts) { return runMemory.mountFrozenMemory(this, opts); }
-  _resumeKeep(opts) { return runMemory.resumeKeep(this, opts); }
-  _memoryStepRecord(role) { return runMemory.memoryStepRecord(this, role); }
-  _memoryBlockFor(role, engine) { return runMemory.memoryBlockFor(this, role, engine); }
-  _registerMemoryMount(scope) { return runMemory.registerMemoryMount(this, scope); }
-  _registerEngineConfig() { return runMemory.registerEngineConfig(this); }
-  _injectedFor(key, dir) { return runMemory.injectedFor(this, key, dir); }
-  _engineConfigState(dir, opts) { return runMemory.engineConfigState(this, dir, opts); }
-  _refreshMemoryBlock() { return runMemory.refreshMemoryBlock(this); }
-  _renderMemoryBlock(engine) { return runMemory.renderBlock(this, engine); }
-  _memoryReadWarn(p, err) { return runMemory.memoryReadWarn(this, p, err); }
-  _memoryWarn(text) { return runMemory.memoryWarn(this, text); }
-  _syncMemory(nc, ctx) { return runMemory.syncMemory(this, nc, ctx); }
-  _refreshTeamMemory(dirs) { return runMemory.refreshTeamMemory(this, dirs); }
-  _mountTeamDirs(rules, dirs, plans) { return runMemory.mountTeamDirs(this, rules, dirs, plans); }
-  _queueTeamMemory(res, dirs) { return runMemory.queueTeamMemory(this, res, dirs); }
-  _memorySource() { return runMemory.memorySource(this); }
-  _memoryDirect() { return runMemory.memoryDirect(this); }
-  _ordinaryLocalRun() { return runMemory.ordinaryLocalRun(this); }
-  _proposeMemoryWith(opts) { return runMemory.proposeMemoryWith(this, opts); }
-  _syncMemoryWith(o) { return runMemory.syncMemoryWith(this, o); }
-  _memoryScoped(rules) { return runMemory.memoryScoped(this, rules); }
-  _memoryLoadLogFor(executionId) { return runMemory.memoryLoadLogFor(this, executionId); }
-  _recordMemoryUsage(opts) { return runMemory.recordUsageOfSync(this, opts); }
-  _putBackRulesCopy() { return runMemory.putBackRulesCopy(this); }
-  _recordFailedWrites(failed, now, dirs) { return runMemory.recordFailedWrites(this, failed, now, dirs); }
-  _memoryWriteKey(p) { return runMemory.memoryWriteKey(this, p); }
-  _trackMemoryCalls(calls, attr) { return runMemory.trackMemoryCalls(this, calls, attr); }
-  _trackMemoryResults(results, attr) { return runMemory.trackMemoryResults(this, results, attr); }
-  _takeFailedMemoryWrites(executionId) { return runMemory.takeFailedMemoryWrites(this, executionId); }
-  _writeMemoryLedger(opts) { return runMemory.writeMemoryLedger(this, opts); }
-  _defragBrief() { return runMemory.defragBrief(this); }
-  _stampDefrag() { return runMemory.stampDefrag(this); }
-  memorySummary() { return runMemory.memorySummary(this); }
-  _memoryFrame(before) { return runMemory.memoryFrame(this, before); }
+  _registerEngineConfig() { return engineConfig.registerEngineConfig(this); }
+  _injectedFor(key, dir) { return engineConfig.injectedFor(this, key, dir); }
+  _engineConfigState(dir, opts) { return engineConfig.engineConfigState(this, dir, opts); }
 
   async _recordCapabilities() {
     if (this.claude.mock) {
@@ -2520,6 +2483,10 @@ export class RunHarness extends EventEmitter {
   _dropUnchangedMemberBranch(key, info, branchRecord) { return runTeardown.dropUnchangedMemberBranch(this, key, info, branchRecord); }
   _mirrorPrimaryBranchTeardown() { return runTeardown.mirrorPrimaryBranchTeardown(this); }
   _commitWork(info, branchRecord, opts) { return runTeardown.commitWork(this, info, branchRecord, opts); }
+
+  _scansRuns() {
+    return capabilitiesOf(this.workflowId).scansRuns;
+  }
 
   _isWorkspaceScan() {
     return this.isWorkspace && capabilitiesOf(this.workflowId).readOnlyBranches;
@@ -2589,6 +2556,8 @@ export class RunHarness extends EventEmitter {
     for (const key of agentKeys || []) {
       if (!key || seen.has(key) || Object.hasOwn(reg, key)) continue;
       seen.add(key);
+      const goneStep = goneStepText(key);
+      if (goneStep) throw new Error(goneStep);
       const plugin = findDisabledPluginFor(key);
       missing.push(plugin
         ? `agent "${key}" comes from disabled plugin "${plugin}"; enable it`
@@ -3066,6 +3035,72 @@ export class RunHarness extends EventEmitter {
     };
   }
 
+  async _gatherEvidence(promptText) {
+    const { evidence, scan } = await openScan(this.isWorkspace ? null : this.members[0]?.projectKey, { size: this.scanRuns });
+    const dir = await mkdtemp(join(tmpdir(), 'worca-hindsight-'));
+    const cleanup = () => { rmSync(dir, { recursive: true, force: true }); };
+    const file = join(dir, EVIDENCE_FILE);
+    try { await writeFile(file, evidence, { mode: 0o600 }); } catch (err) { cleanup(); throw err; }
+    this._scan = scan;
+    return { promptText, extras: [file], extrasNames: [], cleanup };
+  }
+
+  async _beginScan() {
+    await this._scanStep('scan');
+    const [failed] = this.pipeline.extrasFailed;
+    if (!failed) return;
+    this._log('orchestrator', 'error', `Could not copy ${EVIDENCE_FILE} into the run (${failed.code}).`);
+    throw markTerminal(new Error('The evidence of this scan could not be copied into its run. Nothing was changed.'));
+  }
+
+  _tellMemoryPages() {
+    this._emit('memory-changed', { scope: this.members[0].projectKey });
+  }
+
+  async _keepScan(scan) {
+    this._scan = scan;
+    this.state.scan = scanCounts(scan);
+    const point = this._engineLastPoint() ?? this.state.resumePoint;
+    if (point) this.state.resumePoint = { ...point, scan };
+    return this._persist();
+  }
+
+  async _scanStep(step) {
+    await this._keepScan({ ...this._scan, step });
+    this._emit('state', this.getState());
+    this._tellMemoryPages();
+  }
+
+  async _freezeChoice(projectKey) {
+    const answer = await textOrNothing(join(this.pipeline.dir, ANSWER_FILE), { maxBytes: ANSWER_MAX_BYTES });
+    const judged = judgedScan(answer, this._scan, readList(projectKey));
+    if (!judged) throw markTerminal(new Error("Hindsight's answer could not be read. Nothing was changed."));
+    if (!(await this._keepScan(judged))) throw new Error('The choice of this scan could not be saved, so its lines are not written yet.');
+  }
+
+  async _finalizeHindsight() {
+    const { projectKey: key } = this.members[0];
+    await this._scanStep('save');
+    if (isOvertaken(key, this.pipeline.id, this._scan)) throw markTerminal(new Error(SCAN_WORDS.SCAN_OVERTAKEN));
+    if (!this._scan.chosen) await this._freezeChoice(key);
+    this._checkAbort();
+    const { notSaved, ...counts } = await saveChoice(key, this._scan);
+    const report = join(this.pipeline.dir, REPORT_FILE);
+    const written = await textOrNothing(report);
+    if (!written) await rm(report, { recursive: true, force: true });
+    await writeFileAtomic(report, scanReport(written, this._scan, notSaved));
+    moveMark(key, { scan: this._scan, runId: this.pipeline.id, ...counts });
+    this._nameResult(scanTitle(counts));
+    if (counts.added || counts.corrected) this._tellMemoryPages();
+  }
+
+  _nameResult(title) {
+    const { id } = this.pipeline;
+    this.state.title = title;
+    updatePipelineTitle(id, title);
+    this._emit('title', { title, provisional: false, pipelineId: id });
+  }
+
   async _collectExtras() {
     try {
       const dir = join(this.pipeline.dir, 'extras');
@@ -3121,17 +3156,12 @@ export class RunHarness extends EventEmitter {
     };
   }
 
-  async _buildResults({ stage = false, syncMemory = true } = {}) {
+  async _buildResults({ stage = false } = {}) {
     if (!this.pipeline) return;
     if (this.execEnv && !this.execEnv.fatalError()) {
       await this.execEnv.syncBack().catch((err) => this._execLog('error', `final sync failed: ${err?.message || err}`));
     }
     try {
-      if (this.memory && syncMemory) {
-        const before = this.memoryChanges.length;
-        await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
-        this._memoryFrame(before);
-      }
       if (this.workMode === 'folder') return await this._buildFolderResults({ stage });
       if (this.workMode === 'none') return;
       if (stage) await this._stageWorkingTree({ ignoreAbort: true });
@@ -3167,14 +3197,12 @@ export class RunHarness extends EventEmitter {
       const listed = patches.some((p) => p.listed) || folderMembers.some((x) => x.listed);
       if (noPatch && patches.some((p) => p.listed)) this._log('results', 'warn', 'diff patch is empty although name-status lists changes; git diff failed; results.json is persisted without a patch');
       if (noPatch && stage && !listed && !lost.length) return;
-      const memory = this.memorySummary();
       if (members.length === 1 && !this.isWorkspace) {
-        if (memory) members[0].results.memory = memory;
         await persistResults(this.pipeline.dir, members[0].results);
         if (!noPatch) await persistDiffPatch(this.pipeline.dir, patches[0].patch);
       } else {
         const perProject = buildPerProject(members);
-        const results = { summary: rollupSummary(perProject), perProject, ...(memory ? { memory } : {}) };
+        const results = { summary: rollupSummary(perProject), perProject };
         await persistResults(this.pipeline.dir, results);
         if (!noPatch && measured) await persistDiffPatch(this.pipeline.dir, joinMemberPatches(patches));
       }
@@ -3215,6 +3243,7 @@ export class RunHarness extends EventEmitter {
     await this._finalizeDirections();
     this.state.resumePoint = null;
     if (this.pipeline) {
+      await this._collectFixes();
       await this._persist();
       const rs = this.state.reviewStop;
       if (rs) await appendAudit(this.pipeline.dir, `Pipeline **stopped** by the reviewer (${rs.nodeId}): ${reviewReasonSentence(rs.reason)}`);
@@ -3225,6 +3254,30 @@ export class RunHarness extends EventEmitter {
     await this._recordRunMetrics('stopped');
     this._emit('done', { status: 'stopped', pipelineDir: this.pipeline?.dir || null });
     return { status: 'stopped', pipelineDir: this.pipeline?.dir || null };
+  }
+
+  _collectFixes(executionId = null) {
+    return this._fixesInTurn(() => this._makeFixes(executionId))
+      .catch((err) => this._log('memory', 'warn', `The fixes of this run's agents could not be collected: ${firstLine(err?.message || err)}`));
+  }
+
+  async _makeFixes(executionId) {
+    if (this.execEnvKind !== 'local' || this.memoryOff || !this.pipeline?.dir || this._rowHandedOff()) return;
+    const leftOver = executionId === null;
+    const steps = fixersAmong(this.state.steps.filter(({ key }) => leftOver || key === executionId), this.state.stepper);
+    if (!steps.length && !leftOver) return;
+    const { fixed, refused, waiting } = await collectFixes({ pipelineDir: this.pipeline.dir, projectKeys: this.members.map((m) => m.projectKey), steps, leftOver });
+    const lost = leftOver && ENDED_SET.has(this.state.status) ? waiting : [];
+    for (const one of [...refused, ...lost]) this._log('memory', 'warn', notFixedText(one), { executionId: one.executionId });
+    if (!fixed.length) return;
+    for (const one of fixed) {
+      const step = this.state.steps.find(({ key }) => key === one.executionId);
+      step.memory = { ...step.memory, fixed: (step.memory?.fixed || 0) + 1 };
+    }
+    for (const scope of new Set(fixed.map((one) => one.scope))) this._emit('memory-changed', { scope });
+    this._emit('state', this.getState());
+    // Why: A paused run may be resumed as soon as it is saved, so only the pause itself may save it the first time.
+    if (this.state.status !== 'paused' || this._pausedHandoff) await this._persist();
   }
 
   async _recordRunMetrics(status, error = null) {
@@ -3820,7 +3873,6 @@ export class RunHarness extends EventEmitter {
   }
 
   _onToolEvent(role, e, attr) {
-    this._trackMemoryCalls(e.calls, attr);
     this._recordSkills(e.calls, e.parentId, attr);
     this._recordGraphify(e.calls, e.parentId, attr);
     const { source, logAttr } = this._sourceFor(role, e.parentId, attr);
@@ -3836,7 +3888,6 @@ export class RunHarness extends EventEmitter {
   }
 
   _onToolResultEvent(role, e, attr) {
-    this._trackMemoryResults(e.results, attr);
     const { source, logAttr } = this._sourceFor(role, e.parentId, attr);
     for (const line of describeToolResults(e.results, this._toolCallText, attr?.executionId ?? '')) {
       this._log(source, 'debug', `← ${line}`, logAttr);
@@ -4501,18 +4552,14 @@ export class RunHarness extends EventEmitter {
     this._setStatus('paused');
     const stopped = () => this.state.status === 'stopped' && !this._rowHandedOff();
     await this._parkExecEnv();
+    await this._collectFixes();
     const consequences = pauseConsequences(this.pauseReason);
-    if (consequences.stagesResults && this.memory) {
-      const before = this.memoryChanges.length;
-      await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
-      this._memoryFrame(before);
-    }
     if (stopped()) return await this._settleStopped();
     const persisted = await this._persist();
     if (stopped()) return await this._settleStopped();
     if (persisted && this._pauseToken) this._pausedHandoff = true;
     if (!this.pauseReason) await this._auditAction('pause', 'Pipeline **paused**').catch(() => {});
-    if (consequences.stagesResults) await this._buildResults({ stage: true, syncMemory: false });
+    if (consequences.stagesResults) await this._buildResults({ stage: true });
     if (consequences.reportsToSource && !stopped()) await this._reportToSource();
     if (stopped()) return await this._settleStopped();
     const payload = {

@@ -1,4 +1,4 @@
-import { writeFile, mkdir, appendFile, readFile, access, readdir } from 'node:fs/promises';
+import { writeFile, mkdir, appendFile, readFile, access } from 'node:fs/promises';
 import { constants as FS, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { mockShape } from '../auto/recipes.mjs';
@@ -75,7 +75,7 @@ async function emitLog(onEvent, text) {
 
 export const MOCK_WRITER_ROLES = new Set([
   'clarify', 'planner-plan', 'refiner', 'decomposer', 'implementer', 'reviewer', 'plan-review', 'code-review',
-  'workspace-scan', 'agent-gen', 'workspace-reviewer', 'manual-tests-checklist', 'manual-web-ui-testing', 'memory-defrag',
+  'workspace-scan', 'agent-gen', 'workspace-reviewer', 'manual-tests-checklist', 'manual-web-ui-testing', 'hindsight',
   'generic-producer', 'generic-verifier', 'deck-builder', 'deck-audit', 'deck-export',
   'workspace-usage', 'workspace-synth', 'c4-architect',
   'requirements-review',
@@ -83,8 +83,6 @@ export const MOCK_WRITER_ROLES = new Set([
 
 export const MOCK_ROLE_CLARIFY = 'clarify';
 export const MOCK_ROLE_DECOMPOSER = 'decomposer';
-
-export const MOCK_ROLE_MEMORY_DEFRAG = 'memory-defrag';
 
 const MOCK_FANOUT_ROLES = new Set([
   'planner-plan', 'refiner', 'implementer', 'plan-review',
@@ -156,6 +154,20 @@ function untilSettledOrAborted(p, signal) {
   return Promise.race([Promise.resolve(p), aborted]).finally(() => signal.removeEventListener('abort', onAbort));
 }
 
+const REMEMBER_RE = /^\s*remember(\s+everywhere)?(?:\s+this\.|\s+that|:)?\s+(\S.*)/i;
+
+async function mockRemember({ turnOrigin, answered, scope, projects }, [, everywhere, said]) {
+  const [{ createAskTools }, { memoryToolFamily }, { readList }] = await Promise.all([import('../ask/tools.mjs'), import('../ask/memory-tools.mjs'), import('../memory/list.mjs')]);
+  const workspaces = scope?.workspaceId ? [{ id: scope.workspaceId, projectKeys: projects.map(({ key }) => key) }] : [];
+  const tools = createAskTools({ limits: {}, turnOrigin, answered, pinnedScope: () => scope, buildCatalog: async () => ({ projects, workspaces }), toolFamilies: [memoryToolFamily] });
+  const where = everywhere || !scope ? 'everywhere' : 'project';
+  const input = { where, text: said.trim().replace(/^./, (first) => first.toUpperCase()) };
+  const answer = await tools.call('remember', input);
+  if (answer.refused !== 'full') return { input, answer };
+  const offer = readList(where === 'project' ? scope.projectKey : where).lines.slice(-2).map(({ text }) => text);
+  return { input: { ...input, offer }, answer: await tools.call('remember', { ...input, offer }) };
+}
+
 async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId }) {
   const userText = String(prompt ?? '').replace(ASK_HANDOFF_BLOCK_RE, '').replace(ASK_CONTEXT_BLOCK_RE, '').replace(COMPOSER_CANVAS_BLOCK_RE, '').replace(ASK_CHAT_CONTEXT_BLOCK_RE, '').replace(DESIGN_CHAT_BLOCK_RE, '');
   const designBlock = (DESIGN_CHAT_BLOCK_RE.exec(String(prompt ?? '')) || [''])[0];
@@ -221,6 +233,8 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
   const MSG1 = 'msg_mock_ask_1';
   const MSG2 = 'msg_mock_ask_2';
   let replyText = ANSWER;
+  const memory = tryParseMockJson(markers.MOCK_ASK_MEMORY);
+  const toRemember = memory && REMEMBER_RE.exec(userText);
 
   const designCall = () => {
     if (/\bMOCK_DESIGN_CHAT\b/.test(userText)) return null;
@@ -296,6 +310,11 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
     frames.push(maxTurns
       ? result({ subtype: 'error_max_turns', is_error: true, errors: ['Reached maximum number of turns (1)'], terminal_reason: 'max_turns', num_turns: 2, stop_reason: 'tool_use', result: undefined })
       : result({ subtype: 'error_max_budget_usd', is_error: true, errors: ['Reached maximum budget ($0.0001)'], terminal_reason: 'budget_exhausted', result: undefined }));
+  } else if (toRemember) {
+    const { input, answer } = await mockRemember(memory, toRemember);
+    replyText = answer.say ? `[mock] ${answer.say}` : ANSWER;
+    frames.push(atool(MSG1, 'toolu_mock_remember', 'mcp__worca__remember', input), uresult('toolu_mock_remember', JSON.stringify(answer)),
+      mstart(MSG2), delta('[mock] '), delta(replyText.slice('[mock] '.length)), atext(MSG2, replyText), mdelta, result({ result: replyText }));
   } else if (designBlock) {
     frames.push(...designFrames());
   } else {
@@ -482,6 +501,7 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
     return { text: '[mock] asked questions', exitCode: 0 };
   }
 
+  await mockMemoryFix(role, systemPrompt, onEvent);
   let text = `[mock] role ${role} complete`;
   if (m.MOCK_SPLIT_CHALLENGE) {
     text = await mockSplitChallenge(m, cycle, onEvent);
@@ -534,8 +554,8 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
     case 'manual-web-ui-testing':
       text = await mockManualWebUiTesting(m, cycle, onEvent);
       break;
-    case 'memory-defrag':
-      text = await mockMemoryDefrag(m, systemPrompt, onEvent);
+    case 'hindsight':
+      text = await mockHindsight(m, prompt, onEvent);
       break;
     case 'generic-producer':
       text = await mockGenericProducer(m, onEvent);
@@ -569,6 +589,17 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
   safeEmit(onEvent, { type: 'result', costUsd: 0, raw: { mock: true, type: 'result', total_cost_usd: 0 } });
   await emitLog(onEvent, `[mock] done role=${role}`);
   return { text, exitCode: 0 };
+}
+
+const FIX_FILE_RE = /"why": "one sentence"\}\] to (.+\.json)\. "now": null removes it\./;
+
+async function mockMemoryFix(role, systemPrompt, onEvent) {
+  const wanted = tryParseMockJson(process.env.WORCA_MOCK_MEMORY_FIX)?.[role];
+  const file = wanted && FIX_FILE_RE.exec(String(systemPrompt ?? ''))?.[1];
+  if (!file) return;
+  await writeFile(file, JSON.stringify(wanted.fixes), 'utf8');
+  safeEmit(onEvent, { type: 'tool_use', text: `wrote ${file}`, raw: { mock: true, file } });
+  if (wanted.fail) throw Object.assign(new Error('claude exited with code 1: mock failure'), { errorClass: null });
 }
 
 function inferRole(prompt, systemPrompt) {
@@ -642,48 +673,39 @@ async function mockGenericProducer(m, onEvent) {
   return `[mock] generic artifact written to ${out}`;
 }
 
-export function memoryDirsFromPrompt(systemPrompt) {
-  const text = String(systemPrompt || '');
-  const at = text.indexOf('## Worca memory');
-  if (at === -1) return [];
-  const out = [];
-  for (const line of text.slice(at).split(/\r?\n/).slice(1)) {
-    if (!line.trim()) break;
-    const m = line.match(/^(?:Global|Project .*) — (.+):$/);
-    if (m) out.push(m[1]);
-  }
-  return out;
+const PROOF_LINE_RE = /^- (([0-9a-f]{8})\/\S+)(?! \(found in a plan\)) /gm;
+
+async function mockProofs(prompt) {
+  const file = /`([^`\n]+finished-runs\.md)`/.exec(prompt)?.[1];
+  const evidence = file ? await readFile(file, 'utf8').catch(() => '') : '';
+  const firstOfRun = new Map();
+  for (const [, id, run] of evidence.matchAll(PROOF_LINE_RE)) if (!firstOfRun.has(run)) firstOfRun.set(run, id);
+  return firstOfRun.size < 3 ? [] : [...firstOfRun.values()].slice(0, 3);
 }
 
-async function mockMemoryDefrag(m, systemPrompt, onEvent) {
-  const out = m.MOCK_OUT;
-  const dir = memoryDirsFromPrompt(systemPrompt)[0] || null;
-  await emitLog(onEvent, '[mock] memory defragmenter restructuring the mounted scope');
-  const lines = ['# Memory defragment report', ''];
-  let merged = null;
-  if (dir) {
-    const files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && e.name.endsWith('.md')).map((e) => e.name).sort();
-    if (files.length < 2) {
-      lines.push(`- ${dir}: ${files.length} file(s), nothing to merge`);
-    } else {
-      const [a, b] = files;
-      const bodyB = (await readFile(join(dir, b), 'utf8')).replace(/^---\n[\s\S]*?\n---\n/, '');
-      const text = `${await readFile(join(dir, a), 'utf8')}\n## Merged from ${b.slice(0, -3)}\n\n${bodyB}`;
-      await writeFile(join(dir, a), text, 'utf8');
-      await writeFile(join(dir, b), '', 'utf8');
-      merged = [a, b];
-      lines.push(`- ${dir}: merged ${b} into ${a}; emptied ${b} (worca removes it at sync-back)`);
-      safeEmit(onEvent, { type: 'tool_use', text: `merged ${join(dir, b)} into ${join(dir, a)}`, raw: { mock: true, file: join(dir, a) } });
-    }
-  } else {
-    lines.push('- no memory scope in the system prompt: nothing to defragment');
+function mockHindsightAnswer(proof) {
+  const wanted = process.env.WORCA_MOCK_HINDSIGHT;
+  if (wanted === undefined) {
+    return JSON.stringify(proof.length
+      ? { add: [{ text: 'Mock line: the tests of this project need a throwaway home.', proof, instead: null }], fix: [], say: 'One thing hurt in three runs.' }
+      : { add: [], fix: [], say: 'Nothing to change.' });
   }
-  if (out) {
-    await ensureDir(out);
-    await writeFile(out, `${lines.join('\n')}\n`, 'utf8');
-    safeEmit(onEvent, { type: 'tool_use', text: `wrote ${out}`, raw: { mock: true, file: out } });
+  const answer = tryParseMockJson(wanted);
+  if (!Array.isArray(answer?.add)) return wanted;
+  return JSON.stringify({ ...answer, add: answer.add.map((line) => ({ proof, ...line })) });
+}
+
+async function mockHindsight(m, prompt, onEvent) {
+  await emitLog(onEvent, '[mock] hindsight judging the finished runs');
+  const [answer, report] = [m.MOCK_OUT, ...String(m.MOCK_OUTS || '').split('|')];
+  if (!answer) return '[mock] hindsight: no MOCK_OUT given';
+  for (const [file, text] of [[answer, mockHindsightAnswer(await mockProofs(prompt))], [report, '# Mock report\n\nThe mock judged the finished runs.\n']]) {
+    if (!file) continue;
+    await ensureDir(file);
+    await writeFile(file, text, 'utf8');
+    safeEmit(onEvent, { type: 'tool_use', text: `wrote ${file}`, raw: { mock: true, file } });
   }
-  return merged ? `[mock] memory defragment: merged ${merged[1]} into ${merged[0]}` : '[mock] memory defragment: nothing to merge';
+  return '[mock] hindsight: answer written';
 }
 
 const MOCK_PNG = Buffer.from(

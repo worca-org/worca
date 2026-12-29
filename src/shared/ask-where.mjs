@@ -25,7 +25,7 @@ export const WHERE_PAGES = Object.freeze({
 });
 
 export const RUN_PART_LABELS = Object.freeze({
-  overview: 'Overview', task: 'Task', diff: 'Diff', changes: 'Changes', artifacts: 'Artifacts', memory: 'Memory', actions: 'Actions', workflow: 'Workflow',
+  overview: 'Overview', task: 'Task', diff: 'Diff', changes: 'Changes', artifacts: 'Artifacts', actions: 'Actions', workflow: 'Workflow',
   qa: 'Q&A', clarify: 'Q&A', logs: 'Logs', sessions: 'Sessions', agents: 'Agents',
 });
 

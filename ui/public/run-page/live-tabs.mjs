@@ -162,7 +162,11 @@ export function createLiveTabs({ deps }) {
     const r = ctx.run;
     const project = isNoProjectRun(r) ? 'No project'
       : r.projectDir ? projectName(r.projectDir) : (Array.isArray(r.projectNames) ? r.projectNames.join(' · ') : '');
-    const paint = () => paintTaskTab(sec, runTaskCard(r.prompt, [project, r.branchSource || '', taskSubWord(r.subAgents)], { plan: !!r._planRef }), r.pipelineId, r);
+    const paint = () => {
+      const card = runTaskCard(r.prompt, [project, r.branchSource || '', taskSubWord(r.subAgents)], { plan: !!r._planRef });
+      const repaintSetup = paintTaskTab(sec, card, r.pipelineId, r);
+      sec.__update = (c) => repaintSetup(c.run);
+    };
     paint();
     if (String(r.prompt || '').trim()) return;
     const wrap = sec.firstElementChild;

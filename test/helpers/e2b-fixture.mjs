@@ -21,11 +21,10 @@ export function fixture(tmp) {
   git(repo, 'checkout', '-qb', 'worca/feat');
   writeFileSync(join(repo, 'a.txt'), 'one\ndirty\n');
   writeFileSync(join(repo, 'new.txt'), 'untracked\n');
-  mkdirSync(join(repo, '.claude', 'rules', 'worca'), { recursive: true });
-  writeFileSync(join(repo, '.claude', 'rules', 'worca', '.gitignore'), '*\n');
-  writeFileSync(join(repo, '.claude', 'rules', 'worca', 'm.md'), 'memory\n');
+  mkdirSync(join(repo, '.claude', 'skills', 'kit'), { recursive: true });
+  writeFileSync(join(repo, '.claude', 'skills', 'kit', '.gitignore'), '*\n');
+  writeFileSync(join(repo, '.claude', 'skills', 'kit', 'm.md'), 'kit\n');
   const skillSrc = tmp('worca-e2b-skill-'); writeFileSync(join(skillSrc, 'SKILL.md'), 'skill\n');
-  mkdirSync(join(repo, '.claude', 'skills'), { recursive: true });
   symlinkSync(skillSrc, join(repo, '.claude', 'skills', 's'));
   const pipelineDir = tmp('worca-e2b-pipe-'); writeFileSync(join(pipelineDir, 'task.md'), 'task\n');
   const plans = tmp('worca-e2b-plans-');
@@ -34,7 +33,7 @@ export function fixture(tmp) {
 }
 
 export const makeEnvOpts = (tmp, sdk, f, extra = {}) => ({ sdk, conn: { opts: {}, template: 'worca-agent' }, worktreeDir: f.repo,
-  pipelineDir: f.pipelineDir, storeRoots: [f.plans], mcpConfigPath: null, injected: ['.claude/rules/worca', '.claude/skills/s'],
-  refreshPaths: ['.claude/rules/worca'], syncExcludes: ['.claude/rules/worca', '.claude/skills/s'],
+  pipelineDir: f.pipelineDir, storeRoots: [f.plans], mcpConfigPath: null, injected: ['.claude/skills/kit', '.claude/skills/s'],
+  syncExcludes: ['.claude/skills/kit', '.claude/skills/s'],
   supportFiles: [join(f.runRoot, 'CLAUDE.md')],
   metadata: { worca: '1', worcaRunId: 'r1' }, scratchDir: tmp('worca-e2b-scratch-'), log: () => {}, ...extra });

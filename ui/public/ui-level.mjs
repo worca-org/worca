@@ -10,13 +10,13 @@ export const LEVEL_INFO = Object.freeze({
     label: 'Simple',
     who: 'New to Worca',
     desc: 'Pick a project, describe the task, watch the run, answer its questions and read the result. Nothing here can break a run.',
-    adds: 'Shows: New run, Runs, Projects, Workflows (agents and scripts included), budget limits and Chat.',
+    adds: 'Shows: New run, Runs, Projects, Workflows (agents and scripts included), memory, budget limits and Chat.',
   }),
   advanced: Object.freeze({
     label: 'Advanced',
     who: 'Regular use',
     desc: 'Control how a run executes and review what it changed: branches, guardrails, per-agent models, the diff, pull requests and your own workflows.',
-    adds: 'Adds: Schedules, Statistics, Workspaces, the Marketplace and Connectors pages, memory and the live log.',
+    adds: 'Adds: Schedules, Statistics, Workspaces, the Marketplace and Connectors pages, and the live log.',
   }),
   expert: Object.freeze({
     label: 'Expert',

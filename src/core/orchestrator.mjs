@@ -1,10 +1,13 @@
-import { join, isAbsolute, extname, basename } from 'node:path';
+import { join, isAbsolute, extname, basename, dirname } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { worktreeTree, treeChanges, idsAt, workLost, earlierContents } from './slice-worktree.mjs';
 import { runScratchDir } from './run-manifest.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
-import { readRegularBytes, readRegularText } from './regular-file.mjs';
+import { appendRegularFileSync, readRegularBytes, readRegularText, readRegularTextSync } from './regular-file.mjs';
+import { inRealFolderSync } from './real-folder.mjs';
+import { fixFileFor } from './memory/fixes.mjs';
+import { textForAgents } from './memory/list.mjs';
 import { rm, readdir, access, stat } from 'node:fs/promises';
 import { readDirections, pendingDirections, deliveryStamp } from './directions.mjs';
 import { runsOn } from '../shared/connections.mjs';
@@ -35,6 +38,7 @@ import { REFINER_SINK, roleReviewOf, roleChecklistOf, runningRoles, rolesForRoun
 import { DISPOSITIONS_MAX_BYTES, applyDispositions, withCounts, normalizeConflicts, dispositionsPathFor } from '../shared/review/findings.mjs';
 import { criterionIds } from '../shared/review/coverage.mjs';
 import { createScheduler, sliceExecutionId, QUIESCENCE_WARNING } from './graph/dataflow.mjs';
+import { lockedAgentNode } from './graph/agent-lockdown.mjs';
 import { sigkillGraceMs } from './engines/spawn.mjs';
 import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, workflowStepsOf, _testing as executorTesting } from './graph/executor.mjs';
 import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } from './graph/human-evidence.mjs';
@@ -46,8 +50,6 @@ import { runAnswersFor } from './run-answers.mjs';
 import { listModels, modelHasBaseUrlRouting, resolveRunConfig, stepSlotDefaults, slotSourceLines, modelCostConfig, bridgedModelInfo } from './config.mjs';
 import { isPremiumModel } from './model-tiers.mjs';
 import { noModelLines } from './role-defaults.mjs';
-import { jobSlotPair } from './settings-cascade.mjs';
-import { resolveDefragModel, agentPairText } from './memory-defrag-model.mjs';
 import { roleOf, resolveJobModel, JobModelRefusal } from './model-roles.mjs';
 import { describeScanModels, pickEngine } from './workspace-scan-run.mjs';
 import { pinsSubagentModel } from '../shared/engine-switch.mjs';
@@ -80,6 +82,25 @@ import { isExecEnvFatal } from './exec-env/index.mjs';
 import { abortError, isAbort } from './async-util.mjs';
 
 const MAX_QUESTION_ROUNDS = 3;
+const MEMORY_LINES_FILE = 'memory-lines.md';
+const MEMORY_LINES_MAX_BYTES = 4 * 1024 * 1024;
+
+const listsIn = (memoryText) => memoryText.slice(memoryText.indexOf('\n\n') + 2);
+
+function lastListsAt(path) {
+  try {
+    return readRegularTextSync(path, { maxBytes: MEMORY_LINES_MAX_BYTES }).split(/^## .*\n\n/m).at(-1).trimEnd();
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+function recordMemory(step, { memoryGiven }) {
+  if (!memoryGiven) return;
+  const fixed = Number.isInteger(step.memory?.fixed) ? step.memory.fixed : 0;
+  step.memory = memoryGiven.off ? { off: true } : { lines: memoryGiven.lines, fixed };
+}
 
 export const gateAnswer = (raw) => (raw && (raw.decision === 'another' || raw.decision === 'continue') ? { decision: raw.decision } : null);
 
@@ -109,6 +130,8 @@ export class GraphOrchestrator extends RunHarness {
     this._humanCursorReady = false;
     this._humanRun = serialQueue();
     this._taskArtifact = null;
+    this._memoryWarnings = new Set();
+    this._memoryLinesRecorded = false;
     this.extrasFiles = [];
     this._auto = { feedback: [], round: 0, prior: null, costUsd: 0, pending: null };
     this._classify = typeof opts?.classify === 'function' ? opts.classify : null;
@@ -137,13 +160,12 @@ export class GraphOrchestrator extends RunHarness {
   async _resolveTopology(registry) {
     this.scriptRegistry = loadScriptRegistry({ scriptsDir: this.opts.scriptsDir, agentKeys: Object.keys(registry || {}) });
     if (capabilitiesOf(this.workflowId).decidesTopology) return this._autoBootstrapTopology();
-    const defrag = this.memoryScope ? await this._defragAgentPair() : null;
     const scan = this._scanModelPins();
     const overlay = this._runOverlay();
-    const resolved = await resolveGraph(this.projectDir, this.workflowId, registry, this.agentsDir, this._graphResolveOptions({ overlay, defrag, scan }));
+    const resolved = await resolveGraph(this.projectDir, this.workflowId, registry, this.agentsDir, this._graphResolveOptions({ overlay, scan }));
     this._adoptResolvedGraph(resolved);
     this._signInBlocked = resolved.signInBlocked
-      ? resolved.signInBlocked.map((b) => (b.source === 'pair' ? { ...b, pair: this.memoryScope ? 'defrag' : 'scan' } : b)) : null;
+      ? resolved.signInBlocked.map((b) => (b.source === 'pair' ? { ...b, pair: 'scan' } : b)) : null;
     this._signInLabels = this._signInBlocked ? await this._modelLabels() : null;
     this._roleUnset = resolved.roleUnset?.length ? resolved.roleUnset : null;
     const engineNow = this.claude.engine || 'claude';
@@ -167,11 +189,6 @@ export class GraphOrchestrator extends RunHarness {
       this._pendingAudits.push(`${line}.`);
     }
     await this._noteFactoryFallbacks(resolved.factoryNotes);
-    if (defrag && defrag.warning) {
-      const text = `${defrag.warning}; the run uses ${agentPairText(this.resolved.nodeCtx)}`;
-      this._log('orchestrator', 'warn', text);
-      this._pendingAudits.push(`${text}.`);
-    }
     this._preflightScriptKeys(this.resolved.scriptKeys);
     await this._preflightScriptRuntimes();
     await this._preflightMediaTools();
@@ -180,7 +197,7 @@ export class GraphOrchestrator extends RunHarness {
       engine: this.claude.engine || 'claude',
     });
     if (overlay) manifest.runOverlay = structuredClone(overlay);
-    if (this._allowUnguardedEngine) manifest.allowUnguardedEngine = true;
+    if (this._allowUnguardedEngine && !this._scansRuns()) manifest.allowUnguardedEngine = true;
     if (Number.isInteger(resolved.versionNo)) manifest.workflowVersion = { no: resolved.versionNo };
     return {
       manifest,
@@ -205,26 +222,12 @@ export class GraphOrchestrator extends RunHarness {
     return hasNodes || hasWires ? { ...(hasNodes ? { nodes: overlayNodes } : {}), ...(hasWires ? { wires: overlayWires } : {}) } : null;
   }
 
-  _graphResolveOptions({ overlay = null, defrag = null, scan = null } = {}) {
+  _graphResolveOptions({ overlay = null, scan = null } = {}) {
     return {
       use: this.opts && this.opts.workflowUse !== undefined ? this.opts.workflowUse : 'live',
-      engine: this.claude.engine || 'claude', runModel: this.claude.model || null, isWorkspace: this.isWorkspace, scripts: this.scriptRegistry, ...(overlay ? { overlay } : {}), ...(defrag && defrag.pair ? { agentPair: defrag.pair } : {}),
+      engine: this.claude.engine || 'claude', runModel: this.claude.model || null, isWorkspace: this.isWorkspace, scripts: this.scriptRegistry, ...(overlay ? { overlay } : {}),
       ...(scan ? { agentPair: scan.agentPair, subagentPin: scan.subagentPin } : {}), claudeAuth: this._resolveClaudeAuth(),
     };
-  }
-
-  async _defragAgentPair() {
-    const engine = this.claude.engine || 'claude';
-    const explicit = { model: this.claude.model, effort: this.claude.effort };
-    const dir = this._settingsScope();
-    const slot = jobSlotPair(engine, 'memoryDefrag', dir ? { projectDir: dir } : null);
-    const stored = { model: slot.model, effort: slot.effort };
-    const models = !(typeof explicit.model === 'string' && explicit.model.trim()) && stored.model
-      ? (await listModels(this.projectDir)).filter((m) => runsOn(m, engine)) : [];
-    const r = resolveDefragModel({ explicit, stored, models });
-    if (!r.model) return { pair: null, warning: r.warning };
-    this._log('orchestrator', 'info', `Memory defragment model: ${r.model}${r.effort ? ` · ${r.effort}` : ''} (${r.source === 'explicit' ? 'named at start' : (engine === 'claude' ? 'Settings › Memory' : 'Models › Jobs › Helper jobs')})`);
-    return { pair: { model: r.model, effort: r.effort }, warning: r.warning };
   }
 
   _scanModelPins() {
@@ -718,13 +721,16 @@ export class GraphOrchestrator extends RunHarness {
   async _engineRun({ resume = null } = {}) {
     const resuming = resume != null;
     if (resume?.manifest?.auto?.status === 'deciding') resume = null;
-    if (resume) await this._restoreFromResumePoint(resume);
+    if (resume) {
+      await this._restoreFromResumePoint(resume);
+      await this._collectFixes();
+    }
     if (resuming) for (const line of await this._sessionGate()) await appendAudit(this.pipeline.dir, line);
     const { ports, loops } = this.resolved;
     const allExtras = await this._collectExtras();
     const plan = await readPlanCopy(this.pipeline, allExtras);
     this.extrasFiles = plan ? allExtras.filter((e) => e.path !== plan.path) : allExtras;
-    this._taskArtifact = { text: renderPromptArtifact(this.pipeline.promptText, this.extrasFiles, plan) + await this._defragBrief() };
+    this._taskArtifact = { text: renderPromptArtifact(this.pipeline.promptText, this.extrasFiles, plan) };
     await this._attachedAgreementGate();
     this._sessions = !this._sessionsDisabled && this._sessionSpecs?.length
       ? createSessionHosts({ specs: this._sessionSpecs, decisions: this._sessionDecisions, port: this._sessionPort(),
@@ -908,7 +914,8 @@ export class GraphOrchestrator extends RunHarness {
       night: { optIn: this._night.optIn, override: this._night.override, ...(this._night.since != null ? { since: this._night.since } : {}), ...(this._night.owner ? { owner: this._night.owner } : {}) },
       guardrailsId: this.guardrailsId,
       ...(this.mcpOptOut?.length ? { mcpOptOut: [...this.mcpOptOut] } : {}),
-      memoryScope: this.memoryScope || null,
+      ...(this.scanRuns ? { scanRuns: this.scanRuns } : {}),
+      ...(this._scan ? { scan: this._scan } : {}),
       ...(this.memoryOff ? { noMemory: true } : {}),
       ...(this.attachedRequirements.length ? { attachedRequirements: this.attachedRequirements.map((f) => ({ ...f })) } : {}),
       checkpointRef: this.checkpointRef || null,
@@ -1049,7 +1056,7 @@ export class GraphOrchestrator extends RunHarness {
   async _fitHouseBrief() {
     const m = this.members?.[0];
     if (!m?.projectKey || !m.projectDir) return '';
-    try { return (await ensureHouseBrief({ projectKey: m.projectKey, projectDir: m.projectDir })).brief || ''; } catch { return ''; }
+    try { return (await ensureHouseBrief({ projectKey: m.projectKey, projectDir: m.projectDir, memory: !this.memoryOff })).brief || ''; } catch { return ''; }
   }
 
   _applyReviewChecklist(result) {
@@ -1239,12 +1246,7 @@ export class GraphOrchestrator extends RunHarness {
       taskPrompt: this.pipeline.promptText || (this.pipeline.planRef ? PLAN_ONLY_REQUEST : ''),
       toolInstruction: this.toolInstruction,
       claudeSettingSources: this._claudeSettingSources(),
-      memoryMode: this.memoryOff ? 'off' : (this.memory?.manifest ? 'frozen' : null),
-      memoryManifest: this.memory?.manifest || null,
-      memoryBlock: this._memoryBlockFor(nc.key, stepEngine),
-      memoryMount: this.memory?.mount || null,
-      memoryRules: this.memory?.rules || null,
-      memoryLoadLog: this._memoryLoadLogFor(executionId),
+      ...this._memoryFor(nc, executionId),
       agentPrompts: this.agentPrompts,
       checkpointRef: this.checkpointRef,
       workMode: this.workMode,
@@ -1313,6 +1315,67 @@ export class GraphOrchestrator extends RunHarness {
         execEnv: this.execEnv || undefined,
       },
     };
+  }
+
+  _memoryFor(nc, executionId) {
+    if (nc.kind !== 'agent') return { memoryBlock: '', helperMemoryBlock: '' };
+    if (this.memoryOff) return { memoryBlock: '', helperMemoryBlock: '', memoryGiven: { off: true } };
+    const textFor = (reader, fixFile) => textForAgents(this.members.map((m) => m.projectKey), {
+      reader, fixFile,
+      nameOf: (key) => this.memberByKey.get(key)?.projectName,
+      onWarn: (text) => this._warnOfMemory(text),
+    });
+    const reading = textFor('reader');
+    const fixFile = fixFileFor(this.pipeline.dir, executionId);
+    const canFix = !!reading && this.execEnvKind === 'local' && !lockedAgentNode(nc) && this._makeFixFolder(dirname(fixFile));
+    const memoryBlock = canFix ? textFor('agent', fixFile) : reading;
+    return {
+      memoryBlock,
+      helperMemoryBlock: canFix ? textFor('helper') : reading,
+      memoryGiven: { lines: (listsIn(memoryBlock).match(/^- /gm) || []).length },
+    };
+  }
+
+  _makeFixFolder(folder) {
+    try {
+      inRealFolderSync(this.pipeline.dir, folder, () => {});
+      return true;
+    } catch (err) {
+      this._warnOfMemory(`The folder ${folder} could not be made (${err?.code || err?.message}), so this run's agents cannot fix a wrong line.`);
+      return false;
+    }
+  }
+
+  _renewMemory(nc, ctx) {
+    if (nc.kind !== 'agent') return;
+    Object.assign(ctx, this._memoryFor(nc, ctx.executionId));
+    this._writeMemoryLines(nc, ctx);
+    const step = this.state.steps.find((s) => s.key === ctx.executionId);
+    if (!step || step.memory?.lines === ctx.memoryGiven.lines) return;
+    recordMemory(step, ctx);
+    this._emit('state', this.getState());
+    this._persist();
+  }
+
+  _writeMemoryLines(nc, ctx) {
+    const lists = listsIn(ctx.memoryBlock);
+    if (!lists) return;
+    const file = join(this.pipeline.dir, MEMORY_LINES_FILE);
+    const agent = (this.state.stepper?.graph?.nodes || []).find((n) => n.id === ctx.nodeId)?.label || nc.key;
+    try {
+      if (lastListsAt(file) !== lists) appendRegularFileSync(file, `## ${String(agent).replace(/\s+/g, ' ')}\n\n${lists}\n\n`);
+      if (this._memoryLinesRecorded) return;
+      this._memoryLinesRecorded = true;
+      this._artifact('memory-lines', file);
+    } catch (err) {
+      this._warnOfMemory(`The lines this run's agents get could not be written to ${file} (${err?.code || err?.message}).`);
+    }
+  }
+
+  _warnOfMemory(text) {
+    if (this._memoryWarnings.has(text)) return;
+    this._memoryWarnings.add(text);
+    this._log('memory', 'warn', text);
   }
 
   _modelGuardOpts(nc, node, executionId, modelPair, slice = null) {
@@ -1439,7 +1502,6 @@ export class GraphOrchestrator extends RunHarness {
         cycle: ctx.ordinal,
         agentKey: ctx.node?.kind === 'agent' ? (ctx.node.key ?? null) : null,
         nodeKey: ctx.node?.key ?? null,
-        ...(ctx.node?.kind === 'agent' && this._memoryStepRecord(ctx.node.key) ? { memory: this._memoryStepRecord(ctx.node.key) } : {}),
         phase: ctx.node?.key ?? ctx.uiPhase,
         stepIndex: null,
         status,
@@ -1461,6 +1523,7 @@ export class GraphOrchestrator extends RunHarness {
       if (status === 'start') step.endedAt = null;
     }
     if (terminal) step.endedAt = now;
+    if (status === 'start') recordMemory(step, ctx);
     if (this.telemetry) this.telemetry.stepStatus(key, ctx.nodeId, status);
     if (terminal || (status === 'start' && reentry)) this._closeOpenTurns(key);
     if (terminal && ctx.human) {
@@ -1550,6 +1613,7 @@ export class GraphOrchestrator extends RunHarness {
 
   async _runNodeAttempts(nc, ctx) {
     for (let attempt = 1; ; attempt++) {
+      this._renewMemory(nc, ctx);
       try {
         const out = await this._runOnce(nc, ctx);
         this._networkSettled();
@@ -1570,6 +1634,10 @@ export class GraphOrchestrator extends RunHarness {
   }
 
   async _runOnce(nc, ctx) {
+    try { return await this._runOnceInItsPlace(nc, ctx); } finally { await this._collectFixes(ctx.executionId); }
+  }
+
+  async _runOnceInItsPlace(nc, ctx) {
     const ee = this.execEnv;
     if (!ee) return this._runOnceLocal(nc, ctx);
     ee.addInputs(Object.values(ctx.bindings || {}).map((t) => t?.path));
@@ -1593,6 +1661,8 @@ export class GraphOrchestrator extends RunHarness {
           { nodeId: ctx.nodeId, executionId: ctx.executionId, cycle: ctx.ordinal, ...(err?.stream ? { stream: err.stream } : {}) });
         await appendAudit(this.pipeline.dir, `Resume fallback: ${ctx.executionId} re-ran fresh (session resume failed).`);
         ctx.resumeSessionId = undefined;
+        await this._collectFixes(ctx.executionId);
+        this._renewMemory(nc, ctx);
         return await runExecution(ctx, { runners: this._runners });
       }
       throw err;
@@ -1636,7 +1706,6 @@ export class GraphOrchestrator extends RunHarness {
       }
       return;
     }
-    await this._syncMemory(nc, ctx);
     if (nc.meta?.sideEffect === 'code' && !ctx.slice) {
       await this._stageWorkingTree();
       if (this.execEnv) await this.execEnv.stageAll(this._excludePathspecs(this.members[0].projectKey));
@@ -2124,7 +2193,7 @@ export class GraphOrchestrator extends RunHarness {
   async _earlyHarnesses() {
     const dflt = this.claude.engine || 'claude';
     const alone = { engines: [dflt], steps: {}, signInBlocked: null };
-    if (capabilitiesOf(this.workflowId).decidesTopology || this.memoryScope || this._isWorkspaceScan()) return alone;
+    if (capabilitiesOf(this.workflowId).decidesTopology || this._isWorkspaceScan()) return alone;
     try {
       const registry = loadAgentRegistry(this.agentsDir);
       const scripts = loadScriptRegistry({ scriptsDir: this.opts.scriptsDir, agentKeys: Object.keys(registry || {}) });

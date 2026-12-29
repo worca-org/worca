@@ -4,7 +4,6 @@ import { isFolderRun, isGitRun, isNoProjectRun } from '../run-kind.mjs';
 import { changesCounts } from '../folder-changes.mjs';
 import { worktreeNoticeModel, worktreeRowState } from '../worktree-notice.mjs';
 import { syncFacts } from '../run-page-head.mjs';
-import { memoryChanged, memoryNoteRows } from '../results-view.mjs';
 import { SAVED_AGENTS } from '../run-page/agents-tab.mjs';
 import { awayAnswerCounts } from '../../../src/shared/away-mode/labels.mjs';
 import { tagLevel } from '../ui-level.mjs';
@@ -114,7 +113,7 @@ async function askHistoryLoadText(record, askId, index) {
 
 export function createSavedTabs({ deps }) {
   const {
-    hdMarkdown, buildHdMemory, buildHdTask, buildHdDiff, buildHdActions, hdChangesOf, buildChangesTab,
+    hdMarkdown, buildHdTask, buildHdDiff, buildHdActions, hdChangesOf, buildChangesTab,
     buildMemberChanges, hdFolderMembers, memberChangesTotal, buildHdArtifacts, initDetailTabs,
     hdCurrentRecord, detailTabsOf, hdRunOf, bindMarkdownReady, pageMarkdown, personShown, personLabel,
     paintAwayAnswers, historyRunUrl, loadLiveLogs,
@@ -141,10 +140,6 @@ export function createSavedTabs({ deps }) {
       },
       visible: (d) => Array.isArray(d.artifacts) && d.artifacts.some(isDisplayableArtifact),
       build: (...a) => buildHdArtifacts(...a) },
-    { key: 'memory', label: 'Memory', menuIcon: 'brain', level: 'advanced',
-      badge: (d) => { const n = memoryChanged(memoryNoteRows(d.memory || (d.results && d.results.memory))); return n ? String(n) : null; },
-      visible: (d) => memoryChanged(memoryNoteRows(d.memory || (d.results && d.results.memory))) > 0,
-      build: (...a) => buildHdMemory(...a) },
     { key: 'actions', label: 'Actions', menuIcon: 'play', level: 'advanced', needsGit: true, badge: () => null, visible: (d) => isGitRun(d.state),
       build: (...a) => buildHdActions(...a) },
     { key: 'workflow', label: 'Workflow', menuIcon: 'workflow', level: 'simple', badge: () => null, visible: () => true,
