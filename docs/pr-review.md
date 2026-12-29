@@ -215,9 +215,9 @@ others count only when neither of the two ran. The files of a part that does not
 "not fully checked", and the next recheck remembers them.
 
 **What it costs.** Only a pull request over the limit costs more: the further files hold up to about 330,000 tokens, which the
-core reviewer reads in full and the others in part. Such a review can reach `PR_REVIEW_COST_LIMIT_USD` (5 by default) and then
-stops without a review: raise the limit for it, or set `skip.maxChangedLines`. The plugin's own `gate.json` skips a pull
-request of more than 5,000 changed lines, so raise that number too when you want large ones reviewed.
+core reviewer reads in full and the others in part. A very large pull request can go over a low
+`PR_REVIEW_COST_LIMIT_USD`; the review then stops and posts nothing. The plugin's own `gate.json` skips a pull request of
+more than 5,000 changed lines (`skip.maxChangedLines`).
 
 ### Links that leave the checkout
 
