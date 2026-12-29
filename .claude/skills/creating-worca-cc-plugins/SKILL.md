@@ -227,8 +227,9 @@ An agent sidecar is meta v2: typed PORTS replace the v1 channel vocabulary.
   agent's executions, `{ "hours": <number ≥ 0> }` fixes it per execution; `{ "factor": 0 }` opts out.
   Absent → the heuristic (code delta, md/json outputs, verifier reads). Invalid → ignored with a warning.
 - `modelRole` (optional): the model role the agent's steps follow while nobody picked a model; one of `deep`, `everyday` or
-  `quick`. Without it a step follows Everyday tasks. A model the user picks wins. Prefer it to a fixed model in the workflow.
-  Any other value → ignored with a warning.
+  `quick`. Without it the step's name decides: plans and reviews follow Deep thinking, every other step Everyday tasks.
+  A workspace variant without it takes the role of the agent it stands in for. A model the user picks wins. Prefer it to
+  a fixed model in the workflow. Any other value → ignored with a warning.
 - `progressStage` (optional): the stage of the run progress bar this agent advances; one of `plan`, `build`, or `review`. Omit for agents that don't fit the bar.
 - `sideEffect: "code"` (optional): the agent edits the run's checkout. It gets the tools for that, and Worca adds
   its rule on code comments to the prompt (none unless the task or the project asks for them). An agent whose job is
