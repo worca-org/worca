@@ -18,7 +18,7 @@ export function findChrome(env = process.env, exists = existsSync, platform = pr
 export function chromeArgs({ userDataDir, uid = process.getuid?.(), env = process.env }) {
   const noSandbox = uid === 0 || env.CHROME_NO_SANDBOX === '1';
   return [
-    '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-extensions',
+    '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-extensions', '--use-mock-keychain',
     '--remote-debugging-pipe', `--user-data-dir=${userDataDir}`,
     ...(noSandbox ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
   ];
