@@ -107,7 +107,7 @@ import { drainTimeoutMs } from '../src/core/drain.mjs';
 import { scrubGitText } from '../src/core/git-sync.mjs';
 import { projectSyncEvents, startProjectSyncBackground } from '../src/core/project-sync.mjs';
 import { watchReadiness } from '../src/core/repo-readiness/projects.mjs';
-import { graduateAutomations, verifyGithubSignature, recordDelivery } from '../src/core/automations.mjs';
+import { graduateAutomations, verifyGithubSignature, recordDelivery, pendingWork } from '../src/core/automations.mjs';
 import { azureWebhookItems } from '../src/core/automation-azure.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { roundOrigin, nextRound } from '../src/core/run-rounds.mjs';
@@ -1198,11 +1198,14 @@ async function collectPlatformHeartbeat({ now = Date.now() } = {}) {
     heartbeatBrokerDown = await brokerInfo({ force: true }).then(() => false, () => true);
   }
   const stall = 3 * SCHEDULER_TICK_MS;
+  const automationsTick = !automationsHeld && String(process.env.WORCA_AUTOMATIONS_POLL ?? '1') !== '0';
+  const pending = automationsTick ? pendingWork({ now }) : { busy: 0, nextAt: null };
+  const starts = [nextScheduledAt(), pending.nextAt].filter((at) => at !== null);
   return buildHeartbeatBody({
     liveRuns: [...liveRuns, ...[...runs.values()].filter((r) => r.kind === 'scriptbench').map((r) => ({ kind: r.kind, status: r.status }))],
     dbCounts: dbPipelineCounts({ excludeIds: liveIds }),
     version: PKG_VERSION,
-    nextScheduledAt: nextScheduledAt(),
+    nextScheduledAt: starts.length ? Math.min(...starts) : null,
     today: todayCounts({ now }),
     signals: {
       brokerDown: heartbeatBrokerDown,
@@ -1216,6 +1219,7 @@ async function collectPlatformHeartbeat({ now = Date.now() } = {}) {
       terminals: terminals.live().length,
       actions: actions.running().length,
       setupJobs: setupJobs.size,
+      automations: pending.busy,
     },
   });
 }
