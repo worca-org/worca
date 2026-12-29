@@ -177,7 +177,7 @@ export class GraphOrchestrator extends RunHarness {
     const signedOut = !this._roleUnset && engineNow === 'claude' && resolved.claudeAuth === 'signed-out' && agentNodes.some((nc) => !nc.model && nc.modelSource === null);
     const noModel = noModelLines(engineNow, this.resolved.nodeCtx, {
       claudeAuth: signedOut ? 'signed-out' : 'unknown', labelOf: ((labels) => (id) => labels?.[id] || id)(await this._modelLabels()),
-      roleOf: (nc) => roleOf(`steps.${nc.authoredKey || nc.key}`, { name: nc.meta?.displayName || '' }),
+      roleOf: (nc) => roleOf(`steps.${nc.authoredKey || nc.key}`, { name: nc.meta?.displayName || '', modelRole: nc.meta?.modelRole }),
     });
     const noModelWarns = signedOut || !['claude', 'codex'].includes(engineNow);
     for (const line of noModel) {

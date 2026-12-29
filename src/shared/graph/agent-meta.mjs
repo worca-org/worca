@@ -1,6 +1,7 @@
 import { PORT_TYPES, MAX_PORTS_PER_SIDE, PORT_ID_RE } from './constants.mjs';
 import { normalizeAskBlock } from '../forms/form-def.mjs';
 import { isIconImageUrl } from './agent-icon.mjs';
+import { MODEL_ROLES, isModelRole } from '../model-roles.mjs';
 
 const AGENT_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const RESERVED_PORT_ID = 'await';
@@ -56,6 +57,10 @@ export function readHumanEffort(raw, warn = () => {}) {
   if (raw.factor !== undefined) out.factor = raw.factor;
   if (raw.hours !== undefined) out.hours = raw.hours;
   return out;
+}
+
+export function modelRoleProblem(raw) {
+  return raw?.modelRole === undefined || isModelRole(raw.modelRole) ? '' : `modelRole must be one of ${MODEL_ROLES.join(', ')}; ignored`;
 }
 
 export function normalizeAgentMeta(raw, opts = {}) {
@@ -127,6 +132,8 @@ export function normalizeAgentMeta(raw, opts = {}) {
     else if (scope !== 'workspace-only') err('workspaceVariantOf requires scope "workspace-only"');
     else workspaceVariantOf = target;
   }
+  const roleProblem = modelRoleProblem(raw);
+  if (roleProblem) warn(`[agent-registry] ${key || '<unkeyed>'}: ${roleProblem}`);
   let mockRole = null;
   if (raw.mockRole !== undefined) {
     const role = typeof raw.mockRole === 'string' ? raw.mockRole.trim() : '';
@@ -183,6 +190,7 @@ export function normalizeAgentMeta(raw, opts = {}) {
     if (isIconImageUrl(raw.iconImage)) meta.iconImage = raw.iconImage;
     else warn(`[agent-meta] "${key || '<unkeyed>'}": iconImage must be a png or svg base64 data URL within the size cap; ignored`);
   }
+  if (isModelRole(raw.modelRole)) meta.modelRole = raw.modelRole;
   if (mockRole) meta.mockRole = mockRole;
   if (raw.wantsRequest) meta.wantsRequest = true;
   if (raw.needsRepo === true) meta.needsRepo = true;

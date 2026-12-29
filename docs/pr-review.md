@@ -357,8 +357,10 @@ Choose "Use as template" on `wfp_pr-review_default` and edit your copy in the Wo
 ### Engine
 
 The five agents run on Claude, because review runs
-[keep the checkout's settings out](#keep-the-checkouts-settings-out-of-the-agents). The workflow does not pin an
-engine or a model: the run's defaults apply. A node on another engine fails with that mode's message.
+[keep the checkout's settings out](#keep-the-checkouts-settings-out-of-the-agents). The workflows do not pin an
+engine or a model. Each of the plugin's nine agents names the model role Deep thinking (`"modelRole": "deep"` in its
+sidecar), so every model step runs on the model of that role ([Model roles](models.md#model-roles)); a model you pick
+yourself wins. A node on another engine fails with that mode's message.
 
 ## Assemble, score and the comment
 
@@ -736,7 +738,7 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | Budget list unreadable | neutral | Monthly review budget could not be checked |
 | The reviewer app is set up but cannot sign in (one setting missing, or no token) | neutral | Review not posted: the reviewer app could not sign in |
 
-The first row that fits counts, so with `PR_REVIEW_COMMENT_ONLY` a review that needs a change ends as success also when something was not checked.
+The first row that fits counts, so a review that needs a change but only comments (`PR_REVIEW_COMMENT_ONLY`, or the parameter `requestChanges`) ends as success also when something was not checked.
 
 GitHub counts a neutral check as passed where `PR review` is a required check, so neutral does not block a merge.
 

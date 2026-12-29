@@ -6,6 +6,7 @@
   "domain": "coding",
   "agentFile": "prReviewFixResolve.md",
   "runnerType": "producer",
+  "modelRole": "deep",
   "mockRole": "implementer",
   "sideEffect": "code",
   "progressStage": "build",

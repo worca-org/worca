@@ -472,9 +472,9 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
   const { roles: projectRoleSet } = ignore || runModel ? { roles: undefined } : await projectRolesFor(engine, isWorkspace ? null : projectDir);
   const roleFor = async (authored, meta, { floor = true } = {}) => {
     if (runModel) return NO_PICK;
-    const role = roleOf(`steps.${authored}`, { name: meta?.displayName || '' });
+    const role = roleOf(`steps.${authored}`, { name: meta?.displayName || '', modelRole: meta?.modelRole });
     const floorAuth = async () => (engine === 'claude' ? authState() : 'unknown');
-    const step = { key: authored, name: meta?.displayName || '' };
+    const step = { key: authored, name: meta?.displayName || '', modelRole: meta?.modelRole };
     let hit = ignore ? null : stepRolePick(engine, step, { ...(projectRoleSet ? { roles: projectRoleSet } : {}), floor: false });
     if (hit?.kind === 'cli-decides') return { ...NO_PICK, kind: 'cli-decides' };
     if (hit) return { ...owned(hit), raw: hit, kind: 'role' };
@@ -672,7 +672,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
     const empty = Object.values(nodes).filter((nc) => nc.kind === 'agent' && (nc.engine || engine) === 'claude' && !nc.model && nc.modelSource === null);
     if (empty.length && (await authState()) === 'signed-out') {
       for (const nc of empty) {
-        roleUnset.push({ nodeId: nc.nodeId, node: nc.meta?.displayName || nc.key, role: roleOf(`steps.${nc.authoredKey || nc.key}`, { name: nc.meta?.displayName || '' }) });
+        roleUnset.push({ nodeId: nc.nodeId, node: nc.meta?.displayName || nc.key, role: roleOf(`steps.${nc.authoredKey || nc.key}`, { name: nc.meta?.displayName || '', modelRole: nc.meta?.modelRole }) });
       }
     }
   }

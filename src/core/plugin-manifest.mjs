@@ -3,7 +3,7 @@ import { join, resolve, dirname, sep, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WORCA_PLUGIN_API, WORCA_PLUGIN_APIS, WORCA_AGENT_DATA_API, WORCA_ASK_FORMS_API, WORCA_MCP_API } from './plugin-api.mjs';
 import { MODEL_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, effortsForEngine, defaultEffortsFor, isReservedModelEnvKey, isMcpRegistryEnvKey, assertModelCost, assertModelUpstream, upstreamEnvConflict, codexUpstreamProblem } from './model-env.mjs';
-import { validateMetaV2, normalizeAgentMeta, indexByKey } from '../shared/graph/agent-meta.mjs';
+import { validateMetaV2, normalizeAgentMeta, modelRoleProblem, indexByKey } from '../shared/graph/agent-meta.mjs';
 import { engineList } from '../shared/engine-switch.mjs';
 import { portsFnFor } from '../shared/graph/ports.mjs';
 import { validateGraph, blocksSaving } from '../shared/graph/validate.mjs';
@@ -634,6 +634,7 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
       const { errors } = validateMetaV2(meta);
       for (const e of errors) push('error', `agents/${f}: ${e}`);
       if (errors.length) { ungatedKeys.add(key); continue; }
+      if (modelRoleProblem(meta)) push('warn', `agents/${f}: ${modelRoleProblem(meta)}`);
       agentKeys.add(key);
       ownMetas.push(normalizeAgentMeta(meta).meta);
 

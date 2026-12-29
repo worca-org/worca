@@ -1,5 +1,6 @@
 import { runsOn, harnessesOf, modelGroups, effortsOn, HARNESS_EFFORTS, SIGNIN_LABELS } from '../../../src/shared/connections.mjs';
 import { MODEL_ENGINE_NAMES, engineLabel } from '../../../src/shared/engine-switch.mjs';
+import { ROLE_LABELS, isModelRole } from '../../../src/shared/model-roles.mjs';
 import { modelName } from './model-picker.mjs';
 import { markTile } from './brand-marks.mjs';
 import { openPicker } from './open-picker.mjs';
@@ -167,9 +168,9 @@ export function columnsValue(sel) {
   return engine ? { model, engine } : { model };
 }
 
-export function columnsLabel(value, catalog) {
+export function columnsLabel(value, catalog, { modelRole = null } = {}) {
   const model = modelOf(value);
-  if (!model) return { text: 'inherit', engine: '', inherit: true, missing: false };
+  if (!model) return { text: isModelRole(modelRole) ? `inherit (${ROLE_LABELS[modelRole]})` : 'inherit', engine: '', inherit: true, missing: false };
   const engine = str(value.engine);
   const row = rowsOf(catalog).find((m) => m.id === model);
   return row ? { text: modelName(row), engine, inherit: false, missing: false } : { text: missingText(model), engine, inherit: false, missing: true };
