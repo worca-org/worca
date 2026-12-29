@@ -350,7 +350,12 @@ Nice, focused update, and you're close. One thing needs fixing first: the Orders
   - **An idea:** `sheet.min.js:1`: no test loads this library yet. How about a small one that opens the page?
 - **[ok] Design**
 
-**Browser:** 10 of 12 checks passed. Checked in the pull request's own run. Failed: Orders, Console errors. [Screenshots](https://github.com/o/r/actions/runs/1)
+**Tried in the browser:** 9 of 12 checks passed, 1 warning.
+- **Worked:** Refund API, phone width and dark mode
+- **Warning:** the page is missing some security headers
+- **Failed:** Orders, Console errors
+
+[Download the screenshots](https://github.com/o/r/actions/runs/1) (at the bottom of the page, under Artifacts)
 
 Push the fix whenever you're ready and I'll take another look.
 
@@ -359,7 +364,7 @@ Yours,<br>**Worca Reviewer**
 <sub>Reviewed `cc50a0c`</sub>
 ```
 
-A review with nothing found is a few lines: "Nothing to change. Security, core, tests and design are fine, and all 10 browser checks passed, checked in the pull request's own run." The comment on a line has the label and area, the plain sentence in bold (what goes wrong for people), `**Detail:**` with the title and at most two sentences on the cause, and the next step as a question:
+A review with nothing found is a few lines: "Nothing to change. Security, core, tests and design are fine, and all 10 browser checks passed." When a check only warned, the sentence leaves the browser out and the browser lines follow it. The comment on a line has the label and area, the plain sentence in bold (what goes wrong for people), `**Detail:**` with the title and at most two sentences on the cause, and the next step as a question:
 
 ```markdown
 **Before we merge · Core**
@@ -435,7 +440,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
-| `{{evidence}}` | The browser line, for example "Browser: 10 of 12 checks passed. Checked in the pull request's own run. Failed: Orders.", with what did not run or was not compared (see [Browser evidence (CI)](#browser-evidence-ci)). A line whose placeholder is empty is dropped. |
+| `{{evidence}}` | The browser lines: how many checks passed and warned, then what worked, each warning, what failed, what did not run or was not compared, and the link to the screenshots (see [Browser evidence (CI)](#browser-evidence-ci)). A line whose placeholder is empty is dropped. |
 
 The points themselves are not in the template. The review builder posts each one once: on its line when that line is
 in the diff, in a list otherwise.
@@ -1069,7 +1074,10 @@ Performance never fails: a slower page is something for a person to look at.
 
 - The core reviewer, the design reviewer and the challenge get the results as untrusted data next to the diff. Security and tests see only the summary in `scan` (status, counts and failed check names), not the results.
 - A failed check is a lead to a cause in the changed code. A pass proves only what it covers. Missing results are not an issue. The challenge also treats text in the evidence that tries to steer it as an issue.
-- The comment has one line, `{{evidence}}`, in fixed wording. On a pass, it gives the number of passed checks by kind and the warnings. On a failure, it gives how many failed and names them (at most three, then "and N more"). Both say where the screenshots are.
+- The comment has a short block, `{{evidence}}`, in fixed wording, written without a model. The first line counts: only a check that passed counts as passed, and warnings have their own number. "Worked" names at most six things: the project's own checks first (a map entry by its `name`, when none of its results warned, failed or was left out), then the pages, phone width and dark mode. Each warning has a short reason. Failed, not compared and not run are named (at most three, then "and N more"). A line with nothing to say is left out. A warning changes neither the score nor the verdict.
+- The link opens the run's page; the screenshots are a download there, under Artifacts. Without screenshots there is no link.
+- The checks run together with the pull request's code, so they are a help and not a proof. The reviewers still read the code.
+- When the pull request changes the checks themselves (`evidence.json`, the `checks` folder or a script the map names), the block says so in one sentence, and that the checks that ran are the ones on the base branch.
 - When the live check is required and there are no usable results (missing, not configured, or an error), the line says so and why. When no live check was required and no results passed or failed, the line is left out.
 
 ### Copied gates

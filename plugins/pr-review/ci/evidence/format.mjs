@@ -170,7 +170,7 @@ export function evidenceSummary(evidence, { required = false, available = false,
   if (required || status === 'passed' || status === 'failed') {
     if (status === 'passed') {
       const by = (k) => checks.filter((c) => c.kind === k && c.status === 'pass').length
-      const warn = counts.warn ? `; ${counts.warn} warnings` : ''
+      const warn = counts.warn ? `; ${counts.warn} warning${counts.warn === 1 ? '' : 's'}` : ''
       line =
         `Live check: ${counts.pass} checks passed in a headless browser ` +
         `(functional ${by('functional')}, non-functional ${by('nonfunctional')}, performance ${by('performance')})${warn}. ${ARTIFACT_TAIL}`

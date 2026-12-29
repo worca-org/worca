@@ -43,7 +43,7 @@ const MAX_SUMMARY = 20000;
 const DISMISS_LINE = 'To merge before a new review, a maintainer dismisses this review: ⋯ on the review › Dismiss review.';
 
 const CLOSING_MARK = '<!-- worca:closing -->';
-const SCREENSHOTS_RE = / ?<!-- worca:screenshots -->/;
+const SCREENSHOTS_RE = /(\n\n| )?<!-- worca:screenshots -->/;
 const MAX_NEXT = 300;
 const SERVER_RE = /^https:\/\/[A-Za-z0-9.-]+(:\d+)?$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -55,7 +55,7 @@ export function runUrlOf(env) {
 }
 
 export function placeText(summary, { tail = '', next = '', runUrl = null } = {}) {
-  const lines = String(summary).replace(SCREENSHOTS_RE, runUrl ? ` [Screenshots](${runUrl})` : '').split('\n');
+  const lines = String(summary).replace(SCREENSHOTS_RE, (_, gap = '') => (runUrl ? `${gap}[Download the screenshots](${runUrl}) (at the bottom of the page, under Artifacts)` : '')).split('\n');
   const at = lines.findIndex((l) => l === CLOSING_MARK || l.endsWith(` ${CLOSING_MARK}`));
   if (at < 0) return lines.join('\n');
   const rest = lines[at].replace(CLOSING_MARK, '').trim();

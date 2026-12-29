@@ -27,7 +27,7 @@ export function scanCheckout({ cwd, base, criteriaDir, exec, readMap = loadEvide
     if (whole.notCovered) scan.notCovered = whole.notCovered;
     else delete scan.notCovered;
   }
-  return { criteria: loaded.criteria, sources: loaded.sources, warnings, scan, paths, sections, renames, ...(only ? { wholeReviewers } : {}) };
+  return { criteria: loaded.criteria, map, sources: loaded.sources, warnings, scan, paths, sections, renames, ...(only ? { wholeReviewers } : {}) };
 }
 
 export const liveCheckOf = (args) => scanCheckout(args).scan.liveCheck;

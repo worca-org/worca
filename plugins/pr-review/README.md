@@ -45,6 +45,8 @@ What it reads, runs and writes:
 - **Browser checks.** They run the pull request's code as a separate user, and the base branch's scripts as another, both without sudo or
   docker. They end all of their
   processes before the result is written, and need a runner with password-less `sudo`, such as GitHub's own Ubuntu runners.
+  The checks run together with the pull request's code, so they are a help and not a proof: the reviewers still read the code. The
+  screenshots are a download on the run's page, under Artifacts.
 
 ## Install
 

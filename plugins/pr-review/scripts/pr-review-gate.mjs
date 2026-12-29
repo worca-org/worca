@@ -5,7 +5,7 @@ import { scanCheckout, linksOut, linkIssues, requireConfined, requireWritesOutpu
 import { numberDiff, parseNameStatus } from '../gate/diff.mjs';
 import { EARLIER_LINE, readEarlierFile, applyRecheck, renderEarlierMd, parseLoc } from '../gate/earlier.mjs';
 import { codeNow } from './pr-review-reply-gate.mjs';
-import { readEvidence, notFullyCheckedOf } from '../gate/evidence.mjs';
+import { changesChecks, notFullyCheckedOf, readEvidence, triedOf } from '../gate/evidence.mjs';
 import { decideJoin } from '../gate/join.mjs';
 import { renderEvidenceMd } from '../ci/evidence/format.mjs';
 
@@ -256,6 +256,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const evidenceScan = {
     status: ev.status, line: ev.line, failed: ev.failed.concat(ev.notCompared), counts: ev.counts, notCompared: ev.notCompared, notRun: ev.notRun,
     total: ev.counts.pass + ev.counts.fail + ev.counts.warn + ev.counts.notRun,
+    ...triedOf(evidence, scanned.map), checksChanged: changesChecks(paths, params.criteriaDir, scanned.map),
     screenshots: Boolean(evidence?.screenshots?.length || evidence?.checks?.some((c) => c.screenshot)),
   };
   writeFileSync(outputs.scan.path, `${JSON.stringify({ version: 1, base, head, criteria: { sources, warnings }, ...scan, evidence: evidenceScan, ...checked }, null, 2)}\n`, 'utf8');

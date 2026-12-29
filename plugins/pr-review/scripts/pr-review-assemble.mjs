@@ -7,7 +7,7 @@ import { linkIssues } from '../gate/scan-checkout.mjs';
 import { mergeIssues, cleanText } from '../assemble/merge.mjs';
 import { scoreReview, validateScoreConfig, lensesOf, SEVERITIES } from '../assemble/score.mjs';
 import { validateTemplate, renderComment, renderAreas, orderedLenses, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
-import { validateVoice, browserLine, cleanSentence, openingOf, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
+import { validateVoice, allPassed, browserLine, cleanSentence, openingOf, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { readJudged, decidePoints, splitNew, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
@@ -190,7 +190,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
       : [openingOf({ opening: challenge.opening, state }), lightOf({ light: challenge.light, issues: counted, tone: voice.value.tone, humour })].filter(Boolean).join(' ');
   const notChecked = notCheckedText(scan, checked.reasons);
   const keepsNotChecked = String((recheckTemplate ?? template).value).match(/\{\{\s*notChecked\s*\}\}/) !== null;
-  const browser = brief && scan.evidence?.status === 'passed' ? '' : browserLine(scan.evidence);
+  const browser = brief && (allPassed(scan.evidence) || (scan.evidence?.status === 'passed' && !scan.evidence.total)) ? '' : browserLine(scan.evidence);
   const values = {
     score: s.score, band: s.score !== null && checked.notFullyChecked ? `${s.band} (not fully checked)` : s.band,
     areas: brief ? '' : held.length ? [leftOutText, shown.length ? POINTS_MARK : ''].filter(Boolean).join('\n\n')
@@ -198,7 +198,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     counts: countPhrase(counts) || 'No points',
     closing: held.length ? '' : `${open ? `${PUSH} ` : ''}${CLOSING_MARK}`,
     dropped: dropped.length, liveCheck: scan.liveCheck?.why ?? '', base: scan.base ?? '', head: String(scan.head ?? '').slice(0, 7),
-    evidence: keepsNotChecked || !notChecked ? browser : [browser, `**Not checked:** ${notChecked}`].filter(Boolean).join(' '),
+    evidence: keepsNotChecked || !notChecked ? browser : [browser, `**Not checked:** ${notChecked}`].filter(Boolean).join('\n\n'),
     notChecked: notChecked ? `**Not checked:** ${notChecked}` : '',
     opening, signature: signatureLine(voice.value), commit: String(scan.head ?? '').slice(0, 7),
   };

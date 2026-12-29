@@ -114,10 +114,15 @@ export function signatureLine(voice) {
   return sig ? `Yours,<br>**${sig}**` : '';
 }
 
-const names = (list) => {
-  const shown = list.slice(0, SHOWN_NAMES).map((n) => oneLine(n, 80)).join(', ');
-  return list.length > SHOWN_NAMES ? `${shown}, and ${list.length - SHOWN_NAMES} more` : shown;
+const names = (list, max = 80, sep = ', ') => {
+  const shown = list.slice(0, SHOWN_NAMES).map((n) => oneLine(n, max)).join(sep);
+  return list.length > SHOWN_NAMES ? `${shown}${sep}and ${list.length - SHOWN_NAMES} more` : shown;
 };
+const andList = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] ?? '');
+const CHECKS_CHANGED = 'This pull request changes the browser checks themselves. The checks that ran are the ones on the base branch.';
+
+export const allPassed = (evidence) => evidence?.status === 'passed' && Number.isInteger(evidence.total) && evidence.total > 0
+  && evidence.counts?.pass === evidence.total && evidence.checksChanged !== true;
 
 export function browserLine(evidence) {
   if (!evidence) return '';
@@ -127,23 +132,30 @@ export function browserLine(evidence) {
     const notCompared = Array.isArray(evidence.notCompared) ? evidence.notCompared : [];
     const failed = (Array.isArray(evidence.failed) ? evidence.failed : []).filter((n) => !notCompared.includes(n));
     const notRun = Array.isArray(evidence.notRun) ? evidence.notRun : [];
-    const passed = (counts.pass ?? 0) + (counts.warn ?? 0);
-    return [`**Browser:** ${passed} of ${evidence.total} checks passed.${passed > 0 ? " Checked in the pull request's own run." : ''}`,
-      failed.length ? `Failed: ${names(failed)}.` : '',
-      notCompared.length ? `Failed, not compared with the base: ${names(notCompared)}.` : '',
-      notRun.length ? `Not run: ${names(notRun)}.` : '',
-      evidence.screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join(' ');
+    const worked = Array.isArray(evidence.worked) ? evidence.worked : [];
+    const warned = Array.isArray(evidence.warned) ? evidence.warned : [];
+    const warnings = counts.warn ?? 0;
+    const row = (label, text) => (text ? `- **${label}:** ${text}` : '');
+    const rows = [
+      row('Worked', andList(worked.map((n) => oneLine(n, 80)))),
+      row(warned.length === 1 ? 'Warning' : 'Warnings', names(warned, 160, '; ')),
+      row('Failed', names(failed)),
+      row('Failed, not compared with the base', names(notCompared)),
+      row('Not run', names(notRun)),
+    ].filter(Boolean);
+    const head = `**Tried in the browser:** ${counts.pass ?? 0} of ${evidence.total} checks passed${warnings ? `, ${warnings} warning${warnings === 1 ? '' : 's'}` : ''}.`;
+    return [[head, ...rows].join('\n'), evidence.checksChanged === true ? CHECKS_CHANGED : '', evidence.screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join('\n\n');
   }
   const bare = typeof evidence.line === 'string' ? evidence.line.replace(/^Live check: /, '') : '';
   const reason = bare.replace(/^required(, but |; )/, '');
   const old = oneLine(reason, 600);
   if (!old) return '';
-  return reason === bare ? `**Browser:** ${old}` : `**Browser:** not checked. ${sentence(upper(old))}`;
+  return reason === bare ? `**Tried in the browser:** ${old}` : `**Not tried in the browser.** ${sentence(upper(old))}`;
 }
 
 export function cleanSentence(lenses, evidence) {
   const words = lenses.map((l) => l.toLowerCase());
-  const list = words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0] ?? '';
-  const browser = evidence?.status === 'passed' && Number.isInteger(evidence.total) && evidence.total > 0 ? `, and all ${evidence.total} browser checks passed, checked in the pull request's own run` : '';
+  const list = andList(words);
+  const browser = allPassed(evidence) ? `, and all ${evidence.total} browser checks passed` : '';
   return list ? `Nothing to change. ${upper(list)} ${words.length > 1 ? 'are' : 'is'} fine${browser}.` : 'Nothing to change.';
 }

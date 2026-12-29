@@ -43,6 +43,52 @@ export function readEvidence({ dir, head, required = false, criteriaDir = '', re
   return { evidence: parsed.evidence, summary: evidenceSummary(parsed.evidence, { ...opts, available: true }) };
 }
 
+const MAX_WORKED = 6;
+const WARNINGS = [
+  [/(^|-)nf-console(-|$)/, "the page writes warnings to the browser's console"],
+  [/(^|-)nf-headers(-|$)/, 'the page is missing some security headers'],
+  [/(^|-)nf-overflow-/, 'some content reaches past the right edge of the page'],
+  [/(^|-)nf-labels(-|$)/, 'some controls have no name for screen readers'],
+  [/(^|-)nf-motion(-|$)/, 'some animations still run when a person asks for less motion'],
+];
+const OVERFLOW = /(?:^|-)nf-overflow-(\d+)-(light|dark)(?:-|$)/;
+const PHONE = 480;
+
+const warningOf = (c) => WARNINGS.find(([re]) => c.kind === 'nonfunctional' && re.test(c.id))?.[1]
+  ?? (c.kind === 'performance' ? `${c.name}: ${/^worse than base/.test(c.detail ?? '') ? 'slower or heavier than before' : 'could not be measured'}`
+    : c.detail ? `${c.name}: ${c.detail}` : c.name);
+
+export function triedOf(evidence, entries) {
+  const checks = evidence?.checks ?? [];
+  const list = Array.isArray(entries) ? entries : [];
+  const ownerOf = (c) => list.filter((e) => c.id.startsWith(`${e.id}-`)).sort((a, b) => b.id.length - a.id.length)[0];
+  const own = new Map();
+  const single = [];
+  const pages = [];
+  for (const c of checks) {
+    if (c.kind !== 'functional') continue;
+    const entry = ownerOf(c);
+    if (entry) own.set(entry, own.get(entry) !== false && c.status === 'pass');
+    else if (c.status === 'pass') (/^route-\d+$/.test(c.id) ? pages : single).push(c.name);
+  }
+  const good = (test) => {
+    const hits = checks.map((c) => ({ c, m: OVERFLOW.exec(c.id) })).filter(({ c, m }) => c.kind === 'nonfunctional' && m && test(m));
+    return hits.length > 0 && hits.every(({ c }) => c.status === 'pass');
+  };
+  const looks = [good((m) => Number(m[1]) <= PHONE) ? 'phone width' : '', good((m) => m[2] === 'dark') ? 'dark mode' : ''].filter(Boolean);
+  const named = [...new Set([...[...own].filter(([, ok]) => ok).map(([e]) => e.name), ...single, ...pages])];
+  return {
+    worked: [...named.slice(0, MAX_WORKED - looks.length), ...looks],
+    warned: [...new Set(checks.filter((c) => c.status === 'warn').map(warningOf))],
+  };
+}
+
+export function changesChecks(paths, criteriaDir, entries) {
+  const dir = String(criteriaDir || '').replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  const scripts = new Set((Array.isArray(entries) ? entries : []).map((e) => String(e.script ?? '').replace(/^(?:\.\/)+/, '')));
+  return paths.some((p) => p === `${dir}/evidence.json` || p.startsWith(`${dir}/checks/`) || scripts.has(p));
+}
+
 export const NOT_FULLY_CHECKED_REASONS = ['evidence', 'diff', 'result', 'held'];
 
 export function notFullyCheckedOf({ liveRequired, summary, diffCut, held }) {
