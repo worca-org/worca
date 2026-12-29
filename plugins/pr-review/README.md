@@ -41,7 +41,7 @@ The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-
 `post-check.mjs` (posts the review and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Evidence job runs the scripts in
 `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in
 [Reviewing in CI](../../docs/pr-review.md#reviewing-in-ci-github-actions); the job is described in
-[Browser evidence (CI)](../../docs/pr-review.md#browser-evidence-ci).
+[Browser evidence (CI)](../../docs/pr-review.md#browser-evidence-ci). `labels.mjs` sets the optional state labels, as described in [State labels](../../docs/pr-review.md#state-labels).
 
 The gate hands the browser results to the core, design and challenge reviewers through the hold step, as data. A failed
 check is a lead to find in the changed code, and a pass proves only what that check covers. The comment has one line on

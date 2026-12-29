@@ -1,16 +1,20 @@
 const MAX_PAGES = 20;
 const MAX_ISSUE_PAGES = 10;
+const MAX_FILE_BYTES = 1024 * 1024;
+const PAGE_SIZE = 100;
+const MAX_ITEMS = 1000;
 const THREAD_PAGE = 50;
 const COMMENT_PAGE = 100;
 const SLUG = /^[a-z0-9-]{1,100}$/;
 const CLASSIFIERS = ['RESOLVED', 'OUTDATED'];
 
 export class GithubError extends Error {
-  constructor(message, { status = null, what = '' } = {}) {
+  constructor(message, { status = null, what = '', over = false } = {}) {
     super(message);
     this.name = 'GithubError';
     this.status = status;
     this.what = what;
+    this.over = over;
   }
 }
 
@@ -72,6 +76,25 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
     const [owner, name] = String(repo).split('/');
     return { owner, name };
   };
+
+  const listPaged = async (path, what, { key } = {}) => {
+    let url = `${prefix}${path}${path.includes('?') ? '&' : '?'}per_page=${PAGE_SIZE}`;
+    const items = [];
+    for (let page = 0; ; page++) {
+      const res = await send(url, { method: 'GET' }, what);
+      const json = await jsonOf(res, what);
+      const list = key ? json?.[key] : json;
+      if (!Array.isArray(list)) throw new GithubError(`the answer to ${what} was not a list`, { what });
+      items.push(...list);
+      const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers?.get?.('link') ?? '')?.[1];
+      if (items.length > MAX_ITEMS) return { items: items.slice(0, MAX_ITEMS), over: true };
+      if (!next) return { items, over: false };
+      if (page + 1 >= MAX_ISSUE_PAGES) return { items, over: true };
+      if (new URL(next).origin !== root.origin) throw new GithubError(`a next page of ${what} left the API`, { what });
+      url = next;
+    }
+  };
+  const nameOf = (name) => encodeURIComponent(String(name));
 
   return {
     pullRequest: ({ repo, number }) => rest('GET', `/repos/${repo}/pulls/${number}`, 'reading the pull request'),
@@ -146,16 +169,69 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
       let url = `${prefix}/repos/${repo}/pulls/${number}/reviews?per_page=100`;
       const items = [];
       for (let page = 0; ; page++) {
-        if (page >= MAX_ISSUE_PAGES) throw new GithubError(`more than ${MAX_ISSUE_PAGES} pages ${what}`, { what });
+        if (page >= MAX_ISSUE_PAGES) throw new GithubError(`more than ${MAX_ISSUE_PAGES} pages ${what}`, { what, over: true });
         const res = await send(url, { method: 'GET' }, what);
         const json = await jsonOf(res, what);
         if (!Array.isArray(json)) throw new GithubError(`the answer to ${what} was not a list`, { what });
-        items.push(...json.map((r) => ({ id: r.id, state: String(r.state ?? ''), body: String(r.body ?? ''), user: { login: r.user?.login ?? 'ghost', type: r.user?.type ?? 'User' } })));
+        items.push(...json.map((r) => ({
+          id: r.id, state: String(r.state ?? ''), body: String(r.body ?? ''), user: { login: r.user?.login ?? 'ghost', type: r.user?.type ?? 'User' },
+          commit_id: r.commit_id ?? null, submitted_at: r.submitted_at ?? null,
+        })));
         const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers?.get?.('link') ?? '')?.[1];
         if (!next) return items;
         if (new URL(next).origin !== root.origin) throw new GithubError(`a next page of ${what} left the API`, { what });
         url = next;
       }
+    },
+    async fileAt({ repo, path, ref }) {
+      const what = 'reading a file';
+      const encoded = String(path).split('/').map(encodeURIComponent).join('/');
+      const json = await rest('GET', `/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(ref)}`, what, { allow: [404] });
+      if (json === null) return null;
+      if (Array.isArray(json) || json?.type !== 'file') throw new GithubError(`${path} is not a file`, { what });
+      const size = Number(json.size);
+      if (!Number.isFinite(size) || size > MAX_FILE_BYTES) return { size, text: '' };
+      return { size, text: Buffer.from(String(json.content ?? ''), 'base64').toString('utf8') };
+    },
+    async checkRuns({ repo, sha }) {
+      const r = await listPaged(`/repos/${repo}/commits/${sha}/check-runs?filter=latest`, 'reading the check runs', { key: 'check_runs' });
+      return { over: r.over, items: r.items.map((c) => ({ id: c.id, name: String(c.name ?? ''), status: String(c.status ?? ''), conclusion: c.conclusion ?? null })) };
+    },
+    async combinedStatus({ repo, sha }) {
+      const r = await listPaged(`/repos/${repo}/commits/${sha}/status`, 'reading the commit statuses', { key: 'statuses' });
+      return { over: r.over, items: r.items.map((c) => ({ context: String(c.context ?? ''), state: String(c.state ?? '') })) };
+    },
+    async checkSuites({ repo, sha }) {
+      const r = await listPaged(`/repos/${repo}/commits/${sha}/check-suites`, 'reading the check suites', { key: 'check_suites' });
+      return { over: r.over, items: r.items.map((c) => ({ id: c.id, status: String(c.status ?? ''), conclusion: c.conclusion ?? null })) };
+    },
+    async pullFiles({ repo, number }) {
+      const r = await listPaged(`/repos/${repo}/pulls/${number}/files`, 'reading the changed files');
+      return { over: r.over, items: r.items.map((f) => String(f.filename ?? '')) };
+    },
+    async issueEvents({ repo, number }) {
+      const r = await listPaged(`/repos/${repo}/issues/${number}/events`, 'reading the label events');
+      return {
+        over: r.over,
+        items: r.items.map((e) => ({ event: String(e.event ?? ''), label: e.label?.name ?? null, actor: e.actor?.login ?? null, created_at: e.created_at ?? null })),
+      };
+    },
+    async runJobs({ repo, runId }) {
+      const r = await listPaged(`/repos/${repo}/actions/runs/${runId}/jobs?filter=latest`, 'reading the jobs of this run', { key: 'jobs' });
+      const ids = r.items.map((j) => /\/check-runs\/([0-9]+)$/.exec(String(j.check_run_url ?? ''))?.[1]).filter(Boolean).map(Number);
+      return { over: r.over, items: ids };
+    },
+    async labelExists({ repo, name }) {
+      return (await rest('GET', `/repos/${repo}/labels/${nameOf(name)}`, 'reading a label', { allow: [404] })) !== null;
+    },
+    async addLabels({ repo, number, labels }) {
+      await rest('POST', `/repos/${repo}/issues/${number}/labels`, 'adding a label', { body: { labels } });
+    },
+    async removeLabel({ repo, number, name }) {
+      await rest('DELETE', `/repos/${repo}/issues/${number}/labels/${nameOf(name)}`, 'removing a label', { allow: [404] });
+    },
+    async createCheckRun({ repo, head, name, conclusion, title, summary }) {
+      await rest('POST', `/repos/${repo}/check-runs`, 'publishing a check', { body: { name, head_sha: head, status: 'completed', conclusion, output: { title, summary } } });
     },
     async dismissReview({ repo, number, id, message }) {
       await rest('PUT', `/repos/${repo}/pulls/${number}/reviews/${id}/dismissals`, 'dismissing a review', { body: { message, event: 'DISMISS' } });

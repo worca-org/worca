@@ -673,6 +673,50 @@ budget that cannot be read holds the fix back. A command while another fix runs 
 **Approve and run.** A push made with the workflow's own token starts no other workflows. The checks on the new commit
 wait until someone with write access clicks "Approve and run" on the pull request, and the success comment says so.
 
+## State labels
+
+A project can ask for one label on a pull request that says whose move it is: waiting, changes, ready or done. This works
+on GitHub only. The plugin knows no label name, set name or login: everything comes from the file
+`.worca/pr-review/labels.json`, which is read from the pull request's base branch. Without the file nothing is labelled
+and nothing else changes. A file that cannot be used is named in the run (`::error::` and the job summary) and no label is changed.
+
+**The file.** `version` (1), `sets` (1 to 5), and optionally `ready` and `quietAfter`.
+- A set has an `id`, who it is for (`roles` and/or `logins`, or `others: true` for everybody else, which must be the last
+  set), `from` (`opened`: label every new pull request; `asked`: only after the review label was set) and `labels`, the
+  name for each state (`waiting`, `changes`, `ready`, `done`). A state with no name is simply not set. A name may mean only one state.
+- `ready` gives the conditions for the ready label: `score`, `waitMinutes` (the wait for unfinished checks, up to 60),
+  `checks` (names that must be there and succeed) and `approval` (`paths`: `"sensitive"` or globs, with the `roles` and/or `logins` whose approval of the latest commit is needed).
+- `quietAfter` (`roles` and/or `logins`): for the `others` set, a review is left to a maintainer who has already reviewed or commented. Setting the review label again asks for a review, unless another maintainer is already on it. The reviewer then posts nothing and the check "PR review" says "Left to a maintainer"; labels are left alone, except that "ready" still goes off after a push.
+
+**When labels change.**
+
+| What happens | Label |
+|---|---|
+| opened, reopened, ready for review; the review label is set | `waiting` (for `from: asked` only once a review was asked for) |
+| new commits | the `ready` label goes at once, whether or not a review starts; `waiting` as above |
+| review posted, a critical or major point is open, or the reviewer requests changes | `changes` |
+| review posted, nothing blocking, every condition holds | `ready` |
+| review posted, nothing blocking, a condition is missing | `waiting` |
+| merged or closed | `done`, only when a state label of the sets is on the pull request |
+
+One state label at a time: setting one takes off the others of all sets; every other label stays as it is. A review that was not posted (superseded, paused, over budget, broken, already there from another run) changes no label. Nothing here merges. A label set by hand stays until the next push, review or close. The labels are read again right before they are written, so a label added or a close during a wait is respected. A draft is never touched, not even on a push or a close, so a draft that had `ready` keeps it.
+
+**Conditions for ready,** all on the reviewed head, read after the review is posted:
+- the score is at least `score` (no score: does not hold);
+- no critical or major point is open, and `checked.json` says fully checked with no check of the evidence failed as new;
+- nobody else's latest review requests changes (the reviewer's own earlier request does not count);
+- GitHub says there is no conflict (unknown: asked again a few times, then it does not hold);
+- every check run and commit status on the head is finished and is success, neutral or skipped, no check suite waits for approval (`action_required`), and each name in `checks` is there and succeeded;
+- when a changed file is under `approval.paths`, somebody with one of the `approval.roles` or `approval.logins`, not the author, has approved this head as their latest review.
+
+Left out of the checks: the jobs of this workflow run, the check "PR review" and the check "PR review state". When only unfinished checks are missing, the job waits up to `waitMinutes`, asking every 30 seconds. More than 1000 check runs, changed files or reviews: does not hold.
+
+**The check "PR review state"** is on the head, written by the workflow's own token: the title is "Ready", "Waiting for review" or "Changes requested". The summary names the commit, the time (UTC), each condition that is missing in plain words, and each label that the repository does not have. It is `success` for ready and `neutral` otherwise, so it never blocks a merge.
+
+**Permissions.** The job "State label" in `pr-review.yml` has `contents: read`, `pull-requests: write`, `checks: write`, `statuses: read` and `actions: read`, and no secret. The workflow `pr-review-labels.yml` has `pull-requests: write` and `contents: read`, checks out only the plugin scripts at the pinned ref and never the pull request's code. Both run on GitHub only, and pull requests from forks and drafts get no label.
+
+**Limits.** A label that does not exist in the repository is never created: it is skipped and named in the check. Labels that are not state labels are never touched. A check that turns red after `ready` was set does not take it off. Do not give a state label the name of the review label.
+
 ## Browser evidence (CI)
 
 For a pull request that changes the interface, the Evidence job builds and runs the PR's code and checks it in a

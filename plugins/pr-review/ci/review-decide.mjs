@@ -4,6 +4,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createApi, readZipEntry, BudgetReadError } from './budget.mjs';
 import { parsePoints, earlierFrom, parseEarlier } from '../gate/earlier.mjs';
+import { githubClient } from './threads.mjs';
+import { permissionOf } from './fix-decide.mjs';
+import { LABELS_PATH, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
+import { setOf, needsRole, quietOf } from './labels.mjs';
 
 export const STATE_PREFIX = 'pr-review-state-';
 export const MAX_STATE_BYTES = 1024 * 1024;
@@ -210,6 +214,30 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
   return { ...base, go: true, mode: 'full', inRow: 0, total, note: noteFor(0, total), why: `new commits, a full review (${reason})` };
 }
 
+export const PAUSE_TITLE = 'Review paused';
+export const QUIET_TITLE = 'Left to a maintainer';
+
+export async function quietCheck({ client, fetch, base, token, repo, pr, label }) {
+  const file = await client.fileAt({ repo, path: LABELS_PATH, ref: String(pr.base?.ref ?? '') });
+  if (!file) return { quiet: false };
+  const parsed = file.size > MAX_LABELS_BYTES ? { ok: false, error: 'labels.json: larger than 64 KiB' } : parseLabelsText(file.text);
+  if (!parsed.ok) throw new Error(parsed.error);
+  const config = parsed.value;
+  if (!config.quietAfter) return { quiet: false };
+  const roleOf = async (login) => (await permissionOf({ fetch, base, token, repo, login })).role;
+  const author = String(pr.user?.login ?? '');
+  const set = setOf(config, { author, role: needsRole(config, author) ? await roleOf(author) : '' });
+  if (!set || set.others !== true) return { quiet: false };
+  const reviews = await client.reviews({ repo, number: pr.number });
+  const comments = await client.issueComments({ repo, number: pr.number });
+  const events = (await client.issueEvents({ repo, number: pr.number })).items;
+  const labelSetter = events.filter((e) => e.event === 'labeled' && e.label === label).at(-1)?.actor ?? null;
+  const people = [...reviews.map((r) => r.user), ...comments.map((c) => c.user)].filter((u) => u.type !== 'Bot' && !u.login.endsWith('[bot]')).map((u) => u.login);
+  const { quiet } = await quietOf({ config, set, author, labelSetter, people, roleOf });
+  if (!quiet) return { quiet: false };
+  return { quiet: true, text: `A maintainer has already reviewed or commented on this pull request, so the review is left to them. Setting the label ${label} again asks for a review, unless another maintainer is already on it.` };
+}
+
 const one = (v, max = 1000) => String(v ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, max);
 
 export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {}) {
@@ -267,15 +295,24 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
     return stop(1, `::error::PR review: the pull request could not be read (${one(e?.message ?? e, 200)})`);
   }
   const d = decide({ start, pr, state, ahead, settings, repo });
+  let quiet = { quiet: false };
+  if (d.go && !d.fork) {
+    try {
+      const base = env.GITHUB_API_URL || 'https://api.github.com';
+      quiet = await quietCheck({ client: githubClient({ fetch, apiUrl: base, token: env.GH_TOKEN }), fetch, base, token: env.GH_TOKEN, repo, pr, label: settings.label });
+    } catch (e) {
+      say(`::warning::PR review: the state label settings could not be read (${one(e?.message ?? e, 200)})`);
+    }
+  }
   const head = String(pr.head?.sha ?? '');
   const baseRef = String(pr.base?.ref ?? '');
   const author = String(pr.user?.login ?? '');
   const valid = SHA.test(head) && BASE_REF.test(baseRef) && !baseRef.startsWith('-') && LOGIN.test(author);
-  const go = d.go && valid;
+  const go = d.go && valid && !quiet.quiet;
   Object.assign(out, {
     go: String(go), mode: d.mode, number: String(pr.number ?? ''), url: one(pr.html_url), head: SHA.test(head) ? head : '',
     'base-ref': BASE_REF.test(baseRef) && !baseRef.startsWith('-') ? baseRef : '', title: one(pr.title, 300), author: LOGIN.test(author) ? author : '',
-    fork: String(Boolean(d.fork)), held: one(d.held), note: one(d.note), 'in-row': String(d.inRow), total: String(d.total),
+    fork: String(Boolean(d.fork)), held: one(quiet.quiet ? quiet.text : d.held), 'held-title': quiet.quiet ? QUIET_TITLE : d.held ? PAUSE_TITLE : '', note: one(d.note), 'in-row': String(d.inRow), total: String(d.total),
   });
   if (go && env.PR_REVIEW_DECIDE_DIR) {
     mkdirSync(join(env.PR_REVIEW_DECIDE_DIR, 'earlier'), { recursive: true });

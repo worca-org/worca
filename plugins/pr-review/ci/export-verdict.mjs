@@ -6,11 +6,22 @@ import { outcomeOfRun, pipelineDirOf } from './outcome.mjs';
 import { checkedFrom } from '../gate/evidence.mjs';
 
 const MAX_CHECKED_BYTES = 1024 * 1024;
-const UNREAD = { version: 1, notFullyChecked: true, reasons: ['result'] };
+const UNREAD = { version: 1, notFullyChecked: true, reasons: ['result'], failedNew: null };
 
 function arg(argv, name) {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : undefined;
+}
+
+function failedNewOf(pipelineDir, cycle) {
+  try {
+    const file = join(pipelineDir, `pr-scan-cycle${cycle}.json`);
+    if (statSync(file).size > MAX_CHECKED_BYTES) return null;
+    const counts = JSON.parse(readFileSync(file, 'utf8'))?.evidence?.counts;
+    const { fail, notCompared } = counts ?? {};
+    if (!Number.isInteger(fail) || !Number.isInteger(notCompared) || fail < 0 || notCompared < 0 || fail < notCompared) return null;
+    return fail - notCompared;
+  } catch { return null; }
 }
 
 export function readChecked(pipelineDir, cycle) {
@@ -18,7 +29,7 @@ export function readChecked(pipelineDir, cycle) {
     if (!pipelineDir || !Number.isInteger(cycle) || cycle < 0) return UNREAD;
     const file = join(pipelineDir, `pr-issues-cycle${cycle}.json`);
     if (statSync(file).size > MAX_CHECKED_BYTES) return UNREAD;
-    return { version: 1, ...checkedFrom(JSON.parse(readFileSync(file, 'utf8'))) };
+    return { version: 1, ...checkedFrom(JSON.parse(readFileSync(file, 'utf8'))), failedNew: failedNewOf(pipelineDir, cycle) };
   } catch { return UNREAD; }
 }
 

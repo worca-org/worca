@@ -1,0 +1,429 @@
+// Usage: node labels.mjs event | review --result DIR --number N --head SHA --base-ref REF --author LOGIN --event EVENT
+import { appendFileSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
+import { githubClient, GithubError } from './threads.mjs';
+import { permissionOf } from './fix-decide.mjs';
+import { LABELS_PATH, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
+import { matchesAny } from '../gate/glob.mjs';
+import { validateCriteria, DEFAULTS_DIR } from '../gate/criteria.mjs';
+import { parsePoints } from '../gate/earlier.mjs';
+
+const SHA = /^[0-9a-f]{40}$/;
+const BASE_REF = /^[A-Za-z0-9._/-]{1,200}$/;
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(\[bot\])?$/;
+const EVENT = /^[A-Z_]{1,32}$/;
+const MAX_RESULT_BYTES = 1024 * 1024;
+const ACTIONS = ['opened', 'reopened', 'ready_for_review', 'synchronize', 'labeled', 'closed'];
+const WAIT_STEP_MS = 30000;
+const MERGEABLE_TRIES = 5;
+const MERGEABLE_PAUSE_MS = 3000;
+const GOOD_CONCLUSIONS = ['success', 'neutral', 'skipped'];
+const CHECK_NAME = 'PR review state';
+const OWN_CHECKS = ['PR review', CHECK_NAME];
+const SEVERE = ['critical', 'major'];
+
+const lower = (v) => String(v ?? '').toLowerCase();
+const has = (list, v) => Array.isArray(list) && list.some((x) => lower(x) === lower(v));
+
+export function setOf(config, { author, role }) {
+  return config.sets.find((s) => has(s.logins, author) || (role && has(s.roles, role)) || s.others === true) ?? null;
+}
+
+export function needsRole(config, author) {
+  for (const s of config.sets) {
+    if (has(s.logins, author)) return false;
+    if (Array.isArray(s.roles) && s.roles.length > 0) return true;
+    if (s.others === true) return false;
+  }
+  return false;
+}
+
+export function stateNames(config) {
+  const all = new Set();
+  const ready = new Set();
+  for (const s of config.sets) {
+    for (const [state, name] of Object.entries(s.labels)) {
+      all.add(name);
+      if (state === 'ready') ready.add(name);
+    }
+  }
+  return { all, ready };
+}
+
+export function eventPlan({ action, set, askedOnce, quiet, current, config }) {
+  const dropReady = action === 'synchronize';
+  if (!set || quiet) return { state: null, dropReady };
+  if (action === 'closed') {
+    const names = stateNames(config).all;
+    return { state: current.some((n) => names.has(n)) ? 'done' : null, dropReady: false };
+  }
+  if (action === 'labeled') return { state: 'waiting', dropReady: false };
+  const wanted = set.from === 'opened' || askedOnce;
+  return { state: wanted ? 'waiting' : null, dropReady };
+}
+
+export function labelChange({ config, set, state, current, exists }) {
+  const none = { add: null, remove: [], missing: [] };
+  if (!state) return none;
+  const target = set.labels[state] ?? null;
+  const names = stateNames(config).all;
+  const remove = current.filter((n) => names.has(n) && n !== target);
+  if (!target || current.includes(target)) return { add: null, remove, missing: [] };
+  if (exists(target)) return { add: target, remove, missing: [] };
+  return { add: null, remove, missing: [target] };
+}
+
+export function blockingOf({ event, verdict, points }) {
+  const why = [];
+  if (event === 'REQUEST_CHANGES') why.push('the review requested changes');
+  const issues = Array.isArray(verdict?.issues) ? verdict.issues : [];
+  if (issues.some((i) => SEVERE.includes(i?.severity))) why.push('the review found a critical or major issue');
+  const list = Array.isArray(points) ? points : [];
+  if (list.some((p) => SEVERE.includes(p?.severity) && ['open', 'partly'].includes(p?.status))) why.push('an earlier critical or major point is still open');
+  return { blocking: why.length > 0, why };
+}
+
+function checkGaps(ready, facts) {
+  const out = [];
+  const runs = facts.runs.items;
+  const statuses = facts.statuses.items;
+  for (const name of ready.checks ?? []) {
+    const known = runs.some((r) => r.name === name) || statuses.some((s) => s.context === name);
+    if (!known) out.push({ key: 'checks', text: `Check «${name}» is not there yet.`, waitable: true });
+  }
+  for (const r of runs) {
+    if (r.status !== 'completed') out.push({ key: 'checks', text: `Check «${r.name}» has not finished.`, waitable: true });
+    else if (!GOOD_CONCLUSIONS.includes(r.conclusion)) out.push({ key: 'checks', text: `Check «${r.name}» ended as ${r.conclusion === 'failure' ? 'failure' : r.conclusion}.`, waitable: false });
+  }
+  for (const s of statuses) {
+    if (s.state === 'pending') out.push({ key: 'checks', text: `Check «${s.context}» has not finished.`, waitable: true });
+    else if (s.state !== 'success') out.push({ key: 'checks', text: `Check «${s.context}» ended as failure.`, waitable: false });
+  }
+  if (facts.suites.items.some((s) => s.conclusion === 'action_required')) out.push({ key: 'checks', text: 'A check suite waits for approval.', waitable: false });
+  if (facts.runs.over || facts.statuses.over || facts.suites.over) out.push({ key: 'checks', text: 'More than 1000 check runs.', waitable: false });
+  return out;
+}
+
+export function missingConditions(config, facts) {
+  const ready = config.ready;
+  if (!ready) return [{ key: 'ready', text: 'This project gives no conditions for ready.', waitable: false }];
+  const out = [];
+  if (ready.score !== undefined) {
+    if (facts.score === null || facts.score === undefined) out.push({ key: 'score', text: 'The review gave no score.', waitable: false });
+    else if (facts.score < ready.score) out.push({ key: 'score', text: `The score is ${facts.score}, below ${ready.score}.`, waitable: false });
+  }
+  if (facts.checked.notFullyChecked) out.push({ key: 'checked', text: 'The review did not check everything (evidence).', waitable: false });
+  else if (facts.checked.failedNew === null || facts.checked.failedNew === undefined) out.push({ key: 'checked', text: 'It is not known whether a check of the evidence failed.', waitable: false });
+  else if (facts.checked.failedNew > 0) out.push({ key: 'checked', text: 'A check of the evidence failed as new.', waitable: false });
+  if (facts.otherChangesRequested.length > 0) out.push({ key: 'requested', text: 'A review by another reviewer requests changes.', waitable: false });
+  if (facts.mergeable === false) out.push({ key: 'conflict', text: 'The pull request has a conflict.', waitable: false });
+  else if (facts.mergeable !== true) out.push({ key: 'conflict', text: 'GitHub did not say whether the pull request has a conflict.', waitable: false });
+  out.push(...checkGaps(ready, facts));
+  if (ready.approval) {
+    if (facts.files.over) out.push({ key: 'approval', text: 'More than 1000 changed files.', waitable: false });
+    else if (facts.reviewsOver) out.push({ key: 'approval', text: 'More than 1000 reviews.', waitable: false });
+    else if (facts.sensitive.length > 0 && facts.approvers.length === 0) {
+      out.push({ key: 'approval', text: 'A changed file is under the approval paths, and nobody with the approval role has approved this commit.', waitable: false });
+    }
+  }
+  return out;
+}
+
+export async function quietOf({ config, set, author, labelSetter, people, roleOf }) {
+  if (!set || set.others !== true || !config.quietAfter) return { quiet: false, by: null };
+  const skip = new Set([lower(author), lower(labelSetter)]);
+  const logins = [...new Set(people.filter((p) => !skip.has(lower(p))))];
+  const byLogin = logins.find((p) => has(config.quietAfter.logins, p));
+  if (byLogin) return { quiet: true, by: byLogin };
+  if (Array.isArray(config.quietAfter.roles) && config.quietAfter.roles.length > 0) {
+    for (const p of logins) {
+      if (has(config.quietAfter.roles, await roleOf(p))) return { quiet: true, by: p };
+    }
+  }
+  return { quiet: false, by: null };
+}
+
+const TITLES = { ready: 'Ready', waiting: 'Waiting for review', changes: 'Changes requested' };
+
+export function checkText({ state, head, nowIso, missing, skipped }) {
+  const at = `${String(nowIso).slice(0, 10)} ${String(nowIso).slice(11, 16)} UTC`;
+  const lines = [`Commit ${head}, checked ${at}.`];
+  if (missing.length > 0) lines.push('', 'What is missing:', ...missing.map((m) => `- ${m.text}`));
+  if (skipped.length > 0) lines.push('', ...skipped.map((n) => `The label «${n}» does not exist in this repository, so it was not set.`));
+  return { conclusion: state === 'ready' ? 'success' : 'neutral', title: TITLES[state] ?? TITLES.waiting, summary: lines.join('\n') };
+}
+
+const one = (v, max = 300) => String(v ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, max);
+
+async function readConfig(api, repo, ref) {
+  const file = await api.fileAt({ repo, path: LABELS_PATH, ref });
+  if (!file) return { kind: 'none' };
+  if (file.size > MAX_LABELS_BYTES) return { kind: 'bad', error: 'labels.json: larger than 64 KiB' };
+  const parsed = parseLabelsText(file.text);
+  return parsed.ok ? { kind: 'ok', config: parsed.value } : { kind: 'bad', error: parsed.error };
+}
+
+function readResult(dir, name, { optional }) {
+  let size;
+  try { size = statSync(join(dir, name)).size; } catch { return optional ? { missing: true } : { bad: `${name} is missing` }; }
+  if (size > MAX_RESULT_BYTES) return { bad: `${name} is larger than 1 MiB` };
+  try { return { value: JSON.parse(readFileSync(join(dir, name), 'utf8')) }; } catch { return { bad: `${name} is not valid JSON` }; }
+}
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+function readResultFiles(dir) {
+  const verdict = readResult(dir, 'verdict.json', { optional: false });
+  if (verdict.bad) return verdict;
+  if (!isObj(verdict.value) || ('issues' in verdict.value && !Array.isArray(verdict.value.issues))) return { bad: 'verdict.json is not a verdict' };
+  let points = [];
+  const pf = readResult(dir, 'points.json', { optional: true });
+  if (pf.bad) return pf;
+  if (!pf.missing) {
+    const p = parsePoints(JSON.stringify(pf.value));
+    if (!p.ok) return { bad: p.error };
+    points = p.points;
+  }
+  let checked = { notFullyChecked: true, reasons: ['result'], failedNew: null };
+  const cf = readResult(dir, 'checked.json', { optional: true });
+  const c = cf.value;
+  if (!cf.bad && !cf.missing && isObj(c) && typeof c.notFullyChecked === 'boolean' && (c.failedNew === null || Number.isInteger(c.failedNew) && c.failedNew >= 0)) {
+    checked = { notFullyChecked: c.notFullyChecked, reasons: Array.isArray(c.reasons) ? c.reasons.map(String) : [], failedNew: c.failedNew ?? null };
+  }
+  return { verdict: verdict.value, points, checked };
+}
+
+function latestReviews(reviews, { skipLogin } = {}) {
+  const byLogin = new Map();
+  const sorted = [...reviews].sort((a, b) => String(a.submitted_at).localeCompare(String(b.submitted_at)) || a.id - b.id);
+  for (const r of sorted) {
+    if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) continue;
+    if (lower(r.user.login) === lower(skipLogin)) continue;
+    byLogin.set(lower(r.user.login), r);
+  }
+  return [...byLogin.values()];
+}
+
+async function sensitiveGlobs({ api, repo, ref }) {
+  let globs = null;
+  try {
+    const file = await api.fileAt({ repo, path: '.worca/pr-review/areas.json', ref });
+    if (file && file.text) {
+      const v = validateCriteria('areas.json', JSON.parse(file.text));
+      if (v.ok) globs = v.value.sensitive;
+    }
+  } catch (e) {
+    if (e instanceof GithubError) throw e;
+  }
+  if (!globs) {
+    const v = validateCriteria('areas.json', JSON.parse(readFileSync(join(DEFAULTS_DIR, 'areas.json'), 'utf8')));
+    globs = v.value.sensitive;
+  }
+  return (globs ?? []).flatMap((s) => s.paths);
+}
+
+function toolsOf({ fetch, env }) {
+  const repo = env.GITHUB_REPOSITORY;
+  const base = env.GITHUB_API_URL || 'https://api.github.com';
+  const token = env.GH_TOKEN;
+  const api = githubClient({ fetch, apiUrl: base, token });
+  const roleOf = async (login) => (await permissionOf({ fetch, base, token, repo, login })).role;
+  return { repo, api, roleOf, label: env.PR_REVIEW_LABEL || 'worca-review' };
+}
+
+function summaryWriter(env, say) {
+  return (line) => {
+    say(line);
+    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`);
+  };
+}
+
+async function peopleOf({ api, repo, number }) {
+  const reviews = await api.reviews({ repo, number });
+  const comments = await api.issueComments({ repo, number });
+  const users = [...reviews.map((r) => r.user), ...comments.map((c) => c.user)];
+  return users.filter((u) => u.type !== 'Bot' && !u.login.endsWith('[bot]')).map((u) => u.login);
+}
+
+function labelSetterOf(events, label) {
+  const last = events.filter((e) => e.event === 'labeled' && e.label === label).at(-1);
+  return last?.actor ?? null;
+}
+
+async function writeLabels({ api, repo, number, change, dropped }) {
+  for (const name of [...change.remove, ...dropped]) await api.removeLabel({ repo, number, name });
+  if (change.add) await api.addLabels({ repo, number, labels: [change.add] });
+}
+
+async function existsMap({ api, repo, names }) {
+  const known = new Map();
+  for (const n of names) if (!known.has(n)) known.set(n, await api.labelExists({ repo, name: n }));
+  return known;
+}
+
+async function eventMode({ env, fetch, say }) {
+  const { repo, api, roleOf, label } = toolsOf({ fetch, env });
+  let event;
+  try { event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')); } catch { say('::error::PR review labels: the event could not be read'); return 1; }
+  const pr = event?.pull_request;
+  const action = event?.action;
+  if (!pr || !ACTIONS.includes(action)) return say('PR review labels: nothing to do (other action)'), 0;
+  if (action === 'labeled' && event.label?.name !== label) return say('PR review labels: nothing to do (other label)'), 0;
+  if (pr.head?.repo?.full_name !== repo || pr.draft) return say('PR review labels: nothing to do (a fork or a draft)'), 0;
+  const loaded = await readConfig(api, repo, String(pr.base?.ref ?? ''));
+  if (loaded.kind === 'none') return say('PR review labels: no .worca/pr-review/labels.json, nothing labelled'), 0;
+  if (loaded.kind === 'bad') {
+    summaryWriter(env, say)(`::error::PR review labels: ${loaded.error}`);
+    return 1;
+  }
+  const { config } = loaded;
+  const now = await api.pullRequest({ repo, number: pr.number });
+  if (action !== 'closed' && now.head?.sha !== pr.head?.sha) return say('PR review labels: a newer event follows, nothing changed'), 0;
+  const author = String(now.user?.login ?? '');
+  const role = needsRole(config, author) ? (await roleOf(author)) : '';
+  const set = setOf(config, { author, role });
+  const current = (now.labels ?? []).map((l) => l.name);
+  let events = null;
+  const eventsOf = async () => (events ??= (await api.issueEvents({ repo, number: pr.number })).items);
+  let quiet = false;
+  if (set && set.others === true && config.quietAfter) {
+    const setter = labelSetterOf(await eventsOf(), label);
+    const people = await peopleOf({ api, repo, number: pr.number });
+    quiet = (await quietOf({ config, set, author, labelSetter: setter, people, roleOf })).quiet;
+  }
+  let askedOnce = current.includes(label);
+  if (!askedOnce && set?.from === 'asked' && action !== 'labeled') askedOnce = (await eventsOf()).some((e) => e.event === 'labeled' && e.label === label);
+  const plan = eventPlan({ action, set, askedOnce, quiet, current, config });
+  const wantedName = plan.state && set ? set.labels[plan.state] : null;
+  const known = await existsMap({ api, repo, names: wantedName && !current.includes(wantedName) ? [wantedName] : [] });
+  const change = labelChange({ config, set: set ?? { labels: {} }, state: plan.state, current, exists: (n) => known.get(n) === true });
+  const dropped = plan.dropReady ? current.filter((n) => stateNames(config).ready.has(n) && !change.remove.includes(n) && n !== change.add) : [];
+  if (change.remove.length === 0 && dropped.length === 0 && !change.add) {
+    summaryWriter(env, say)(`PR review labels: ${action}: nothing to change${change.missing.length ? ` (the label ${change.missing.join(', ')} does not exist)` : ''}`);
+    return 0;
+  }
+  const again = await api.pullRequest({ repo, number: pr.number });
+  if (action !== 'closed' && again.head?.sha !== now.head?.sha) return say('PR review labels: the head moved, nothing changed'), 0;
+  const latest = (again.labels ?? []).map((l) => l.name);
+  if (latest.length !== current.length || latest.some((n) => !current.includes(n))) return say('PR review labels: the labels changed meanwhile, nothing changed'), 0;
+  await writeLabels({ api, repo, number: pr.number, change, dropped });
+  summaryWriter(env, say)(`PR review labels: ${action}: ${plan.state ?? 'no state'}${change.add ? `, set ${change.add}` : ''}${[...change.remove, ...dropped].length ? `, took off ${[...change.remove, ...dropped].join(', ')}` : ''}`);
+  return 0;
+}
+
+async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, env, jobIds, files, sensitive }) {
+  const head = pr.head.sha;
+  const volatile = async () => {
+    const [runs, statuses, suites] = await Promise.all([api.checkRuns({ repo, sha: head }), api.combinedStatus({ repo, sha: head }), api.checkSuites({ repo, sha: head })]);
+    return { runs: { over: runs.over, items: runs.items.filter((r) => !jobIds.includes(r.id) && !OWN_CHECKS.includes(r.name)) }, statuses, suites };
+  };
+  const own = env.PR_REVIEW_LOGIN || 'github-actions[bot]';
+  const latest = latestReviews(reviews.items, { skipLogin: own });
+  const otherChangesRequested = latest.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.user.login);
+  const approval = config.ready?.approval;
+  const matching = approval && sensitive.length > 0 ? files.items.filter((f) => matchesAny(f, sensitive)) : [];
+  const approvers = [];
+  if (matching.length > 0) {
+    for (const r of latestReviews(reviews.items)) {
+      if (r.state !== 'APPROVED' || r.commit_id !== head) continue;
+      if (has(approval.logins, r.user.login) || (Array.isArray(approval.roles) && has(approval.roles, await roleOf(r.user.login)))) approvers.push(r.user.login);
+    }
+  }
+  return { volatile, base: { score: typeof result.verdict.score === 'number' ? result.verdict.score : null, checked: result.checked, otherChangesRequested, files, approvers, reviewsOver: reviews.over, sensitive: matching } };
+}
+
+async function readMergeable({ api, repo, number, first, sleep }) {
+  let value = first;
+  for (let i = 1; value === null && i < MERGEABLE_TRIES; i++) {
+    await sleep(MERGEABLE_PAUSE_MS);
+    value = (await api.pullRequest({ repo, number })).mergeable ?? null;
+  }
+  return value;
+}
+
+async function reviewMode({ argv, env, fetch, now, sleep, say }) {
+  let values;
+  try {
+    ({ values } = parseArgs({ args: argv, options: { result: { type: 'string' }, number: { type: 'string' }, head: { type: 'string' }, 'base-ref': { type: 'string' }, author: { type: 'string' }, event: { type: 'string' } }, strict: true }));
+  } catch { say('PR review labels: usage: labels.mjs review --result DIR --number N --head SHA --base-ref REF --author LOGIN --event EVENT'); return 2; }
+  const number = Number(values.number);
+  const ok = values.result && /^[1-9][0-9]{0,9}$/.test(values.number ?? '') && SHA.test(values.head ?? '') && BASE_REF.test(values['base-ref'] ?? '')
+    && !String(values['base-ref']).startsWith('-') && LOGIN.test(values.author ?? '') && EVENT.test(values.event ?? '');
+  if (!ok) { say('PR review labels: an argument is missing or not valid'); return 2; }
+  const { repo, api, roleOf, label } = toolsOf({ fetch, env });
+  const write = summaryWriter(env, say);
+  const loaded = await readConfig(api, repo, values['base-ref']);
+  if (loaded.kind === 'none') return say('PR review labels: no .worca/pr-review/labels.json, nothing labelled'), 0;
+  if (loaded.kind === 'bad') { write(`::error::PR review labels: ${loaded.error}`); return 1; }
+  const { config } = loaded;
+  const pr = await api.pullRequest({ repo, number });
+  if (pr.head?.repo?.full_name !== repo || pr.draft || pr.state !== 'open') return say('PR review labels: nothing to do (a fork, a draft or not open)'), 0;
+  if (pr.head.sha !== values.head) return say('PR review labels: new commits arrived after the review, nothing changed'), 0;
+  const author = values.author;
+  const role = needsRole(config, author) ? await roleOf(author) : '';
+  const set = setOf(config, { author, role });
+  if (!set) return say('PR review labels: no set fits the author, nothing labelled'), 0;
+  const current = (pr.labels ?? []).map((l) => l.name);
+  if (set.from === 'asked' && !current.includes(label) && !(await api.issueEvents({ repo, number })).items.some((e) => e.event === 'labeled' && e.label === label)) {
+    return say('PR review labels: no review was asked for, nothing labelled'), 0;
+  }
+  const result = readResultFiles(values.result);
+  if (result.bad) { write(`::error::PR review labels: the result cannot be used (${result.bad})`); return 1; }
+  const blocking = blockingOf({ event: values.event, verdict: result.verdict, points: result.points });
+  let state = 'changes';
+  let missing = blocking.why.map((text) => ({ key: 'changes', text: `${text[0].toUpperCase()}${text.slice(1)}.`, waitable: false }));
+  if (!blocking.blocking) {
+    const [reviews, files, jobs] = await Promise.all([
+      api.reviews({ repo, number }).then((items) => ({ items, over: false })).catch((e) => { if (e instanceof GithubError && e.over) return { items: [], over: true }; throw e; }),
+      config.ready?.approval ? api.pullFiles({ repo, number }) : { items: [], over: false },
+      api.runJobs({ repo, runId: env.GITHUB_RUN_ID }),
+    ]);
+    const approvalPaths = config.ready?.approval?.paths;
+    const sensitive = approvalPaths === 'sensitive' ? await sensitiveGlobs({ api, repo, ref: values['base-ref'] }) : Array.isArray(approvalPaths) ? approvalPaths : [];
+    const f = await reviewFacts({ api, repo, roleOf, config, pr, reviews, result, env, jobIds: jobs.items, files, sensitive });
+    const mergeable = await readMergeable({ api, repo, number, first: pr.mergeable ?? null, sleep });
+    const deadline = now() + (config.ready?.waitMinutes ?? 0) * 60000;
+    for (;;) {
+      const vol = await f.volatile();
+      missing = missingConditions(config, { ...f.base, mergeable, ...vol });
+      if (missing.length === 0) { state = 'ready'; break; }
+      state = 'waiting';
+      if (missing.some((m) => !m.waitable) || now() >= deadline) break;
+      await sleep(WAIT_STEP_MS);
+      const moved = await api.pullRequest({ repo, number });
+      if (moved.head?.sha !== values.head) return say('PR review labels: the head moved while waiting, nothing changed'), 0;
+    }
+  }
+  const target = set.labels[state] ?? null;
+  const before = await api.pullRequest({ repo, number });
+  if (before.head?.sha !== values.head) return say('PR review labels: the head moved, nothing changed'), 0;
+  if (before.state !== 'open') return say('PR review labels: the pull request is no longer open, nothing changed'), 0;
+  const fresh = (before.labels ?? []).map((l) => l.name);
+  const known = await existsMap({ api, repo, names: target && !fresh.includes(target) ? [target] : [] });
+  const change = labelChange({ config, set, state, current: fresh, exists: (n) => known.get(n) === true });
+  await writeLabels({ api, repo, number, change, dropped: [] });
+  const after = await api.pullRequest({ repo, number });
+  if (after.head?.sha !== values.head && state === 'ready' && change.add) await api.removeLabel({ repo, number, name: change.add });
+  const text = checkText({ state, head: values.head, nowIso: new Date(now()).toISOString(), missing, skipped: change.missing });
+  await api.createCheckRun({ repo, head: values.head, name: CHECK_NAME, conclusion: text.conclusion, title: text.title, summary: text.summary });
+  write(`PR review labels: ${text.title}\n${text.summary}`);
+  return 0;
+}
+
+export async function main(argv, { fetch = globalThis.fetch, env = process.env, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const say = (s) => process.stdout.write(`${s}\n`);
+  const [mode, ...rest] = argv;
+  if (mode !== 'event' && mode !== 'review') { say('PR review labels: usage: labels.mjs event | review …'); return 2; }
+  try {
+    return mode === 'event' ? await eventMode({ env, fetch, say }) : await reviewMode({ argv: rest, env, fetch, now, sleep, say });
+  } catch (e) {
+    say(`::error::PR review labels: ${one(e?.message ?? e)}`);
+    return 1;
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  main(process.argv.slice(2)).then((c) => process.exit(c));
+}
