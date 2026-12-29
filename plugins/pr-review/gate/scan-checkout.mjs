@@ -74,5 +74,5 @@ export function requireWritesOutputs(ctx, script) {
 export function requireConfined(ctx, script) {
   if (ctx?.bench === true || ctx?.confineReads === true) return;
   throw new Error(`${script}: this run's guardrail set does not keep file reads inside the run's folders, so the review was not started. `
-    + 'Run reviews with the Confined set (--guardrails confined, or guardrailsId "confined" on the rule or the run).');
+    + 'Run reviews with the Confined set: in the New run form under Advanced, Guardrails; on the command line with --guardrails confined; on a rule with guardrailsId "confined".');
 }

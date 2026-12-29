@@ -11,7 +11,7 @@ import { renderEvidenceMd } from '../ci/evidence/format.mjs';
 
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
 const SENTENCE = 'Review this pull request.';
-const NOT_A_CHECKOUT = "The run's folder is not a git checkout, so there is nothing to diff.";
+const NOT_A_CHECKOUT = "The run's folder is not a git checkout, so there is nothing to diff. Reviews start on GitHub, when someone adds the label. To try one here, choose a project that has the pull request checked out.";
 
 function runGit(cwd, args, maxBuffer = 256 * 1024 * 1024) {
   return spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer });
