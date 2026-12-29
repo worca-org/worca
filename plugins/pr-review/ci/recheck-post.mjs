@@ -108,9 +108,13 @@ export function planActions({ threads, reviews, points, mode, head, login, key, 
     return s && s.key === key && head.startsWith(s.head);
   }) : null;
   const unjudged = earlier.some((p) => BLOCKING.includes(p.severity) && !points?.points.some((x) => x.id === p.id));
-  const allKnown = mode === 'recheck' || earlier.some((p) => BLOCKING.includes(p.severity));
+  const judged = (root) => points?.points.some((p) => p.id === pointOf(root.body));
+  const answered = (t) => t.comments.slice(1).some((c) => isOwn(c, login) && [FIXED_MARK, WITHDRAWN_MARK].some((mark) => c.body.includes(mark(pointOf(t.comments[0].body)))));
+  const requests = reviews.filter((r) => isOwn(r, login) && r.state === 'CHANGES_REQUESTED').map((r) => r.id);
+  const allKnown = earlier.some((p) => BLOCKING.includes(p.severity))
+    && ownRoots.every((t) => !pointOf(t.comments[0].body) || !requests.includes(t.comments[0].review_id) || judged(t.comments[0]) || answered(t));
   if (points && !unjudged && !['held', 'result', 'challenge', ...(allKnown ? [] : ['diff'])].some((r) => reasons.includes(r)) && (!already || (posted && posted.state !== 'CHANGES_REQUESTED')) && (verdict === 'request_changes' ? false : verdict ? true : !hasBlocking(points))) {
-    plan.dismissals = reviews.filter((r) => isOwn(r, login) && r.state === 'CHANGES_REQUESTED').map((r) => r.id);
+    plan.dismissals = requests;
   }
   return plan;
 }

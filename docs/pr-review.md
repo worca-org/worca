@@ -774,8 +774,8 @@ a full review and the counters from zero. With `all` and no label on the pull re
 gets one reply ("Fixed in `1a2b3c4`. Thanks!") and its thread is collapsed as resolved, a withdrawn point gets one reply ("You're right, I take this back." and the reason) and is collapsed as
 outdated. Points that are still open stay as they are. After a full review, the earlier review's thread comments are collapsed as
 outdated, except those of the earlier points it was given. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. It stays when the new
-review was held, when the result could not be read, and while an earlier critical or major point has no judgement. When part of the diff was not read, it goes only if the earlier points are known: in a recheck,
-or in a full review that was given an earlier critical or major point. The comment still names what was not read. A review that asks for changes also tells a
+review was held, when the result could not be read, and while an earlier critical or major point has no judgement. When part of the diff was not read, it goes only when the review was given an earlier critical or major point
+and every point in the threads of the open requests is judged. The comment still names what was not read. A review that asks for changes also tells a
 maintainer how to dismiss it by hand before a new review. Only the reviewer's own comments and reviews are touched. If GitHub
 refuses the dismissal, the Post review job says so in its log and in its summary, and the changes stay requested until a
 maintainer dismisses the review. A repeat of the job answers nothing twice.
@@ -1048,7 +1048,8 @@ the base branch, so it should also work with older versions of the app. When it 
 page does not count as tried: its check is `not-run` with "covered by a window: " and the window's name, the screenshot is
 kept, and the comment names the page. The quality checks of that page are left out in the same way. The same counts for
 anything else that lies over the whole element of the route's `selector`, such as a loading screen; a bar, a drawer or a toast
-over a part of it does not. Name a `selector` such as `main` for that: with the default `body` only modal windows are seen.
+over a part of it does not. Name the main region of the page as
+`selector`, such as `main`, not a small part of it: with the default `body` only modal windows are seen.
 
 ### The test map
 

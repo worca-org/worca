@@ -119,7 +119,7 @@ const coverJs = (sel) => `(() => { for (const el of document.querySelectorAll('d
   const [left, top, right, bottom] = [Math.max(0, r.left), Math.max(0, r.top), Math.min(innerWidth, r.right), Math.min(innerHeight, r.bottom)];
   if (right <= left || bottom <= top) return null;
   const hits = [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]].map(([x, y]) => document.elementFromPoint(left + (right - left) * x, top + (bottom - top) * y));
-  if (!hits.every((h) => h && !el.contains(h) && !h.contains(el))) return null;
+  if (!hits.every((h) => h && !el.contains(h) && !h.contains(el) && h.checkVisibility({ opacityProperty: true }))) return null;
   let over = hits[0];
   while (!over.parentElement.contains(el)) over = over.parentElement;
   return over.getAttribute('aria-label') || over.querySelector('h1,h2,h3')?.textContent.replace(/\\s+/g, ' ').trim() || over.tagName.toLowerCase() + (over.id ? '#' + over.id : over.classList.length ? '.' + over.classList[0] : '');

@@ -615,7 +615,7 @@ export async function main(argv, deps = {}) {
             const shot = ph === 'first' ? saveShot('', scope) : undefined;
             const route = { path: entry.page.path, name: entry.name, selector: entry.page.selector };
             const head = await checkRoute(scope.session, { baseUrl: url, route, allowStatus: config.allowStatus, shotName: `${entry.id}-route`, saveShot: shot });
-            const nf = await checkNonFunctional(scope.session, { baseUrl: url, route: entry.page.path, widths: [1280, 375], shotEvery: true, saveShot: shot ? (name, buf) => shot(`${entry.id}-${name}`, buf) : undefined });
+            const nf = await checkNonFunctional(scope.session, { baseUrl: url, route: entry.page, widths: [1280, 375], shotEvery: true, saveShot: shot ? (name, buf) => shot(`${entry.id}-${name}`, buf) : undefined });
             return [{ ...head, id: `${entry.id}-route` }, ...nf.map((c) => ({ ...c, id: `${entry.id}-${c.id}`.slice(0, 60), ...(c.screenshot ? { screenshot: `${entry.id}-${c.screenshot}` } : {}) }))];
           },
         };
@@ -664,7 +664,7 @@ export async function main(argv, deps = {}) {
         id: `nf-${i + 1}`, kind: 'nonfunctional', name: `Quality ${p}`, route: p, managed: true, compare: 'warnings',
         run: async (url, { phase: ph, scope }) => {
           const prefix = i === 0 ? '' : `r${i + 1}-`;
-          const list = await checkNonFunctional(scope.session, { baseUrl: url, route: p, widths: config.nonfunctional.widths, saveShot: ph === 'first' ? saveShot(prefix, scope) : undefined });
+          const list = await checkNonFunctional(scope.session, { baseUrl: url, route: { path: p, selector: config.routes.find((r) => r.path === p)?.selector }, widths: config.nonfunctional.widths, saveShot: ph === 'first' ? saveShot(prefix, scope) : undefined });
           return list.map((c) => ({ ...c, id: `${prefix}${c.id}`.slice(0, 60), ...(c.screenshot ? { screenshot: `${prefix}${c.screenshot}` } : {}) }));
         },
       }));

@@ -1559,7 +1559,7 @@ export function createAutomationEngine(deps = {}) {
       }
       return followUps.pausedReview(rule, event, pipelineId, status);
     }
-    if (!cost && event.costUsd === null && deps.pipelineRanNoAgent?.(pipelineId)) event = upd(event.id, { costUsd: 0 });
+    if (status === 'done' && !cost && event.costUsd === null && deps.pipelineRanNoAgent?.(pipelineId)) event = upd(event.id, { costUsd: 0 });
     if (event.reason === 'post-failed' && Date.parse(event.commentRetryAt || '') > now()) return event;
     const action = event.phase === 'fix' ? 'fix' : event.phase === 'reply' ? 'reply' : rule.action;
     if (action === 'reply') return followUps.finishReply(rule, event, pipelineId, status);

@@ -113,8 +113,8 @@ on a switch once it has been turned on (before that it shows the defaults it sta
   counts on the day it starts, so a backlog drains at the daily limit, not all at once.
 - **Monthly review budget:** a dollar limit on all runs this rule started in the calendar month (UTC), re-reviews and
   replies included. It counts each run's recorded cost; a run that is still live, and a finished run with no recorded
-  cost, count at the rule's cost cap per run (the rule says "cost not known for N runs"; a run that started
-  no agent, such as a skipped review, counts as zero). A run counts in the month it started. Once the sum reaches the
+  cost, count at the rule's cost cap per run (the rule says "cost not known for N runs"; a run that is done and
+  started no agent, such as a skipped review, counts as zero). A run counts in the month it started. Once the sum reaches the
   budget, a new review or reply waits with the reason "Monthly review budget reached" and starts by itself when the month
   changes or the budget is raised. A run that starts below the budget may pass it by at most its own cost cap. When runs in progress hold the budget, the reason says what is spent, what is held for running reviews and the limit, and the review starts when a review ends.
 - **Cost cap:** a run that passes it is stopped and its event fails.
