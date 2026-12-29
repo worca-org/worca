@@ -4511,6 +4511,8 @@ export class RunHarness extends EventEmitter {
     this._manifestWritesClosed = true;
     await this._manifestWrites;
     await runTeardown.noteBranchTips(this);
+    // Why: The page offers Resume as soon as it hears "paused", so nothing slow may stand between that and the save.
+    await this._collectFixes();
     if (this.state.status === 'stopped') return await this._settleStopped();
     const rp = this.state.resumePoint;
     this._metricsIv.pauses += 1;
@@ -4545,7 +4547,6 @@ export class RunHarness extends EventEmitter {
     this._setStatus('paused');
     const stopped = () => this.state.status === 'stopped' && !this._rowHandedOff();
     await this._parkExecEnv();
-    await this._collectFixes();
     const consequences = pauseConsequences(this.pauseReason);
     if (stopped()) return await this._settleStopped();
     const persisted = await this._persist();
