@@ -23,7 +23,6 @@ export const SETTINGS = Object.freeze([
   v('PR_REVIEW_RECHECK_LIMIT', false, '5', 'The most rechecks in a row after new commits. 0 turns them off.', '3'),
   v('PR_REVIEW_RECHECK_TOTAL', false, '15', 'The most reviews that new commits start for one pull request. 0 turns them off.', '10'),
   v('PR_REVIEW_RECHECK_WORKFLOW', false, 'wfp_pr-review_recheck', 'The workflow a recheck runs.', 'wfp_pr-review_recheck'),
-  v('PR_REVIEW_CRITERIA_DIR', false, '.worca/pr-review', 'The folder of labels.json, evidence.json and fix.json. The review itself always reads .worca/pr-review.', '.worca/pr-review'),
   v('PR_REVIEW_COMMENT_ONLY', false, null, 'true posts a verdict that asks for changes as a comment.', 'true'),
   v('PR_REVIEW_COST_LIMIT_USD', false, '5', 'The most one review may cost, in US dollars.', '3'),
   v('PR_REVIEW_MONTHLY_BUDGET_USD', false, null, 'The most all reviews of a calendar month (UTC) may cost. Not set: no budget.', '100'),

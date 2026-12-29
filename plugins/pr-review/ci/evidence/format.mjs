@@ -7,6 +7,7 @@ export const MAX_SCREENSHOTS = 20
 
 const STATUSES = ['passed', 'failed', 'not-needed', 'not-configured', 'error']
 const REASONS = [
+  'user-unavailable',
   'setup-failed',
   'start-failed',
   'not-ready',
@@ -137,6 +138,7 @@ const REASON_LINES = {
   'command-failed': "one of the project's commands failed",
   'no-pass': 'no check passed',
   'invalid-evidence': 'the evidence did not validate',
+  'user-unavailable': 'the browser checks could not run as a separate user',
 }
 
 const codeSpan = (name) => `\`${String(name).replace(/[`\r\n]/g, ' ').slice(0, 80)}\``

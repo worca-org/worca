@@ -109,7 +109,8 @@ export function browserLine(evidence) {
     const notCompared = Array.isArray(evidence.notCompared) ? evidence.notCompared : [];
     const failed = (Array.isArray(evidence.failed) ? evidence.failed : []).filter((n) => !notCompared.includes(n));
     const notRun = Array.isArray(evidence.notRun) ? evidence.notRun : [];
-    return [`**Browser:** ${(counts.pass ?? 0) + (counts.warn ?? 0)} of ${evidence.total} checks passed.`,
+    const passed = (counts.pass ?? 0) + (counts.warn ?? 0);
+    return [`**Browser:** ${passed} of ${evidence.total} checks passed.${passed > 0 ? " Checked in the pull request's own run." : ''}`,
       failed.length ? `Failed: ${names(failed)}.` : '',
       notCompared.length ? `Failed, not compared with the base: ${names(notCompared)}.` : '',
       notRun.length ? `Not run: ${names(notRun)}.` : '',
@@ -125,6 +126,6 @@ export function browserLine(evidence) {
 export function cleanSentence(lenses, evidence) {
   const words = lenses.map((l) => l.toLowerCase());
   const list = words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0] ?? '';
-  const browser = evidence?.status === 'passed' && Number.isInteger(evidence.total) && evidence.total > 0 ? `, and all ${evidence.total} browser checks passed` : '';
+  const browser = evidence?.status === 'passed' && Number.isInteger(evidence.total) && evidence.total > 0 ? `, and all ${evidence.total} browser checks passed, checked in the pull request's own run` : '';
   return list ? `Nothing to change. ${upper(list)} ${words.length > 1 ? 'are' : 'is'} fine${browser}.` : 'Nothing to change.';
 }

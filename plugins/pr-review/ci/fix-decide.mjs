@@ -38,14 +38,19 @@ export async function permissionOf({ fetch, base, token, repo, login }) {
   const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   let res;
   try { res = await fetch(url, { headers, signal: AbortSignal.timeout(30000) }); } catch (e) { throw new BudgetReadError(`reading the permission failed: ${e?.message ?? e}`, { kind: 'reading the permission' }); }
-  if (res.status === 404) return { ok: true, role: '' };
+  if (res.status === 404) return { ok: true, role: '', permission: '' };
   if (res.status < 200 || res.status > 299) throw new BudgetReadError(`HTTP ${res.status} reading the permission`, { status: res.status, kind: 'reading the permission' });
   let json;
   try { json = await res.json(); } catch { throw new BudgetReadError('the permission answer was not JSON', { kind: 'reading the permission' }); }
-  return { ok: true, role: String(json?.role_name ?? json?.permission ?? '').toLowerCase() };
+  return { ok: true, role: String(json?.role_name ?? json?.permission ?? '').toLowerCase(), permission: String(json?.permission ?? '').toLowerCase() };
 }
 
-export async function countAttempts({ api, repo, workflowFile, number, nowMs }) {
+const DECIDE_JOB = 'Decide';
+const FIX_TITLE = /^Fix conflicts of PR #\d+$/;
+
+export async function countAttempts({ api, repo, workflowFile, number, nowMs, runId }) {
+  if (!/^\d{1,15}$/.test(String(runId ?? ''))) throw new BudgetReadError('the id of this run is missing', { kind: 'reading the run id' });
+  const thisRun = Number(runId);
   const since = new Date(nowMs - RETENTION_DAYS * 86400000).toISOString().slice(0, 10);
   const byId = new Map();
   for (const status of RUN_STATUSES) {
@@ -73,8 +78,16 @@ export async function countAttempts({ api, repo, workflowFile, number, nowMs }) 
       if (onPr) attemptsOnPr += 1;
       if (Date.parse(j.started_at) >= midnight) today += 1;
     }
+    if (!live || run.id === thisRun) continue;
     const ended = new Set(jobs.filter((j) => j.name === PUSH_JOB && j.status === 'completed').map((j) => j.run_attempt ?? 1));
-    if (live && started.some((j) => !ended.has(j.run_attempt ?? 1))) running += 1;
+    if (started.some((j) => !ended.has(j.run_attempt ?? 1))) { running += 1; continue; }
+    const latest = run.run_attempt ?? 1;
+    const inLatest = jobs.filter((j) => (j.run_attempt ?? 1) === latest);
+    if (!FIX_TITLE.test(run.display_title ?? '') || run.id > thisRun || inLatest.some((j) => j.name === RESOLVE_JOB && j.started_at && j.conclusion !== 'skipped')) continue;
+    const decide = inLatest.find((j) => j.name === DECIDE_JOB);
+    const resolve = inLatest.find((j) => j.name === RESOLVE_JOB);
+    const endedWithoutGo = decide?.status === 'completed' && (decide.conclusion !== 'success' || resolve?.conclusion === 'skipped');
+    if (!endedWithoutGo) running += 1;
   }
   return { attemptsOnPr, today, running };
 }
@@ -136,26 +149,25 @@ export async function main(argv, { spawn = defaultSpawn, fetch = globalThis.fetc
     const prUrl = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/pull/${gate.number}`;
     const attempt = /^\d{1,6}$/.test(env.GITHUB_RUN_ATTEMPT ?? '') ? env.GITHUB_RUN_ATTEMPT : '';
     const failure = (reason) => write({ ...decisionOf({ gate, check: { status: 'unknown', reason } }), attempt, 'pr-url': prUrl });
-    const { WRITE_ROLES } = await load('src/core/pr-conflict.mjs');
     const settings = { base: env.GITHUB_API_URL || 'https://api.github.com', token: env.GH_TOKEN };
     const none = { ...decisionOf({ gate: { ok: false } }), 'pr-url': '' };
-    let role;
+    let permission;
     try {
-      role = (await permissionOf({ fetch, ...settings, repo: env.GITHUB_REPOSITORY, login: gate.login })).role;
+      permission = (await permissionOf({ fetch, ...settings, repo: env.GITHUB_REPOSITORY, login: gate.login })).permission;
     } catch (err) {
       process.stdout.write(`fix-decide: the permission of ${gate.login} could not be read: ${String(err?.message ?? err).replace(/[\r\n]+/g, ' ').slice(0, 200)}\n`);
       write(none);
       return 1;
     }
-    if (!WRITE_ROLES.includes(role)) {
-      process.stdout.write(`fix-decide: ${gate.login} has no write access (role ${role || 'none'})\n`);
+    if (!['admin', 'write'].includes(permission)) {
+      process.stdout.write(`fix-decide: ${gate.login} has no write access (permission ${permission || 'none'})\n`);
       write(none);
       return 0;
     }
     let counts;
     try {
       const api = createApi({ fetch, ...settings });
-      counts = await countAttempts({ api, repo: env.GITHUB_REPOSITORY, workflowFile: workflowFileOf(env.GITHUB_WORKFLOW_REF), number: gate.number, nowMs: now() });
+      counts = await countAttempts({ api, repo: env.GITHUB_REPOSITORY, workflowFile: workflowFileOf(env.GITHUB_WORKFLOW_REF), number: gate.number, nowMs: now(), runId: env.GITHUB_RUN_ID });
     } catch (err) {
       process.stdout.write(`fix-decide: the earlier fixes could not be counted: ${String(err?.message ?? err).replace(/[\r\n]+/g, ' ').slice(0, 200)}\n`);
       failure('start-refused');

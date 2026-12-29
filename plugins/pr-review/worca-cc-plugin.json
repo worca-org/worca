@@ -28,12 +28,12 @@
       "to": ".github/workflows/pr-review-fix.yml"
     },
     {
-      "from": "starter/gate.json",
+      "from": "criteria/gate.json",
       "to": ".worca/pr-review/gate.json",
       "starter": true
     },
     {
-      "from": "starter/voice.json",
+      "from": "criteria/voice.json",
       "to": ".worca/pr-review/voice.json",
       "starter": true
     }

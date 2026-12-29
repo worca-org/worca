@@ -2,15 +2,6 @@ import { globToRegExp } from '../gate/glob.mjs';
 
 export const DEFAULT_CRITERIA_DIR = '.worca/pr-review';
 export const labelsPathOf = (dir) => `${dir}/labels.json`;
-const CRITERIA_DIR = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/;
-
-export function criteriaDirOf(env) {
-  const raw = env.PR_REVIEW_CRITERIA_DIR;
-  if (raw === undefined || raw === '') return { ok: true, dir: DEFAULT_CRITERIA_DIR };
-  const dir = raw.endsWith('/') ? raw.slice(0, -1) : raw;
-  if (!CRITERIA_DIR.test(dir) || dir.includes('..')) return { ok: false, error: 'PR_REVIEW_CRITERIA_DIR must be a plain relative folder' };
-  return { ok: true, dir };
-}
 export const MAX_LABELS_BYTES = 65536;
 export const STATES = ['waiting', 'changes', 'ready', 'done'];
 

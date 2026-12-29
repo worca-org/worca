@@ -6,7 +6,7 @@ import { createApi, readZipEntry, BudgetReadError } from './budget.mjs';
 import { parsePoints, earlierFrom, parseEarlier } from '../gate/earlier.mjs';
 import { githubClient } from './threads.mjs';
 import { permissionOf } from './fix-decide.mjs';
-import { criteriaDirOf, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
+import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
 import { setOf, needsRole, quietOf, quietFacts } from './labels.mjs';
 
 export const STATE_PREFIX = 'pr-review-state-';
@@ -235,7 +235,7 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
 export const PAUSE_TITLE = 'Review paused';
 export const QUIET_TITLE = 'Left to a maintainer';
 
-export async function quietCheck({ client, fetch, base, token, repo, pr, label, dir = criteriaDirOf({}).dir }) {
+export async function quietCheck({ client, fetch, base, token, repo, pr, label, dir = DEFAULT_CRITERIA_DIR }) {
   const file = await client.fileAt({ repo, path: labelsPathOf(dir), ref: String(pr.base?.ref ?? '') });
   if (!file) return { quiet: false };
   const parsed = file.size > MAX_LABELS_BYTES ? { ok: false, error: 'labels.json: larger than 64 KiB' } : parseLabelsText(file.text);
@@ -321,9 +321,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
   if (d.go && !d.fork) {
     try {
       const base = env.GITHUB_API_URL || 'https://api.github.com';
-      const dir = criteriaDirOf(env);
-      if (!dir.ok) throw new Error(dir.error);
-      quiet = await quietCheck({ client: githubClient({ fetch, apiUrl: base, token: env.GH_TOKEN }), fetch, base, token: env.GH_TOKEN, repo, pr, label: settings.label, dir: dir.dir });
+      quiet = await quietCheck({ client: githubClient({ fetch, apiUrl: base, token: env.GH_TOKEN }), fetch, base, token: env.GH_TOKEN, repo, pr, label: settings.label });
     } catch (e) {
       say(`::warning::PR review: the state label settings could not be read (${one(e?.message ?? e, 200)})`);
     }

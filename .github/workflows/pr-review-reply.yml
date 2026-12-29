@@ -98,14 +98,13 @@ jobs:
           ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
           sparse-checkout: |
             plugins/pr-review
-            .nvmrc
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .nvmrc
+          node-version: 24
 
       - name: Select
         id: select
@@ -427,7 +426,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/threads/threads.json" ]; then args+=(--threads /work/threads/threads.json); fi
           if [ -s "$RUNNER_TEMP/held.json" ]; then args+=(--held /work/held.json); fi
           mkdir -p "$RUNNER_TEMP/answers" "$RUNNER_TEMP/threads"
-          docker run --rm \
+          docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/answers:/work/answers:ro" \
             -v "$RUNNER_TEMP/threads:/work/threads:ro" \
             -v "$RUNNER_TEMP/held.json:/work/held.json:ro" \

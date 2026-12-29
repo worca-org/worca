@@ -358,7 +358,7 @@ Nice, focused update, and you're close. One thing needs fixing first: the Orders
   - **An idea:** `sheet.min.js:1`: no test loads this library yet. How about a small one that opens the page?
 - **[ok] Design**
 
-**Browser:** 10 of 12 checks passed. Failed: Orders, Console errors. [Screenshots](https://github.com/o/r/actions/runs/1)
+**Browser:** 10 of 12 checks passed. Checked in the pull request's own run. Failed: Orders, Console errors. [Screenshots](https://github.com/o/r/actions/runs/1)
 
 Push the fix whenever you're ready and I'll take another look.
 
@@ -367,7 +367,7 @@ Yours,<br>**Worca Reviewer**
 <sub>Reviewed `cc50a0c`</sub>
 ```
 
-A review with nothing found is a few lines: "Nothing to change. Security, core, tests and design are fine, and all 10 browser checks passed." The comment on a line has the label and area, a one-sentence title with at most two sentences on the cause, the effect, and the next step as a question:
+A review with nothing found is a few lines: "Nothing to change. Security, core, tests and design are fine, and all 10 browser checks passed, checked in the pull request's own run." The comment on a line has the label and area, a one-sentence title with at most two sentences on the cause, the effect, and the next step as a question:
 
 ```markdown
 **Before we merge · Core**
@@ -443,7 +443,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
-| `{{evidence}}` | The browser line, for example "Browser: 10 of 12 checks passed. Failed: Orders.", with what did not run or was not compared (see [Browser evidence (CI)](#browser-evidence-ci)). A line whose placeholder is empty is dropped. |
+| `{{evidence}}` | The browser line, for example "Browser: 10 of 12 checks passed. Checked in the pull request's own run. Failed: Orders.", with what did not run or was not compared (see [Browser evidence (CI)](#browser-evidence-ci)). A line whose placeholder is empty is dropped. |
 
 The points themselves are not in the template. The review builder posts each one once: on its line when that line is
 in the diff, in a list otherwise.
@@ -728,7 +728,7 @@ own branch, or posts one comment that says why it did not. It never merges the p
 **Who may ask.** A person with write, maintain or admin access, in a new comment that has not been edited and whose first
 line is the command. Bots, edited comments and other comments get no answer. The permission is read first: without it nothing is counted and nothing is posted. Pull requests from forks are refused.
 
-**What it needs.** A tests file named `fix.json` in the folder `PR_REVIEW_CRITERIA_DIR` (default `.worca/pr-review`) on the
+**What it needs.** A tests file named `fix.json` in the folder `.worca/pr-review` on the
 base branch, with `version`, `setup`, `test` and `timeoutMs`. Worca runs these on the merge before it pushes anything.
 
 **The jobs.** Each holds only what it needs.
@@ -789,7 +789,7 @@ One state label at a time: setting one takes off the others of all sets; every o
 
 Left out of the checks: the jobs of this workflow run, the check "PR review" and the check "PR review state". When only unfinished checks are missing, the job waits up to `waitMinutes`, asking every 30 seconds. More than 1000 check runs, changed files or reviews: does not hold.
 
-**Where the files are read.** `labels.json` and `areas.json` come from the folder in the repository variable `PR_REVIEW_CRITERIA_DIR` (default `.worca/pr-review`). It must be a plain relative folder (no `..`, at most 200 characters); anything else is refused with an error and nothing is changed.
+**Where the files are read.** `labels.json` and `areas.json` come from the folder `.worca/pr-review` on the base branch.
 
 **The check "PR review state"** is on the head, written by the workflow's own token: the title is "Ready", "Waiting for review" or "Changes requested". The summary names the commit, the time (UTC), each condition that is missing in plain words, and each label that the repository does not have. It is `success` for ready and `neutral` otherwise, so it never blocks a merge.
 
@@ -818,8 +818,17 @@ and no comment line.
 - It holds no secret: no model key and no write token.
 - Its read token is not persisted in the checkout.
 - It uses no cache, so nothing the PR wrote can reach a later run.
-- The PR's code runs in a scrubbed environment: only `PATH`, `LANG`, `CI`, a private `HOME` and `TMPDIR`, and the
+- The PR's code runs as a separate system user, `pr-review-evidence`, made for the job. It has no sudo and is in no
+  `docker` group. When the user cannot be made or used, no PR code runs and the result is `error` with the reason
+  `user-unavailable`.
+- The PR's code runs in a scrubbed environment (`env -i`): only `PATH`, `LANG`, `CI`, a private `HOME` and `TMPDIR`, and the
   variables the step passes by name (`PORT`, and for the project's own command the three below).
+- The folder the output goes to, the scripts and `evidence.json` belong to the runner user. The separate user cannot
+  write them. The PR's code runs in a copy that the separate user owns.
+- The logs of the PR's commands go through file descriptors the runner opens, so the separate user never opens them.
+- Every process of the separate user is ended before the result is written.
+- The one file the project's command writes (`PR_REVIEW_CHECKS_OUT`) is copied by the runner as a regular file only:
+  a link, a pipe or a file over 256 KiB is refused and becomes a failed check.
 - It reaches only a server on `127.0.0.1` or `localhost`.
 
 It does not hold the PR's evidence to be true. The result is **untrusted**: a job that ran the PR's code can be wrong
@@ -939,7 +948,7 @@ Exactly one of `page` and `script` is set. At most 40 entries.
   that the diff shows as binary is left out unless its extension is a picture, font, audio, video or PDF; it adds a
   security question and is listed in `diffCut.binary`. The comment names it in its own sentence. The review then reads as
   not fully checked.
-- **Scope.** The app and the scripts run as the same user on one machine, so a result is a check of honest changes, not proof against a hostile one.
+- **Scope.** The app and the scripts run as a separate user who cannot write the result file. The app still decides what its own pages show, and it shares that user with the scripts, so a pass is the pull request's own word, not a proof against a hostile change.
 
 The map is read from the base branch, like the other criteria, and an invalid map is not used: the gate records a warning
 and the job reports `invalid-config`.
@@ -965,7 +974,7 @@ is not a valid list of checks, adds one failed functional check, "Project checks
 | Field | Values |
 | --- | --- |
 | `status` | `passed`, `failed`, `not-needed`, `not-configured`, `error` |
-| `reason` | only with `error`: `setup-failed`, `start-failed`, `not-ready`, `browser-missing`, `timeout`, `invalid-config`, `command-failed`, `no-pass` (no check passed) |
+| `reason` | only with `error`: `setup-failed`, `start-failed`, `not-ready`, `browser-missing`, `timeout`, `invalid-config`, `command-failed`, `no-pass` (no check passed), `user-unavailable` (the separate user could not be made or used) |
 | `head` | the 40-character commit the evidence is for; evidence for another commit is refused |
 | `checks[].kind` | `functional`, `nonfunctional`, `performance` |
 | `checks[].status` | `pass`, `fail`, `warn`, `not-run` |
@@ -993,9 +1002,8 @@ Performance never fails: a slower page is something for a person to look at.
 
 ### Copied gates
 
-`PR_REVIEW_CRITERIA_DIR` is the repository variable that names the criteria folder for the Evidence job (default
-`.worca/pr-review`). When you copy the gate into your own workflow, it must match the copy's `criteriaDir` param, or the
-two read different folders.
+The Evidence job always reads the criteria folder `.worca/pr-review`. When you copy the gate into your own workflow, keep
+the copy's `criteriaDir` param at that value, or the two read different folders.
 
 ### Where no PR code runs
 

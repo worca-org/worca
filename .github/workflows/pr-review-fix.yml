@@ -68,14 +68,13 @@ jobs:
           ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
           sparse-checkout: |
             plugins/pr-review
-            .nvmrc
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .nvmrc
+          node-version: 24
 
       # Why: a failed budget read holds the fix back, so the step may fail without failing the job.
       - name: Count this month's fixes
@@ -140,7 +139,6 @@ jobs:
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
       PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
       PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD || '5' }}
-      PR_REVIEW_CRITERIA_DIR: ${{ vars.PR_REVIEW_CRITERIA_DIR || '.worca/pr-review' }}
     steps:
       - name: Check the pins and settings
         run: |
@@ -156,9 +154,6 @@ jobs:
           fi
           if ! printf '%s' "$PR_REVIEW_COST_LIMIT_USD" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
             echo "PR review: PR_REVIEW_COST_LIMIT_USD must be a number"; bad=1
-          fi
-          if ! printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$' || printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Fq '..'; then
-            echo "PR review: PR_REVIEW_CRITERIA_DIR must be a plain relative folder"; bad=1
           fi
           exit $bad
 
@@ -229,9 +224,9 @@ jobs:
             -v "$GITHUB_OUTPUT:/work/output" \
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
             -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_GIT=1 \
-            -e BASE_REF -e PR_REVIEW_CRITERIA_DIR \
+            -e BASE_REF \
             "$PR_REVIEW_IMAGE" sh -c '
-              node /plugin/ci/fix-resolve.mjs start --worca-app "$(npm root -g)/@worca/app" --dir /work/merge --prepared /work/prepare.json --prepare-exit "$(cat /work/prepare.exit)" --event /work/event.json --tests-file "$PR_REVIEW_CRITERIA_DIR/fix.json" --repo-dir /work/repo --out /work --output /work/output
+              node /plugin/ci/fix-resolve.mjs start --worca-app "$(npm root -g)/@worca/app" --dir /work/merge --prepared /work/prepare.json --prepare-exit "$(cat /work/prepare.exit)" --event /work/event.json --tests-file .worca/pr-review/fix.json --repo-dir /work/repo --out /work --output /work/output
             '
 
       - name: Resolve the conflicts
@@ -324,7 +319,6 @@ jobs:
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
       PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-      PR_REVIEW_CRITERIA_DIR: ${{ vars.PR_REVIEW_CRITERIA_DIR || '.worca/pr-review' }}
     steps:
       - name: Check the pins and settings
         run: |
@@ -337,9 +331,6 @@ jobs:
           fi
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
-          fi
-          if ! printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$' || printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Fq '..'; then
-            echo "PR review: PR_REVIEW_CRITERIA_DIR must be a plain relative folder"; bad=1
           fi
           exit $bad
 
@@ -376,13 +367,13 @@ jobs:
             -v "$RUNNER_TEMP/bundle:/bundle:ro" \
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
             -e HOME=/tmp/home -e WORCA_HOME=/tmp/home -e WORCA_GIT=1 \
-            -e HEAD_SHA -e BASE_SHA -e COMMIT -e PR_REVIEW_CRITERIA_DIR \
+            -e HEAD_SHA -e BASE_SHA -e COMMIT \
             "$PR_REVIEW_IMAGE" sh -c '
               app="$(npm root -g)/@worca/app"
               mkdir -p /tmp/fix
               cp -a /src/repo /tmp/fix/repo >&2 || exit 1
               node /plugin/ci/fix-bundle.mjs load --worca-app "$app" --from /bundle --dir /tmp/fix/repo --head "$HEAD_SHA" >&2 || exit 3
-              node /plugin/ci/conflict.mjs verify --worca-app "$app" --dir /tmp/fix/repo --head "$HEAD_SHA" --base "$BASE_SHA" --commit "$COMMIT" --pr-head "$HEAD_SHA" --tests-file "$PR_REVIEW_CRITERIA_DIR/fix.json" --json
+              node /plugin/ci/conflict.mjs verify --worca-app "$app" --dir /tmp/fix/repo --head "$HEAD_SHA" --base "$BASE_SHA" --commit "$COMMIT" --pr-head "$HEAD_SHA" --tests-file .worca/pr-review/fix.json --json
             ' | head -c 262144 > "$RUNNER_TEMP/test/verify.json"
           code="${PIPESTATUS[0]}"
           set -e
@@ -637,9 +628,9 @@ jobs:
           LOGIN: ${{ github.event.comment.user.login }}
         run: |
           printf '%s' "$LOGIN" | grep -Eq '^[A-Za-z0-9-]{1,39}$' || exit 0
-          role="$(gh api "repos/$REPO/collaborators/$LOGIN/permission" --jq '.role_name // .permission' 2>/dev/null || true)"
-          case "$role" in
-            admin|maintain|write) echo "writer=true" >> "$GITHUB_OUTPUT" ;;
+          permission="$(gh api "repos/$REPO/collaborators/$LOGIN/permission" --jq '.permission' 2>/dev/null || true)"
+          case "$permission" in
+            admin|write) echo "writer=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "fix-answer: $LOGIN has no confirmed write access, so nothing is posted" ;;
           esac
 

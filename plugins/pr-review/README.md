@@ -32,6 +32,16 @@ What it reads, runs and writes:
   `ghcr.io` and the plugin's repository on GitHub, both public: the workflow signs in to neither.
 - GitHub Actions turned on. If your repository allows only chosen actions, allow `actions/checkout`, `actions/setup-node`,
   `actions/upload-artifact`, `actions/download-artifact` and `actions/create-github-app-token`.
+- **Private repositories.** Your repository may be private. Only the image and the plugin's repository are read without
+  signing in, so they must be public. In a private repository, Actions minutes (up to six jobs per review) and stored
+  artifacts (up to 45 days) count against your plan.
+- **Plugin location.** The plugin must be in `plugins/pr-review` of the repository named by `PR_REVIEW_PLUGIN_REPO`. The
+  image and the plugin must come from the same release, because the plugin's scripts use modules of the image.
+- **The app key.** The key of the reviewer app is a repository secret. Anyone who can push a branch can use it in a
+  workflow of their own and post as the app. Do not let the app's review count as a required approval, and give the app
+  no more than the two rights the setup names.
+- **Browser checks.** They run the pull request's code as a separate user without sudo or docker, end all of its
+  processes before the result is written, and need a runner with password-less `sudo`, such as GitHub's own Ubuntu runners.
 
 ## Install
 
@@ -73,7 +83,6 @@ Repository variables and secrets, set in the repository settings. Only the three
 | `PR_REVIEW_RECHECK_LIMIT` | variable | no | `5` | The most rechecks in a row after new commits. 0 turns them off. | `3` |
 | `PR_REVIEW_RECHECK_TOTAL` | variable | no | `15` | The most reviews that new commits start for one pull request. 0 turns them off. | `10` |
 | `PR_REVIEW_RECHECK_WORKFLOW` | variable | no | `wfp_pr-review_recheck` | The workflow a recheck runs. | `wfp_pr-review_recheck` |
-| `PR_REVIEW_CRITERIA_DIR` | variable | no | `.worca/pr-review` | The folder of `labels.json`, `evidence.json` and `fix.json`. Leave it out: the review itself always reads `.worca/pr-review`. | `.worca/pr-review` |
 | `PR_REVIEW_COMMENT_ONLY` | variable | no | not set | true posts a verdict that asks for changes as a comment. | `true` |
 | `PR_REVIEW_COST_LIMIT_USD` | variable | no | `5` | The most one review may cost, in US dollars. | `3` |
 | `PR_REVIEW_MONTHLY_BUDGET_USD` | variable | no | not set | The most all reviews of a calendar month (UTC) may cost. Not set: no budget. | `100` |

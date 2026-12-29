@@ -5,7 +5,8 @@
 # read-only, and is built and run only in the Evidence job. The Post job holds the write token and never sees PR code.
 #
 # The Evidence job is the only job that builds and runs the PR's code. It holds no secret and only a read
-# token, does not persist it, writes no cache, and its result is untrusted data for the review.
+# token, does not persist it, writes no cache, and runs the PR's code as a separate system user that cannot
+# write the result. Its result is untrusted data for the review.
 # The workflow does nothing until the repository variables PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF are set.
 # A review starts when the trigger label is added (or as PR_REVIEW_START says: label, or all). New commits and a successful
 # conflict fix start a recheck or a full review; the Decide job alone reads the event and decides which.
@@ -25,7 +26,7 @@ permissions: {}
 
 # Why: a workflow_run event carries the pull request number only in the fix run's title, so both events share that title as the key.
 concurrency:
-  group: "pr-review-${{ (vars.PR_REVIEW_IMAGE != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || (github.event.action == 'synchronize' && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0'))) && (github.event_name == 'workflow_run' && github.event.workflow_run.display_title || format('Fix conflicts of PR #{0}', github.event.pull_request.number)) || github.run_id }}"
+  group: "pr-review-${{ (vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || (github.event.action == 'synchronize' && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0'))) && (github.event_name == 'workflow_run' && github.event.workflow_run.display_title || format('Fix conflicts of PR #{0}', github.event.pull_request.number)) || github.run_id }}"
   # Why: a fix run's success waits behind a running review and never cancels it; only a push or a label cancels.
   cancel-in-progress: ${{ github.event_name != 'workflow_run' }}
 
@@ -34,7 +35,7 @@ jobs:
     name: Decide
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ vars.PR_REVIEW_IMAGE != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || (github.event.action == 'synchronize' && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) }}
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || (github.event.action == 'synchronize' && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) }}
     permissions:
       actions: read
       contents: read
@@ -58,15 +59,11 @@ jobs:
       facts-id: ${{ steps.facts.outputs.artifact-id }}
     env:
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
-      PR_REVIEW_CRITERIA_DIR: ${{ vars.PR_REVIEW_CRITERIA_DIR || '.worca/pr-review' }}
     steps:
       - name: Check the pin
         run: |
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
-          fi
-          if ! printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$' || printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Fq '..'; then
-            echo "PR review: PR_REVIEW_CRITERIA_DIR must be a plain relative folder"; exit 1
           fi
 
       - name: Check out the plugin CI scripts
@@ -76,14 +73,13 @@ jobs:
           ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
           sparse-checkout: |
             plugins/pr-review
-            .nvmrc
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .nvmrc
+          node-version: 24
 
       - name: Decide
         id: decide
@@ -144,14 +140,13 @@ jobs:
           ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
           sparse-checkout: |
             plugins/pr-review
-            .nvmrc
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .nvmrc
+          node-version: 24
 
       - name: Count this month's reviews
         id: budget
@@ -182,16 +177,12 @@ jobs:
       BASE_REF: ${{ needs.decide.outputs.base-ref }}
       HEAD_SHA: ${{ needs.decide.outputs.head }}
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
-      PR_REVIEW_CRITERIA_DIR: ${{ vars.PR_REVIEW_CRITERIA_DIR || '.worca/pr-review' }}
     steps:
       - name: Check the pin and settings
         run: |
           bad=0
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
-          fi
-          if ! printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$' || printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Fq '..'; then
-            echo "PR review: PR_REVIEW_CRITERIA_DIR must be a plain relative folder"; bad=1
           fi
           exit $bad
 
@@ -202,7 +193,6 @@ jobs:
           ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
           sparse-checkout: |
             plugins/pr-review
-            .nvmrc
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -217,7 +207,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .nvmrc
+          node-version: 24
 
       # Missing Chrome is not an error here: the runner records the browser checks as skipped.
       - name: Locate Chrome
@@ -225,9 +215,13 @@ jobs:
           CHROME="$(command -v google-chrome || command -v google-chrome-stable || true)"
           echo "CHROME_BIN=$CHROME" >> "$GITHUB_ENV"
 
+      - name: Create the evidence user
+        run: |
+          sudo -n useradd --system --user-group --no-create-home --shell /usr/sbin/nologin pr-review-evidence || echo "PR review: the evidence user could not be created"
+
       - name: Evidence
         run: |
-          node plugins/pr-review/ci/evidence/run-evidence.mjs --checkout pr --base-ref "$BASE_REF" --head "$HEAD_SHA" --criteria-dir "$PR_REVIEW_CRITERIA_DIR" --out "$RUNNER_TEMP/pr-review-evidence"
+          node plugins/pr-review/ci/evidence/run-evidence.mjs --checkout pr --base-ref "$BASE_REF" --head "$HEAD_SHA" --user pr-review-evidence --out "$RUNNER_TEMP/pr-review-evidence"
         env:
           CHROME_BIN: ${{ env.CHROME_BIN }}
 
@@ -619,15 +613,11 @@ jobs:
       actions: read
     env:
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
-      PR_REVIEW_CRITERIA_DIR: ${{ vars.PR_REVIEW_CRITERIA_DIR || '.worca/pr-review' }}
     steps:
       - name: Check the pin
         run: |
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
-          fi
-          if ! printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$' || printf '%s' "$PR_REVIEW_CRITERIA_DIR" | grep -Fq '..'; then
-            echo "PR review: PR_REVIEW_CRITERIA_DIR must be a plain relative folder"; exit 1
           fi
 
       - name: Check out the plugin CI scripts
@@ -638,14 +628,13 @@ jobs:
           path: pr-review-plugin
           sparse-checkout: |
             plugins/pr-review
-            .nvmrc
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: pr-review-plugin/.nvmrc
+          node-version: 24
 
       - name: Download the result
         if: needs.review.outputs.result-id != ''

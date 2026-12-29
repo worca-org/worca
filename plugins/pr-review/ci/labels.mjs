@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { githubClient, GithubError } from './threads.mjs';
 import { permissionOf } from './fix-decide.mjs';
-import { criteriaDirOf, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
+import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
 import { matchesAny } from '../gate/glob.mjs';
 import { validateCriteria, DEFAULTS_DIR } from '../gate/criteria.mjs';
 import { parsePoints } from '../gate/earlier.mjs';
@@ -285,8 +285,6 @@ const sameLabels = (a, b) => a.length === b.length && a.every((n) => has(b, n));
 
 async function eventMode({ env, fetch, say }) {
   const { repo, api, roleOf, label } = toolsOf({ fetch, env });
-  const dir = criteriaDirOf(env);
-  if (!dir.ok) { summaryWriter(env, say)(`::error::PR review labels: ${dir.error}`); return 1; }
   let event;
   try { event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')); } catch { say('::error::PR review labels: the event could not be read'); return 1; }
   const pr = event?.pull_request;
@@ -294,8 +292,8 @@ async function eventMode({ env, fetch, say }) {
   if (!pr || !ACTIONS.includes(action)) return say('PR review labels: nothing to do (other action)'), 0;
   if (action === 'labeled' && lower(event.label?.name) !== lower(label)) return say('PR review labels: nothing to do (other label)'), 0;
   if (pr.head?.repo?.full_name !== repo || pr.draft) return say('PR review labels: nothing to do (a fork or a draft)'), 0;
-  const loaded = await readConfig(api, repo, String(pr.base?.ref ?? ''), dir.dir);
-  if (loaded.kind === 'none') return say(`PR review labels: no ${labelsPathOf(dir.dir)}, nothing labelled`), 0;
+  const loaded = await readConfig(api, repo, String(pr.base?.ref ?? ''), DEFAULT_CRITERIA_DIR);
+  if (loaded.kind === 'none') return say(`PR review labels: no ${labelsPathOf(DEFAULT_CRITERIA_DIR)}, nothing labelled`), 0;
   if (loaded.kind === 'bad') {
     summaryWriter(env, say)(`::error::PR review labels: ${loaded.error}`);
     return 1;
@@ -405,10 +403,8 @@ async function reviewMode({ argv, env, fetch, now, sleep, say }) {
   if (!ok) { say('PR review labels: an argument is missing or not valid'); return 2; }
   const { repo, api, roleOf, label } = toolsOf({ fetch, env });
   const write = summaryWriter(env, say);
-  const dir = criteriaDirOf(env);
-  if (!dir.ok) { write(`::error::PR review labels: ${dir.error}`); return 1; }
-  const loaded = await readConfig(api, repo, values['base-ref'], dir.dir);
-  if (loaded.kind === 'none') return say(`PR review labels: no ${labelsPathOf(dir.dir)}, nothing labelled`), 0;
+  const loaded = await readConfig(api, repo, values['base-ref'], DEFAULT_CRITERIA_DIR);
+  if (loaded.kind === 'none') return say(`PR review labels: no ${labelsPathOf(DEFAULT_CRITERIA_DIR)}, nothing labelled`), 0;
   if (loaded.kind === 'bad') { write(`::error::PR review labels: ${loaded.error}`); return 1; }
   const { config } = loaded;
   const pr = await api.pullRequest({ repo, number });
@@ -437,7 +433,7 @@ async function reviewMode({ argv, env, fetch, now, sleep, say }) {
       api.runJobs({ repo, runId: env.GITHUB_RUN_ID }),
     ]);
     const approvalPaths = config.ready?.approval?.paths;
-    const sensitive = approvalPaths === 'sensitive' ? await sensitiveGlobs({ api, repo, ref: values['base-ref'], dir: dir.dir }) : Array.isArray(approvalPaths) ? approvalPaths : [];
+    const sensitive = approvalPaths === 'sensitive' ? await sensitiveGlobs({ api, repo, ref: values['base-ref'], dir: DEFAULT_CRITERIA_DIR }) : Array.isArray(approvalPaths) ? approvalPaths : [];
     facts = (p, r) => reviewFacts({ api, repo, roleOf, config, pr: p, reviews: r, result, env, jobIds: jobs.items, files, sensitive });
     let seen = { pr, reviews };
     let mergeable = await readMergeable({ api, repo, number, first: pr.mergeable ?? null, sleep });
