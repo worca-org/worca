@@ -11,6 +11,11 @@
 - A Claude model newer than every add-on family in its line (same name and major version, such as `claude-opus-5-6`) takes that line's newest model notes (`opus-5-5`); the execution manifest marks the add-on `inherited`. Gaps, new major versions and other vendors' ids still get none.
 - A resumed step whose model was changed to another family sends no saved model notes, and a refusal whose result text is empty keeps the decline text from the model's reply. Copilot `-fast` models get no intent effort (documented).
 
+### Hosted instances stay up for automation work that is about to start
+
+- The heartbeat no longer says `suspendable: true` while an automation has work due soon: an issue in its quiet time, a queued event that can start, a finished run whose result is not posted yet, or a comment to post again. Before, a platform that stops idle instances could stop one in that gap, and the issue waited until something else started the instance.
+- An event that waits for its rule's daily run limit is reported in `nextScheduledAt` (the next UTC midnight), so the instance can sleep until then.
+
 ### Promo video: brand input, a prerequisites check, and the product's own mascot
 
 - **Brand.** The setup form asks for the brand: creative freedom (the new brand step offers a few directions to pick from) or your brand guide or reference (a file, a link or a video, copied into the run first). The brand step writes `promo/brand.md`, which the script, capture, mascot and scenes steps follow, and lists the elements the film may use beyond the product's own screens, captions and cards. It runs locked down: Read, Write and Glob only, no shell, no web, no MCP, no secret files, and writes only its own file.

@@ -2,7 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
 import { hasSqliteTable } from './sqlite.mjs';
 import { parseEnvFlags } from '../shared/flags/resolve.mjs';
-import { LIVE_SET } from '../shared/run-status.mjs';
+import { ENDED, LIVE_SET, sqlStatuses } from '../shared/run-status.mjs';
 import { fmtUsd } from '../shared/format.mjs';
 import { WATCH_MARKER } from './pr-watch.mjs';
 import { outerBraces } from './protocol.mjs';
@@ -466,6 +466,34 @@ export function queuedForRule(ruleId) {
 export function liveRunsInProject(projectKey) {
   return getDb().prepare("SELECT COUNT(*) AS n FROM automation_events WHERE project_key = ? AND status IN ('starting','running')")
     .get(projectKey).n;
+}
+
+const PENDING_WINDOW_MS = 3_600_000;
+const utcDayStart = (ms) => Math.floor(ms / 86_400_000) * 86_400_000;
+export function pendingWork({ now = Date.now() } = {}) {
+  const db = getDb();
+  const recent = nowIso(now - PENDING_WINDOW_MS);
+  const count = (where, ...args) => db.prepare(`SELECT COUNT(*) AS n FROM automation_events e WHERE ${where}`).get(...args).n;
+  const ruleOn = 'e.rule_id IN (SELECT id FROM automation_rules WHERE enabled = 1)';
+  let busy = count(`e.status = 'debouncing' AND e.due_at > ? AND ${ruleOn}`, recent)
+    + count("e.follow_up = 1 AND e.status IN ('done','failed','skipped') AND e.updated_at > ?", recent)
+    + count(`e.status = 'skipped' AND e.reason IN ('question','needs-info') AND e.posted = 0 AND e.action = 'propose'
+        AND e.comment_stopped IS NULL AND COALESCE(e.comment_retry_at, e.updated_at) > ? AND ${ruleOn}`, recent)
+    + count("e.status IN ('starting','running') AND e.pipeline_id IS NULL AND e.updated_at > ?", recent)
+    + count(`e.status IN ('starting','running') AND EXISTS (SELECT 1 FROM pipelines p WHERE p.id = e.pipeline_id
+        AND p.status IN (${sqlStatuses([...ENDED, 'failed', 'interrupted'])}) AND COALESCE(p.updated_at, p.started_at) > ?)`, recent);
+  let nextAt = null;
+  const today = utcDayStart(now);
+  const queued = db.prepare(`SELECT e.rule_id, COUNT(*) AS n FROM automation_events e WHERE e.status = 'queued' AND ${ruleOn} GROUP BY e.rule_id`).all();
+  for (const q of queued) {
+    const rule = getRule(q.rule_id);
+    const cap = limitDecision(rule, { startedToday: runsStartedSince(rule.id, today), liveInProject: liveRunsInProject(rule.projectKey) });
+    if (cap?.reason === 'daily-cap') { nextAt = Math.floor((today + 86_400_000) / 1000); continue; }
+    if (cap) continue;
+    const changedAt = db.prepare('SELECT MAX(updated_at) AS at FROM automation_events WHERE project_key = ?').get(rule.projectKey).at;
+    if (Math.max(Date.parse(changedAt) || 0, today) > now - PENDING_WINDOW_MS) busy += q.n;
+  }
+  return { busy, nextAt };
 }
 
 export function getCursor(projectKey, stream) {

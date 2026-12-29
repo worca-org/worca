@@ -236,6 +236,10 @@ Restarts and missed polls start nothing twice: the waiting time, the newest acti
 owed follow-up are stored with the item, a comment no newer than that activity is ignored (so a webhook and a poll
 that both see it change nothing), and every start claims its row on the exact due time it read.
 
+A hosting platform that stops idle instances sees this waiting work in the
+[heartbeat](remote-access.md#heartbeat-to-a-control-plane-optional), so an issue in its quiet time is not left until
+someone opens the instance.
+
 ## Workspaces
 
 A workspace page has its own **Automations** tab with the same switches and rules. It watches the repository of every
