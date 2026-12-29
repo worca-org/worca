@@ -32,8 +32,7 @@ export function readScopeHolds(tool) {
   return SCOPE_READ_TOOLS.includes(name) || SCOPE_OTHER_TOOLS.includes(name);
 }
 
-// Why: Claude Code opens a file named @path in a prompt before any tool call, so no hook sees that read. The @ is
-// replaced, not followed by a mark: a mark becomes part of the path, and a file can have that name.
+// Why: Claude Code opens a file named @path in a prompt before any hook; a mark added after the @ would be part of the path.
 export const literalMentions = (prompt) => String(prompt ?? '').replace(/(?<![\x21-\x7e\p{L}\p{N}])@/gu, '\uff20');
 
 export function readScopeOver(dirs) {
