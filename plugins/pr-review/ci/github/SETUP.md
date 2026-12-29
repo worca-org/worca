@@ -13,6 +13,7 @@ GitHub never gets a label from the plugin.
 
 Commit the workflow files to the default branch; the reply signal file
 (pr-review-reply-signal.yml) must also be on every base branch you want answers on.
+If your CI workflow is not named CI, put its name in pr-review-labels.yml.
 
 To check the setup, run this with the GitHub CLI signed in:
   node ~/.worca-cc/plugins/pr-review/current/ci/setup-check.mjs --repo OWNER/NAME

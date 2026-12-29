@@ -3,6 +3,7 @@
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { labelResultOf } from './labels.mjs';
 import { githubClient, GithubError } from './threads.mjs';
 import { parsePoints, readEarlierFile, isUnread, unreadFrom } from '../gate/earlier.mjs';
 import { pointOf } from '../reply/thread.mjs';
@@ -40,14 +41,14 @@ export function readPointsFile(dir, head) {
   } catch { return { ok: false, error: 'points.json could not be read' }; }
 }
 
-export function stateOf({ number, head, base, mode, inRow, total, points, unread, held, reasons = [], earlier = [], login }) {
+export function stateOf({ number, head, base, mode, inRow, total, points, unread, held, reasons = [], earlier = [], login, label }) {
   const known = new Set((points?.points ?? []).map((p) => p.id));
   const carried = earlier.filter((p) => held || !known.has(p.id)).map(({ answers, ...p }) => ({ ...p, why: '' }));
   const own = held ? [] : points?.points ?? [];
   const list = points || carried.length ? { version: 1, from: points?.from ?? null, head, points: [...carried, ...own].slice(0, 100) } : null;
   return {
     version: 2, number, head, base: base || null, mode, inRow, total, points: list,
-    unread: unread ?? unreadFrom([]), nextFull: held || !points || !unread || reasons.includes('challenge'), ...(login ? { login } : {}),
+    unread: unread ?? unreadFrom([]), nextFull: held || !points || !unread || reasons.includes('challenge'), ...(login ? { login } : {}), ...(label && !label.bad ? { label } : {}),
   };
 }
 
@@ -128,6 +129,7 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
   const stateOut = arg(argv, '--state-out');
   const already = arg(argv, '--already') === 'true';
   const baseRef = arg(argv, '--base-ref');
+  const event = arg(argv, '--event');
   const earlierDir = arg(argv, '--earlier');
   if (!app || !result || !stateOut || !key || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(repo)) || !Number.isSafeInteger(number) || number < 1
     || !/^[0-9a-f]{40}$/.test(String(head)) || !LOGIN.test(String(login)) || !['full', 'recheck'].includes(mode)
@@ -150,7 +152,7 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
   const { reasons, unread } = checkedOf(result);
   const held = reasons.includes('held');
   mkdirSync(stateOut, { recursive: true });
-  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, base: baseRef, mode, inRow, total, points, unread, held, reasons, earlier, login })));
+  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, base: baseRef, mode, inRow, total, points, unread, held, reasons, earlier, login, label: event ? labelResultOf(result, event) : null })));
   if (held) say('PR review: the review was held, so the next push gets a full review');
   else if (!points) say('PR review: the result holds no points file, so earlier threads keep their state');
 

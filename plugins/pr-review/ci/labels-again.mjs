@@ -1,0 +1,41 @@
+// Usage: node labels-again.mjs, with the event in the environment
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { createApi } from './budget.mjs';
+import { setState, toolsOf } from './labels.mjs';
+import { openPulls } from './reply-decide.mjs';
+import { findState } from './review-decide.mjs';
+
+const one = (v) => String(v ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300);
+
+export async function main(env, { fetch = globalThis.fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const say = (s) => process.stdout.write(`${s}\n`);
+  try {
+    const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+    const tools = toolsOf({ fetch, env });
+    const { repo, api } = tools;
+    const artifacts = createApi({ fetch, base: env.GITHUB_API_URL || 'https://api.github.com', token: env.GH_TOKEN, now });
+    const pulls = event.pull_request ? [await api.pullRequest({ repo, number: event.pull_request.number })] : await openPulls({ client: api, event, repo });
+    if (!pulls.length) say('PR review labels: no open pull request of this repository was found');
+    let code = 0;
+    for (const pr of pulls) {
+      const state = await findState({ api: artifacts, repo, number: pr.number, nowMs: now() });
+      if (!state?.label || state.head !== pr.head?.sha || state.base !== pr.base?.ref) {
+        say(`PR review labels: #${pr.number} has no stored result for this head and this base branch, nothing changed`);
+        continue;
+      }
+      code = Math.max(code, await setState({
+        tools, env, now, sleep, say, number: pr.number, head: state.head, baseRef: state.base, author: String(pr.user?.login ?? ''),
+        own: state.login, waits: false, resultOf: () => state.label,
+      }));
+    }
+    return code;
+  } catch (e) {
+    say(`::error::PR review labels: ${one(e?.message ?? e)}`);
+    return 1;
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  main(process.env).then((c) => process.exit(c));
+}

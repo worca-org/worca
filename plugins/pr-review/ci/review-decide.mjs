@@ -8,7 +8,7 @@ import { pointOf } from '../reply/thread.mjs';
 import { githubClient } from './threads.mjs';
 import { permissionOf } from './fix-decide.mjs';
 import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
-import { setOf, needsRole, quietOf, quietFacts } from './labels.mjs';
+import { setOf, needsRole, quietOf, quietFacts, isLabelResult } from './labels.mjs';
 
 export const STATE_PREFIX = 'pr-review-state-';
 export const MAX_STATE_BYTES = 2 * 1024 * 1024;
@@ -73,8 +73,9 @@ export function parseState(text) {
   try { s = JSON.parse(raw); } catch { return { ok: false, error: 'state.json is not valid JSON' }; }
   const fail = (error) => ({ ok: false, error });
   if (!s || typeof s !== 'object' || Array.isArray(s)) return fail('state.json is not a JSON object');
-  const keys = Object.keys(s).filter((k) => k !== 'login');
+  const keys = Object.keys(s).filter((k) => k !== 'login' && k !== 'label');
   if ('login' in s && !(typeof s.login === 'string' && LOGIN.test(s.login))) return fail('state.json: "login" is not a login');
+  if ('label' in s && !isLabelResult(s.label)) return fail('state.json: "label" is not what the state label needs');
   if (s.version !== 1 && s.version !== 2) return fail('state.json: "version" must be 1 or 2');
   const wanted = s.version === 1 ? OLD_STATE_KEYS : STATE_KEYS;
   if (keys.length !== wanted.length || !wanted.every((k) => k in s)) return fail(`state.json: the keys are not ${wanted.join(', ')}`);

@@ -822,7 +822,7 @@ Nothing has to run: when a person replies in a thread that the reviewer started,
 
 Who gets an answer: a thread is answered when the reviewer (the app, or `github-actions`) started it with a review point, it is not resolved, and the newest comment of a person with write access to the repository (the `permission` field: admin or write) is not named by a reply of the reviewer. Comments of others are left out of what the model reads. A chosen thread that could not be answered gets one sentence saying so, which counts toward the 10 a day; the Answer job fails when no thread was answered.
 
-Two workflow files do it. `pr-review-reply-signal.yml` runs on every new review comment and does nothing but wake the other (it skips a comment written by a bot): GitHub takes a `pull_request_review_comment` workflow from the pull request itself, so it cannot be trusted. `pr-review-reply.yml` runs on the default branch (a `workflow_run` of the signal) and reads the pull request, its threads and the permissions from GitHub, never from the signal run. It has three jobs: Decide picks the threads, Answer runs the reply workflow in the image, Post writes the replies.
+Two workflow files do it. `pr-review-reply-signal.yml` runs on every new review comment and does nothing but wake the other (it skips a comment written by a bot; it also wakes the [state labels](#state-labels) after an approval): GitHub takes a `pull_request_review_comment` workflow from the pull request itself, so it cannot be trusted. `pr-review-reply.yml` runs on the default branch (a `workflow_run` of the signal) and reads the pull request, its threads and the permissions from GitHub, never from the signal run. It has three jobs: Decide picks the threads, Answer runs the reply workflow in the image, Post writes the replies.
 
 A reply that says `fixed` or `withdrawn` also collapses the first comment of the thread as resolved or outdated, only when the pull request head is still the one that was read. Threads are never resolved, and a comment of anyone else is never edited or collapsed.
 
@@ -901,16 +901,29 @@ and nothing else changes. A file that cannot be used is named in the run (`::err
 | review posted, a critical or major point is open, the reviewer requests changes, or GitHub says there is a conflict | `changes` |
 | review posted, nothing blocking, every condition holds | `ready` |
 | review posted, nothing blocking, a condition is missing | `waiting` |
+| a review is approved, asks for changes or is dismissed; the workflow `CI` ends; the base branch goes back to the one that was reviewed | worked out again from the stored result, see below |
 | merged or closed | `done`, only when a state label of the sets is on the pull request |
 
-One state label at a time: setting one takes off the others of all sets; every other label stays as it is. A review that was not posted (superseded, paused, over budget, broken, already there from another run) changes no label. Nothing here merges. Once a review was asked for (always, with `from: opened`), a label set by hand stays until the next push, review or close, and a hand-set `ready` goes off when the head was not reviewed. The labels are read again right before they are written, so a label added or a close during a wait is respected: when they changed, the plan is made again, up to 3 times, and if they still keep changing only the ready labels come off (when the event drops ready). Label names are compared without regard to case, and a label is removed by the spelling the pull request has. After the wait and again right before ready is written, the review job reads the pull request, its reviews and the conflict state again; a missing condition then gives `waiting`, and a draft or closed pull request gets nothing, no label and no check. A draft is never touched, not even on a push or a close, so a draft that had `ready` keeps it.
+One state label at a time: setting one takes off the others of all sets; every other label stays as it is. A review that was not posted (superseded, paused, over budget, broken, already there from another run) changes no label. Nothing here merges. Once a review was asked for (always, with `from: opened`), a label set by hand stays until the next push, review (a person's too), end of `CI` or close, and a hand-set `ready` goes off when the head was not reviewed. The labels are read again right before they are written, so a label added or a close during a wait is respected: when they changed, the plan is made again, up to 3 times, and if they still keep changing only the ready labels come off (when the event drops ready). Label names are compared without regard to case, and a label is removed by the spelling the pull request has. After the wait and again right before ready is written, the review job reads the pull request, its reviews and the conflict state again; a missing condition then gives `waiting`, and a draft or closed pull request gets nothing, no label and no check. A draft is never touched, not even on a push or a close, so a draft that had `ready` keeps it.
+
+**Working it out again.** The Post job stores what the label needs with the review state (45 days): the score, what blocks, and
+whether everything was checked. The job "State label again" in `pr-review-labels.yml` reads it when one of the events above
+wakes it, and puts it together with the approvals, checks and conflict state of now, by the same rules. It starts no model, needs no
+key and costs nothing. It does so only when the stored result is for the head and the base branch of now, and, for `from: asked`,
+only when a review was asked for. It does not wait: while `CI` runs, the label is `waiting`, and the end of `CI` wakes it again.
+So `ready` also goes when a rerun of `CI` fails or an approval is dismissed.
+
+A `pull_request_review` workflow is taken from the pull request, so `pr-review-reply-signal.yml` only wakes this job, as it does for
+the replies. The job runs from the default branch and reads everything from GitHub. `CI` is the name of the workflow in `workflow_run: workflows:`
+of `pr-review-labels.yml`: put the names of your own there. A check from another workflow or app that ends after
+those is seen at the next of these events.
 
 **Conditions for ready,** all on the reviewed head, read after the review is posted:
 - the score is at least `score` (no score: does not hold);
 - no critical or major point is open, and `checked.json` says fully checked with no browser check failed as new;
 - nobody else's latest review requests changes (the reviewer's own earlier request does not count);
 - GitHub says there is no conflict (unknown: asked again a few times, then it does not hold);
-- every check run (the newest of each app and name) and commit status on the head is finished and is success, neutral or skipped, leaving out the runs of this plugin's own workflows (`pr-review.yml`, `pr-review-labels.yml`, `pr-review-reply.yml`, `pr-review-fix.yml`) except the names in `checks`, no check suite waits for approval (`action_required`), and each name in `checks` is there and succeeded;
+- every check run (the newest of each app and name) and commit status on the head is finished and is success, neutral or skipped, leaving out the runs of this plugin's own workflows (`pr-review.yml`, `pr-review-labels.yml`, `pr-review-reply-signal.yml`, `pr-review-reply.yml`, `pr-review-fix.yml`) except the names in `checks`, no check suite waits for approval (`action_required`), and each name in `checks` is there and succeeded;
 - when a changed file (a renamed file counts under both its names) is under `approval.paths`, somebody with one of the `approval.roles` or `approval.logins`, not the author, has approved this head as their latest review.
 
 Left out of the checks: the jobs of this workflow run, the check "PR review" and the check "PR review state". When only unfinished checks are missing, the job waits up to `waitMinutes`, asking every 30 seconds. More than 1000 check runs, changed files or reviews: does not hold.
@@ -919,9 +932,9 @@ Left out of the checks: the jobs of this workflow run, the check "PR review" and
 
 **The check "PR review state"** is on the head, written by the workflow's own token: the title is "Ready", "Reviewed, not ready to merge yet", "Reviewed, conflict to fix" or "Changes requested". The summary names the commit, the time (UTC), each condition that is missing in plain words, and each label that the repository does not have. It is `success` for ready and `neutral` otherwise, so it never blocks a merge.
 
-**Permissions.** The job "State label" in `pr-review.yml` has `contents: read`, `pull-requests: write`, `checks: write`, `statuses: read` and `actions: read`, and no secret. The workflow `pr-review-labels.yml` has `pull-requests: write` and `contents: read`, checks out only the plugin scripts at the pinned ref and never the pull request's code. Both run on GitHub only, and pull requests from forks and drafts get no label.
+**Permissions.** The job "State label" in `pr-review.yml` has `contents: read`, `pull-requests: write`, `checks: write`, `statuses: read` and `actions: read`, and no secret. The workflow `pr-review-labels.yml` has `pull-requests: write` and `contents: read` (its job "State label again" the same permissions as "State label"), checks out only the plugin scripts at the pinned ref and never the pull request's code. Both run on GitHub only, and pull requests from forks and drafts get no label.
 
-**Limits.** A label that does not exist in the repository is never created: it is skipped and named in the check. Labels that are not state labels are never touched. A check that turns red after `ready` was set does not take it off. Do not give a state label the name of the review label.
+**Limits.** A label that does not exist in the repository is never created: it is skipped and named in the check. Labels that are not state labels are never touched. A check of another workflow than `CI` that turns red after `ready` was set does not take it off at once. Do not give a state label the name of the review label.
 
 ## Browser checks (CI)
 

@@ -575,6 +575,7 @@ jobs:
           GITHUB_API_URL: ${{ github.api_url }}
           GITHUB_GRAPHQL_URL: ${{ github.graphql_url }}
           ALREADY: ${{ steps.post.outputs.already }}
+          EVENT: ${{ steps.post.outputs.event }}
         run: |
           mkdir -p "$RUNNER_TEMP/result" "$RUNNER_TEMP/pr-review-state" "$RUNNER_TEMP/pr-review-decide/earlier"
           docker run --rm --user "$(id -u):$(id -g)" \
@@ -585,11 +586,11 @@ jobs:
             -v "$GITHUB_STEP_SUMMARY:/work/summary.md" \
             -e GITHUB_STEP_SUMMARY=/work/summary.md \
             -e GH_TOKEN -e GITHUB_API_URL -e GITHUB_GRAPHQL_URL -e HOME=/tmp/home -e WORCA_HOME=/tmp/home \
-            -e REPO -e HEAD_SHA -e BASE_REF -e NUMBER -e MODE -e JUDGE -e IN_ROW -e TOTAL -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID -e ALREADY \
+            -e REPO -e HEAD_SHA -e BASE_REF -e NUMBER -e MODE -e JUDGE -e IN_ROW -e TOTAL -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID -e ALREADY -e EVENT \
             "$PR_REVIEW_IMAGE" sh -c '
               earlier=""
               if [ "$MODE" = recheck ] || [ "$JUDGE" = true ]; then earlier="--earlier /work/earlier"; fi
-              node /plugin/ci/recheck-post.mjs --worca-app "$(npm root -g)/@worca/app" --result /work/result --repo "$REPO" --number "$NUMBER" --head "$HEAD_SHA" --login "$PR_REVIEW_LOGIN" --key "$GITHUB_RUN_ID" --mode "$MODE" --in-row "$IN_ROW" --total "$TOTAL" --state-out /work/state --base-ref "$BASE_REF" --already "$ALREADY" $earlier
+              node /plugin/ci/recheck-post.mjs --worca-app "$(npm root -g)/@worca/app" --result /work/result --repo "$REPO" --number "$NUMBER" --head "$HEAD_SHA" --login "$PR_REVIEW_LOGIN" --key "$GITHUB_RUN_ID" --mode "$MODE" --in-row "$IN_ROW" --total "$TOTAL" --state-out /work/state --base-ref "$BASE_REF" --already "$ALREADY" --event "$EVENT" $earlier
             '
 
       - name: Store the review state
