@@ -279,8 +279,8 @@ shows it on each step as "inherit (Deep thinking)".
   joins only when the changed files call for it. With `recheck.mode` set to `full`, every reviewer that a full review needs
   joins again.
 - A diff over 512,000 bytes goes on in further files, which the core reviewer reads in full: up to
-  about 330,000 tokens more. Raise the cost limit before you review a pull request of that size, and
-  `skip.maxChangedLines` (5,000 by default) if it has more changed lines.
+  about 330,000 tokens more. A very large pull request can go over a low cost limit; the review then stops and posts
+  nothing. Above 5,000 changed lines (`skip.maxChangedLines`) a pull request is skipped.
 - `PR_REVIEW_COST_LIMIT_USD` limits one review. `PR_REVIEW_MONTHLY_BUDGET_USD` limits all reviews of a month. A budget
   turned on in the middle of a month counts the earlier reviews of that month at the cost limit.
 - When the budget is reached, raise it and add the label again. The review does not restart on its own.
