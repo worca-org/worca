@@ -230,7 +230,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const readNow = Object.values(scan.reviewers).some((r) => r.needed);
   const before = recheck ? recheck.earlier.unread : unreadFrom([]);
   const unreadNow = recheck ? recheck.prPaths.filter((p) => !(readNow && recheck.only.has(p))) : [];
-  const known = new Set(before.paths.map((p) => (recheck.prPaths.includes(p) ? p : recheck.movedTo.get(p) ?? p)));
+  const known = new Set(before.paths.map((p) => recheck.movedTo.get(p) ?? p));
   const still = unreadNow.filter((p) => known.has(p));
   const more = Math.min(before.more, unreadNow.length - still.length);
   if (still.length + more > 0) scan.unreadBefore = { paths: still, more };

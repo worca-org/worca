@@ -119,7 +119,7 @@ The verdict JSON has this shape:
 
 ## For each earlier point
 
-Read the whole new head, not only the diff. The diff shows only what changed since the earlier review, and a fix can live anywhere.
+Read the whole new head, not only the diff. In a recheck the diff shows only what changed since the earlier review, and a fix can live anywhere.
 
 1. Open the code at the point's place now.
 2. Find where it moved to: search with `Grep` for the names it uses.

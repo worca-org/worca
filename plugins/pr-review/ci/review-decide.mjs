@@ -1,4 +1,4 @@
-// Usage: node review-decide.mjs, with the event and the settings in the environment (see main). Exit: 0 decided (go may be false), 1 a bad setting, an unreadable GitHub answer, a stored state that was not found among 30 foreign artifacts, or a head, base branch name or author that cannot be used.
+// Usage: node review-decide.mjs, with the event and the settings in the environment (see main). Exit: 0 decided (go may be false), 1 a bad setting, an unreadable GitHub answer, a stored state that was not found among 30 foreign artifacts (a label start goes on without it), or a head, base branch name or author that cannot be used.
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';

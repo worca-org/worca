@@ -299,7 +299,12 @@ async function eventMode({ env, fetch, say }) {
   const oldReady = old.kind === 'ok' ? stateNames(old.config).ready : new Set();
   const loaded = await readConfig(api, repo, String(pr.base?.ref ?? ''), DEFAULT_CRITERIA_DIR);
   if (loaded.kind !== 'ok' && oldReady.size) {
-    const off = ((await api.pullRequest({ repo, number: pr.number })).labels ?? []).map((l) => l.name).filter((n) => oldReady.has(lower(n)));
+    const live = await api.pullRequest({ repo, number: pr.number });
+    const current = (live.labels ?? []).map((l) => l.name);
+    const author = String(live.user?.login ?? '');
+    const set = setOf(old.config, { author, role: needsRole(old.config, author) ? await roleOf(author) : '' });
+    const asked = set?.from !== 'asked' || has(current, label) || (await api.issueEvents({ repo, number: pr.number })).items.some((e) => e.event === 'labeled' && lower(e.label) === lower(label));
+    const off = asked ? current.filter((n) => oldReady.has(lower(n))) : [];
     await writeLabels({ api, repo, number: pr.number, change: { add: null, remove: off }, dropped: [] });
     if (off.length) summaryWriter(env, say)(`PR review labels: edited: took off ${off.map((n) => one(n)).join(', ')}`);
   }
@@ -357,7 +362,7 @@ async function eventMode({ env, fetch, say }) {
       return 0;
     }
     if (replans >= REPLANS) {
-      const ready = plan.dropReady ? latest.filter((n) => stateNames(config).ready.has(lower(n))) : [];
+      const ready = plan.dropReady ? latest.filter((n) => stateNames(config).ready.has(lower(n)) || oldReady.has(lower(n))) : [];
       if (ready.length === 0) return say(`PR review labels: ${action}: the labels kept changing, nothing changed`), 0;
       await writeLabels({ api, repo, number: pr.number, change: { add: null, remove: ready, missing: [] }, dropped: [] });
       summaryWriter(env, say)(`PR review labels: ${action}: the labels kept changing; took off ${ready.map((n) => one(n)).join(', ')}`);
