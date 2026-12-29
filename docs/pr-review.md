@@ -829,19 +829,19 @@ and nothing else changes. A file that cannot be used is named in the run (`::err
 
 **The file.** `version` (1), `sets` (1 to 5), and optionally `ready` and `quietAfter`.
 - A set has an `id`, who it is for (`roles` and/or `logins`, or `others: true` for everybody else, which must be the last
-  set), `from` (`opened`: label every new pull request; `asked`: only after the review label was set) and `labels`, the
+  set), `from` (`opened`: label every new pull request; `asked`: only after the review label was set; until then no label is added or taken off, also not `ready`) and `labels`, the
   name for each state (`waiting`, `changes`, `ready`, `done`). A state with no name is simply not set. A name may mean only one state.
 - `ready` gives the conditions for the ready label: `score`, `waitMinutes` (the wait for unfinished checks, up to 60),
   `checks` (names that must be there and succeed) and `approval` (`paths`: `"sensitive"` or globs, with the `roles` and/or `logins` whose approval of the latest commit is needed).
-- `quietAfter` (`roles` and/or `logins`): for the `others` set, a review is left to a maintainer who has already reviewed or commented. Setting the review label again asks for a review, unless another maintainer is already on it. The reviewer then posts nothing and the check "PR review" says "Left to a maintainer"; labels are left alone, except that "ready" still goes off after a push. In the review job the same rule applies at the end: when the person commented meanwhile, no label is changed and no "PR review state" check is written, and the log names the login.
+- `quietAfter` (`roles` and/or `logins`): for the `others` set, a review is left to a maintainer who has already reviewed or commented. Setting the review label again asks for a review, unless another maintainer is already on it. The reviewer then posts nothing and the check "PR review" says "Left to a maintainer"; labels are left alone, except that "ready" still goes off after a push and a merged or closed pull request still gets `done`. In the review job the same rule applies at the end: when the person commented meanwhile, no label is changed and no "PR review state" check is written, and the log names the login.
 
 **When labels change.**
 
 | What happens | Label |
 |---|---|
 | opened, reopened, ready for review; the review label is set | `waiting` (for `from: asked` only once a review was asked for) |
-| new commits | the `ready` label goes at once, whether or not a review starts; `waiting` as above |
-| any event but close, on a head this reviewer has not reviewed (no review of its own with the Worca stamp on that commit) | the `ready` label goes |
+| new commits | the `ready` label goes at once, whether or not a review starts (for `from: asked` only once a review was asked for); `waiting` as above |
+| any event but close, on a head this reviewer has not reviewed (no review of its own with the Worca stamp on that commit) | the `ready` label goes (for `from: asked` only once a review was asked for) |
 | review posted, a critical or major point is open, the reviewer requests changes, or GitHub says there is a conflict | `changes` |
 | review posted, nothing blocking, every condition holds | `ready` |
 | review posted, nothing blocking, a condition is missing | `waiting` |

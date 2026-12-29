@@ -3,7 +3,7 @@
   "sets": [
     { "id": "ordinary", "roles": ["admin"], "from": "asked",
       "labels": { "waiting": "needs-review", "changes": "needs-changes", "ready": "merge:ready", "done": "reviewed" } },
-    { "id": "community", "others": true, "from": "opened",
+    { "id": "community", "others": true, "from": "asked",
       "labels": { "waiting": "community-review", "changes": "community-changes", "ready": "merge:ready", "done": "community-reviewed" } }
   ],
   "ready": {

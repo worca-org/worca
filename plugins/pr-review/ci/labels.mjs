@@ -56,15 +56,14 @@ export function stateNames(config) {
 }
 
 export function eventPlan({ action, set, askedOnce, quiet, current, config, headReviewed }) {
+  if (set?.from === 'asked' && !askedOnce && action !== 'labeled') return { state: null, dropReady: false };
   const dropReady = action === 'synchronize' || (action !== 'closed' && !headReviewed);
-  if (!set || quiet) return { state: null, dropReady };
+  if (!set) return { state: null, dropReady };
   if (action === 'closed') {
     const names = stateNames(config).all;
     return { state: current.some((n) => names.has(lower(n))) ? 'done' : null, dropReady: false };
   }
-  if (action === 'labeled') return { state: 'waiting', dropReady };
-  const wanted = set.from === 'opened' || askedOnce;
-  return { state: wanted ? 'waiting' : null, dropReady };
+  return { state: quiet ? null : 'waiting', dropReady };
 }
 
 export function labelChange({ config, set, state, current, exists }) {
