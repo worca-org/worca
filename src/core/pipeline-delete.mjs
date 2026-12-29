@@ -43,7 +43,7 @@ export async function refreshFinalPrs(row, state) {
     if (members.length && (await anyPrHost())) {
       const known = readMemberPrStates(row.id);
       for (const m of members) {
-        const pr = await findPrForBranch({ projectDir: m.projectDir, head: m.feature, prUrl: known[m.memberKey]?.url || null });
+        const pr = await findPrForBranch({ projectDir: m.projectDir, head: m.feature, base: m.source || null, prUrl: known[m.memberKey]?.url || null });
         if (pr) persistMemberPrState(row.id, m.memberKey, pr);
       }
       return;
@@ -52,7 +52,7 @@ export async function refreshFinalPrs(row, state) {
   }
   const branch = liveFeature(state?.branch);
   if (branch && state?.projectDir && await anyPrHost()) {
-    const pr = await findPrForBranch({ projectDir: state.projectDir, head: branch, prUrl: row.pr_url || null });
+    const pr = await findPrForBranch({ projectDir: state.projectDir, head: branch, base: state.branch?.source || null, prUrl: row.pr_url || null });
     if (pr) persistPrState(row.id, pr);
   }
 }

@@ -1854,3 +1854,19 @@ Chips: Antigravity · Guardrails · Logs
 Pull requests (add each number when it opens):
 
 - Antigravity runs on managed machines
+
+## A run's PR follows its branch's upstream
+
+**A run whose branch was pushed under another name now shows its pull request.**
+
+Worca looked for a run's PR by the run's branch name, so a branch pushed with `git push origin HEAD:feat/x` and then
+set to track `origin/feat/x` showed no PR. It now follows the branch's upstream: the PR from `feat/x` on that remote's
+repository, not one from a same-named branch on someone else's fork. An upstream on a local branch, the remote's default
+branch, `dev`, `main`, `master` or the run's base is not trusted, so `git branch -u origin/dev` attaches no unrelated PRs.
+A branch that is itself on a remote under its own name is looked up by that name, not by its upstream.
+
+Chips: Runs · Pull requests
+
+Pull requests (add each number when it opens):
+
+- A run's PR follows its branch's upstream (#1962)
