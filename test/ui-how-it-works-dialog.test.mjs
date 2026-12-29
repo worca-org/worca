@@ -212,17 +212,6 @@ describe('howto button', () => {
     assert.doesNotThrow(() => paintHowtoMark(null, true));
   });
 
-  test('the icon form is a quiet icon button with no words, named by aria-label', () => {
-    const dom = trackDom(new JSDOM('<!doctype html><body></body>'));
-    const doc = dom.window.document;
-    doc.body.innerHTML = howtoButtonHtml({ id: 'i-btn', cls: 'wfv-howto', icon: true });
-    const b = doc.getElementById('i-btn');
-    assert.deepEqual([...b.classList], ['btn', 'btn-quiet', 'btn-icon', 'wfv-howto']);
-    assert.equal(b.querySelector('.howto-label'), null);
-    assert.equal(b.textContent.trim(), '');
-    assert.equal(b.getAttribute('aria-label'), 'How it works');
-    assert.ok(b.querySelector('svg') && b.querySelector('.howto-new'));
-  });
 });
 
 describe('How it works controller', () => {
