@@ -608,6 +608,8 @@ A newer triggering event cancels the older review of the same pull request. An e
 
 Pull requests from forks are not reviewed yet. The `PR review` check ends neutral and says why.
 
+**Public repositories.** GitHub starts a `pull_request_target` workflow in a public repository only when an Actions policy allows it. Add one under Settings, Actions, Policies: enforcement Active, workflow paths `.github/workflows/pr-review.yml` and `.github/workflows/pr-review-labels.yml`, allowed events `pull_request_target` and `workflow_run`. Do it before the files are on the default branch: without it both show a failed start on every pull request event, also while the variables below are empty.
+
 ### Settings
 
 Repository variables (the secrets are listed after them):
