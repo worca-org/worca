@@ -4,6 +4,7 @@ import { icon, setRunButton } from './icons.mjs';
 import { toggleMenu } from './workflows/menu.mjs';
 import { VIEW_PR_LABEL, VIEW_PRS_LABEL } from '../../src/shared/ship-words.mjs';
 import { fmtUsd } from '../../src/shared/format.mjs';
+import { DEFAULT_WORKFLOW_ID } from '../../src/shared/workflow-capabilities.mjs';
 
 export const AUTOMATIONS_EMPTY_RULES = 'No rules of your own yet. The switches above need none; add a rule for anything else.';
 export const AUTOMATIONS_EMPTY_EVENTS = 'Nothing yet. New issues and pull requests show here with what Worca did.';
@@ -22,15 +23,19 @@ const ACTION_WORDS = Object.freeze({ run: 'Run a workflow', triage: 'Run a workf
 const TRIAGE_WORDS = Object.freeze({ bug: 'bug', feature: 'feature request', question: 'question', unclear: 'unclear' });
 const STATUS = Object.freeze({
   skipped: ['Skipped', 'grey'], debouncing: ['Waiting for quiet', 'grey'], queued: ['Queued', 'grey'], starting: ['Starting', 'blue'], running: ['Running', 'blue'],
-  'awaiting-approval': ['Waiting for approval', 'amber'], done: ['Done', 'green'], failed: ['Failed', 'red'],
+  'awaiting-approval': ['Waiting for approval', 'amber'], paused: ['Paused', 'amber'], done: ['Done', 'green'], failed: ['Failed', 'red'],
 });
 const REASONS = Object.freeze({
   'untrusted-author': 'author is not a collaborator (add the trigger label to start it)', draft: 'a draft',
   filtered: 'labels do not match', missed: 'opened while Worca was off', closed: 'closed', 'daily-cap': 'daily limit reached · starts the next day',
+  'monthly-budget': 'monthly review budget reached · starts next month',
   concurrency: 'waiting for a free slot', 'rule-off': 'rule turned off', 'queue-full': 'too many waiting (100)', removed: 'removed from the queue',
   superseded: 'a newer push replaced it', 'label-stale': 'pushed after the trigger label (add it again to review the new push)',
+  'cost-cap': 'cost cap reached',
   question: 'a question · commented, no run', 'needs-info': 'unclear · asked for details, no run',
   comment: 'a comment asked for another round',
+  'already-posted': 'a review of this head was already there · not posted again', 'pr-unread': 'the pull request could not be read',
+  'pr-unread-stopped': 'the pull request could not be read 5 times · no review posted',
 });
 
 const isAzure = (repo) => /^dev\.azure\.com\//i.test(String(repo || ''));
@@ -38,7 +43,8 @@ const isAzure = (repo) => /^dev\.azure\.com\//i.test(String(repo || ''));
 export function ruleSummary(rule, workflowNames = {}) {
   const what = rule.action === 'run' ? `Run ${workflowNames[rule.workflowId] || rule.workflowId}`
     : rule.action === 'triage' ? `Run ${rule.workflowId ? workflowNames[rule.workflowId] || rule.workflowId : 'the triage workflow'} → one comment and labels`
-      : ACTION_WORDS[rule.action] || rule.action;
+      : rule.action === 'review' && rule.workflowId ? `Review the PR with ${workflowNames[rule.workflowId] || rule.workflowId}`
+        : ACTION_WORDS[rule.action] || rule.action;
   const f = rule.filter || {};
   const bits = [];
   if (f.labels?.length) bits.push(`labels ${f.labels.join(', ')}`);
@@ -53,21 +59,74 @@ export function ruleSummary(rule, workflowNames = {}) {
   const mapped = Object.entries(o.labelMap || {});
   if (mapped.length) bits.push(`labels ${mapped.slice(0, 4).map(([k, v]) => `${k} → “${v}”`).join(', ')}${mapped.length > 4 ? ` +${mapped.length - 4}` : ''}`);
   if (o.labelGroups?.length) bits.push(`one label per group ${o.labelGroups.map((g) => `“${g.trim()}…”`).join(', ')}`);
+  if (rule.action === 'review' && o.replyWorkflowId) bits.push(`answers review threads with ${workflowNames[o.replyWorkflowId] || o.replyWorkflowId}`);
   return { title: `${EVENT_WORDS[rule.event] || rule.event} → ${what}`, detail: bits.join(' · '), limits: limitsLine(rule.limits) };
 }
 
-function limitsRow(doc, limits, onEdit) {
+function limitsRow(doc, limits, onEdit, budget = null) {
   const row = h(doc, 'div', 'automations-limits');
-  row.append(h(doc, 'span', 'hint', `Limits: ${limitsLine(limits)}`));
+  row.append(h(doc, 'span', 'hint', `Limits: ${limitsLine(budget && limits ? { ...limits, monthlyBudgetUsd: undefined } : limits)}`));
   if (onEdit) row.append(button(doc, 'Edit limits', { size: 'sm', variant: 'quiet', onClick: onEdit }));
-  return row;
+  if (!budget) return row;
+  const wrap = h(doc, 'div', 'automations-budget');
+  if (budget.reached) wrap.append(h(doc, 'span', 'badge amber', isHeld(budget) ? 'Budget held' : 'Budget reached'), ' ');
+  wrap.append(h(doc, 'small', 'hint', budgetLine(budget)));
+  const both = h(doc, 'div');
+  both.append(row, wrap);
+  return both;
 }
 
 const AUTO_HANDLE_KEY = Object.freeze({ 'issue.opened:propose': 'propose', 'issue.opened:fix': 'fix', 'pr.opened:review': 'review' });
 export const autoHandleKey = (r) => AUTO_HANDLE_KEY[`${r.event}:${r.action}`] || null;
 export function limitsLine(l) {
   if (!l) return '';
-  return `Max ${l.dailyRuns} run${l.dailyRuns === 1 ? '' : 's'}/day · $${l.maxCostUsd} per run · ${l.maxConcurrent} at a time`;
+  return `Max ${l.dailyRuns} run${l.dailyRuns === 1 ? '' : 's'}/day · $${l.maxCostUsd} per run · ${l.maxConcurrent} at a time`
+    + (typeof l.monthlyBudgetUsd === 'number' ? ` · $${l.monthlyBudgetUsd} a month` : '');
+}
+const unknownSuffix = (b) => (b.unknown > 0 ? ` · cost not known for ${b.unknown} run${b.unknown === 1 ? '' : 's'}` : '');
+const resetsLine = (b) => {
+  const d = new Date(b.resetsAt);
+  return `starts ${d.getUTCDate()} ${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })} 00:00 UTC`;
+};
+const spentOf = (b) => `${fmtUsd(b.spentUsd, { round: 'fixed' })} of ${fmtUsd(b.limitUsd, { round: 'fixed' })}`;
+const isHeld = (b) => Boolean(b?.reached) && b.running > 0 && b.spentUsd - (b.heldUsd || 0) < b.limitUsd;
+const heldOf = (b) => `Monthly review budget held · ${fmtUsd(b.spentUsd - b.heldUsd, { round: 'fixed' })} spent · ${fmtUsd(b.heldUsd, { round: 'fixed' })} held for ${b.running} running ${b.running === 1 ? 'review' : 'reviews'} · limit ${fmtUsd(b.limitUsd, { round: 'fixed' })} · starts when a review ends`;
+export function budgetLine(b) {
+  if (!b) return '';
+  if (isHeld(b)) return `${heldOf(b)}${unknownSuffix(b)}`;
+  return b.reached ? `Monthly review budget reached · ${spentOf(b)} · ${resetsLine(b)}${unknownSuffix(b)}` : `This month ${spentOf(b)}${unknownSuffix(b)}`;
+}
+export const BUDGET_WAIT_TIP = 'It starts when the month changes (UTC) or the budget is raised.';
+export const budgetTip = (b) => (isHeld(b) ? 'It starts when a running review ends and its cost leaves room, or when the budget is raised.' : BUDGET_WAIT_TIP);
+export const BUDGET_ADD_FIELD = Object.freeze({ id: 'monthlyBudgetUsd', label: 'Monthly review budget (USD, for "review it")', placeholder: 'none',
+  hint: 'All reviews, re-reviews and replies of a calendar month (UTC). Empty: no budget.' });
+export const budgetEditField = (rule) => (rule.action === 'review' ? [{ id: 'monthlyBudgetUsd', label: 'Monthly review budget (USD)', value: String(rule.limits?.monthlyBudgetUsd ?? ''), placeholder: 'none',
+  hint: '0.1 to 100000, empty for none. Past it, new reviews and replies wait until the month changes (UTC) or the budget is raised.' }] : []);
+export const budgetLimits = (action, v, { keepEmpty = false } = {}) => (action !== 'review' || (!keepEmpty && !String(v.monthlyBudgetUsd ?? '').trim()) ? {} : { monthlyBudgetUsd: v.monthlyBudgetUsd });
+
+export function reviewOptions(v) {
+  const replies = v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : null;
+  return v.comments === 'yes' || replies ? { comments: true, ...replies } : {};
+}
+
+export function ruleGuardrailField(sets) {
+  if (!Array.isArray(sets) || !sets.some((s) => s.id === 'confined')) return null;
+  return { id: 'guardrailsId', label: 'Guardrail set (for "review it" with a workflow other than Default or a reply workflow)', value: 'confined',
+    options: sets.map((s) => ({ value: s.id, text: s.name || s.id })) };
+}
+
+export function replyWorkflowField(workflows) {
+  const answering = (Array.isArray(workflows) ? workflows : []).filter((w) => w.answersThreads === true);
+  if (!answering.length) return null;
+  return { id: 'replyWorkflowId', label: 'Answer review threads with (PR review rules that run again on comments)', value: 'none',
+    options: [{ value: 'none', text: 'None' }, ...answering.map((w) => ({ value: w.id, text: w.name }))] };
+}
+
+export function ruleGuardrailsId(values) {
+  const v = values || {};
+  const named = (v.workflowId && v.workflowId !== DEFAULT_WORKFLOW_ID)
+    || reviewOptions(v).replyWorkflowId;
+  return v.when === 'pr.opened:review' && v.guardrailsId && named ? v.guardrailsId : undefined;
 }
 
 const commentOwed = (e) => e.status === 'skipped' && (e.reason === 'question' || e.reason === 'needs-info') && e.posted === false;
@@ -85,19 +144,19 @@ function stoppedWords(e) {
   return `${host} refused it (HTTP ${code})`;
 }
 
-export function eventStatus(e) {
+export function eventStatus(e, budget = null) {
   if (commentOwed(e)) {
     const what = e.reason === 'question' ? 'a question' : 'unclear';
     if (e.commentStopped) return { word: 'Comment not posted', family: 'red', reason: `${what} · ${stoppedWords(e)}` };
     return { word: 'Comment pending', family: 'amber', reason: `${what} · the comment is not posted yet, Worca tries again later` };
   }
   const [word, family] = STATUS[e.status] || [e.status, 'grey'];
-  const reason = e.reason ? (REASONS[e.reason] || e.reason) : '';
+  const reason = e.reason === 'monthly-budget' && isHeld(budget) ? 'monthly review budget held by running reviews · starts when a review ends' : e.reason ? (REASONS[e.reason] || e.reason) : '';
   return { word, family, reason };
 }
 
-function eventRow(doc, e, cb, { projectName = null } = {}) {
-  const st = eventStatus(e);
+function eventRow(doc, e, cb, { projectName = null, budget = null } = {}) {
+  const st = eventStatus(e, budget);
   const row = h(doc, 'div', 'drow drow-stack automations-event');
   row.dataset.event = e.id;
   const top = h(doc, 'div', 'pl-head');
@@ -142,7 +201,11 @@ export function prControl(doc, e) {
   return b;
 }
 
-export function waitLine(e, now = Date.now()) {
+export function waitLine(e, now = Date.now(), budget = null) {
+  if (e.reason === 'monthly-budget') {
+    if (isHeld(budget)) return `Waiting · ${heldOf(budget)}`;
+    return `Waiting · Monthly review budget reached${budget ? ` · ${spentOf(budget)} · ${resetsLine(budget)}` : ''}`;
+  }
   if (e.reason === 'daily-cap') {
     const next = new Date(now); next.setUTCHours(24, 0, 0, 0);
     const h = Math.max(1, Math.round((next.getTime() - now) / 3_600_000));
@@ -152,7 +215,9 @@ export function waitLine(e, now = Date.now()) {
 }
 const DAILY_WAIT_TIP = 'It starts if the next day\'s limit allows; otherwise it waits another day.';
 
-function waitingSection(doc, queue = [], cb = {}, { names = null } = {}) {
+const budgetsOf = (data) => new Map((data.rules || []).filter((r) => r.budget).map((r) => [r.id, r.budget]));
+
+function waitingSection(doc, queue = [], cb = {}, { names = null, budgets = new Map() } = {}) {
   const sec = h(doc, 'div', 'automations-queue drows');
   sec.append(h(doc, 'h3', '', queue.length ? `Waiting (${queue.length})` : 'Waiting'));
   if (!queue.length) { sec.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_QUEUE)); return sec; }
@@ -165,8 +230,9 @@ function waitingSection(doc, queue = [], cb = {}, { names = null } = {}) {
     const link = h(doc, 'a', '', `${e.kind === 'pr' ? 'PR' : isAzure(e.repo) ? 'Work item' : 'Issue'} #${e.number}`);
     if (/^https:\/\/(github\.com|dev\.azure\.com)\//.test(String(e.url || ''))) { link.href = e.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; }
     top.append(link, ' ', h(doc, 'span', '', e.title || ''));
-    const line = h(doc, 'small', 'hint', [waitLine(e), ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || ''].filter(Boolean).join(' · '));
+    const line = h(doc, 'small', 'hint', [waitLine(e, Date.now(), budgets.get(e.ruleId)), ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || ''].filter(Boolean).join(' · '));
     if (e.reason === 'daily-cap') line.title = DAILY_WAIT_TIP;
+    if (e.reason === 'monthly-budget') line.title = budgetTip(budgets.get(e.ruleId));
     row.append(top, line);
     const acts = h(doc, 'div', 'pl-actions');
     if (cb.onStartNow) acts.append(setRunButton(button(doc, null, { size: 'sm', onClick: () => cb.onStartNow(e) }), 'Start now'));
@@ -223,7 +289,7 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
     const own = (data.rules || []).find((r) => r.origin === 'auto-handle' && autoHandleKey(r) === s.key);
     const help = h(doc, 'div', 'automations-switch-help');
     help.append(h(doc, 'p', 'hint', (ws && WORKSPACE_HELP[s.key]) || s.help || ''),
-      limitsRow(doc, own?.limits || data.defaultLimits, own && cb.onEditLimits ? () => cb.onEditLimits(own) : null));
+      limitsRow(doc, own?.limits || data.defaultLimits, own && cb.onEditLimits ? () => cb.onEditLimits(own) : null, own?.budget));
     ah.append(help);
   }
   ah.append(h(doc, 'p', 'hint', azure
@@ -246,7 +312,7 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
     if (!r.enabled) top.append(h(doc, 'span', 'badge grey', 'Off'));
     row.append(top);
     if (s.detail) row.append(h(doc, 'small', 'hint', s.detail));
-    row.append(limitsRow(doc, r.limits, cb.onEditLimits ? () => cb.onEditLimits(r) : null));
+    row.append(limitsRow(doc, r.limits, cb.onEditLimits ? () => cb.onEditLimits(r) : null, r.budget));
     const acts = h(doc, 'div', 'pl-actions');
     acts.append(button(doc, r.enabled ? 'Turn off' : 'Turn on', { size: 'sm', onClick: () => cb.onToggleRule?.(r, !r.enabled) }));
     acts.append(button(doc, 'Delete', { size: 'sm', onClick: () => cb.onDeleteRule?.(r) }));
@@ -255,12 +321,12 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
   }
   root.append(rules);
 
-  root.append(waitingSection(doc, data.queue || [], cb));
+  root.append(waitingSection(doc, data.queue || [], cb, { budgets: budgetsOf(data) }));
 
   const evs = h(doc, 'div', 'automations-events drows');
   evs.append(h(doc, 'h3', '', 'Recent'));
   if (!(data.events || []).length) evs.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_EVENTS));
-  for (const e of data.events || []) evs.append(eventRow(doc, e, cb));
+  for (const e of data.events || []) evs.append(eventRow(doc, e, cb, { budget: budgetsOf(data).get(e.ruleId) }));
   root.append(evs);
   return root;
 }
@@ -300,12 +366,12 @@ export function renderAutomationsOverview(doc, data, projects = [], cb = {}) {
   }
   root.append(list);
 
-  root.append(waitingSection(doc, data.queue || [], cb, { names }));
+  root.append(waitingSection(doc, data.queue || [], cb, { names, budgets: budgetsOf(data) }));
 
   const evs = h(doc, 'div', 'automations-events drows');
   evs.append(h(doc, 'h3', '', 'Recent'));
   if (!(data.events || []).length) evs.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_EVENTS));
-  for (const e of data.events || []) evs.append(eventRow(doc, e, cb, { projectName: names.get(e.projectKey) || e.projectKey }));
+  for (const e of data.events || []) evs.append(eventRow(doc, e, cb, { projectName: names.get(e.projectKey) || e.projectKey, budget: budgetsOf(data).get(e.ruleId) }));
   root.append(evs);
   return root;
 }

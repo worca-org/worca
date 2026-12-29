@@ -1,0 +1,26 @@
+{
+  "key": "prReviewChallengeGate",
+  "metaVersion": 2,
+  "displayName": "PR review challenge gate",
+  "description": "In a recheck, starts the challenge unless every review says it found no issue. With a new issue it passes the scan on, and the core review joined with the update review (the challenge has no port left for a fifth review). Otherwise it hands assemble an empty challenge result.",
+  "runtime": "node",
+  "file": "pr-review-challenge-gate.mjs",
+  "timeoutMs": 60000,
+  "inputs": [
+    { "id": "security", "type": "md", "required": true },
+    { "id": "core", "type": "md", "required": true },
+    { "id": "tests", "type": "md", "required": true },
+    { "id": "design", "type": "md", "required": true },
+    { "id": "update", "type": "md", "required": true },
+    { "id": "scan", "type": "json", "required": true }
+  ],
+  "outputs": [
+    { "id": "scan", "type": "json", "when": "clean", "filename": "pr-challenge-scan-cycle{cycle}.json" },
+    { "id": "core", "type": "md", "when": "clean", "filename": "pr-challenge-core-cycle{cycle}.md" },
+    { "id": "none", "type": "md", "when": "blocking", "filename": "pr-challenge-none-cycle{cycle}.md" }
+  ],
+  "params": [],
+  "verdict": {
+    "filename": "pr-challenge-gate-cycle{cycle}.json"
+  }
+}

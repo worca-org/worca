@@ -1,5 +1,9 @@
 import { listAutomationTemplates } from '../../../src/core/automation-templates.mjs';
-import { AUTO_HANDLE, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, autoHandleState, createRule as createAutomationRule, deleteRule as deleteAutomationRule, forgeOfRepo, getRule as getAutomationRule, limitsError as automationLimitsError, listEvents as listAutomationEvents, listRules as listAutomationRules, memberForEvent, normalizeFilter as normalizeAutomationFilter, normalizeLimits as normalizeAutomationLimits, setAutoHandle, updateRule as updateAutomationRule, validateRule as validateAutomationRule, workspaceOwnerKey, optionsError as automationOptionsError } from '../../../src/core/automations.mjs';
+import { AUTO_HANDLE, DEFAULT_GUARDRAILS, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, autoHandleState, createRule as createAutomationRule, deleteRule as deleteAutomationRule, forgeOfRepo, getRule as getAutomationRule, limitsError as automationLimitsError, listEvents as listAutomationEvents, listRules as listAutomationRules, memberForEvent, normalizeFilter as normalizeAutomationFilter, normalizeLimits as normalizeAutomationLimits, setAutoHandle, updateRule as updateAutomationRule, validateRule as validateAutomationRule, workspaceOwnerKey, optionsError as automationOptionsError, replyWorkflowError, reviewRuleWorkflowId } from '../../../src/core/automations.mjs';
+import { budgetActionError, budgetStatus } from '../../../src/core/automation-budget.mjs';
+import { loadAgentRegistry } from '../../../src/core/agent-registry.mjs';
+import { loadScriptRegistry } from '../../../src/core/script-registry.mjs';
+import { reviewRuleGuardrails } from '../../../src/core/automation-reviews.mjs';
 import { readGuardrailSet } from '../../../src/core/guardrail-store.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
 import { projectKey } from '../../../src/core/store.mjs';
@@ -55,7 +59,7 @@ app.get('/api/automations', async (req, res) => {
   const key = scope ? scope.projectKey : null;
   const ws = scope?.scope === 'workspace';
   res.json({
-    rules: listAutomationRules({ projectKey: key }),
+    rules: listAutomationRules({ projectKey: key }).map((r) => { const budget = budgetStatus(r); return budget ? { ...r, budget } : r; }),
     events: listAutomationEvents({ projectKey: key, limit: Number(req.query.limit) || 50 }),
     queue: listAutomationEvents({ projectKey: key, status: 'queued', oldestFirst: true, limit: 200 }),
     ...(scope ? { scope: scope.scope, autoHandle: autoHandleState(key) } : {}),
@@ -70,6 +74,13 @@ app.get('/api/automations', async (req, res) => {
     polling: String(process.env.WORCA_AUTOMATIONS_POLL ?? '1') !== '0',
   });
 });
+async function replyRefusal(options, { checkGraph = true } = {}) {
+  const registry = loadAgentRegistry(ctx.AGENTS_DIR);
+  const scripts = loadScriptRegistry({ agentKeys: Object.keys(registry) });
+  let wf;
+  try { wf = await assertRunnableWorkflow(options.replyWorkflowId, { registry, scripts }); } catch (err) { return err.message; }
+  return checkGraph ? replyWorkflowError(options, { workflow: wf, registry, scripts }) : null;
+}
 app.post('/api/automations/rules', async (req, res) => {
   const body = req.body || {};
   const scope = await automationScope(req, res, body);
@@ -79,6 +90,10 @@ app.post('/api/automations/rules', async (req, res) => {
   if (!v.ok) return badRequest(res, v.error);
   const refused = v.rule.workflowId ? await workflowRefusal(v.rule, scope.scope) : null;
   if (refused) return badRequest(res, refused);
+  if (v.rule.options.replyWorkflowId) {
+    const re = await replyRefusal(v.rule.options);
+    if (re) return badRequest(res, re);
+  }
   if (!(await readGuardrailSet(v.rule.guardrailsId))) return badRequest(res, `unknown guardrailsId "${v.rule.guardrailsId}"`);
   const rule = createAutomationRule({ ...v.rule, projectKey: scope.projectKey, projectDir: scope.projectDir, repo: scope.repo || null,
     workspaceId: scope.workspaceId || null, createdBy: actorOf(req) });
@@ -93,21 +108,35 @@ app.patch('/api/automations/rules/:id', async (req, res) => {
   if (b.enabled !== undefined) { if (typeof b.enabled !== 'boolean') return badRequest(res, 'enabled must be true or false'); patch.enabled = b.enabled; }
   if (b.filter !== undefined) patch.filter = normalizeAutomationFilter(b.filter);
   if (b.limits !== undefined && automationLimitsError(b.limits)) return badRequest(res, automationLimitsError(b.limits));
+  if (b.limits !== undefined && budgetActionError(cur.action, b.limits)) return badRequest(res, budgetActionError(cur.action, b.limits));
   if (b.limits !== undefined) patch.limits = normalizeAutomationLimits(b.limits, cur.scope === 'workspace' ? AUTOMATION_WORKSPACE_LIMITS : AUTOMATION_DEFAULT_LIMITS);
   if (b.options !== undefined) {
     const oe = automationOptionsError(b.options && typeof b.options === 'object' ? { ...cur.options, ...b.options } : b.options, { event: cur.event, action: cur.action });
     if (oe) return badRequest(res, oe);
+    const re = replyWorkflowError(b.options);
+    if (re) return badRequest(res, re);
+    if (b.options?.replyWorkflowId) {
+      const re2 = b.options.replyWorkflowId === cur.options?.replyWorkflowId ? await replyRefusal(b.options, { checkGraph: false }) : await replyRefusal(b.options);
+      if (re2) return badRequest(res, re2);
+    }
     patch.options = b.options || {};
   }
   if (b.workflowId !== undefined) {
-    if (cur.action !== 'run' && cur.action !== 'triage') return badRequest(res, 'only a "run" or "triage" rule names its workflow');
-    const refused = await workflowRefusal({ workflowId: b.workflowId, event: cur.event }, cur.scope);
-    if (refused) return badRequest(res, refused);
-    patch.workflowId = b.workflowId;
+    const reviewNames = cur.action === 'review';
+    if (cur.action !== 'run' && cur.action !== 'triage' && !reviewNames) return badRequest(res, 'only a "run", "triage" or "review" rule names its workflow');
+    if (reviewNames && !reviewRuleWorkflowId(cur.action, b.workflowId)) patch.workflowId = null;
+    else {
+      const refused = await workflowRefusal({ workflowId: b.workflowId, event: cur.event }, cur.scope);
+      if (refused) return badRequest(res, refused);
+      patch.workflowId = b.workflowId;
+    }
   }
   if (b.guardrailsId !== undefined) {
     if (typeof b.guardrailsId !== 'string' || !(await readGuardrailSet(b.guardrailsId))) return badRequest(res, 'unknown guardrailsId');
     patch.guardrailsId = b.guardrailsId;
+  } else if ((patch.workflowId || patch.options?.replyWorkflowId) && cur.guardrailsId === DEFAULT_GUARDRAILS) {
+    const set = reviewRuleGuardrails({ ...cur, workflowId: patch.workflowId ?? cur.workflowId, options: { ...cur.options, ...(patch.options || {}) } });
+    if (set) patch.guardrailsId = set;
   }
   const rule = updateAutomationRule(cur.id, patch);
   ctx.broadcast({ type: 'automations-changed' });

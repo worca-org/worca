@@ -71,6 +71,7 @@ import { getEngine, selectRunEngine } from './engines/index.mjs';
 import { bridgeCallsFor, bridgeCostFor, forgetBridgeTag } from './bridge/telemetry.mjs';
 import { readGuardrailSet, defaultGuardrailSetId } from './guardrail-store.mjs';
 import { unionGuardrails, guardrailsToPermissionRules, mergePermissionRules } from './guardrails.mjs';
+import { classifierIsolation, helperSpawnOpts, isolationOf } from './checkout-free.mjs';
 import { collectRequiredSkills, validateSkills, injectSkills, pluginSkillDirs, pluginAssetDirs } from './skills.mjs';
 import { isBrowsableKind, BULK_ARTIFACT_THRESHOLD } from '../shared/artifact-kinds.mjs';
 import { collectRequiredAssets, stageAssets } from './run-assets.mjs';
@@ -673,6 +674,7 @@ export class RunHarness extends EventEmitter {
     this._scan = this.resumeOpts?.resumePoint?.scan ?? null;
     if (this._scansRuns() && !this.resumeOpts) this.opts = { ...this.opts, title: this.opts.title || HINDSIGHT_NAME, titleLocked: true };
     this.memoryOff = !!(this.opts.noMemory || this.resumeOpts?.resumePoint?.noMemory);
+    this.noCheckoutSettings = !!(this.opts.noCheckoutSettings || this.resumeOpts?.resumePoint?.noCheckoutSettings);
     this.attachedRequirements = attachedList(this.opts.attachedRequirements ?? this.resumeOpts?.resumePoint?.attachedRequirements);
     const goneText = this.resumeOpts ? null : goneWorkflowText(this.workflowId);
     if (goneText) throw new Error(goneText);
@@ -1194,7 +1196,7 @@ export class RunHarness extends EventEmitter {
 
       const decided = await this._decideTopology();
       if (decided) topology = decided;
-      if (decided) this._noteRunEngines();
+      if (decided) { this._noteRunEngines(); engineGate.decidedNodesGate(this); }
       if (decided) for (const line of await this._sessionGate()) await appendAudit(this.pipeline.dir, line);
       this._checkAbort();
 
@@ -1384,7 +1386,7 @@ export class RunHarness extends EventEmitter {
         this.state.setupStage = 'Checking the setup';
         this._bookend('preflight', 'start');
       }
-      await this._decideTopology({ resume: rp });
+      if (await this._decideTopology({ resume: rp })) engineGate.decidedNodesGate(this);
       this._checkAbort();
 
       let replayedSkills = null;
@@ -2026,6 +2028,7 @@ export class RunHarness extends EventEmitter {
 
   _claudeSettingSources() {
     if (this._settingSources !== undefined) return this._settingSources;
+    if (this.noCheckoutSettings) this._log('orchestrator', 'info', 'Checkout settings: not loaded for this run (agents load none of the checkout\'s Claude Code settings, hooks, MCP servers, agents, commands or skills).');
     if (runUserClaudeSettings(this._settingsScope())) {
       this._settingSources = null;
       this._log('orchestrator', 'info', 'agents load your own Claude Code setup (~/.claude settings, hooks, plugins, skills): Settings › Runs load my Claude Code setup is on');
@@ -2050,6 +2053,9 @@ export class RunHarness extends EventEmitter {
       runModel: withRunModel ? this._helperRunModel() : null,
     });
   }
+
+  _isolation() { return isolationOf(this); }
+  _classifierIsolation() { return classifierIsolation(this); }
 
   _helperRunModel() {
     const runEngine = this.claude.engine || 'claude';
@@ -4323,6 +4329,7 @@ export class RunHarness extends EventEmitter {
       signal: this.abort.signal,
       mock: this.claude.mock,
       ...this._helperSpawn(),
+      ...helperSpawnOpts(this),
       pick,
       ...(this._helperEngine() !== 'claude' && pick.model ? { model: pick.model, ...(pick.effort ? { effort: pick.effort } : {}) } : {}),
       run: this.opts.titleRunClaude,

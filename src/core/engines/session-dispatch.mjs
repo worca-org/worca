@@ -33,11 +33,12 @@ export const HOST_CONTRACT = [
 const HOST_DISPATCH_TOOLS = Object.freeze(['Agent', 'Task']);
 const RUN_LEVEL_FIELDS = Object.freeze(['cwd', 'mcpConfigPath', 'mcpServerGrants', 'mcpjsonProjectDir', 'noGit', 'workspaceWriteTargets',
   'permissionMode', 'addDirs', 'writableDirs', 'modelEnv', 'redactValues', 'disallowedTools', 'pluginDirs',
-  'permissionRules', 'envScrub', 'envAllowlist', 'asAgent', 'bin', 'engine', 'mock',
+  'permissionRules', 'envScrub', 'envAllowlist', 'readGuard', 'asAgent', 'bin', 'engine', 'mock',
   'pluginsOff', 'runLoadsUserSettings', 'tryGuard',
+  'noCheckoutSettings',
   'thinkingDisplay',
   'subagentPromptFile']);
-const TRY_HOST_FIELDS = Object.freeze(['settingSources', 'strictMcpConfig', 'extraSettings']);
+const TRY_HOST_FIELDS = Object.freeze(['settingSources', 'strictMcpConfig', 'extraSettings', 'noSettingSources', 'disableSlashCommands']);
 const KEEP_DEFINITION_FIELDS = new Set(['description', 'prompt', 'tools']);
 const uniq = (...lists) => [...new Set(lists.flat().filter((t) => typeof t === 'string' && t))];
 
@@ -84,7 +85,7 @@ export function hostSpawnOpts(memberOpts, { hostSessionId, hostModel, hostEffort
   const m = memberOpts || {};
   const out = {};
   for (const k of RUN_LEVEL_FIELDS) if (m[k] !== undefined) out[k] = m[k];
-  if (m.pluginsOff === true || m.tryGuard) for (const k of TRY_HOST_FIELDS) if (m[k] !== undefined) out[k] = m[k];
+  if (m.pluginsOff === true || m.tryGuard || m.noCheckoutSettings === true) for (const k of TRY_HOST_FIELDS) if (m[k] !== undefined) out[k] = m[k];
   const agentOnly = hostToolsMode === 'agent-only';
   if (agentOnly) delete out.mcpServerGrants;
   return Object.assign(out, {

@@ -60,7 +60,7 @@ const WORCA_STATE_DENY = [
   'Edit(//**/.worca-cc/policy/**)', 'Edit(//**/.worca-cc/memory/**)',
 ];
 
-export const GUARDRAIL_PRESETS = deepFreeze({
+const LEVEL_PRESETS = {
   permissive: DEFAULT_GUARDRAILS,
   normal: {
     honorProjectSettings: true,
@@ -107,6 +107,10 @@ export const GUARDRAIL_PRESETS = deepFreeze({
       'WebFetch', 'WebSearch',
     ],
   },
+};
+export const GUARDRAIL_PRESETS = deepFreeze({
+  ...LEVEL_PRESETS,
+  confined: { ...LEVEL_PRESETS.secure, confineReads: true },
 });
 
 const RULE_RE = /^(?:[A-Za-z*][A-Za-z0-9_*]*(?:\(.+\))?|mcp__[A-Za-z0-9_.*-]+)$/;
@@ -127,6 +131,7 @@ export function sanitizeGuardrails(raw) {
     envAllowlist: cleanStrings(src.envAllowlist),
     protectedPaths: cleanStrings(src.protectedPaths),
     deny: cleanStrings(src.deny).filter(isPermissionRule),
+    ...(src.confineReads === true ? { confineReads: true } : {}),
   };
 }
 
@@ -134,7 +139,7 @@ export function validateGuardrails(raw) {
   const errors = [];
   if (raw === undefined || raw === null) return { ok: true, errors };
   if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, errors: ['guardrails must be an object'] };
-  for (const k of ['honorProjectSettings', 'envScrub']) {
+  for (const k of ['honorProjectSettings', 'envScrub', 'confineReads']) {
     if (k in raw && typeof raw[k] !== 'boolean') errors.push(`${k} must be a boolean`);
   }
   for (const k of ['envAllowlist', 'protectedPaths', 'deny']) {
@@ -150,7 +155,7 @@ export function validateGuardrails(raw) {
       }
     }
   }
-  const known = new Set(['honorProjectSettings', 'envScrub', 'envAllowlist', 'protectedPaths', 'deny']);
+  const known = new Set(['honorProjectSettings', 'envScrub', 'envAllowlist', 'protectedPaths', 'deny', 'confineReads']);
   for (const k of Object.keys(raw)) if (!known.has(k)) errors.push(`unknown key "${k}"`);
   return { ok: errors.length === 0, errors };
 }
@@ -205,12 +210,13 @@ const presetKey = (g) => {
     envAllowlist: [...new Set(s.envAllowlist)].sort(),
     protectedPaths: [...new Set(s.protectedPaths)].sort(),
     deny: [...new Set(s.deny)].sort(),
+    confineReads: s.confineReads === true,
   });
 };
 
 export function detectPreset(settings) {
   const key = presetKey(settings);
-  for (const level of ['permissive', 'normal', 'secure']) {
+  for (const level of ['permissive', 'normal', 'secure', 'confined']) {
     if (presetKey(GUARDRAIL_PRESETS[level]) === key) return level;
   }
   return null;
@@ -267,5 +273,6 @@ export function unionGuardrails(list) {
     envAllowlist: unionList(scrubbers, 'envAllowlist'),
     protectedPaths: unionList(gs, 'protectedPaths'),
     deny: unionList(gs, 'deny'),
+    ...(gs.some((g) => g.confineReads) ? { confineReads: true } : {}),
   };
 }

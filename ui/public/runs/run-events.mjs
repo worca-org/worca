@@ -239,8 +239,8 @@ export function createRunEvents({ deps }) {
   }
 
   function onError(r, msg) {
-    const why = msg && msg.message != null ? String(msg.message).split('\n')[0].slice(0, 200) : '';
-    if (why) r.error = why;
+    const why = msg && msg.message != null ? String(msg.message).split('\n')[0] : '';
+    if (why) { r.error = why.slice(0, 200); r.failReason = why.slice(0, 600); }
     finishRun(r, 'error');
   }
 

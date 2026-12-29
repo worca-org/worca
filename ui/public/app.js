@@ -154,7 +154,7 @@ import { createDesignActivity } from './design/activity.mjs';
 import { createLevelController, levelAtLeast, currentLevel, keepVisible, LEVEL_INFO } from './ui-level.mjs';
 import { applyFlags, currentFlags, decorateFlagChips, flagOn, onFlagChange } from './flags.mjs';
 import { gitOn, applyGit, onGitChange as onGitFlip, refreshGit, GIT_MISSING_TEXT } from './git-gate.mjs';
-import { renderAutomations, renderAutomationsOverview } from './automations-view.mjs';
+import { renderAutomations, renderAutomationsOverview, ruleGuardrailField, ruleGuardrailsId, budgetEditField, BUDGET_ADD_FIELD, budgetLimits, reviewOptions, replyWorkflowField } from './automations-view.mjs';
 import { createTagInput, fetchTagVocabulary } from './tag-input.mjs';
 import { createFlagsView, bindFlagSwitch } from './flags-view.mjs';
 import { createFlyout } from './side-flyout.mjs';
@@ -4047,6 +4047,12 @@ function grvDirty(rootEl) {
   return JSON.stringify(collectGuardrailEditor(rootEl)) !== JSON.stringify(grvState.saved);
 }
 
+function grvFlipSwitch(s, sw) {
+  if (sw.classList.contains('gr-confine')) { if (s.confineReads) delete s.confineReads; else s.confineReads = true; return; }
+  const fld = sw.classList.contains('gr-honor') ? 'honorProjectSettings' : 'envScrub';
+  s[fld] = !s[fld];
+}
+
 function grvMutate(rootEl, fn) {
   const cur = collectGuardrailEditor(rootEl);
   fn(cur.settings);
@@ -4567,8 +4573,7 @@ if (el.pluginModalBody) {
     if (!root) return;
     const sw = t.closest('.switch');
     if (sw && !sw.classList.contains('disabled')) {
-      const fld = sw.classList.contains('gr-honor') ? 'honorProjectSettings' : 'envScrub';
-      return grvMutate(root, (s) => { s[fld] = !s[fld]; });
+      return grvMutate(root, (s) => grvFlipSwitch(s, sw));
     }
     const rm = t.closest('.gr-rm');
     if (rm) {
@@ -4612,8 +4617,7 @@ if (el.pluginModalBody) {
     if (!root) return;
     if (e.target.classList?.contains('switch') && !e.target.classList.contains('disabled')) {
       e.preventDefault();
-      const fld = e.target.classList.contains('gr-honor') ? 'honorProjectSettings' : 'envScrub';
-      return grvMutate(root, (s) => { s[fld] = !s[fld]; });
+      return grvMutate(root, (s) => grvFlipSwitch(s, e.target));
     }
     if (e.key === 'Enter' && e.target.matches?.('.gr-add input')) {
       e.preventDefault();
@@ -5595,7 +5599,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
   const [r, wf] = await Promise.all([mcpApi('GET', `/api/automations?${q}`), mcpApi('GET', '/api/workflows')]);
   if (stale() || !sec.isConnected) return;
   if (!r.ok) { sec.replaceChildren(automationsErr(r)); return; }
-  const workflows = (wf.ok && Array.isArray(wf.data?.workflows) ? wf.data.workflows : []).map((w) => ({ id: w.id, name: w.name || w.id }));
+  const workflows = (wf.ok && Array.isArray(wf.data?.workflows) ? wf.data.workflows : []).map((w) => ({ id: w.id, name: w.name || w.id, answersThreads: w.answersThreads === true }));
   const workflowNames = Object.fromEntries([[DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME], ...workflows.map((w) => [w.id, w.name])]);
   const fail = automationsFail;
   const lim = r.data.defaultLimits || {};
@@ -5614,10 +5618,11 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
       const v = await promptModal({ title: 'Edit limits', confirmLabel: 'Save limits', fields: [
         { id: 'dailyRuns', label: 'Runs per day', value: String(l.dailyRuns), hint: '1 to 200. Past it, new events wait in the queue and start the next day (the count resets at midnight UTC).' },
         { id: 'maxCostUsd', label: 'Cost cap per run (USD)', value: String(l.maxCostUsd), hint: '0.1 to 1000. A run that passes it is stopped.' },
-        { id: 'maxConcurrent', label: `Runs at a time in ${where}`, value: String(l.maxConcurrent), hint: '1 to 10. Past it, new events wait and start when a run ends.' }] });
+        { id: 'maxConcurrent', label: `Runs at a time in ${where}`, value: String(l.maxConcurrent), hint: '1 to 10. Past it, new events wait and start when a run ends.' },
+        ...budgetEditField(rule)] });
       if (!v) return;
       fail(await mcpApi('PATCH', `/api/automations/rules/${encodeURIComponent(rule.id)}`,
-        { limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent } }), 'Could not change the limits', 'The limits may not have changed');
+        { limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent, ...budgetLimits(rule.action, v, { keepEmpty: true }) } }), 'Could not change the limits', 'The limits may not have changed');
       await reload();
     },
     onApprove: async (ev) => { await approveAutomation(ev); await reload(); },
@@ -5625,6 +5630,8 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
     onRemoveQueued: async (ev) => { await removeAutomationQueued(ev); await reload(); },
     onOpenRun: (ev) => openRun(ev, r.data),
     onAddRule: async () => {
+      const guardrailField = ruleGuardrailField((await mcpApi('GET', '/api/guardrails')).data?.guardrails);
+      const replyField = replyWorkflowField(workflows);
       const v = await promptModal({ title: 'Add rule', confirmLabel: 'Add rule', fields: [
         { id: 'when', label: 'When', value: 'issue.opened:propose', options: [
           { value: 'issue.opened:propose', text: 'An issue is opened → triage, then propose a fix or a plan', group: 'Issues' },
@@ -5633,11 +5640,13 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
           { value: 'issue.opened:triage', text: 'An issue is opened → run a workflow, post one comment and set labels', group: 'Issues' },
           { value: 'pr.opened:review', text: 'A PR is created or ready → review it', group: 'Pull requests' },
           { value: 'pr.opened:run', text: 'A PR is created or ready → run a workflow', group: 'Pull requests' }] },
-        { id: 'workflowId', label: 'Workflow (for "run a workflow"; for the comment and labels rule, Default is the ready-made triage workflow)', value: DEFAULT_WORKFLOW_ID,
+        { id: 'workflowId', label: 'Workflow (for "run a workflow"; for the comment and labels rule, Default is the ready-made triage workflow; for "review it", Default is the ready-made review workflow)', value: DEFAULT_WORKFLOW_ID,
           options: [{ value: DEFAULT_WORKFLOW_ID, text: DEFAULT_WORKFLOW_NAME }, ...workflows.filter((w) => w.id !== DEFAULT_WORKFLOW_ID && !(target.workspaceId && w.id === HINDSIGHT_WORKFLOW_ID)).map((w) => ({ value: w.id, text: w.name }))] },
+        ...(guardrailField ? [guardrailField] : []),
         { id: 'labels', label: 'Only with these labels', placeholder: 'bug, regression', hint: 'Comma separated; empty: any.' },
         { id: 'excludeLabels', label: 'Skip issues with these labels', placeholder: 'status: in progress, wontfix', hint: 'Comma separated. Any one of them stops the rule.' },
-        { id: 'comments', label: 'Run again on new comments (issues, run a workflow)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
+        { id: 'comments', label: 'Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
+        ...(replyField ? [replyField] : []),
         { id: 'debounceMinutes', label: 'Wait for quiet (minutes)', placeholder: '3 with comments, else 0', hint: 'A run starts only after this long without a new issue or trusted comment.' },
         { id: 'labelMap', label: 'Labels for the workflow\'s values (comment and labels rule)', placeholder: 'needs-info = status: needs clarification; S = size: S',
           hint: 'value = label name, separated by ; (size=M = size: M when a value means different things).' },
@@ -5648,6 +5657,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
           hint: 'Comma separated. An issue with one of them starts only once a maintainer adds the trigger label, whoever opened it.' },
         { id: 'dailyRuns', label: 'Runs per day', value: String(lim.dailyRuns ?? 10) },
         { id: 'maxCostUsd', label: 'Cost cap per run (USD)', value: String(lim.maxCostUsd ?? 5) },
+        BUDGET_ADD_FIELD,
         { id: 'maxConcurrent', label: `Runs at a time in ${where}`, value: String(lim.maxConcurrent ?? 1) }] });
       if (!v) return;
       const [event, action] = v.when.split(':');
@@ -5658,13 +5668,15 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         ...(v.comments === 'yes' && (action === 'run' || action === 'triage') ? { comments: true } : {}),
         ...(String(v.debounceMinutes || '').trim() ? { debounceMinutes: v.debounceMinutes } : {}),
         ...(action === 'triage' ? { labelMap, labelGroups } : {}),
-      } : {};
+      } : event === 'pr.opened' && action === 'review' ? reviewOptions(v) : {};
+      const gid = ruleGuardrailsId(v);
       const res = await mcpApi('POST', '/api/automations/rules', { ...target, event, action,
-        ...(action === 'run' || (action === 'triage' && v.workflowId !== DEFAULT_WORKFLOW_ID) ? { workflowId: v.workflowId } : {}),
+        ...(action === 'run' || ((action === 'triage' || action === 'review') && v.workflowId !== DEFAULT_WORKFLOW_ID) ? { workflowId: v.workflowId } : {}),
+        ...(gid ? { guardrailsId: gid } : {}),
         options,
         filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins,
           untrustedLabels: v.untrustedLabels },
-        limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent } });
+        limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent, ...budgetLimits(action, v) } });
       fail(res, 'Could not add the rule', 'The rule may not have been added');
       await reload();
     },

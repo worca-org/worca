@@ -49,6 +49,7 @@ function parseArgs(argv, fail) {
     onSourceBranch: false,
     scanRuns: undefined,
     noMemory: false,
+    noCheckoutSettings: false,
 
     after: undefined,
     afterAny: false,
@@ -143,6 +144,7 @@ function parseArgs(argv, fail) {
     if (arg === '--source-from-previous') { out.sourceFromPrevious = true; continue; }
     if (arg === '--on-source-branch') { out.onSourceBranch = true; continue; }
     if (arg === '--no-memory') { out.noMemory = true; continue; }
+    if (arg === '--no-checkout-settings') { out.noCheckoutSettings = true; continue; }
     if (arg === '--force') { out.force = true; continue; }
 
     let inlineValue;
@@ -421,6 +423,7 @@ export async function bareRun(argv, { out, c, fail, warnCli, scanTalk = scanInTe
     workflowId: flags.workflow || undefined,
     ...scan?.runOptions(),
     ...(flags.noMemory ? { noMemory: true } : {}),
+    ...(flags.noCheckoutSettings ? { noCheckoutSettings: true } : {}),
     ...(flags.guardrailsId ? { guardrailsId: flags.guardrailsId } : {}),
     branch: { source: flags.sourceBranch, feature: flags.featureBranch, ...(flags.onSourceBranch ? { sameAsSource: true } : {}) },
     claude: {

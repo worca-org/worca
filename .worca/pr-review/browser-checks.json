@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "setup": "npm ci --ignore-scripts --no-audit --no-fund",
+  "start": "node src/cli/worca-cc.mjs ui start --port $PORT --mock",
+  "readyPath": "/",
+  "routes": [
+    {
+      "path": "/#chat",
+      "name": "chat"
+    },
+    {
+      "path": "/#runs",
+      "name": "runs"
+    },
+    {
+      "path": "/#projects",
+      "name": "projects"
+    },
+    {
+      "path": "/#stats",
+      "name": "stats"
+    },
+    {
+      "path": "/#settings",
+      "name": "settings"
+    }
+  ],
+  "checks": [
+    {
+      "id": "mock-run",
+      "name": "Start and accept a mock run as a user",
+      "when": [
+        "src/core/engines/**",
+        "src/core/runs/**",
+        "src/core/run-*.mjs",
+        "ui/routes/runs/**",
+        "ui/server/run-*.mjs",
+        "ui/server/live-runs.mjs",
+        "ui/public/runs/**",
+        "ui/public/new-run/**",
+        "ui/public/run-page/**",
+        "ui/public/history/**",
+        "src/core/graph/**",
+        "src/core/orchestrator.mjs",
+        "ui/public/run-*.mjs",
+        "ui/public/runs-*.mjs",
+        "ui/public/log-view.mjs",
+        "ui/server/resume.mjs",
+        "ui/server/drain.mjs"
+      ],
+      "script": ".worca/pr-review/checks/mock-run.mjs"
+    },
+    {
+      "id": "chat",
+      "name": "Chat as a user at 1280 and 375 px",
+      "when": [
+        "src/core/ask/**",
+        "src/core/chat/**",
+        "ui/routes/chat/**",
+        "ui/server/ask-*.mjs",
+        "ui/public/chat/**",
+        "ui/public/ask/**",
+        "src/core/ask-*.mjs",
+        "src/core/chat-widgets/**",
+        "ui/public/ask-*.mjs",
+        "ui/public/chats-*.mjs",
+        "ui/public/chat-*.mjs"
+      ],
+      "script": ".worca/pr-review/checks/chat.mjs"
+    },
+    {
+      "id": "settings",
+      "name": "Settings change survives a reload",
+      "when": [
+        "ui/public/settings/**",
+        "ui/routes/settings/**",
+        "src/core/settings.mjs",
+        "ui/public/settings-index.mjs"
+      ],
+      "script": ".worca/pr-review/checks/settings.mjs"
+    },
+    {
+      "id": "projects",
+      "name": "Add a project with the keyboard",
+      "when": [
+        "ui/public/projects/**",
+        "ui/routes/projects/**",
+        "ui/public/project-*.mjs"
+      ],
+      "script": ".worca/pr-review/checks/projects.mjs"
+    },
+    {
+      "id": "api-runs",
+      "name": "Runs API against the base",
+      "when": [
+        "ui/routes/runs/**",
+        "ui/server.mjs",
+        "ui/server/**"
+      ],
+      "script": ".worca/pr-review/checks/api-runs.mjs",
+      "compare": true
+    },
+    {
+      "id": "page-chat",
+      "name": "Chat page",
+      "when": [
+        "ui/public/chat/**",
+        "ui/public/ask/**",
+        "ui/public/ask-*.mjs",
+        "ui/public/chats-*.mjs",
+        "ui/public/chat-*.mjs"
+      ],
+      "page": {
+        "path": "/#chat"
+      }
+    },
+    {
+      "id": "page-runs",
+      "name": "Runs page",
+      "when": [
+        "ui/public/runs/**",
+        "ui/public/run-page/**",
+        "ui/public/history/**",
+        "ui/public/graph/**",
+        "ui/public/run-*.mjs",
+        "ui/public/runs-*.mjs",
+        "ui/public/log-view.mjs"
+      ],
+      "page": {
+        "path": "/#runs"
+      }
+    },
+    {
+      "id": "page-projects",
+      "name": "Projects page",
+      "when": [
+        "ui/public/projects/**",
+        "ui/public/project-*.mjs"
+      ],
+      "page": {
+        "path": "/#projects"
+      }
+    },
+    {
+      "id": "page-stats",
+      "name": "Statistics page",
+      "when": [
+        "ui/public/statistics/**",
+        "ui/public/stats-view.mjs",
+        "ui/public/cost-*.mjs"
+      ],
+      "page": {
+        "path": "/#stats"
+      }
+    },
+    {
+      "id": "page-settings",
+      "name": "Settings page",
+      "when": [
+        "ui/public/settings/**",
+        "ui/public/settings-index.mjs",
+        "ui/public/*-settings-view.mjs"
+      ],
+      "page": {
+        "path": "/#settings"
+      }
+    }
+  ]
+}

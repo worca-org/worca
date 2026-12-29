@@ -26,7 +26,8 @@ import { effectiveNightConfig } from './night/effective.mjs';
 import { engineLabel, SESSION_SUBAGENTS_VERIFIED } from '../shared/engine-switch.mjs';
 import { resolveSessions } from '../shared/graph/sessions.mjs';
 import { SESSION_MIN_MEMBERS } from '../shared/graph/constants.mjs';
-import { lockdownRefusal, lockedAgentNode } from './graph/agent-lockdown.mjs';
+import { readScopeHolds } from './file-read-guard.mjs';
+import { lockdownRefusal, lockedAgentNode, writesOutputsNode, writesOutputsToolRefusal } from './graph/agent-lockdown.mjs';
 import { roleReviewOf } from '../shared/graph/role-review-step.mjs';
 import { CLAUDE_AGENTS_FILE_MIN, chooseSessionMode } from './session-mode.mjs';
 import { HOST_TOOLS_MODE, CHILD_INHERITS_PARENT } from './engines/session-dispatch.mjs';
@@ -53,9 +54,24 @@ function hasPermissionRules(rules) {
   return !!rules && Object.values(rules).some((a) => Array.isArray(a) && a.length);
 }
 
+export function decidedNodesGate(host) {
+  const nodes = host._checkNodes();
+  const plan = host._harnessPlan(nodes);
+  refuseUnconfinable(host, nodes, plan);
+  const shellWhy = writesOutputsToolRefusal(nodes);
+  if (shellWhy) throw engineRefusal('claude', shellWhy, plan.steps.claude);
+  for (const name of plan.engines) {
+    const lock = lockdownRefusal(nodes, name, (nc, r) => host._stepEngine(nc, r));
+    if (lock) throw engineRefusal(name, lock, plan.steps[name]);
+  }
+}
+
 export function engineGate(host, nodes = host._checkNodes()) {
   const dflt = host.claude.engine || 'claude';
   const plan = host._harnessPlan(nodes);
+  refuseUnconfinable(host, nodes, plan);
+  const shellWhy = writesOutputsToolRefusal(nodes);
+  if (shellWhy) throw engineRefusal('claude', shellWhy, plan.steps.claude);
   if (dflt === 'claude') {
     const why = foreignRunModel(host.claude.model, dflt, host.projectDir);
     if (why) throw engineRefusal(dflt, why, plan.steps[dflt]);
@@ -73,6 +89,23 @@ export function engineGate(host, nodes = host._checkNodes()) {
   }
   for (const l of lines) host._log('orchestrator', 'warn', l);
   return lines;
+}
+
+function refuseUnconfinable(host, nodes, plan) {
+  const foreign = host.noCheckoutSettings ? plan.engines.find((e) => e !== 'claude') : null;
+  if (foreign) throw engineRefusal(foreign, "this run keeps the checkout's settings out of its agents, which only works on Claude Code", plan.steps[foreign]);
+  if (host.guardrails?.confineReads !== true) return;
+  const scope = `guardrail set "${host.guardrailsId}" keeps file reads inside the run's folders`;
+  const label = (nc) => nc.key || nc.nodeId;
+  const other = plan.engines.find((e) => e !== 'claude');
+  if (other) {
+    const n = nodes.find((nc) => host._stepEngine(nc) === other);
+    throw engineRefusal(other, `${scope}, which only Claude Code can hold${n ? `; node "${label(n)}" runs on ${other}` : ''}. Run it on Claude Code, or with another guardrail set`, plan.steps[other]);
+  }
+  for (const nc of nodes) {
+    const tool = (Array.isArray(nc?.tools) ? nc.tools : []).find((t) => !readScopeHolds(t));
+    if (tool) throw engineRefusal('claude', `${scope}, and node "${label(nc)}" has the tool ${tool}, which can read around it. Remove the tool from the agent, or run with another guardrail set`, plan.steps.claude);
+  }
 }
 
 export function engineGateOn(host, name, nodes, steps = []) {
@@ -165,9 +198,9 @@ export async function sessionGate(host) {
   host._sessionDecisions = new Map();
   host._sessionsDisabled = false;
   const r = host.resolved;
-  // Why: A locked-down step's guards ride its own spawn, so it never joins a host; a group left too small is not formed.
+  // Why: A locked-down or outputs-only step's guards ride its own spawn, so it never joins a host; a group left too small is not formed.
   const specs = (r?.template ? resolveSessions(r.template, r.ports, { loops: r.loops }) : [])
-    .map((spec) => ({ ...spec, members: spec.members.filter((id) => !lockedAgentNode(r.nodeCtx?.[id])) }))
+    .map((spec) => ({ ...spec, members: spec.members.filter((id) => !lockedAgentNode(r.nodeCtx?.[id]) && !writesOutputsNode(r.nodeCtx?.[id])) }))
     .filter((spec) => spec.members.length >= SESSION_MIN_MEMBERS);
   host._sessionSpecs = specs;
   if (!specs.length) return [];
@@ -310,10 +343,21 @@ export function engineGateModels(host, nodes, name = host.claude.engine || 'clau
   return [...new Set(out.filter(Boolean))];
 }
 
+// Why: A missing guardrail set falls back to Permissive, which would resume a confined run with no read scope.
+async function refuseUnconfinedResume(rp) {
+  if (rp?.confineReads !== true) return;
+  const set = await readGuardrailSet(rp.guardrailsId || 'permissive');
+  if (!set) throw new Error(`guardrail set "${rp.guardrailsId}" was not found, and this run kept its file reads inside the run's folders: the resume will not continue without it. Restore the set, or start a new run`);
+  if (set.settings?.confineReads !== true) throw new Error(`guardrail set "${rp.guardrailsId}" no longer keeps file reads inside the run's folders, and this run was started with that: switch it back on in the set, or start a new run`);
+}
+
 export async function engineResumeGate(host, rp) {
+  await refuseUnconfinedResume(rp);
   const nodes = await host._engineGateNodes(rp);
   host._gateNodes = nodes;
   const plan = host._harnessPlan(nodes);
+  const shellWhy = writesOutputsToolRefusal(nodes);
+  if (shellWhy) throw engineRefusal('claude', shellWhy, plan.steps.claude);
   const others = plan.engines.filter((e) => e !== 'claude');
   if (!others.length) return nodes;
   const { id, rules, projectRules } = await host._engineSetRules(rp.guardrailsId || 'permissive', { plan });

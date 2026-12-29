@@ -20,6 +20,7 @@ import { normalizeProjectPath } from './projects.mjs';
 import { defaultRoot } from './settings.mjs';
 import { buildGraphManifest } from '../shared/graph/manifest.mjs';
 import { withCommentRule } from './comment-rule.mjs';
+import { OUTPUTS_WRITER_TOOLS } from './graph/agent-lockdown.mjs';
 import { portsOf, findPort } from '../shared/graph/ports.mjs';
 import { classifyLoops } from '../shared/graph/loops.mjs';
 
@@ -165,6 +166,7 @@ async function inspect(path, kind) {
 }
 
 function applyCapabilityLayer(node) {
+  if (node.outputsOnly) return { ...node, consoleTools: [...OUTPUTS_WRITER_TOOLS], fanOut: false, effort: node.model && node.effort && EFFORTS.has(node.effort) ? node.effort : null, model: node.model || null, askQuestions: !!node.askQuestions };
   const consoleTools = new Set((Array.isArray(node.tools) ? node.tools : [])
     .filter((t) => !STRIPPED_TOOLS.has(t)));
   const fanOut = !!node.fanOut;
@@ -284,7 +286,7 @@ async function buildExportSet({ workflowId, destination, projectDir, slug, inclu
       nodeId: cell.id, key: rn.key, uiPhase: cell.uiPhase,
       tools: Array.isArray(rn.tools) ? rn.tools : [],
       model: rn.modelSource === 'worca-default' || offClaude(rn) ? null : (rn.model || null), effort: offClaude(rn) ? null : (rn.effort || null),
-      fanOut: !!rn.fanOut, askQuestions: !!rn.askQuestions,
+      fanOut: !!rn.fanOut, askQuestions: !!rn.askQuestions, outputsOnly: registry[rn.key]?.writes === 'outputs',
       reads: io.reads, writes: io.writes,
     };
   };
@@ -308,6 +310,11 @@ async function buildExportSet({ workflowId, destination, projectDir, slug, inclu
       const declared = Array.isArray(node.tools) ? node.tools : [];
       const stripped = declared.filter((t) => STRIPPED_TOOLS.has(t) && t !== 'AskUserQuestion');
       if (stripped.length) warnings.push(`node "${node.key}": dropped subagent-incompatible tool(s): ${stripped.join(', ')}`);
+      if (node.outputsOnly) {
+        const left = [...declared.filter((t) => !OUTPUTS_WRITER_TOOLS.includes(t)), ...(node.fanOut ? ['Agent', 'Task'] : [])];
+        warnings.push(`node "${node.key}": its write restriction (writes "outputs") does not come along in an export; it keeps only Read, Write, Edit, MultiEdit, Grep, Glob and Skill`
+          + (left.length ? `; left out: ${[...new Set(left)].join(', ')}` : ''));
+      }
       const formIds = Object.keys((registry[node.key] && registry[node.key].ask && registry[node.key].ask.forms) || {});
       if (formIds.length) {
         warnings.push(`node "${node.key}": ask form(s) ${formIds.join(', ')} are not exported; `

@@ -44,6 +44,7 @@ worca plugin validate ./my-plugin --run-cases                  # lint, then RUN 
 worca script test tidy                                         # one bench run of a linked/installed script
 worca script test tidy --all                                   # its saved cases; exit 1 = a case failed
 worca plugin doctor my-plugin
+worca plugin files my-plugin --project ../app                 # show, then --write, the files the plugin brings
 ```
 
 `link` takes a **dir**, not a name — the name comes from the manifest. Linked plugins refuse `update`.
@@ -229,6 +230,7 @@ An agent sidecar is meta v2: typed PORTS replace the v1 channel vocabulary.
 - `sideEffect: "code"` (optional): the agent edits the run's checkout. It gets the tools for that, and Worca adds
   its rule on code comments to the prompt (none unless the task or the project asks for them). An agent whose job is
   comments, such as writing docstrings, says its own rule in a `## Code comments` section; Worca then adds nothing.
+- `writes: "outputs"` (optional): the agent may write only its own output files: it holds only Read, Write, Edit, MultiEdit, Grep, Glob and Skill (its fan-out sub-agents get no shell), and it gets a write guard, no MCP server, no scratch folder and no request to write memory notes. It does not start on another engine, in a remote sandbox or in a shared session, and it cannot go with `sideEffect` or `extraFiles` or feed an expanding step. An exported workflow cannot hold the restriction: the export keeps only those tools and says so in its warnings.
 - `placeable: false` keeps an agent off the composer canvas (off-pipeline scanners).
 - `agentFile`: optional; the prompt file for this agent. It is a **plain basename inside
   `agents/`** — no `/`, no `..`, never absolute. Defaults to nothing (the scaffold writes

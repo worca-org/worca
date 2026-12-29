@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { writeFilesMcpConfig } from '../engines/codex-files-mcp.mjs';
 import { redactAskText } from '../ask/redact.mjs';
+import { readScopeHolds, readScopeOver } from '../file-read-guard.mjs';
 import { abortError } from '../async-util.mjs';
 
 export const NIGHT_DECIDER_SYSTEM_PROMPT = `You are worca's nightDecider. The developer is away and a run is waiting on a question they would normally answer.
@@ -95,7 +96,7 @@ export function normalizeAnalysis(parsed) {
 const zeroTurnUsage = () => ({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
 
 export async function runNightAnalysis({ questions, cwd, task, planPaths, memory, criteria, context, model = null, effort = 'medium',
-  engine = 'claude', run = runClaude, bin, mock = false, envScrub, envAllowlist, signal, bridgeTag = null } = {}) {
+  engine = 'claude', run = runClaude, bin, mock = false, envScrub, envAllowlist, signal, bridgeTag = null, settingSources, noSettingSources, readDirs = null } = {}) {
   if (mockEnabled({ mock })) {
     const byId = {};
     for (const q of questions) byId[q.id] = { choice: q.recommended || q.options[0], confidence: 70, rationale: '[mock] night analysis', reversible: true, scores: {} };
@@ -149,9 +150,11 @@ export async function runNightAnalysis({ questions, cwd, task, planPaths, memory
       cwd, systemPrompt, prompt,
       model, modelEnv: onClaude ? resolveModelEnv(model, { tag: bridgeTag || undefined }) : undefined, effort,
       ...(onClaude ? {} : { engine, sandbox: 'read-only', mcpConfigPath }),
-      permissionMode: 'dontAsk', strictMcpConfig: true, settingSources: ['project'], disableSlashCommands: true,
+      permissionMode: 'dontAsk', strictMcpConfig: true, ...(noSettingSources ? { noSettingSources: true } : { settingSources: settingSources ?? ['project'] }), disableSlashCommands: true,
       permissionRules: { deny: [...NIGHT_DENY_RULES] },
-      allowedTools: [...TOOLS], tools: [...TOOLS], maxTurns: MAX_TURNS,
+      ...(readDirs ? { allowedTools: TOOLS.filter(readScopeHolds), tools: TOOLS.filter(readScopeHolds), readGuard: readScopeOver(readDirs) }
+        : { allowedTools: [...TOOLS], tools: [...TOOLS] }),
+      maxTurns: MAX_TURNS,
       signal: ctrl.signal, bin, envScrub, envAllowlist, spawnKind: 'aux',
       onEvent: (e) => {
         if ((e?.raw && typeof e.raw === 'object') || (isNormalized(e) && e.type !== 'stderr' && e.type !== 'log')) sawFrame = true;

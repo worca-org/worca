@@ -39,7 +39,7 @@ import { REFINER_SINK, roleReviewOf, roleChecklistOf, runningRoles, rolesForRoun
 import { DISPOSITIONS_MAX_BYTES, applyDispositions, withCounts, normalizeConflicts, dispositionsPathFor } from '../shared/review/findings.mjs';
 import { criterionIds } from '../shared/review/coverage.mjs';
 import { createScheduler, sliceExecutionId, QUIESCENCE_WARNING } from './graph/dataflow.mjs';
-import { lockedAgentNode } from './graph/agent-lockdown.mjs';
+import { lockedAgentNode, writesOutputsNode } from './graph/agent-lockdown.mjs';
 import { sigkillGraceMs } from './engines/spawn.mjs';
 import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, workflowStepsOf, _testing as executorTesting } from './graph/executor.mjs';
 import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } from './graph/human-evidence.mjs';
@@ -396,7 +396,7 @@ export class GraphOrchestrator extends RunHarness {
       givenPlan: !!this.pipeline?.planRef && this._auto.feedback.length === 0,
       model, ...(effort ? { effort } : {}), cwd: this.runCwd || this.pipeline.dir, repoLook: !!this.runCwd, mock: this.claude.mock,
       ...(helper === runEngine && this.claude.bin ? { bin: this.claude.bin } : {}),
-      ...this._autoWorkspaceInput(),
+      ...this._autoWorkspaceInput(), ...this._classifierIsolation(),
       signal: AbortSignal.any([this.abort.signal, this.pauseAbort.signal]),
       envScrub: this.guardrails?.envScrub || undefined,
       envAllowlist: this.guardrails?.envScrub ? this.guardrails.envAllowlist : undefined,
@@ -913,7 +913,7 @@ export class GraphOrchestrator extends RunHarness {
         }
         : null,
       night: { optIn: this._night.optIn, override: this._night.override, ...(this._night.since != null ? { since: this._night.since } : {}), ...(this._night.owner ? { owner: this._night.owner } : {}) },
-      guardrailsId: this.guardrailsId,
+      guardrailsId: this.guardrailsId, ...this._isolation(),
       ...(this.mcpOptOut?.length ? { mcpOptOut: [...this.mcpOptOut] } : {}),
       ...(this.scanRuns ? { scanRuns: this.scanRuns } : {}),
       ...(this._scan ? { scan: this._scan } : {}),
@@ -1246,7 +1246,7 @@ export class GraphOrchestrator extends RunHarness {
       pipelineId: this.pipeline.id,
       taskPrompt: this.pipeline.promptText || (this.pipeline.planRef ? PLAN_ONLY_REQUEST : ''),
       toolInstruction: this.toolInstruction,
-      claudeSettingSources: this._claudeSettingSources(),
+      claudeSettingSources: this._claudeSettingSources(), ...(this.noCheckoutSettings ? { noCheckoutSettings: true } : {}),
       ...this._memoryFor(nc, executionId),
       agentPrompts: this.agentPrompts,
       checkpointRef: this.checkpointRef,
@@ -1308,7 +1308,7 @@ export class GraphOrchestrator extends RunHarness {
         ...(modelPair || this._nodeModelPair(nc)),
         ...this._modelGuardOpts(nc, node, executionId, modelPair, slice),
         permissionRules: this._spawnPermissionRules(stepEngine),
-        envScrub: this.guardrails?.envScrub || undefined,
+        envScrub: this.guardrails?.envScrub || undefined, confineReads: this.guardrails?.confineReads || undefined,
         envAllowlist: this.guardrails?.envScrub
           ? (this.mcpLayer?.allowlist?.length ? [...this.guardrails.envAllowlist, ...this.mcpLayer.allowlist] : this.guardrails.envAllowlist)
           : undefined,
@@ -1320,7 +1320,7 @@ export class GraphOrchestrator extends RunHarness {
 
   _memoryFor(nc, executionId) {
     if (nc.kind !== 'agent') return { memoryBlock: '', helperMemoryBlock: '' };
-    if (this.memoryOff) return { memoryBlock: '', helperMemoryBlock: '', memoryGiven: { off: true } };
+    if (this.memoryOff || writesOutputsNode(nc)) return { memoryBlock: '', helperMemoryBlock: '', memoryGiven: { off: true } };
     const textFor = (reader, fixFile) => textForAgents(this.members.map((m) => m.projectKey), {
       reader, fixFile,
       nameOf: (key) => this.memberByKey.get(key)?.projectName,
@@ -2217,8 +2217,8 @@ export class GraphOrchestrator extends RunHarness {
       const meta = registry[mn.key] || {};
       const { tools } = await loadAgentFile(this.agentsDir, meta.agentFile ?? null, meta.agentPath ?? null);
       nodes.push({
-        nodeId: mn.id, key: mn.key, model: mn.model || undefined, tools, meta: { displayName: mn.label }, config: mn.config,
-        ...(mn.engine ? { engine: mn.engine } : {}), ...(mn.roles ? { roles: mn.roles } : {}),
+        nodeId: mn.id, key: mn.key, model: mn.model || undefined, tools, meta: { displayName: mn.label, ...(meta.writes ? { writes: meta.writes } : {}) }, config: mn.config,
+        ...(mn.fanOut ? { fanOut: true } : {}), ...(mn.engine ? { engine: mn.engine } : {}), ...(mn.roles ? { roles: mn.roles } : {}),
       });
     }
     return nodes;

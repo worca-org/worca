@@ -17,6 +17,7 @@ import { findPrTemplate, templateRefs, dropEmptyIssueRefs, fillIssueRef, enforce
 import { DESCRIPTION_MAX } from './pr/azure.mjs';
 import { branchTips, commitMessages, diffNameStatus, diffNumstat, diffPatch } from './git-info.mjs';
 import { readRegularText } from './regular-file.mjs';
+import { plainMentions } from './file-read-guard.mjs';
 
 const PATCH_CAP = 60_000;
 const PROMPT_CAP = 8_000;
@@ -281,6 +282,7 @@ export async function generatePrDescription(key, id, {
     // Codex shell can still read files, so a person must see the draft first.
     tools: [],
     strictMcpConfig: true,
+    mentionsAsText: true,
     model: model || undefined,
     modelEnv: onClaude ? resolveModelEnv(model, { tag: bridgeTag }) : undefined,
     ...(onClaude ? {} : { engine, sandbox: 'read-only' }),
@@ -305,7 +307,7 @@ export async function generatePrDescription(key, id, {
     subagentType: 'pr-description',
   });
 
-  const reply = typeof text === 'string' ? text.replace(/\r\n?/g, '\n') : text;
+  const reply = typeof text === 'string' ? plainMentions(text).replace(/\r\n?/g, '\n') : text;
   if (!template) {
     const description = sanitizePrDescription(reply);
     if (!description) throw new Error('the model returned an empty description');

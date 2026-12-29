@@ -348,6 +348,7 @@ function normalizeGuardrailSets(raw, warnings) {
       id: s.id, name: clip(typeof s.name === 'string' && s.name.trim() ? s.name : s.id, 80),
       honorProjectSettings: s.honorProjectSettings !== false,
       envScrub: s.envScrub === true,
+      ...(s.confineReads === true ? { confineReads: true } : {}),
       envAllowlist: list(s.envAllowlist), protectedPaths: list(s.protectedPaths), deny: list(s.deny),
     });
   }

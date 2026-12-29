@@ -35,9 +35,10 @@ const teamAsk = ({ body, startedBy }) => ({
 });
 
 export function createRunTargets(ctx) {
-const baseOrchOpts = ({ effectivePrompt, title, workflowId, guardrailsId, runOverlay, mock, runEngine }, claude = {}) => ({
+const baseOrchOpts = ({ effectivePrompt, title, workflowId, guardrailsId, runOverlay, mock, runEngine, noCheckoutSettings }, claude = {}) => ({
   prompt: effectivePrompt, title, agentsDir: ctx.AGENTS_DIR, workflowId, guardrailsId,
   ...(runOverlay ? { overlay: runOverlay } : {}),
+  ...(noCheckoutSettings ? { noCheckoutSettings: true } : {}),
   claude: { ...claude, mock, ...runEngine },
 });
 

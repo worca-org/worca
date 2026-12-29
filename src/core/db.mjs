@@ -31,7 +31,7 @@ const BUSY_TIMEOUT_MS = 5000;
 const OPEN_RETRY_LIMIT = 100;
 const OPEN_BACKOFF_MS = 15;
 
-export const SCHEMA_VERSION = 122;
+export const SCHEMA_VERSION = 123;
 
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
 
@@ -945,7 +945,7 @@ CREATE TABLE IF NOT EXISTS automation_events (
   action      TEXT,
   phase       TEXT,                                  -- propose: plan, then fix once approved
   via         TEXT NOT NULL,                         -- poll | webhook
-  status      TEXT NOT NULL,                         -- skipped | debouncing | queued | starting | running | awaiting-approval | done | failed
+  status      TEXT NOT NULL,                         -- skipped | debouncing | queued | starting | running | paused | awaiting-approval | done | failed
   reason      TEXT,
   run_id      TEXT,
   pipeline_id TEXT,
@@ -2075,6 +2075,7 @@ export function migrate(db) {
       addDiscardCards(db);
     }
     if (current < 122) beginFreshStart(db);
+    if (current < 123) db.exec("UPDATE automation_rules SET workflow_id = NULL WHERE action = 'review' AND workflow_id IS NOT NULL");
     if (current < SCHEMA_VERSION) for (const { graph, fingerprints } of SHIPPED_SEEDS) refreshShippedSeed(db, graph, fingerprints);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');

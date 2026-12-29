@@ -1,9 +1,11 @@
 import { loadAgentRegistry } from '../../../src/core/agent-registry.mjs';
+import { answersThreads } from '../../../src/core/automation-reviews.mjs';
 import { listModels } from '../../../src/core/config.mjs';
 import { flagEnabled } from '../../../src/core/flags.mjs';
 import { gitAvailable } from '../../../src/core/git-available.mjs';
 import { DEFAULT_WORKFLOW_ID, PR_FIX_WORKFLOW_ID } from '../../../src/core/graph/builtin-workflows.mjs';
 import { exportWorkflowToMarketplace } from '../../../src/core/marketplace-publish.mjs';
+import { loadScriptRegistry } from '../../../src/core/script-registry.mjs';
 import { ON_CONFLICT_MODES, RESOLUTION_CHOICES, exportWorkflow, exportWorkflowPlugin } from '../../../src/core/workflow-export.mjs';
 import { exportGraphJson, importGraphWorkflow, isExportUse, nodeDefaultsError, saveGraphWorkflow, workflowFileSlug } from '../../../src/core/workflow-share.mjs';
 import { GRAPH_DEFAULT_WORKFLOW, GRAPH_HINDSIGHT_WORKFLOW, GRAPH_LEAN_WORKFLOW, LEAN_WORKFLOW_ID, assertRunnableWorkflow, deleteWorkflow, graphNeedsRepo, listWorkflows, setWorkflowNodeDefaults, workflowNodeDefaults } from '../../../src/core/workflows.mjs';
@@ -36,9 +38,10 @@ app.get('/api/workflows', async (req, res) => {
     return res.json({ workflows: all.filter((w) => w.archivedAt) });
   }
   const registry = loadAgentRegistry(ctx.AGENTS_DIR);
+  const scripts = loadScriptRegistry({ agentKeys: Object.keys(registry) });
   res.json({ workflows: [GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_HINDSIGHT_WORKFLOW,
     ...(await listWorkflows())]
-    .map((wf) => ({ ...wf, needsRepo: graphNeedsRepo(wf, registry) })) });
+    .map((wf) => ({ ...wf, needsRepo: graphNeedsRepo(wf, registry), answersThreads: answersThreads(wf, { registry, scripts }) })) });
 });
 
 app.get('/api/workflows/:id', async (req, res) => {

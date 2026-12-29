@@ -369,12 +369,14 @@ export async function failedBuildLog({ prUrl, databaseId, env = process.env } = 
   } catch (e) { return watchFailure(e); }
 }
 
+export const threadReplyRequest = (body) => ({ content: String(body || ''), parentCommentId: 1, commentType: 1 });
+
 export async function replyToThread({ prUrl, threadId, body, env = process.env } = {}) {
   const p = parseAzurePrUrl(prUrl);
   if (!p || !Number.isSafeInteger(Number(threadId))) return { ok: false, class: 'failed', error: 'invalid thread reply request' };
   try {
     await adoFetch('write', `${prApi(p)}/threads/${Number(threadId)}/comments`, { method: 'POST', env,
-      body: { content: String(body || ''), parentCommentId: 1, commentType: 1 } });
+      body: threadReplyRequest(body) });
     return { ok: true };
   } catch (e) { return watchFailure(e); }
 }

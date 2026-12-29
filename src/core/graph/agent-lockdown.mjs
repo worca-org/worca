@@ -2,7 +2,7 @@ import { isAbsolute, join } from 'node:path';
 import { GUARDRAIL_PRESETS, guardrailsToPermissionRules, mergePermissionRules } from '../guardrails.mjs';
 import { REQUIREMENTS_READ_DENY_RULES } from '../ask/deny-rules.mjs';
 import { CODEX_FILES_SERVER, writeFilesMcpConfig } from '../engines/codex-files-mcp.mjs';
-import { CLAUDE_AI_TOOLS } from '../phases.mjs';
+import { CLAUDE_AI_TOOLS, effectiveAllowedTools, ctxFanOut } from '../phases.mjs';
 
 const SECURE_DENY = guardrailsToPermissionRules(GUARDRAIL_PRESETS.secure)?.deny || [];
 
@@ -125,14 +125,46 @@ export function lockdownSpawnDeny({ cwd, writableDirs = [], addedDirs = [], worc
   return out;
 }
 
+export const OUTPUTS_WRITER_TOOLS = Object.freeze(['Read', 'Write', 'Edit', 'MultiEdit', 'Grep', 'Glob', 'Skill']);
+
+export const writesOutputsNode = (nc) => !!nc && typeof nc === 'object' && (!nc.kind || nc.kind === 'agent')
+  && !lockdownFor(nc.key) && nc.meta?.writes === 'outputs';
+
+export const writesOutputsNodeKey = (nodes) => (nodes || []).find(writesOutputsNode)?.key || null;
+
+const toolName = (t) => String(t || '').replace(/\(.*$/s, '').trim();
+
+export function outputsForeignTool({ tools, fanOut } = {}) {
+  const allowed = new Set([...OUTPUTS_WRITER_TOOLS, ...(fanOut ? ['Task', 'Agent'] : [])]);
+  for (const t of effectiveAllowedTools(OUTPUTS_WRITER_TOOLS, tools, fanOut)) {
+    const name = toolName(t);
+    if (name.startsWith('mcp__')) continue;
+    if (!allowed.has(name)) return name;
+  }
+  return null;
+}
+
+export const writesOutputsToolMessage = (key, tool) => `node "${key}" may write only its own output files, so it may hold only Read, Write, Edit, MultiEdit, Grep, Glob and Skill, but it keeps the tool ${tool}. Remove the tool from the agent.`;
+
+export function writesOutputsToolRefusal(nodes) {
+  for (const nc of Array.isArray(nodes) ? nodes : []) {
+    if (!writesOutputsNode(nc)) continue;
+    const tool = outputsForeignTool({ tools: nc.tools, fanOut: !!nc.fanOut });
+    if (tool) return writesOutputsToolMessage(nc.key, tool);
+  }
+  return null;
+}
+
 export function lockdownRefusal(nodes, engineName, engineOf) {
   if (!engineName || engineName === 'claude') return null;
   for (const nc of Array.isArray(nodes) ? nodes : []) {
     if (!nc || (nc.kind && nc.kind !== 'agent')) continue;
     const lock = lockdownFor(nc.key);
-    if (!lock || lock.othersByRules) continue;
+    if (lock ? lock.othersByRules : !writesOutputsNode(nc)) continue;
+    const writes = !lock;
     const roles = nc.roles && typeof nc.roles === 'object' ? Object.keys(nc.roles) : [];
     if (![null, ...roles].some((r) => (r == null ? engineOf(nc) : engineOf(nc, r)) === engineName)) continue;
+    if (writes) return `node "${nc.key}" may write only its own output files, a guard only Claude Code can hold. Run this workflow on Claude Code, or remove that step from a copy of the workflow.`;
     return `node "${nc.key}" runs locked down (${lock.why}: only Read, Write and Glob, with no shell, no web, no MCP server and no secret files), which only Claude Code can hold. Run this workflow on Claude Code, or remove that step from a copy of the workflow.`;
   }
   return null;
@@ -161,7 +193,8 @@ export function applyLockdown(opts, full, { worcaHome = null, env = process.env 
     cwd: opts.cwd, writableDirs: opts.writableDirs, addedDirs: opts.addDirs, worcaHome, runRoot: full.runRoot,
     claudeConfigDir: env?.CLAUDE_CONFIG_DIR || null,
   });
-  const userSetup = guarded && (opts.settingSources === null || (opts.settingSources === undefined && full.claudeSettingSources === null));
+  const checkoutFree = opts.noCheckoutSettings === true;
+  const userSetup = guarded && (opts.settingSources === null || (checkoutFree && full.claudeSettingSources === null) || (opts.settingSources === undefined && full.claudeSettingSources === null));
   const keepsShell = codexKeepsShell(lock, opts);
   const deny = keepsShell ? lock.deny.filter((rule) => rule !== 'Bash') : lock.deny;
   return {
@@ -175,10 +208,39 @@ export function applyLockdown(opts, full, { worcaHome = null, env = process.env 
     pluginDirs: undefined,
     addDirs: undefined,
     strictMcpConfig: true,
-    settingSources: ['project'],
+    ...(checkoutFree ? { settingSources: [], noSettingSources: true } : { settingSources: ['project'] }),
     ...(userSetup ? { pluginsOff: true, runLoadsUserSettings: true } : {}),
     disableSlashCommands: true,
     extraSettings: { ...(opts.extraSettings || {}), disableSkillShellExecution: true },
     ...(engine === 'codex' && !keepsShell ? codexReadsByServer(opts, roots, worcaHome) : {}),
+  };
+}
+
+export function applyOutputsGuard(opts, full) {
+  if (lockdownFor(full?.meta?.key) || full?.meta?.writes !== 'outputs') return opts;
+  const key = full.meta.key;
+  const own = `the step "${key}" writes only its own outputs and`;
+  if (opts?.engine && opts.engine !== 'claude') throw new LockdownError(`${own} cannot run on ${opts.engine}`);
+  if (opts?.execEnv?.remote) throw new LockdownError(`${own} cannot run inside a remote sandbox`);
+  if (full.sessionHost) throw new LockdownError(`${own} cannot join a session`);
+  const fanOut = ctxFanOut(full);
+  const foreign = outputsForeignTool({ tools: full.node?.tools, fanOut });
+  if (foreign) throw new LockdownError(writesOutputsToolMessage(key, foreign));
+  const allowedFiles = lockdownWriteFiles(full, null);
+  if (!allowedFiles.length) throw new LockdownError(`${own} has no output file to write`);
+  const onList = new Set([...OUTPUTS_WRITER_TOOLS, ...(fanOut ? ['Task', 'Agent'] : [])]);
+  const keep = (list) => (Array.isArray(list) ? list.filter((t) => onList.has(toolName(t))) : list);
+  const sub = ['Read', 'Grep', 'Glob', ...(opts?.readGuard != null ? [] : ['Skill'])];
+  return {
+    ...opts,
+    tools: keep(opts?.tools),
+    allowedTools: keep(opts?.allowedTools),
+    ...(opts?.agents ? { agents: Object.fromEntries(Object.entries(opts.agents).map(([n, a]) => [n, { ...a, tools: [...sub] }])) } : {}),
+    writeGuard: { allowedFiles },
+    // Why: A granted MCP server can write anywhere and the write hook does not see it.
+    mcpConfigPath: undefined,
+    mcpServerGrants: undefined,
+    strictMcpConfig: true,
+    extraSettings: { ...(opts.extraSettings || {}), disableSkillShellExecution: true },
   };
 }

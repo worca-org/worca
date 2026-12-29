@@ -258,6 +258,8 @@ async function readStart(asked, origin) {
   }
   if (body.noMemory != null && typeof body.noMemory !== 'boolean') return bad('noMemory must be true or false');
   const noMemory = body.noMemory === true;
+  if (body.noCheckoutSettings != null && typeof body.noCheckoutSettings !== 'boolean') return bad('noCheckoutSettings must be true or false');
+  const noCheckoutSettings = body.noCheckoutSettings === true;
   const prBody = checkRunPrBody(body.pr);
   if (!prBody.ok) return bad(prBody.error);
   const bodyHumanInLoop = typeof body.humanInLoop === 'boolean' ? body.humanInLoop : null;
@@ -371,7 +373,7 @@ async function readStart(asked, origin) {
     body, origin, internal, stored, scanTarget, workflowTest, noProject, hasWorkspace, startedBy, startedBySource, presetRow,
     presetOwner, askLink, sched, budget, runId, planStart, title, extras, effectivePrompt, effectiveSource, attachedRequirements, mock,
     workflowId, guardrailsId, guardrailsNote, runEngine, execEnv: execEnvShape.opts, runOverlay, mcpOptOutList: optOut.list, scans,
-    noMemory, bodyHumanInLoop, nightMode, tagExempt, labels, reportTo, branch, titleLocked, prBody, prExempt, syncBody,
+    noMemory, noCheckoutSettings, bodyHumanInLoop, nightMode, tagExempt, labels, reportTo, branch, titleLocked, prBody, prExempt, syncBody,
     syncAllowed, continued,
   };
 }

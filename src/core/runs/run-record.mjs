@@ -128,6 +128,14 @@ export function readReviewRow(pipelineId, kind, cycle) {
   return row ? j(row.verdict, null) : null;
 }
 
+export function readReviewVerdict(pipelineId, kinds) {
+  if (!Array.isArray(kinds) || !kinds.length) return null;
+  const row = getDb().prepare(
+    `SELECT verdict FROM reviews WHERE pipeline_id = ? AND kind IN (${kinds.map(() => '?').join(',')}) ORDER BY cycle DESC, rowid DESC LIMIT 1`)
+    .get(pipelineId, ...kinds);
+  return row ? j(row.verdict, null) : null;
+}
+
 export function readPipelineExtras(pipelineId) {
   const c = getDb().prepare('SELECT questions, answers FROM clarify WHERE pipeline_id = ?').get(pipelineId);
   const qWrap = c ? j(c.questions, null) : null;
@@ -150,6 +158,10 @@ export function readPipelineExtras(pipelineId) {
       summary: typeof v.summary === 'string' ? v.summary : '',
       ...(Array.isArray(v.fixed) && v.fixed.length ? { fixed: v.fixed } : {}),
       ...(Array.isArray(v.checklist) ? { checklist: v.checklist } : {}),
+      ...(v.verdict === 'comment' || v.verdict === 'request_changes' ? { verdict: v.verdict } : {}),
+      ...(Number.isFinite(v.score) ? { score: v.score } : {}),
+      ...(Number.isInteger(v.openBefore) && v.openBefore >= 0 ? { openBefore: v.openBefore } : {}),
+      ...(v.ownText === true ? { ownText: true } : {}),
     };
   });
   const awayAnswers = readNightDecisions(pipelineId);

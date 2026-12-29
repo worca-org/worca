@@ -52,6 +52,19 @@ test('adapter: a PR head is fetched from its source branch; a fork\'s PR is refu
   assert.deepEqual(seen.map((a) => a.number), [7, 7], 'the fork is not fetched');
 });
 
+test('adapter: a line Azure refuses to place is posted on the pull request; a write that fails for another reason is tried again', async () => {
+  let status = 400;
+  const calls = fakeAzure([[/\/threads/, (c) => (c.method === 'GET' ? [200, { value: [] }] : c.body.threadContext ? [status, { message: 'no such line' }] : [200, { id: 1 }])]]);
+  const host = createAzureAutomationHost({ env: ENV });
+  const review = { body: 'Summary', event: 'COMMENT', comments: [{ path: 'a.js', line: 0, body: 'Point' }] };
+  const posted = () => calls.filter((c) => c.method === 'POST' && !c.body.threadContext).map((c) => c.body.comments[0].content);
+  assert.deepEqual(await host.review({ repo: REPO, number: 7, review }), { ok: true, added: 2 });
+  assert.deepEqual(posted(), ['Summary', '`a.js:0`\n\nPoint']);
+  status = 503;
+  assert.equal((await host.review({ repo: REPO, number: 7, review })).ok, false);
+  assert.deepEqual(posted(), ['Summary', '`a.js:0`\n\nPoint', 'Summary']);
+});
+
 test('engine on Azure DevOps: a work item starts an `azure` run, its plan goes back as a comment, a member\'s approval starts the fix', async () => {
   const started = []; const posted = [];
   let status = 'running'; let approved = false;
