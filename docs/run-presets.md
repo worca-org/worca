@@ -16,6 +16,7 @@ A preset keeps the run's **choices**, never its task:
 | Human in the loop | Consents given per start: *Allow unguarded*, a team-cap override and its reason, a sync choice |
 | Source branch (project and workspace presets), *Run on the source branch*, *Sync before start* | Schedule fields |
 | Away mark, Sets opt-outs, Mock mode, run tags | |
+| [Keep the checkout's settings out of the agents](pr-review.md#keep-the-checkouts-settings-out-of-the-agents), when the run it was saved from had it | |
 | Open a PR when the run finishes (`pr`), only when you changed it from the project's or workspace's setting | |
 
 A preset stores **full picks**. When you save, Worca resolves the workflow for the project you

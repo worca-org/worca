@@ -397,7 +397,7 @@ export function createPresets({ host: el, deps }) {
   function presetSetupFromForm(draft, scopeKind) {
     return {
       ...setupFromBody(draft, { scope: scopeKind }),
-      ...(activeSetup() ? { overlay: activeSetup().setup.overlay, humanInLoop: activeSetup().setup.humanInLoop } : {}),
+      ...(activeSetup() ? { overlay: activeSetup().setup.overlay, humanInLoop: activeSetup().setup.humanInLoop, noCheckoutSettings: activeSetup().setup.noCheckoutSettings } : {}),
     };
   }
 

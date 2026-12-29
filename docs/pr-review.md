@@ -29,6 +29,9 @@ A review runs on code someone else wrote, and a checkout can commit its own Clau
 - CLI: `--no-checkout-settings`.
 - API: `POST /api/run { noCheckoutSettings: true }`.
 - Automatically on a run of a review rule that names its review workflow, and on a reply run.
+- Automatically, however the run is started, when its guardrail set has the read scope on and every agent of its workflow
+  writes only its own outputs (`"writes": "outputs"`). The plugin's review, recheck and reply workflows are such workflows.
+- **Rerun** and a preset saved from such a run keep it.
 
 **Claude only.** On another engine the run is refused: `This run keeps the checkout's settings out of its agents, which only works on Claude. …`
 
