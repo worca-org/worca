@@ -40,14 +40,14 @@ export function readPointsFile(dir, head) {
   } catch { return { ok: false, error: 'points.json could not be read' }; }
 }
 
-export function stateOf({ number, head, base, mode, inRow, total, points, unread, held, earlier = [], login }) {
+export function stateOf({ number, head, base, mode, inRow, total, points, unread, held, reasons = [], earlier = [], login }) {
   const known = new Set((points?.points ?? []).map((p) => p.id));
   const carried = earlier.filter((p) => held || !known.has(p.id)).map(({ answers, ...p }) => ({ ...p, why: '' }));
   const own = held ? [] : points?.points ?? [];
   const list = points || carried.length ? { version: 1, from: points?.from ?? null, head, points: [...carried, ...own].slice(0, 100) } : null;
   return {
     version: 2, number, head, base: base || null, mode, inRow, total, points: list,
-    unread: unread ?? unreadFrom([]), nextFull: held || !points || !unread, ...(login ? { login } : {}),
+    unread: unread ?? unreadFrom([]), nextFull: held || !points || !unread || reasons.includes('challenge'), ...(login ? { login } : {}),
   };
 }
 
@@ -107,7 +107,7 @@ export function planActions({ threads, reviews, points, mode, head, login, key, 
     return s && s.key === key && head.startsWith(s.head);
   }) : null;
   const unjudged = earlier.some((p) => BLOCKING.includes(p.severity) && !points?.points.some((x) => x.id === p.id));
-  if (points && !unjudged && !['held', 'diff', 'result'].some((r) => reasons.includes(r)) && (!already || (posted && posted.state !== 'CHANGES_REQUESTED')) && (verdict === 'request_changes' ? false : verdict ? true : !hasBlocking(points))) {
+  if (points && !unjudged && !['held', 'diff', 'result', 'challenge'].some((r) => reasons.includes(r)) && (!already || (posted && posted.state !== 'CHANGES_REQUESTED')) && (verdict === 'request_changes' ? false : verdict ? true : !hasBlocking(points))) {
     plan.dismissals = reviews.filter((r) => isOwn(r, login) && r.state === 'CHANGES_REQUESTED').map((r) => r.id);
   }
   return plan;
@@ -150,7 +150,7 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
   const { reasons, unread } = checkedOf(result);
   const held = reasons.includes('held');
   mkdirSync(stateOut, { recursive: true });
-  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, base: baseRef, mode, inRow, total, points, unread, held, earlier, login })));
+  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, base: baseRef, mode, inRow, total, points, unread, held, reasons, earlier, login })));
   if (held) say('PR review: the review was held, so the next push gets a full review');
   else if (!points) say('PR review: the result holds no points file, so earlier threads keep their state');
 

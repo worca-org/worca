@@ -297,7 +297,8 @@ thread. The fix file pushes the conflict fix, in its own Push job. See
 
 Each line is a message or a check title you can see, what causes it and what to do.
 
-- The check `PR review` is neutral: the review did not run or did not finish. Open the check, its summary says why. See
+- The check `PR review` is neutral: the review did not run or did not finish, or it is posted and a person has to look first (a
+  browser check failed, there is a conflict, or not everything was checked). Open the check, its summary says why. See
   [How the run ends](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#how-the-run-ends).
 - "Review not available": the review run left no result or did not finish. Open the run's log, then add the label again.
 - "Not reviewed: pull requests from forks are not reviewed": the pull request comes from a fork. Nothing to do.

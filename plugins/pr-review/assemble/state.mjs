@@ -29,7 +29,7 @@ function conflictFacts(conflict) {
   return { it: `has a conflict with ${base}${where}`, next: `Please merge ${base} into your branch, fix the conflict and push.${FIX_MARK}` };
 }
 
-function uncheckedParts(reasons, b) {
+function uncheckedParts(reasons, b, unanswered) {
   const parts = [];
   if (reasons.includes('evidence')) {
     if (b.notCompared) parts.push(`${b.notCompared} failed in the browser, and I can't tell whether this pull request caused it`);
@@ -38,6 +38,7 @@ function uncheckedParts(reasons, b) {
     if (!b.notCompared && !b.notRun && !b.covered) parts.push('this change needs a browser check and got none');
   }
   if (reasons.includes('diff')) parts.push('part of the diff could not be read');
+  if (reasons.includes('challenge')) parts.push(`${some(unanswered, 'possible serious point was', 'possible serious points were')} raised and not checked a second time`);
   if (reasons.includes('result')) parts.push('the result of the checks could not be read');
   return parts.join('; ');
 }
@@ -53,14 +54,14 @@ export function recheckTitle(key, { heading, failedTitle, left, fresh, conflictT
 }
 
 // Why: The mark, the title and the first sentence come from one key, so they cannot disagree.
-export function stateOf({ scored, config, issues, shown = issues, evidence = null, reasons = [], held = false, recheck = null, conflict = null }) {
+export function stateOf({ scored, config, issues, shown = issues, evidence = null, reasons = [], held = false, recheck = null, conflict = null, unanswered = 0 }) {
   const count = (list, ...sev) => list.filter((i) => sev.includes(i.severity)).length;
   const critical = count(issues, 'critical');
   const blocking = critical + count(issues, 'major');
   const small = count(issues, 'minor', 'suggestion');
   const ideas = count(shown, 'minor', 'suggestion');
   const b = browserFacts(evidence);
-  const gaps = uncheckedParts(reasons, b);
+  const gaps = uncheckedParts(reasons, b, unanswered);
   const clash = conflict?.status === 'conflict' ? conflictFacts(conflict) : null;
   const key = held ? 'held' : blocking ? 'changes' : b.failed ? 'failed' : clash ? 'conflict' : scored.score === null && !recheck ? 'unreviewed'
     : reasons.length ? 'unchecked' : scored.score !== null && scored.score < config.bands[0].min ? 'small' : 'ready';

@@ -309,6 +309,13 @@ finding: it becomes an issue only when the code confirms it.
 It may lower a severity and never raises one. It never adds an issue of its own. It keeps at most 20 issues. Its
 verdict lists the kept issues in `issues` and every dropped issue, with its reason, in `dropped`.
 
+**Set aside.** Assemble compares the critical and major points in the reviewers' own verdicts with the challenge's two
+lists. One that is not in the review counts as set aside, unless it is a duplicate of a point that is. The comment says
+only how many: "2 possible serious points were set aside and are not listed here." The list with the reasons is in
+`set-aside.json` in the run's `pr-review-result` artifact, for 7 days; who can read the repository's Actions runs can read it.
+A point the challenge gave a reason for changes nothing else. A point in neither list, without a reason, or named only as a duplicate of a point that is nowhere, was not checked a second time: the
+review is then "not fully checked", and the next review is a full one.
+
 ### Tune, remove or add a role
 
 Choose "Use as template" on `wfp_pr-review_default` and edit your copy in the Workflows page.
@@ -382,9 +389,9 @@ A review with nothing found is a few lines: "Nothing to change. Security, core, 
 **Next step:** could you use a working build of the library?
 ```
 
-A point's line in the review and a point in a recheck are named by the plain sentence, and by the title when the sentence is empty or longer than 240 characters. A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. The first sentence always comes from the state, never from the challenge. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was cut from the diff is always said, in one line starting "Not checked:"; files no browser check covers are counted in one starting "Good to know:".
+A point's line in the review and a point in a recheck are named by the plain sentence, and by the title when the sentence is empty or longer than 240 characters. A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. The first sentence always comes from the state, never from the challenge. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was cut from the diff is always said, in one line starting "Not checked:"; points that were set aside and files no browser check covers are counted in one starting "Good to know:".
 
-Only the issues the challenge kept can be posted. The reviewers' own verdicts are never read. On top of the challenge,
+Only the issues the challenge kept can be posted. The reviewers' own verdicts are read only to count what was [set aside](#the-challenge). On top of the challenge,
 code rules drop an issue, each with a reason:
 
 | Reason | When |
@@ -468,7 +475,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{opening}}` | The opening paragraph. It always starts with the sentence of the state. When a change is needed, or there are only ideas, the challenge's `opening` and, when it fits, its `light` line follow. In a recheck it is the sentence alone. |
 | `{{signature}}` | `Yours,` and the signature of `voice.json`; empty when the signature is empty. |
 | `{{commit}}` | The first 7 characters of the head commit. |
-| `{{notChecked}}` | The line "Good to know: …" with how many changed files no browser check covers, and the line "Not checked: …" that names what was cut from the diff; empty when there is nothing to say. A template without it gets this text inside `{{evidence}}`. |
+| `{{notChecked}}` | The line "Good to know: …" with how many possible serious points were set aside and how many changed files no browser check covers, and the line "Not checked: …" that names what was cut from the diff; empty when there is nothing to say. A template without it gets this text inside `{{evidence}}`. |
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
@@ -677,7 +684,7 @@ and shipped in a plugin of its own.
 
 When the cost limit is reached the run stops and the check ends neutral.
 
-`export-verdict.mjs` also writes `checked.json` (`notFullyChecked`, `reasons`, `unread` and `state` of the last verdict's cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`.
+`export-verdict.mjs` also writes `checked.json` (`notFullyChecked`, `reasons`, `unread` and `state` of the last verdict's cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`. When points were set aside, it writes `set-aside.json` too.
 
 The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-reply.yml` and `pr-review-fix.yml` together; a workflow file the repository does not have counts nothing. The Review job and the reply workflow's Answer job record what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped, the budget held it back, or it comes from a fork; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. The deciding job uploads a tally (`pr-review-budget-tally`, kept 45 days) of every finished run attempt with its cost or "not known". The next decision uses the newest tally that job itself wrote, at most three are tried, and reads only the runs it does not hold, so a decision makes a few calls plus about three per newly finished run; `GITHUB_TOKEN` allows 1000 calls an hour. When GitHub's API rate limit is reached, no review starts and the check names the limit and when it opens. Reply runs count too, so the reply workflow checks the budget only when a reply is due. A decision from a workflow file not named `pr-review.yml`, `pr-review-reply.yml` or `pr-review-fix.yml` stops with a sentence that names it. A waiting reply or fix run counts 0; a reply thread whose run never started counts 0, an unknown one at the cost limit. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
 
@@ -697,14 +704,20 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | Verdict, post exit 1 | neutral | Review not posted |
 | Verdict posted, `request_changes` | failure | Changes requested |
 | Verdict posted, `request_changes`, `PR_REVIEW_COMMENT_ONLY` is `true` | success | Reviewed: a change is needed before merge |
-| Verdict posted, otherwise | success | Reviewed, or the title of its state (see [The state of a review](#the-state-of-a-review)) |
-| A review of this head is already on the pull request | the posted review's: failure for changes requested, success for a comment, neutral "Reviewed earlier" when its state is unknown | Changes requested, Reviewed, Reviewed earlier |
+| Verdict posted, a browser check failed | neutral | Reviewed: a browser check failed |
+| Verdict posted, a conflict with the base branch | neutral | Reviewed: conflict with the base branch |
+| Verdict posted, not fully checked | neutral | Reviewed: not fully checked |
+| Verdict posted, no area reviewed | neutral | No area of this change was reviewed |
+| Verdict posted, otherwise | success | Reviewed, or Reviewed: small points to look at |
+| A review of this head is already on the pull request | the posted review's: failure for changes requested, as in the rows above for a comment, neutral "Reviewed earlier" when its state is unknown | Changes requested, the title of its state, Reviewed earlier |
 | Monthly budget reached | neutral | Monthly review budget reached |
 | Budget setting not a valid amount | neutral | PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount |
 | Budget list unreadable | neutral | Monthly review budget could not be checked |
 | The reviewer app is set up but cannot sign in (one setting missing, or no token) | neutral | Review not posted: the reviewer app could not sign in |
 
-A neutral check is not published on a commit whose newest non-neutral completed `PR review` check from the posting account (or `github-actions`) is a failure: the earlier result stays, and the job summary says so. When that earlier check cannot be read, no neutral check is published and the step fails. A stamped review with the same key and head from another bot account counts as posted.
+GitHub counts a neutral check as passed where `PR review` is a required check, so neutral does not block a merge.
+
+A neutral check of a review that is posted is always published. Any other neutral check is not published on a commit whose newest non-neutral completed `PR review` check from the posting account (or `github-actions`) is a failure: the earlier result stays, and the job summary says so. When that earlier check cannot be read, no neutral check is published and the step fails. A stamped review with the same key and head from another bot account counts as posted.
 
 A finished review whose check could not be published is completed with "Re-run failed jobs", not with "Re-run all jobs".
 

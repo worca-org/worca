@@ -28,6 +28,14 @@ function failedNewOf(scan) {
   return fail - notCompared;
 }
 
+function setAsideIn(pipelineDir, cycle) {
+  try {
+    const file = join(pipelineDir, `pr-issues-cycle${cycle}.json`);
+    const list = statSync(file).size > MAX_CHECKED_BYTES ? null : JSON.parse(readFileSync(file, 'utf8'))?.setAside;
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+
 function skipRuleOf(pipelineDir) {
   try {
     const file = join(pipelineDir, 'pr-scan-cycle1.json');
@@ -87,6 +95,8 @@ export async function main(argv) {
     verdicts = [];
   }
   writeFileSync(join(out, 'checked.json'), JSON.stringify(readChecked(dirFromLog, lastCycle)));
+  const setAside = setAsideIn(dirFromLog, lastCycle);
+  if (setAside.length) writeFileSync(join(out, 'set-aside.json'), `${JSON.stringify({ version: 1, points: setAside }, null, 2)}\n`);
   writeFileSync(join(out, 'outcome.json'), JSON.stringify(outcomeOfRun({ exitCode, pipelineDir, verdicts, skipRule: skipRuleOf(dirFromLog) })));
   return 0;
 }

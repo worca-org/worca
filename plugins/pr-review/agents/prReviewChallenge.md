@@ -125,4 +125,6 @@ Each issue has `title` (one sentence), `detail` (the cause, at most two sentence
 
 `opening` names what is good about this change when that is true, for example that it is small and focused, tested, or reuses what is there, at most 200 characters. It does not repeat the pull request's description. When there is none, say what the change does, without praise. It never says whether the change is ready or what has to be fixed: the review says that itself, right before it. `light` is optional: only when it fits, one light line about the code or the situation, never about a person, at most 120 characters. Leave it out otherwise.
 
+Every issue a review raised is in `issues` or in `dropped`, never in neither, with the title its review gave it. When one issue replaces several, the others are in `dropped` as `duplicate of <title>`. When you split an issue, one part keeps the title.
+
 With nothing kept, `issues` is `[]` and the summary is "No issue survived the challenge."

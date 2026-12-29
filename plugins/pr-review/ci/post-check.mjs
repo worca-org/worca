@@ -43,8 +43,8 @@ function readState(dir) {
   try {
     const file = join(dir, 'checked.json');
     if (statSync(file).size > MAX_VERDICT_BYTES) return undefined;
-    const s = JSON.parse(readFileSync(file, 'utf8'))?.state;
-    return typeof s === 'string' ? s : undefined;
+    const v = JSON.parse(readFileSync(file, 'utf8'));
+    return typeof v?.state === 'string' ? v.state : v?.notFullyChecked === true ? 'unchecked' : undefined;
   } catch { return undefined; }
 }
 
@@ -205,7 +205,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
 }
 
 function publish(spawn, repo, head, check, { login } = {}) {
-  if (check.conclusion === 'neutral') {
+  if (check.conclusion === 'neutral' && !check.review) {
     const read = spawn('gh', ['api', `repos/${repo}/commits/${head}/check-runs?check_name=PR%20review&filter=all&per_page=100`], { encoding: 'utf8' });
     const earlier = read.status === 0 ? earlierDecision(read.stdout, posterSlugs(login)) : { ok: false, error: `the check-runs read failed (exit ${read.status ?? 'none'})` };
     if (!earlier.ok) {

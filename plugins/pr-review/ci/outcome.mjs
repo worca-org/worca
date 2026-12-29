@@ -59,11 +59,14 @@ const REVIEWED = {
   small: 'Reviewed: small points to look at',
 };
 
+const LOOK_FIRST = ['failed', 'conflict', 'unchecked', 'unreviewed'];
+
 const POSTED = 'The review is posted on the pull request.';
 
 export function checkFor({ fork, outcome, post, verdictField, state }) {
   const why = post?.reason ? ` Reason: ${cleanReason(post.reason)}` : '';
   const res = (conclusion, title, summary, extra = {}) => ({ conclusion, title, summary, ...extra });
+  const reviewed = (summary) => res(LOOK_FIRST.includes(state) ? 'neutral' : 'success', Object.hasOwn(REVIEWED, state ?? '') ? REVIEWED[state] : 'Reviewed', summary, { review: true });
   if (fork) return res('neutral', 'Not reviewed: pull requests from forks are not reviewed', 'Pull requests from forks are not reviewed.');
   if (!outcome) return res('neutral', 'Review not available', 'The review run left no result.');
   if (outcome.invalid !== undefined) return res('failure', 'The review result did not validate', 'The review run left a result that did not validate, so nothing was posted.');
@@ -86,9 +89,9 @@ export function checkFor({ fork, outcome, post, verdictField, state }) {
   if (json?.alreadyPosted === true) {
     const stays = 'A review of this head is already on the pull request; the earlier review stays.';
     if (json.event === 'REQUEST_CHANGES') return res('failure', 'Changes requested', `The review asks for changes. ${stays}`);
-    if (json.event === 'COMMENT') return res('success', 'Reviewed', `The pull request was reviewed. ${stays}`);
+    if (json.event === 'COMMENT') return reviewed(`The pull request was reviewed. ${stays}`);
     return res('neutral', 'Reviewed earlier', stays);
   }
   if (json?.event === 'REQUEST_CHANGES' || verdictField === 'request_changes') return res('failure', 'Changes requested', `The review asks for changes. ${POSTED}`);
-  return res('success', Object.hasOwn(REVIEWED, state ?? '') ? REVIEWED[state] : 'Reviewed', `The review run finished. ${POSTED}`);
+  return reviewed(`The review run finished. ${POSTED}`);
 }

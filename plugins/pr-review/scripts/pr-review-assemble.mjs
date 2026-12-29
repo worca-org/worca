@@ -9,6 +9,7 @@ import { scoreReview, validateScoreConfig, lensesOf, SEVERITIES } from '../assem
 import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
 import { validateVoice, allPassed, browserLine, isUntried, quote, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { stateOf } from '../assemble/state.mjs';
+import { isSerious, raisedIn, setAsideOf, setAsideLine } from '../assemble/set-aside.mjs';
 import { readJudged, decidePoints, splitNew, keepRaised, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
@@ -135,11 +136,11 @@ const coverageSentence = (scan) => {
   const n = (scan.notCovered?.count ?? 0) - (isUntried(scan.evidence) ? scan.evidence.untried.count : 0);
   return Number.isInteger(n) && n > 0 ? `No browser check covers ${n} changed file${n === 1 ? '' : 's'}.` : '';
 };
-const notCheckedText = (scan, reasons) => {
+const notCheckedText = (scan, reasons, setAside) => {
   const unknown = scan.conflict?.status === 'unknown' ? `I could not tell whether this pull request has a conflict with ${quote(scan.conflict.base)}.` : '';
-  const coverage = coverageSentence(scan);
+  const good = [setAsideLine(setAside.length), coverageSentence(scan)].filter(Boolean).join(' ');
   const diff = [diffSentence(scan, reasons), beforeSentence(scan)].filter(Boolean).join(' ');
-  return [coverage ? `**Good to know:** ${coverage}` : '', diff || unknown ? `**Not checked:** ${[diff, unknown].filter(Boolean).join(' ')}` : ''].filter(Boolean).join('\n\n');
+  return [good ? `**Good to know:** ${good}` : '', diff || unknown ? `**Not checked:** ${[diff, unknown].filter(Boolean).join(' ')}` : ''].filter(Boolean).join('\n\n');
 };
 const CLOSING_MARK = '<!-- worca:closing -->';
 export default async function ({ inputs, outputs, params, ctx, log }) {
@@ -166,6 +167,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   let issues = merged.issues;
   let decided = [];
   let judgeWarning = null;
+  const setAside = [];
   if (rechecking) {
     const split = splitNew(issues, earlier);
     dropped.push(...split.dropped);
@@ -175,9 +177,14 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     const capped = capNew(split.fresh, decided.filter((p) => p.status === 'open' || p.status === 'partly').length);
     issues = capped.fresh;
     dropped.push(...capped.dropped);
+    setAside.push(...split.fresh.filter((i) => isSerious(i) && !issues.includes(i)).map((i) => ({ severity: i.severity, title: i.title, lens: i.lens, location: i.location, answered: true, reason: 'over the limit of points' })));
     if (judgeWarning) { warnings.push(judgeWarning); log('warn', judgeWarning); }
   }
   const all = merged.issues;
+  if (!held.length) {
+    const raised = raisedIn(ctx.pipelineDir, cycleOf({ inputs, outputs }));
+    setAside.push(...setAsideOf(raised, { kept: all, dropped: merged.dropped, openEarlier: decided.some((p) => p.status === 'open' || p.status === 'partly') }));
+  }
   if (held.length && earlier) {
     const capped = capNew(splitNew(all, earlier).fresh, earlier.length);
     issues = capped.fresh;
@@ -188,6 +195,8 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     ? scoreReview({ issues: counted, scan: { ...scan, reviewers: lookedAt(scan) }, config: config.value, areas: decided.flatMap(lensesOf) })
     : scoreReview({ issues: counted, scan, config: config.value, held: held.length > 0 });
   const checked = checkedFrom(scan);
+  const unanswered = setAside.filter((p) => !p.answered).length;
+  if (unanswered) Object.assign(checked, { notFullyChecked: true, reasons: [...checked.reasons, 'challenge'] });
   const { humour, wording, ideas } = voice.value;
   const shown = ideas ? issues : issues.filter((i) => i.severity === 'critical' || i.severity === 'major');
   const leftOut = issues.length - shown.length;
@@ -197,7 +206,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const allPoints = rechecking ? [...decided, ...shown.map(pointOfIssue)] : null;
   const heading = rechecking ? recheckHeading(allPoints) : '';
   const state = stateOf({
-    scored: s, config: config.value, issues: counted, shown: counted.filter((i) => shown.includes(i) || !issues.includes(i)), evidence: scan.evidence, reasons: checked.reasons, held: held.length > 0, conflict: scan.conflict,
+    scored: s, config: config.value, issues: counted, shown: counted.filter((i) => shown.includes(i) || !issues.includes(i)), evidence: scan.evidence, reasons: checked.reasons, held: held.length > 0, conflict: scan.conflict, unanswered,
     recheck: rechecking ? { heading, fresh: shown.filter((i) => i.severity === 'critical' || i.severity === 'major').length } : null,
   });
   const open = rechecking ? allPoints.some((p) => ['new', 'open', 'partly'].includes(p.status)) : shown.length > 0;
@@ -206,7 +215,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const praise = (state.key === 'changes' || (state.key === 'ready' && shown.length > 0)) && !rechecking
     ? [oneLine(challenge.opening, 200), lightOf({ light: challenge.light, issues: counted, tone: voice.value.tone, humour })] : [];
   const opening = [state.sentence, ...praise].filter(Boolean).join(' ');
-  const notChecked = notCheckedText(scan, checked.reasons);
+  const notChecked = notCheckedText(scan, checked.reasons, setAside);
   const keepsNotChecked = String((recheckTemplate ?? template).value).match(/\{\{\s*notChecked\s*\}\}/) !== null;
   const browser = brief && (allPassed(scan.evidence) || (scan.evidence?.status === 'passed' && !scan.evidence.total)) ? '' : browserLine(scan.evidence);
   const values = {
@@ -241,8 +250,10 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     ...(rechecking ? ['', '## Earlier points', '', ...decided.map((p) => `- ${p.id} ${p.status}: ${cleanText(p.why)}`)] : []),
     '', `Dropped: ${dropped.length}`,
     ...dropped.map((d) => `- ${d.title || '(no title)'} (${d.lens || 'no lens'}, ${d.location || 'no location'}): ${d.reason}`), '',
+    `Set aside: ${setAside.length}`,
+    ...setAside.map((p) => `- ${p.severity}: ${p.title} (${p.lens || 'no lens'}, ${p.location || 'no location'}): ${p.reason}`), '',
   ].join('\n'), 'utf8');
-  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, state: state.key, verdict, ...checked, lenses: s.lenses, issues, dropped, criteria }, null, 2)}\n`, 'utf8');
+  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, state: state.key, verdict, ...checked, lenses: s.lenses, issues, dropped, setAside, criteria }, null, 2)}\n`, 'utf8');
 
   if (outputs.points) {
     const list = rechecking ? allPoints

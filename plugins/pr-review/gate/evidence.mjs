@@ -103,7 +103,7 @@ export function changesChecks(paths, criteriaDir, entries, command = '') {
   return paths.some((p) => p === `${dir}/browser-checks.json` || p.startsWith(`${dir}/checks/`) || scripts.has(p) || words.includes(p));
 }
 
-export const NOT_FULLY_CHECKED_REASONS = ['evidence', 'diff', 'result', 'held'];
+export const NOT_FULLY_CHECKED_REASONS = ['evidence', 'diff', 'result', 'held', 'challenge'];
 
 export function notFullyCheckedOf({ liveRequired, summary, diffCut, held }) {
   const reasons = [];
