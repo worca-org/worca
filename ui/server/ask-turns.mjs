@@ -35,6 +35,7 @@ import { resolveIdentity } from '../../src/core/identity.mjs';
 import { currentOwner } from '../../src/core/billing.mjs';
 import { agentIdentity } from '../../src/core/agent-user.mjs';
 import { brokerEngineRefusal } from '../../src/core/broker-client.mjs';
+import { chatDescriptor } from '../../src/core/engines/chat.mjs';
 import { listModels, modelCostConfig, engineOfModel, enginesOfModel } from '../../src/core/config.mjs';
 import { ASK_ENGINES, isTranslatedApi } from '../../src/core/model-env.mjs';
 import { engineLabel, ENGINES, modelImageNotice } from '../../src/shared/engine-switch.mjs';
@@ -208,7 +209,7 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
       { spoken: handsFree === true && !synthetic, supersedes: superseded.length > 0 });
     const prior = askListMessages(id).filter((m) => m.seq < userMsg.seq && !m.supersededBy);
     const restoredPrompt = askBuildRestoredPrompt(prior, prompt);
-    const handoff = askNeedsHandoff(thread, prior)
+    const handoff = askNeedsHandoff(thread, prior, { freshSession: chatDescriptor(engine)?.freshSession === true })
       ? askBuildHandoffPrompt(prior, prompt, { to: engine, maxChars: askHandoffBudgetChars(await askContextTokens(model)) })
       : null;
     const attachmentNames = {};

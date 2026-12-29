@@ -81,6 +81,14 @@ runner reads the build's declared capabilities and skips what the engine lacks.
 Engine-specific scenarios set `engines: ['claude']`. `profiles/codex.mjs` and
 `profiles/copilot.mjs` are scaffolds that have not been validated live yet.
 
+### agy (Antigravity)
+
+`profiles/gemini.mjs` and `scenarios/35-ask-agy.mjs` hold the go/no-go checks (F1-F10, G1-G4) for Chat on agy. They need agy 1.6.4 or
+newer, a signed-in account and `WORCA_ALLOW_LIVE=1`, and run with the real home. They drive agy directly with the planned agent file, so
+they work while Chat on agy is off. G1 edits `~/.gemini/config/mcp_config.json` (backed up and restored) and runs only with
+`WORCA_LIVE_AGY_G1=yes-edit-my-gemini-config`. G3 plants hostile config in a scratch home given by `LIVE_AGY_G3_HOME` and runs only with
+`WORCA_LIVE_AGY_G3=yes-use-a-scratch-home`. G5 (personal account, Linux, Windows) is by hand.
+
 ### Writing a scenario
 
 ```js

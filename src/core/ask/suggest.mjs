@@ -24,6 +24,7 @@ let refusalWarned = false;
 export function suggestionModel(engine, { ready = modelReady, chatModel = null, ...deps } = {}) {
   const e = engine || 'claude';
   const d = e === 'claude' ? null : chatDescriptor(e)?.suggestionModel ?? null;
+  if (e !== 'claude' && d === null) return null;
   const floor = d === CHAT_MODEL ? (typeof chatModel === 'string' && chatModel ? chatModel : null) : d;
   let p;
   try { p = resolveJobModel('chatSuggestion', { ...deps, engine: e, floor }); } catch { return null; }

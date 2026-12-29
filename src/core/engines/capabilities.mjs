@@ -5,17 +5,21 @@ export const CAPABILITY_KEYS = Object.freeze([
 ]);
 
 export const MCP_NAME_RULE = 'only letters, digits, _ and -, at most 64 characters';
-const MCP_REASON_ORDER = ['remote', 'name', 'incomplete'];
+import { hasMcpRef } from './mcp-wrappers.mjs';
+
+const MCP_REASON_ORDER = ['remote', 'reference', 'name', 'incomplete'];
 const mcpReasonText = (reason, engine) => (reason === 'remote' ? `remote, and ${engine} attaches stdio servers only`
+  : reason === 'reference' ? `remote with a stored secret or variable in its URL or headers, which ${engine} would have to write into the project`
   : reason === 'name' ? `a name ${engine} cannot use (${MCP_NAME_RULE})` : 'no command and no url');
 
-export function mcpProblems(servers, { remote, nameRe = null }) {
+export function mcpProblems(servers, { remote, nameRe = null, refuseRemoteRefs = false }) {
   const out = [];
   for (const [name, srv] of Object.entries(servers && typeof servers === 'object' ? servers : {})) {
     const stdio = typeof srv?.command === 'string';
     const reason = !stdio && typeof srv?.url !== 'string' ? 'incomplete'
       : !stdio && (remote === 'refuse' || (remote === 'refuse-sse' && srv.type === 'sse')) ? 'remote'
-        : nameRe && !nameRe.test(name) ? 'name' : null;
+        : refuseRemoteRefs && !stdio && [srv.url, ...Object.values(srv.headers && typeof srv.headers === 'object' ? srv.headers : {})].some(hasMcpRef) ? 'reference'
+          : nameRe && !nameRe.test(name) ? 'name' : null;
     if (reason) out.push({ name, reason });
   }
   return out;

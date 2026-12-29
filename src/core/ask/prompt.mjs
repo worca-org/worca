@@ -773,8 +773,8 @@ export function handoffBudgetChars(contextTokens) {
   return Math.min(ASK_LIMITS.handoffMaxChars, Math.floor(tokens * ASK_LIMITS.handoffContextShare) * 4);
 }
 
-export function needsHandoff(thread, prior) {
-  return !!thread && !thread.sessionId && thread.mode !== 'composer'
+export function needsHandoff(thread, prior, { freshSession = false } = {}) {
+  return !!thread && !thread.sessionId && (thread.mode !== 'composer' || freshSession === true)
     && Array.isArray(prior) && prior.some((m) => m && m.role === 'assistant');
 }
 

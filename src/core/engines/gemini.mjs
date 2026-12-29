@@ -1,15 +1,17 @@
-import { closeSync, fstatSync, readSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, mkdirSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, isAbsolute } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS, mcpProblems } from './capabilities.mjs';
+import { expandMcpRefs, hasMcpRef, mcpWrappers, MCP_NAME_RE } from './mcp-wrappers.mjs';
+import { scopeLauncherEnv } from '../mcp/launch.mjs';
 import { writeProjectFiles, restoreProjectFiles } from './project-files.mjs';
 import { execCli, cliRefusal, installHint, probeCli } from './exec-cli.mjs';
 import { GEMINI_CLI, agyBinOf, isRetiredGeminiBin, RETIRED_GEMINI_HINT } from './cli-specs.mjs';
 import { composeSpawnEnv, cleanRunEnv, writableRootsInWorcaHome, storeProjectDirs, ruleDirs } from './spawn.mjs';
 import { classifyEngineError } from '../recoverable-error.mjs';
-import { openRegularFileSync } from '../regular-file.mjs';
+import { openRegularFileSync, readRegularTextSync } from '../regular-file.mjs';
 import { parseJsonOr } from '../json-file.mjs';
 import { AGY_FIXED_EFFORT_RE } from '../model-env.mjs';
 import { readSettings } from '../settings.mjs';
@@ -19,6 +21,8 @@ import { runEngineTurn, storedSessionOf, commandRuleBody, readMcpServers, foldSy
 import { noteGeminiModel, fetchGeminiQuota } from '../gemini-quota.mjs';
 import { recordUsageReading } from '../usage-limits.mjs';
 import { redactHead } from '../ask/redact.mjs';
+import { makeChatDescriptor } from './chat-descriptor.mjs';
+import { geminiChatSelfTest } from './chat-selftest.mjs';
 
 export const geminiDefaultBin = () => agyBinOf(process.env);
 export const GEMINI_SESSION_PREFIX = 'gemini:';
@@ -225,6 +229,30 @@ export function agySettingsDoc(denyRules, allowRules = []) {
   return { permissions: { ...(allowRules.length ? { allow: [...allowRules] } : {}), deny: [...denyRules] } };
 }
 
+export const AGY_ASK_LOCKDOWN = Object.freeze({
+  agent: 'worca-chat',
+  deny: Object.freeze(['command(*)', 'read_file(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)']),
+  metaTools: Object.freeze(['list_resources', 'read_resource', 'manage_task']),
+});
+
+const yamlString = (v) => JSON.stringify(String(v)).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+
+export function agyAgentFile({ systemPrompt = '', servers = [] } = {}) {
+  const lines = ['---', `name: ${yamlString(AGY_ASK_LOCKDOWN.agent)}`, `description: ${yamlString('Worca chat')}`, 'mainAgent: true', 'subagent: false',
+    'excludeDefaultComponents: true', 'inheritMcp: false', 'inheritCustomizations: false', 'tools: []'];
+  if (servers.length) {
+    lines.push('mcpServers:');
+    for (const s of servers) lines.push(`  - name: ${yamlString(s.name)}`, `    command: ${yamlString(s.command)}`, '    args: []', '    lazy: false');
+  }
+  lines.push('---', String(systemPrompt ?? ''), '');
+  return lines.join('\n');
+}
+
+export function agyAskSettings(serverNames = []) {
+  const names = [...new Set(['worca', ...serverNames])];
+  return agySettingsDoc(AGY_ASK_LOCKDOWN.deny, names.map((n) => `mcp(${n}/*)`));
+}
+
 const AGY_CONVERSATION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 
 export function agyTranscriptPath(conversationId, home = homedir()) {
@@ -286,7 +314,7 @@ function deniedActionsHint(denied) {
   return `headless agy cannot ask for approval; if your organisation enforces "Proceed in sandbox", ${where.join(', and ')}`;
 }
 
-export const agyMcpProblems = (servers) => mcpProblems(servers, { remote: 'refuse-sse' });
+export const agyMcpProblems = (servers) => mcpProblems(servers, { remote: 'refuse-sse', refuseRemoteRefs: true });
 
 export function agyMcpServers(servers) {
   const out = {};
@@ -309,12 +337,13 @@ export function agyMcpServers(servers) {
   return out;
 }
 
-export function buildGeminiArgs({ resumeSessionId = null, model, effort, settingsFile = null, includeDirs = [] } = {}) {
+export function buildGeminiArgs({ resumeSessionId = null, model, effort, settingsFile = null, includeDirs = [], agent = null } = {}) {
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--disable-slash-commands'];
   if (resumeSessionId) args.push('--resume', String(resumeSessionId));
   if (model) args.push('--model', String(model));
   if (effort && !(model && AGY_FIXED_EFFORT_RE.test(String(model)))) args.push('--effort', String(effort));
   if (settingsFile) args.push('--settings', settingsFile);
+  if (agent) args.push('--agent', String(agent));
   for (const d of includeDirs) args.push('--add-dir', d);
   return args;
 }
@@ -405,7 +434,7 @@ function errorTextOf(v) {
   return v != null ? String(v) : '';
 }
 
-export function createGeminiNormalizer({ model, mcpNames = [], cwd = null, thinkingOf = null } = {}) {
+export function createGeminiNormalizer({ model, mcpNames = [], cwd = null, thinkingOf = null, ask = false } = {}) {
   const texts = [];
   const startedTools = new Set();
   const finishedTools = new Set();
@@ -443,7 +472,7 @@ export function createGeminiNormalizer({ model, mcpNames = [], cwd = null, think
         const cid = str(evt.conversation_id) || str(evt.init?.conversation_id);
         const m = str(evt.init?.model) || model || null;
         if (cid) conversationId = cid;
-        return cid ? [{ type: 'session', sessionId: GEMINI_SESSION_PREFIX + cid, model: m, init: true }] : [];
+        return cid ? [{ type: 'session', ...(ask ? {} : { sessionId: GEMINI_SESSION_PREFIX + cid }), model: m, init: true }] : [];
       }
       case 'step_update': {
         const su = evt.step_update;
@@ -514,6 +543,10 @@ export function createGeminiNormalizer({ model, mcpNames = [], cwd = null, think
         const denied = Array.isArray(r.denied_actions) ? r.denied_actions : [];
         if (denied.length) {
           const what = `Antigravity (AGY) denied ${deniedActionsText(denied)}`;
+          if (ask) {
+            failed = `${what}; a chat may use only Worca's tools`;
+            return done;
+          }
           const hint = deniedActionsHint(denied);
           if (!toolsDone) {
             failed = `${what} and no tool step finished: ${hint}`;
@@ -619,13 +652,15 @@ export async function runGeminiProcess({
   maxTurns, permissionRules, noGit = false, tryGuard = null, onUsageLimit = refreshQuotaAfterLimit,
   allowCommands = agyAllowCommandsSetting(), unsandboxedCommands = agyUnsandboxedCommandsSetting(),
 } = {}) {
+  const ask = !!askLockdown;
   return runEngineTurn({
-    cli: GEMINI_CLI, name: 'gemini', sessionOf: (id) => storedSessionOf(GEMINI_SESSION_PREFIX, id), sessionKind: 'an Antigravity session',
+    cli: GEMINI_CLI, name: 'gemini', namesSession: ask, sessionOf: (id) => storedSessionOf(GEMINI_SESSION_PREFIX, id), sessionKind: 'an Antigravity session',
     classify: classifyGeminiError,
     refuse: () => {
       if (isRetiredGeminiBin(bin)) throw Object.assign(new Error(`${bin}: ${RETIRED_GEMINI_HINT}`), { errorClass: null });
-      if (askLockdown) throw new Error(`${bin}: Antigravity (AGY) cannot be locked down for a chat (search_web, schedule, and user MCP servers stay on). Chat on Antigravity (AGY) is unavailable`);
-      if (sandbox === 'read-only') throw new Error(`${bin}: worca has no read-only mode for Antigravity (AGY); a read-only job runs on Claude instead`);
+      if (ask && asAgent) throw new Error(`${bin}: a chat on Antigravity (AGY) cannot run as another agent`);
+      if (ask && [...(addDirs || []), ...(writableDirs || [])].some((d) => typeof d === 'string' && d)) throw new Error(`${bin}: a chat on Antigravity (AGY) cannot be given extra folders`);
+      if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: worca has no read-only mode for Antigravity (AGY); a read-only job runs on Claude instead`);
     },
     tap: (e) => { if (e?.type === 'session' && e.model) noteGeminiModel(e.model); },
     gone: { re: GEMINI_RESUME_NOT_FOUND_RE },
@@ -634,7 +669,7 @@ export async function runGeminiProcess({
       try { onUsageLimit({ bin }); } catch {}
     },
     prepare: async ({ emit, defer, scratchDir }) => {
-      const includeDirs = [...new Set([...(addDirs || []), ...(writableDirs || [])].filter((d) => typeof d === 'string' && d))];
+      const includeDirs = ask ? [] : [...new Set([...(addDirs || []), ...(writableDirs || [])].filter((d) => typeof d === 'string' && d))];
       const inHome = writableRootsInWorcaHome({ cwd, roots: includeDirs });
       if (inHome.length) {
         throw new Error(`${bin}: refusing to start Antigravity (AGY); it would be able to write ${inHome.join(', ')}, inside Worca's home (${worcaHome()}), where Worca keeps its database, settings and plugins; Antigravity (AGY) cannot hold the rules that protect them`);
@@ -644,7 +679,7 @@ export async function runGeminiProcess({
       const { unapprovedAgyMcpStatus, agyMcpRefusalText } = await import('../mcpjson-approval.mjs');
       const mcpCheckOpts = { ...(homeDir ? { homeDir } : {}), git: !noGit };
       const resolvedCwd = resolve(cwd);
-      const repoMcp = await unapprovedAgyMcpStatus(cwd, mcpjsonProjectDir || cwd, mcpCheckOpts);
+      const repoMcp = ask ? { blocked: false } : await unapprovedAgyMcpStatus(cwd, mcpjsonProjectDir || cwd, mcpCheckOpts);
       if (repoMcp.blocked) {
         throw Object.assign(new Error(`${bin}: ${agyMcpRefusalText(repoMcp)}`), { errorClass: null });
       }
@@ -656,11 +691,45 @@ export async function runGeminiProcess({
         }
       }
 
-      const runEnv = cleanRunEnv(runSpawnEnv) ?? undefined;
-      const servers = readMcpServers(mcpConfigPath, bin);
-      const mcpServers = servers ? agyMcpServers(servers) : {};
-      const mcpNames = Object.keys(mcpServers);
       const guardOn = hostGuardEnabled();
+      const baseRunEnv = cleanRunEnv(runSpawnEnv) ?? undefined;
+      const agyKeepEnv = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
+      const mergedAllowlist = [...new Set([...(Array.isArray(envAllowlist) ? envAllowlist : []), ...agyKeepEnv])];
+      const envOpts = { envScrub, envAllowlist: mergedAllowlist, prefixes: ['GEMINI_', 'GOOGLE_', 'AGY_', 'ANTIGRAVITY_'], hostPid: guardOn ? process.pid : null };
+      const servers = readMcpServers(mcpConfigPath, bin);
+      const staged = scratchDir();
+      let mcpServers = {};
+      let mcpEnv = {};
+      if (servers) {
+        const refused = agyMcpProblems(servers).filter((p) => p.reason === 'reference');
+        const usable = Object.fromEntries(Object.entries(servers).filter(([n]) => !refused.some((p) => p.name === n)).map(([n, srv]) => [n, scopeLauncherEnv(srv)]));
+        if (refused.length) emit({ type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on agy; ${refused.map((p) => `${p.name} (${p.reason})`).join(', ')}` });
+        const from = composeSpawnEnv({ ...envOpts, runEnv: baseRunEnv }).env;
+        const expanded = expandMcpRefs(usable, from);
+        const stdioWithRefs = Object.entries(usable).filter(([, srv]) => typeof srv?.command === 'string' && srv.env && typeof srv.env === 'object' && Object.values(srv.env).some(hasMcpRef));
+        if (process.platform === 'win32' && stdioWithRefs.length) {
+          throw Object.assign(new Error(`${bin}: Antigravity (AGY) cannot start MCP servers whose environment values come from references on Windows (${stdioWithRefs.map(([n]) => n).join(', ')}); a shell wrapper does not run there`), { errorClass: null });
+        }
+        if (ask) {
+          const unfit = Object.entries(expanded).filter(([n, srv]) => typeof srv?.command !== 'string' || !MCP_NAME_RE.test(n)).map(([n]) => n);
+          if (unfit.length) throw Object.assign(new Error(`${bin}: a chat on Antigravity (AGY) takes only local MCP servers with plain names; cannot attach ${unfit.map((n) => JSON.stringify(n)).join(', ')}`), { errorClass: null });
+          if (process.platform === 'win32') throw Object.assign(new Error(`${bin}: a chat on Antigravity (AGY) is not available on Windows`), { errorClass: null });
+        }
+        const stdio = Object.fromEntries(Object.entries(expanded).filter(([, srv]) => typeof srv?.command === 'string'));
+        const { scripts, env: carried } = process.platform === 'win32' ? { scripts: {}, env: {} } : mcpWrappers(stdio, 'agy');
+        mcpEnv = carried;
+        const wrapped = {};
+        for (const [name, srv] of Object.entries(expanded)) {
+          if (typeof srv?.command !== 'string' || !(name in scripts)) { wrapped[name] = srv; continue; }
+          if (ask) mkdirSync(join(staged, 'mcp'), { recursive: true, mode: 0o700 });
+          const file = ask ? join(staged, 'mcp', name) : join(staged, `mcp-${name}.sh`);
+          writeFileSync(file, scripts[name], { mode: 0o700 });
+          wrapped[name] = { command: file };
+        }
+        mcpServers = agyMcpServers(wrapped);
+      }
+      const runEnv = baseRunEnv || Object.keys(mcpEnv).length ? { ...baseRunEnv, ...mcpEnv } : undefined;
+      const mcpNames = Object.keys(mcpServers);
       const sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : String(systemPrompt || '');
 
       const say = (text) => emit({ type: 'stderr', stream: 'err', text });
@@ -672,16 +741,23 @@ export async function runGeminiProcess({
         commands: allowCommands ?? AGY_DEFAULT_ALLOW_COMMANDS,
         unsandboxed: unsandboxedCommands ?? [],
       });
-      const outside = allow.filter((r) => r.startsWith('unsandboxed(')).map((r) => r.slice('unsandboxed('.length, -1));
+      const outside = ask ? [] : allow.filter((r) => r.startsWith('unsandboxed(')).map((r) => r.slice('unsandboxed('.length, -1));
       if (outside.length) say(`[worca] gemini: these commands may run outside the Antigravity sandbox when it blocks them (agyUnsandboxedCommands): ${outside.join(', ')}`);
-      if (dropped.length) say(`[worca] gemini: left out allow rules Antigravity cannot hold exactly (parentheses, line breaks or wildcards): ${dropped.join(', ')}`);
-      const staged = scratchDir();
+      if (!ask && dropped.length) say(`[worca] gemini: left out allow rules Antigravity cannot hold exactly (parentheses, line breaks or wildcards): ${dropped.join(', ')}`);
       const settingsFile = join(staged, 'worca-agy-settings.json');
-      writeFileSync(settingsFile, `${JSON.stringify(agySettingsDoc(plan.deny, allow), null, 2)}\n`, { mode: 0o600 });
+      const settingsDoc = ask ? agyAskSettings(mcpNames) : agySettingsDoc(plan.deny, allow);
+      writeFileSync(settingsFile, `${JSON.stringify(settingsDoc, null, 2)}\n`, { mode: 0o600 });
 
-      const projectFiles = mcpNames.length ? { '.agents/mcp_config.json': `${JSON.stringify({ mcpServers }, null, 2)}\n` } : {};
-      writeProjectFiles('gemini', cwd, projectFiles, { git: !noGit });
-      if (mcpNames.length) {
+      const projectFiles = !ask && mcpNames.length ? { '.agents/mcp_config.json': `${JSON.stringify({ mcpServers }, null, 2)}\n` } : {};
+      if (ask) {
+        const agentFile = join(cwd, '.agents', 'agents', `${AGY_ASK_LOCKDOWN.agent}.md`);
+        mkdirSync(join(cwd, '.agents', 'agents'), { recursive: true });
+        rmSync(join(cwd, '.agents', 'mcp_config.json'), { force: true });
+        rmSync(agentFile, { force: true });
+        writeFileSync(agentFile, agyAgentFile({ systemPrompt: sys, servers: mcpNames.map((n) => ({ name: n, command: mcpServers[n].command })) }), { mode: 0o600 });
+        defer(() => rmSync(agentFile, { force: true }));
+      } else writeProjectFiles('gemini', cwd, projectFiles, { git: !noGit });
+      if (!ask && mcpNames.length) {
         defer(() => {
           try { restoreProjectFiles('gemini', cwd, projectFiles, { git: !noGit }); } catch (err) {
             say(`[worca] gemini: could not restore worca's .agents files: ${err.message}`);
@@ -689,22 +765,64 @@ export async function runGeminiProcess({
         });
       }
 
-      const agyKeepEnv = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
-      const mergedAllowlist = [...new Set([...(Array.isArray(envAllowlist) ? envAllowlist : []), ...agyKeepEnv])];
-      const { env } = composeSpawnEnv({
-        envScrub, envAllowlist: mergedAllowlist, prefixes: ['GEMINI_', 'GOOGLE_', 'AGY_', 'ANTIGRAVITY_'], runEnv,
-        hostPid: guardOn ? process.pid : null, ...(tryGuard ? { tryGuard } : {}),
-      });
+      const { env } = composeSpawnEnv({ ...envOpts, runEnv, ...(tryGuard ? { tryGuard } : {}) });
       const sentEffort = geminiEffortFor(model, effort, { efforts: catalogueEfforts(model, 'gemini') });
       if (effort && sentEffort && sentEffort !== effort) say(`[worca] agy: ${model} does not take effort "${effort}"; running at "${sentEffort}"`);
       const thinkingOf = createAgyThinkingReader({ home: env.HOME || homedir() });
       return {
-        file: bin, cwd, env, asAgent, stdin: agyUserMessage(sys, String(prompt ?? '')), cap: turnCapOf(maxTurns), stagedDir: asAgent ? staged : null,
+        file: bin, cwd, env, asAgent, stdin: agyUserMessage(ask ? '' : sys, String(prompt ?? '')), cap: turnCapOf(maxTurns), stagedDir: asAgent ? staged : null,
         attempt: (session) => ({
-          args: buildGeminiArgs({ resumeSessionId: session, model, effort: sentEffort, settingsFile, includeDirs }),
-          normalizer: createGeminiNormalizer({ model, mcpNames, cwd, thinkingOf }),
+          args: buildGeminiArgs({ resumeSessionId: ask ? null : session, model, effort: sentEffort, settingsFile, includeDirs, agent: ask ? AGY_ASK_LOCKDOWN.agent : null }),
+          normalizer: createGeminiNormalizer({ model, mcpNames, cwd, thinkingOf, ask }),
         }),
       };
     },
   }, { bin, signal, onEvent, redactValues, resumeSessionId, askLockdown });
 }
+
+export const AGY_CHAT_MIN_VERSION = '1.6.4';
+
+export const agyUserMcpConfigPath = (home = process.env.HOME || homedir()) => join(home, '.gemini', 'config', 'mcp_config.json');
+
+export function agyUserMcpRefusal({ home } = {}) {
+  const path = agyUserMcpConfigPath(home);
+  let text;
+  try { text = readRegularTextSync(path, { follow: true }); } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    return `could not read ${path} (${err?.message || err}); a chat cannot tell whether Antigravity (AGY) would load other MCP servers into it`;
+  }
+  let doc;
+  try { doc = JSON.parse(text); } catch { return `${path} is not valid JSON; a chat cannot tell whether Antigravity (AGY) would load other MCP servers into it`; }
+  const servers = doc && typeof doc === 'object' && !Array.isArray(doc) ? doc.mcpServers : undefined;
+  if (servers === undefined && doc && typeof doc === 'object' && !Array.isArray(doc)) return null;
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return `${path} has an unreadable mcpServers entry; a chat cannot tell whether Antigravity (AGY) would load other MCP servers into it`;
+  const names = Object.keys(servers);
+  return names.length ? `${path} lists MCP server${names.length > 1 ? 's' : ''} (${names.join(', ')}) that Antigravity (AGY) would load into a chat; remove ${names.length > 1 ? 'them' : 'it'} there, or use a Claude chat` : null;
+}
+
+export async function geminiAskSupport({ bin = geminiDefaultBin(), timeoutMs = 15000, platform = process.platform, home } = {}) {
+  if (platform === 'win32') return { refusal: 'a chat on Antigravity (AGY) is not verified on Windows' };
+  if (isRetiredGeminiBin(bin)) return { refusal: `${bin}: ${RETIRED_GEMINI_HINT}`, cause: 'install' };
+  const v = await probeCli(GEMINI_CLI, bin, ['--version'], { timeout: timeoutMs });
+  if (v.refusal) return { refusal: v.refusal };
+  const version = /(\d+\.\d+\.\d+)/.exec(`${v.stdout}\n${v.stderr}`)?.[1];
+  if (v.code !== 0 || !version) return { refusal: `could not ask ${bin} its version${v.message ? ` (${v.message})` : ''}` };
+  if (isOlderAgyVersion(version, AGY_CHAT_MIN_VERSION)) return { refusal: `this ${bin} is ${version}; a chat needs Antigravity (AGY) ${AGY_CHAT_MIN_VERSION} or newer; update it` };
+  const shared = agyUserMcpRefusal({ home });
+  return shared ? { refusal: shared } : {};
+}
+
+export const geminiChat = makeChatDescriptor({
+  engine: 'gemini',
+  lockdown: () => null,
+  bin: geminiDefaultBin,
+  askSupport: (o, impl = geminiAskSupport) => impl(o),
+  resumeNotFound: (err) => GEMINI_RESUME_NOT_FOUND_RE.test(String((err && err.message) || err || '')),
+  selfTest: (o, impl = geminiChatSelfTest) => impl({ bin: geminiDefaultBin(), runTurn: runGeminiProcess, metaTools: AGY_ASK_LOCKDOWN.metaTools, ...o }),
+  metaTools: AGY_ASK_LOCKDOWN.metaTools,
+  ownFolder: true,
+  titles: false,
+  suggestionModel: null,
+  freshSession: true,
+  signIn: () => ['GEMINI_', 'GOOGLE_', 'AGY_', 'ANTIGRAVITY_'],
+});

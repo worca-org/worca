@@ -18,6 +18,8 @@ import { modelForJob, JobModelRefusal } from '../model-roles.mjs';
 import { runsOn } from '../../shared/connections.mjs';
 import { lockedChatEngine } from '../model-env.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
+import { textJobsOff } from '../helper-call/profiles.mjs';
+import { engineLabel } from '../../shared/engine-switch.mjs';
 import { chatModelRates } from './chat-price.mjs';
 import { quotable } from './card-event-text.mjs';
 
@@ -165,6 +167,7 @@ export function defaultWorkflowDeps({ threadId = null, signal = null, classify =
         let costUsd = 0;
         let r;
         if (mode === 'task') {
+          if (chatEngine && textJobsOff(chatEngine)) throw new Error(`${engineLabel(chatEngine)} cannot classify a task into a workflow. Describe the workflow yourself, or switch engine.`);
           const cwd = join(worcaHome(), 'tmp', 'ask');
           await mkdir(cwd, { recursive: true });
           const pick = await modelForJob('classifier', { engine: chatEngine || 'claude',
