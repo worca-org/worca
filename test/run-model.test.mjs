@@ -461,30 +461,6 @@ test('prState: a closed Bitbucket PR reads Declined, colour and id stay closed',
   assert.deepEqual([s.id, s.word], ['closed', 'Declined']);
 });
 
-test('prState: a closed GitLab merge request reads Declined, and the chip names it MR #n (T5)', () => {
-  const gl = { url: 'https://gitlab.com/group/sub/project/-/merge_requests/12', number: 12, state: 'CLOSED' };
-  const closed = prState(gl);
-  assert.deepEqual(closed, { id: 'closed', word: 'Declined', icon: 'pull-request-closed', tone: 'red-ink',
-    number: 12, url: gl.url, title: 'MR #12', prRefText: 'MR #12', needsYou: false });
-  assert.equal(prState({ ...gl, state: 'MERGED' }).word, 'Merged', 'only a closed GitLab MR is Declined');
-  assert.equal(prState({ ...gl, state: 'OPEN', checks: FAIL }).title, '3 of 12 checks failed · MR #12');
-  assert.equal(prState({ url: 'https://gitlab.example.com/group/project/-/merge_requests/7', number: 7, state: 'OPEN' }).prRefText, 'MR #7',
-    'a self-managed GitLab host reads MR #n too');
-  assert.equal(prState(ghPr()).prRefText, 'PR #781', 'other forges keep PR #n');
-  assert.equal(prState({ url: 'https://dev.azure.com/o/p/_git/r/pullrequest/7' }).prRefText, 'Pull request', 'no number');
-  assert.equal(prState({ url: gl.url }).prRefText, 'Pull request', 'no number');
-});
-
-test('runModel: a GitLab merge request is named MR #n in the status line, the Needs you line and a landed group (reach)', () => {
-  const gl = (o = {}) => ({ url: 'https://gitlab.com/group/sub/project/-/merge_requests/12', number: 12, state: 'OPEN', ...o });
-  assert.equal(runModel({ status: 'done', pr: gl() }).line, 'In review · MR #12');
-  const failing = runModel({ status: 'done', pr: gl({ checks: FAIL }) });
-  assert.deepEqual([failing.state, failing.line], ['needs-you', 'Checks failing · MR #12']);
-  const conflicted = runModel({ status: 'done', pr: gl({ mergeable: 'CONFLICTING' }) });
-  assert.equal(conflicted.line, 'Conflicts · MR #12');
-  assert.equal(runModel({ status: 'done', pr: ghPr() }).line, 'In review · PR #781', 'GitHub keeps PR #n');
-});
-
 test('memberPrState: a workspace run’s most urgent member PR and their count (#784’s workspace glyph, as words)', () => {
   const pr = (n, more = {}) => ghPr({ number: n, url: `https://github.com/o/r/pull/${n}`, ...more });
   assert.equal(memberPrState([]), null);

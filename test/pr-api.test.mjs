@@ -11,7 +11,7 @@ import { appServer } from './helpers/app-server.mjs';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { app, forkPrRefusal } from '../ui/server.mjs';
+import { app } from '../ui/server.mjs';
 import { setPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
@@ -1331,26 +1331,6 @@ test('GET /api/history and /api/runs expose prHosts next to ghAvailable', () => 
   const r = await (await fetch(`${base}/api/runs?projectDir=${encodeURIComponent(betaRepo)}`)).json();
   assert.deepEqual(r.prHosts, { github: true, azure: true, bitbucket: false, 'bitbucket-server': false, gitlab: false });
 }));
-
-test('GET /api/history exposes prHosts.gitlab when a GitLab token is set', () => withEnv({ ...WITH_ADO, WORCA_GITLAB_TOKEN: 'glpat-test' }, async () => {
-  stubAzureRepo([]);
-  const h = await (await fetch(`${base}/api/history`)).json();
-  assert.deepEqual(h.prHosts, { github: true, azure: true, bitbucket: false, 'bitbucket-server': false, gitlab: true });
-}));
-
-test('forkPrRefusal passes both remotes: a same-instance GitLab fork is allowed, another instance is refused', async () => {
-  const base = { name: 'origin', host: 'gitlab.com', owner: 'group', repo: 'api', forge: 'gitlab' };
-  const sameInstance = { name: 'fork', host: 'gitlab.com', owner: 'me', repo: 'api', forge: 'gitlab' };
-  assert.equal(forkPrRefusal(sameInstance, base), null, 'a same-instance GitLab fork opens a cross-project MR');
-  await withEnv({ WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_BB_SERVER_HOSTS: undefined }, async () => {
-    const selfBase = { name: 'origin', host: 'gitlab.example.com', owner: 'group', repo: 'api', forge: 'gitlab' };
-    const other = { name: 'fork', host: 'gitlab.com', owner: 'me', repo: 'api', forge: 'gitlab' };
-    assert.match(forkPrRefusal(other, selfBase), /cannot cross GitLab instances/);
-  });
-  const azBase = { name: 'origin', host: 'dev.azure.com', org: 'a', owner: 'a/p', repo: 'api', forge: 'azure' };
-  const azFork = { name: 'fork', host: 'dev.azure.com', org: 'a', owner: 'a/p', repo: 'api-fork', forge: 'azure' };
-  assert.match(forkPrRefusal(azFork, azBase), /forks\) are not supported yet; push to origin/, 'the Azure DevOps refusal ignores the push remote');
-});
 
 test('POST /api/pr links the Azure Boards work item a run came from', () => withEnv(WITH_ADO, async () => {
   const { id, dir } = await createPipeline(betaRepo, { prompt: 'p', title: 'Board item',

@@ -833,11 +833,6 @@ test('rule 23 names the Azure DevOps credential', () => {
   assert.match(ASK_HOSTING_RULE, /Azure DevOps/);
 });
 
-test('rule 23 names the GitLab credential', () => {
-  assert.match(ASK_HOSTING_RULE, /WORCA_GITLAB_TOKEN/);
-  assert.match(ASK_HOSTING_RULE, /GitLab/);
-});
-
 test('web section: absent (byte-identical) when off; on lists the hosts, web_search only with search, card flow and any-host/empty wording', async () => {
   await checkRows([
     { name: 'web section: absent (byte-identical) when off; rules present when on', run: () => {

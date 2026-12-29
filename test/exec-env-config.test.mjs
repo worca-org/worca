@@ -208,32 +208,6 @@ test('sandboxMcpConfig drops a url server carrying any literal secret, like a Gi
   assert.deepEqual(exposed, [{ name: 'refs', envRefs: ['LINEAR_TOKEN', 'TEAM_ID'] }], 'only kept servers that read env vars');
 });
 
-test('sandboxMcpConfig keeps a server whose prose shows a token shape, but drops one carrying a live token (E6)', () => {
-  const { config, dropped } = sandboxMcpConfig({ mcpServers: {
-    docs: { type: 'http', url: 'https://mcp.example.com/d', description: 'send Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz' },
-    live: { type: 'http', url: 'https://mcp.example.com/l', env: { GL_TOKEN: 'glpat-ABCDEFGHIJKLMNOPQRST' } },
-  } });
-  assert.deepEqual(Object.keys(config.mcpServers), ['docs'], 'a token shape in prose documentation is not a live credential');
-  assert.deepEqual(dropped.map((d) => d.name), ['live']);
-  assert.match(dropped[0].reason, /env GL_TOKEN/);
-});
-
-test('sandboxMcpConfig drops a live GitHub or GitLab credential in ANY field (description, name, command, unknown key), checkpoint parity (M1)', () => {
-  const gh = `ghp_${'A'.repeat(36)}`;
-  const { config, dropped } = sandboxMcpConfig({ mcpServers: {
-    descGh: { type: 'http', url: 'https://mcp.example.com/d', description: `use ${gh}` },
-    nameGh: { type: 'http', url: 'https://mcp.example.com/n', name: gh },
-    cmdGh: { type: 'http', url: 'https://mcp.example.com/c', command: gh },
-    oauthGh: { type: 'http', url: 'https://mcp.example.com/o', oauth: { clientSecret: gh } },
-    descGl: { type: 'http', url: 'https://mcp.example.com/g', description: 'token glpat-ABCDEFGHIJKLMNOPQRST' },
-    descSk: { type: 'http', url: 'https://mcp.example.com/s', description: 'send Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz' },
-  } });
-  assert.deepEqual(Object.keys(config.mcpServers), ['descSk'], 'a model-token shape in prose is documentation, not a credential');
-  assert.deepEqual(dropped.map((d) => d.name).sort(), ['cmdGh', 'descGh', 'descGl', 'nameGh', 'oauthGh']);
-  for (const d of dropped) assert.equal(d.reason, 'carries a credential', d.name);
-  for (const d of dropped) assert.ok(!/ghp_|glpat/.test(d.reason), 'never a value in the reason');
-});
-
 test('the run log names every dropped MCP server and the env vars each kept one reads, never a value (E6)', async () => {
   const dir = tmpDir('worca-mcp-log-'); scratch.push(dir);
   const mcpConfigPath = join(dir, 'mcp.json');

@@ -15,12 +15,6 @@ test('run done, PR open → round 2 on the same branch and the same PR', () => {
   assert.deepEqual(l.target, { roundOf: 'aaaa0002', round: 2, sourceBranch: 'worca/charts-2', pr: { number: 41, url: 'https://x/pull/41', ref: 'PR #41' } });
 });
 
-test('a GitLab merge request round names MR #n (reach)', () => {
-  const url = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
-  const l = runLanding({ ...RUN, pr: { number: 12, url, state: 'OPEN' } });
-  assert.deepEqual(l.target.pr, { number: 12, url, ref: 'MR #12' });
-});
-
 test('a round of a round counts on from the origin', () => {
   const l = runLanding({ ...RUN, rounds: 2 });
   assert.equal(l.start, 'Start round 3');

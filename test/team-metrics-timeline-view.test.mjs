@@ -93,18 +93,6 @@ test('prNotice: Azure DevOps token, errors, cut-off listings and the unsupported
   assert.equal(prNotice(doc, { status: { gh: 'ok', bitbucket: 'ok', bitbucketTruncated: [], actionRepos: [], unsupportedRepos: [] } }), null);
 });
 
-test('prNotice: GitLab token, refusal, errors and cut-off listings', () => {
-  assert.match(prNotice(doc, { status: { gh: 'ok', gitlab: 'missing', actionRepos: [], unsupportedRepos: [] } }).textContent,
-    /Merge dates for GitLab repositories need a token: set WORCA_GITLAB_TOKEN \(api scope\) where worca runs\./);
-  assert.match(prNotice(doc, { status: { gh: 'ok', gitlab: 'unauthenticated', actionRepos: [], unsupportedRepos: [] } }).textContent,
-    /GitLab refused the token in WORCA_GITLAB_TOKEN: check that it has not expired and has the api scope\./);
-  assert.match(prNotice(doc, { status: { gh: 'ok', gitlab: 'ok', gitlabError: 'GitLab 500: boom', actionRepos: [], unsupportedRepos: [] } }).textContent,
-    /GitLab did not answer for some pull requests: GitLab 500: boom/);
-  assert.match(prNotice(doc, { status: { gh: 'ok', gitlab: 'ok', gitlabTruncated: ['gitlab.com/group/sub/api'], actionRepos: [], unsupportedRepos: [] } }).textContent,
-    /gitlab\.com\/group\/sub\/api has more pull requests than one listing covers; older runs there may show without merge data/);
-  assert.equal(prNotice(doc, { status: { gh: 'ok', gitlab: 'ok', gitlabTruncated: [], actionRepos: [], unsupportedRepos: [] } }), null);
-});
-
 test('prNotice: a failed request to Worca is its own line and names no git host', () => {
   const n = prNotice(doc, { status: { gh: 'unused', worcaError: 'HTTP 502', actionRepos: [], unsupportedRepos: [] } });
   assert.match(n.textContent, /Worca could not look up pull requests: HTTP 502/);

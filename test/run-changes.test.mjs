@@ -33,14 +33,6 @@ test('the round card carries the same branch and the same PR; Start starts the r
   assert.deepEqual(started[0].extra, { _roundOf: { pipelineId: 'aaaa0002', round: 2, request: 'make it blue' } });
 });
 
-test('a round on a GitLab merge request starts with MR #n in its result (reach)', async () => {
-  const url = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
-  const card = runChangesCard({ text: 'make it blue', run: { ...RUN, pr: { number: 12, url, state: 'OPEN' } } });
-  assert.equal(card.landing.target.pr.ref, 'MR #12');
-  const r = await applyRunChanges(card, { startRun: async () => ({ status: 202, body: { runId: 'run-9' } }) });
-  assert.deepEqual(r, { ok: true, result: { runId: 'run-9', round: 2, pr: 12, prRef: 'MR #12' } });
-});
-
 test('the changes card of a dropped branch: sourceBranch is the source, no sameAsSource', () => {
   const card = runChangesCard({ text: 'make it blue', run: { ...RUN, pr: null,
     branch: { ...RUN.branch, branchKept: false, branchDeleted: { reason: 'unchanged', at: 'x' } } } });

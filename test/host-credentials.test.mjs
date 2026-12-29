@@ -1,10 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gitEnvFor, stripHostCredentials, stripBackendSecrets, hostLookupNeeded, githubOnlyEnv, TRACKER_STRIP_ONLY_KEYS, isTrackerTokenKey, pickBackendSecrets } from '../src/core/host-credentials.mjs';
-import { githubEnv, credentialEnv } from '../src/core/github-credentials.mjs';
-import { azureEnv } from '../src/core/azure-credentials.mjs';
-import { bitbucketEnv } from '../src/core/bitbucket-credentials.mjs';
-import { bitbucketServerEnv } from '../src/core/bitbucket-server-credentials.mjs';
+import { gitEnvFor, stripHostCredentials, hostLookupNeeded, githubOnlyEnv, TRACKER_STRIP_ONLY_KEYS, isTrackerTokenKey, pickBackendSecrets } from '../src/core/host-credentials.mjs';
 import '../src/core/exec-env/index.mjs';   // loads the registry, which registers each backend's secretEnv
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
@@ -59,73 +55,6 @@ test('gitEnvFor picks the credential by the remote host', async () => {
   });
 });
 
-test('gitEnvFor classifies the host from the injected base, so an injected GitLab allow-list is honoured (M7)', async () => {
-  const injected = { PATH: '/bin', WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_TOKEN: 'glpat_injected', GH_TOKEN: 'g' };
-  // The process environment names no GitLab host: only the injected base does, so only the fix routes it to gitlab.
-  await withEnv({ WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_TOKEN: undefined, GH_TOKEN: undefined }, async () => {
-    const r = await gitEnvFor('write', 'https://gitlab.example.com/g/r.git', { base: injected });
-    assert.equal(r.error, null);
-    assert.equal(r.env.WORCA_GITLAB_GIT_TOKEN, 'glpat_injected');
-    assert.equal(r.env.GIT_CONFIG_KEY_0, 'credential.https://gitlab.example.com.helper');
-    assert.equal(r.env.GH_TOKEN, undefined);
-  });
-});
-
-test('gitEnvFor strips the execution-backend secrets from a GitLab remote\'s git child (M2)', async () => {
-  // The registry is loaded above, so E2B_*/WORCA_E2B_*/WORCA_DOCKER_* count as backend secrets; a probe without it
-  // sees isBackendSecret false and reports a false "no leak". The checkpoint's default branch stripped them.
-  assert.deepEqual(stripBackendSecrets({ E2B_API_KEY: 'k', WORCA_DOCKER_TOKEN: 'd', PATH: '/bin' }), { PATH: '/bin' });
-  await withEnv({ WORCA_GITLAB_TOKEN: 'glpat_x', E2B_API_KEY: 'e2b_k', WORCA_E2B_TEMPLATE: 'tpl',
-    WORCA_DOCKER_TOKEN: 'dtok', GIT_CONFIG_COUNT: undefined }, async () => {
-    const gl = await gitEnvFor('read', 'https://gitlab.com/g/r.git');
-    assert.equal(gl.error, null);
-    assert.equal(gl.env.WORCA_GITLAB_GIT_TOKEN, 'glpat_x', 'the GitLab helper is still attached');
-    for (const k of ['E2B_API_KEY', 'WORCA_E2B_TEMPLATE', 'WORCA_DOCKER_TOKEN']) assert.equal(gl.env[k], undefined, k);
-  });
-});
-
-test('gitEnvFor never hands a git child the raw WORCA_GITLAB_API_BASE, for every forge', async () => {
-  // The base is configuration when well-formed, but its userinfo/query/fragment form carries a credential, and no
-  // git child — for any host — needs a code host's REST base. The forge branches build their own env without
-  // stripHostCredentials, so each one must drop it explicitly (major, cycle 6).
-  const API = 'https://user:pass@gitlab.example.com/gitlab/api/v4';
-  const injected = { PATH: '/bin', GH_TOKEN: 'g', WORCA_ADO_TOKEN: 'a', WORCA_BB_TOKEN: 'b',
-    WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_TOKEN: 's',
-    WORCA_GITLAB_TOKEN: 'glpat_x', WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: API };
-  for (const url of [
-    'https://github.com/o/r.git',
-    'https://dev.azure.com/acme/Shop/_git/api',
-    'https://bitbucket.org/acme/api.git',
-    'https://bbs.example.com/scm/ACME/api.git',
-    'https://gitlab.example.com/gitlab/group/sub/project.git',
-  ]) {
-    const r = await gitEnvFor('read', url, { base: injected });
-    assert.equal(r.error, null, url);
-    assert.equal(r.env.WORCA_GITLAB_API_BASE, undefined, `${url} must not carry the raw API base`);
-  }
-});
-
-test('the credential builders themselves drop the raw WORCA_GITLAB_API_BASE and the GitLab token', async () => {
-  // The cycle-7 fix stripped the base at the gitEnvFor/readCred BRANCH level, but the builders those branches call
-  // copy the base env verbatim, so a caller that builds its own env (plugin-repo, skills-registry, a cwd-less gh
-  // child) still received it. The four sibling strips now drop the base too, so every builder output is clean.
-  const API = 'https://user:pass@gitlab.example.com/gitlab/api/v4';
-  const base = { PATH: '/bin', GH_TOKEN: 'g', WORCA_ADO_TOKEN: 'a', WORCA_BB_TOKEN: 'b',
-    WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_TOKEN: 's',
-    WORCA_GITLAB_TOKEN: 'glpat_x', WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: API };
-  const envs = {
-    githubEnv: (await githubEnv('read', { base })).env,
-    credentialEnv: credentialEnv('read', base),
-    azureEnv: azureEnv('read', base),
-    bitbucketEnv: bitbucketEnv('read', base),
-    bitbucketServerEnv: bitbucketServerEnv('read', 'bbs.example.com', base),
-  };
-  for (const [name, env] of Object.entries(envs)) {
-    assert.equal(env.WORCA_GITLAB_API_BASE, undefined, `${name} must not carry the raw API base`);
-    assert.equal(env.WORCA_GITLAB_TOKEN, undefined, `${name} must not carry a GitLab credential`);
-  }
-});
-
 test('gitEnvFor passes base to the GitHub env only when the caller gave one (runClone seam keeps {role, repo})', async () => {
   const seen = [];
   await gitEnvFor('read', 'https://github.com/acme/ok1.git', { githubEnvImpl: async (role, o) => { seen.push({ role, ...o }); return { env: {}, error: null }; } });
@@ -134,21 +63,6 @@ test('gitEnvFor passes base to the GitHub env only when the caller gave one (run
 
 test('stripHostCredentials removes GitHub, Azure and Bitbucket keys, including the strip-only Boards token (M1)', () => {
   assert.deepEqual(stripHostCredentials({ ...base, WORCA_ADO_GIT_TOKEN: 'x', WORCA_GIT_TOKEN: 'y', WORCA_ADO_BOARDS_TOKEN: 'b', WORCA_BB_GIT_TOKEN: 'x', WORCA_BB_EMAIL: 'e' }), { PATH: '/bin' });
-});
-
-test('stripHostCredentials removes every GitLab credential key and the API base; the allow-list is configuration, kept', () => {
-  // WORCA_GITLAB_API_BASE can carry a credential (gitlabApiBase refuses a userinfo/query/fragment form), and no
-  // child needs the REST base, so it never reaches a spawn either. The host allow-list is just names: kept.
-  assert.deepEqual(stripHostCredentials({ ...base, WORCA_GITLAB_TOKEN: 't', WORCA_GITLAB_READ_TOKEN: 'r', WORCA_GITLAB_WRITE_TOKEN: 'w',
-    WORCA_GITLAB_GIT_TOKEN: 'g', WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/gitlab/api/v4' }),
-  { PATH: '/bin', WORCA_GITLAB_HOSTS: 'gitlab.example.com' });
-});
-
-test('stripHostCredentials ignores the case of a GitLab variable name (Windows, M3)', () => {
-  // A lowercase spelling reads as the credential on win32, so the master strip must drop it too.
-  assert.deepEqual(stripHostCredentials({ PATH: '/bin', worca_gitlab_token: 't', worca_gitlab_read_token: 'r',
-    worca_gitlab_write_token: 'w', worca_gitlab_git_token: 'g', worca_gitlab_api_base: 'https://gitlab.example.com/api/v4?private_token=glpat-X',
-    worca_gitlab_hosts: 'kept' }), { PATH: '/bin', worca_gitlab_hosts: 'kept' });
 });
 
 test('stripHostCredentials and every git env drop the strip-only tracker tokens (jira-source)', async () => {

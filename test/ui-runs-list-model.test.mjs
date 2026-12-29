@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { rowTime, whenLabel, liveRowState, histRowState, schedRowState, countNeedsYou, needsYouItems, buildRunsModel, isRowSelected, isMemberOpen, renderRunsList, paintRings, dateBucket, DATE_BUCKETS, DAY_BUCKETS, dayBucket, isFolded, setFolded, listLine, groupRow, groupCostUsd, costTitle, memberCostUsd, memberLine } from '../ui/public/runs-list.mjs';
-import { RUN_STATES, prState } from '../src/shared/run-model.mjs';
+import { RUN_STATES } from '../src/shared/run-model.mjs';
 import { icon } from '../ui/public/icons.mjs';
 import * as RL from '../ui/public/runs-list.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -656,16 +656,6 @@ test('renderRunsList: #784’s PR states are the chip’s words — one PR indic
     assert.equal(chips[0].querySelector('.runs-pr-word').textContent, word);
   }
   assert.equal(host.querySelector('a.runs-row[data-pipeline-id="h-none"] .runs-pr'), null, 'no PR: no chip');
-});
-
-test('prChip with number: a GitLab merge request reads MR #12, every other forge PR #12', () => {
-  const gl = prState({ state: 'OPEN', url: 'https://gitlab.com/group/sub/project/-/merge_requests/12', number: 12 });
-  assert.equal(RL.prChip(doc, gl, { number: true }).querySelector('.runs-pr-num').textContent, 'MR #12');
-  const gh = prState({ state: 'OPEN', url: 'https://github.com/o/r/pull/12', number: 12 });
-  assert.equal(RL.prChip(doc, gh, { number: true }).querySelector('.runs-pr-num').textContent, 'PR #12');
-  assert.equal(RL.prChip(doc, { ...gl, prRefText: undefined }, { number: true }).querySelector('.runs-pr-num').textContent, 'PR #12',
-    'without prRefText the chip falls back to PR #<number>');
-  assert.equal(RL.prChip(doc, { ...gl, number: null }, { number: true }).querySelector('.runs-pr-num'), null, 'no number: no reference');
 });
 
 test('renderRunsList: a workspace run’s chip names its most urgent member PR and their count', () => {

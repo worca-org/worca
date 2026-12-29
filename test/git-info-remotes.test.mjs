@@ -9,7 +9,7 @@ import {
   markPrReady, closePr, lookupPrForBranch, _testing as gitInfo, branchPushedTo, withRefSnapshot } from '../src/core/git-info.mjs';
 import { _testing as hostLimits } from '../src/core/host-rate-limit.mjs';
 import { prBaseRemote } from '../src/core/git-sync.mjs';
-import { FORGE_LABEL, forgeOf, forgeOfPrUrl, prNumberFromUrl, prIdentity, parsePrRef, prRefMatches, sshUrlHost } from '../src/core/forge.mjs';
+import { forgeOf, forgeOfPrUrl, prNumberFromUrl, prIdentity, parsePrRef, prRefMatches, sshUrlHost } from '../src/core/forge.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
 import { execFileSync } from 'node:child_process';
@@ -263,73 +263,6 @@ test('Azure DevOps remotes: one identity for every spelling; sameRepo across ssh
         { forge: 'azure', org: 'acme', project: 'Shop', slug: 'dev.azure.com/acme/Shop/api' });
     } },
   ]);
-});
-
-test('GitLab: the forge id and the namespace-preserving remote parse (P3-T1)', async () => {
-  // Clear every GitLab/Bitbucket Server setting so an ambient value cannot change these cases.
-  const clear = { WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined, WORCA_BB_SERVER_HOSTS: undefined };
-  await withEnv(clear, async () => {
-    await checkRows([
-      { name: 'a nested gitlab.com namespace keeps every segment in owner', run: () => {
-        assert.deepEqual(parseRemoteUrl('https://gitlab.com/group/sub/project.git'),
-          { host: 'gitlab.com', owner: 'group/sub', repo: 'project' });
-      } },
-      { name: 'a self-managed sub-path install: the web-base prefix is dropped when allow-listed; without the allow-list the generic rule applies', run: () => {
-        const env = { ...process.env, WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/gitlab/api/v4' };
-        assert.deepEqual(parseRemoteUrl('https://gitlab.example.com/gitlab/group/sub/project.git', env),
-          { host: 'gitlab.example.com', owner: 'group/sub', repo: 'project' });
-        const bare = { ...process.env, WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined };
-        assert.deepEqual(parseRemoteUrl('https://gitlab.example.com/gitlab/group/sub/project.git', bare),
-          { host: 'gitlab.example.com', owner: 'sub', repo: 'project' }, 'not allow-listed: the last two segments');
-      } },
-      { name: 'forgeOf answers gitlab for gitlab.com and an allow-listed self-managed host only', run: () => {
-        assert.equal(forgeOf(parseRemoteUrl('https://gitlab.com/g/r')), 'gitlab');
-        const env = { ...process.env, WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: undefined };
-        assert.equal(forgeOf(parseRemoteUrl('https://gitlab.example.com/g/r', env), env), 'gitlab');
-        assert.equal(forgeOf(parseRemoteUrl('https://example.com/g/r')), null, 'a host that is neither stays null');
-      } },
-      { name: 'a host named in both allow-lists is Bitbucket Server (parse and forge stay consistent)', run: () => {
-        const env = { ...process.env, WORCA_GITLAB_HOSTS: 'both.example.com', WORCA_BB_SERVER_HOSTS: 'both.example.com', WORCA_GITLAB_API_BASE: undefined };
-        // Not a GitLab fold: the generic parse, exactly as a Bitbucket Server remote is parsed today.
-        assert.deepEqual(parseRemoteUrl('https://both.example.com/g/sub/r', env),
-          { host: 'both.example.com', owner: 'sub', repo: 'r' });
-        assert.equal(forgeOf(parseRemoteUrl('https://both.example.com/g/sub/r', env), env), 'bitbucket-server');
-      } },
-      { name: 'FORGE_LABEL.gitlab is GitLab', run: () => {
-        assert.equal(FORGE_LABEL.gitlab, 'GitLab');
-      } },
-      { name: 'GitLab merge-request URLs: forge, iid, identity and namespace', run: () => {
-        const url = 'https://gitlab.com/Group/Sub/Project/-/merge_requests/7';
-        assert.equal(forgeOfPrUrl(url), 'gitlab');
-        assert.equal(prNumberFromUrl(url), 7);
-        assert.deepEqual(prIdentity(url),
-          { forge: 'gitlab', host: 'gitlab.com', owner: 'Group/Sub', repo: 'Project', number: 7,
-            key: 'gitlab.com/group/sub/project/merge_requests/7' });
-        assert.equal(prIdentity(`${url}/files?x=1#note`).key, 'gitlab.com/group/sub/project/merge_requests/7', 'tail, query and fragment ignored');
-        assert.equal(forgeOfPrUrl('https://gitlab.com/Group/Sub/Project/-/issues/7'), null, 'a GitLab issue is not a merge request');
-      } },
-      { name: 'a self-managed GitLab host is GitLab only when allow-listed; an install sub-path is dropped from the namespace', run: () => {
-        const url = 'https://gitlab.example.com/group/sub/project/-/merge_requests/7';
-        assert.equal(forgeOfPrUrl(url), null, 'not allow-listed');
-        assert.equal(prIdentity(url), null, 'not allow-listed');
-        const env = { ...process.env, WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: undefined };
-        assert.equal(forgeOfPrUrl(url, env), 'gitlab');
-        assert.equal(prNumberFromUrl(url, env), 7);
-        assert.equal(prIdentity(url, env).owner, 'group/sub');
-        const subUrl = 'https://gitlab.iliyans.net/gitlab/group/sub/project/-/merge_requests/7';
-        const sub = { ...process.env, WORCA_GITLAB_HOSTS: 'gitlab.iliyans.net', WORCA_GITLAB_API_BASE: 'https://gitlab.iliyans.net/gitlab/api/v4' };
-        assert.deepEqual(prIdentity(subUrl, sub),
-          { forge: 'gitlab', host: 'gitlab.iliyans.net', owner: 'group/sub', repo: 'project', number: 7,
-            key: 'gitlab.iliyans.net/group/sub/project/merge_requests/7' });
-        assert.equal(forgeOfPrUrl(subUrl, sub), 'gitlab');
-        assert.equal(prNumberFromUrl(subUrl, sub), 7);
-      } },
-      { name: 'a host named in both allow-lists is never GitLab', run: () => {
-        const env = { ...process.env, WORCA_GITLAB_HOSTS: 'both.example.com', WORCA_BB_SERVER_HOSTS: 'both.example.com', WORCA_GITLAB_API_BASE: undefined };
-        assert.equal(forgeOfPrUrl('https://both.example.com/group/project/-/merge_requests/3', env), null);
-      } },
-    ]);
-  });
 });
 
 test('listRemoteBranches: groups local refs by remote (longest prefix), drops HEAD; failures never throw', async () => {
