@@ -74,7 +74,7 @@ export function recheckHeading(points) {
   return n === 0 ? 'No open points' : `${n} new point${n === 1 ? '' : 's'}`;
 }
 
-const TITLE_SHOWN = 120;
+const TITLE_SHOWN = 160;
 const cutTitle = (p) => {
   const cps = Array.from(cleanText(p.title).replace(/\s+/g, ' ').trim());
   return cps.length > TITLE_SHOWN ? `${cps.slice(0, TITLE_SHOWN).join('')}…` : cps.join('');
@@ -97,7 +97,7 @@ export function capNew(issues, open) {
 export function recheckLines(points, { room = Infinity, wording = 'simple' } = {}) {
   const of = (s) => points.filter((p) => p.status === s);
   const twice = (p) => points.filter((x) => x.location === p.location).length > 1;
-  const plain = (p) => { const t = cutTitle({ title: (wording === 'simple' && plainOf(p)) || plainTitle(p) }); return /[.?!]$/.test(t) ? t : `${t}.`; };
+  const plain = (p) => { const t = cutTitle({ title: (wording === 'simple' && plainOf(p)) || plainTitle(p) }); return /[.?!…]$/.test(t) ? t : `${t}.`; };
   const withTitle = (p) => (p.location ? `${quoted(p.location)} — ${lower(plain(p))}` : plain(p));
   const list = (items, f) => (items.length === 0 ? 'none' : items.length === 1 ? f(items[0]) : `\n${items.map((p) => `  - ${f(p)}`).join('\n')}`);
   const row = (label, text) => `- **${label}:**${text.startsWith('\n') ? '' : ' '}${text}`;
