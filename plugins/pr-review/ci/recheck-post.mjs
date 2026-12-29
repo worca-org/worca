@@ -40,8 +40,8 @@ export function readPointsFile(dir, head) {
   } catch { return { ok: false, error: 'points.json could not be read' }; }
 }
 
-export function stateOf({ number, head, mode, inRow, total, points }) {
-  return { version: 1, number, head, mode, inRow, total, points };
+export function stateOf({ number, head, mode, inRow, total, points, login }) {
+  return { version: 1, number, head, mode, inRow, total, points, ...(login ? { login } : {}) };
 }
 
 export function hasBlocking(points) {
@@ -135,7 +135,7 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
   const reasons = reasonsOf(result);
   const held = reasons.includes('held');
   mkdirSync(stateOut, { recursive: true });
-  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, mode, inRow, total, points: held ? null : points })));
+  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, mode, inRow, total, points: held ? null : points, login })));
   if (held) say('PR review: the review was held, so the next push gets a full review');
   else if (!points) say('PR review: the result holds no points file, so earlier threads keep their state');
 

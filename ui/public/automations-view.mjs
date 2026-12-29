@@ -125,7 +125,7 @@ export function replyWorkflowField(workflows) {
 export function ruleGuardrailsId(values) {
   const v = values || {};
   const named = (v.workflowId && v.workflowId !== DEFAULT_WORKFLOW_ID)
-    || (v.comments === 'yes' && v.replyWorkflowId && v.replyWorkflowId !== 'none');
+    || reviewOptions(v).replyWorkflowId;
   return v.when === 'pr.opened:review' && v.guardrailsId && named ? v.guardrailsId : undefined;
 }
 

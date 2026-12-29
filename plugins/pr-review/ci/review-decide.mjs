@@ -71,7 +71,8 @@ export function parseState(text) {
   try { s = JSON.parse(raw); } catch { return { ok: false, error: 'state.json is not valid JSON' }; }
   const fail = (error) => ({ ok: false, error });
   if (!s || typeof s !== 'object' || Array.isArray(s)) return fail('state.json is not a JSON object');
-  const keys = Object.keys(s);
+  const keys = Object.keys(s).filter((k) => k !== 'login');
+  if ('login' in s && !(typeof s.login === 'string' && LOGIN.test(s.login))) return fail('state.json: "login" is not a login');
   if (keys.length !== STATE_KEYS.length || !STATE_KEYS.every((k) => k in s)) return fail(`state.json: the keys are not ${STATE_KEYS.join(', ')}`);
   if (s.version !== 1) return fail('state.json: "version" must be 1');
   if (!Number.isInteger(s.number) || s.number < 1) return fail('state.json: "number" is not a positive integer');
@@ -233,12 +234,13 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
   return { ...base, go: true, mode: 'full', inRow: 0, total, note: noteFor(0, total), why: `new commits, a full review (${reason})` };
 }
 
-export function answersOf(threads, id) {
+export function answersOf(threads, id, login) {
+  const own = (c) => Boolean(login) && c?.user?.type === 'Bot' && c.user.login.toLowerCase() === login.toLowerCase();
   const answers = [];
   for (const { comments: [root, ...rest] } of threads) {
-    if (root?.user?.type !== 'Bot' || pointOf(root.body) !== id) continue;
+    if (!own(root) || pointOf(root.body) !== id) continue;
     for (const c of rest) {
-      if (c.user.type !== 'Bot' || c.user.login !== root.user.login) continue;
+      if (!own(c)) continue;
       const text = c.body.replace(/<!--[\s\S]*?-->/g, '').replaceAll('\0', '').trim().slice(0, LIMITS.answer);
       if (text) answers.push(text);
     }
@@ -340,11 +342,11 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
       say(`::warning::PR review: the state label settings could not be read (${one(e?.message ?? e, 200)})`);
     }
   }
-  if (d.go && d.earlier && !quiet.quiet) {
+  if (d.go && d.earlier && state?.login && !quiet.quiet) {
     try {
       const threads = await githubClient({ fetch, apiUrl: env.GITHUB_API_URL || 'https://api.github.com', graphqlUrl: env.GITHUB_GRAPHQL_URL, token: env.GH_TOKEN })
         .reviewThreads({ repo, number: start.number });
-      for (const p of d.earlier.points) p.answers = answersOf(threads, p.id);
+      for (const p of d.earlier.points) p.answers = answersOf(threads, p.id, state.login);
     } catch (e) {
       say(`::warning::PR review: the answers in the review threads could not be read (${one(e?.message ?? e, 200)})`);
     }

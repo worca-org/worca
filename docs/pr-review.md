@@ -1,6 +1,6 @@
 # PR review
 
-The PR review plugin reviews pull requests. It is in progress.
+The PR review plugin reviews pull requests. It does nothing until you install it and set it up.
 
 To set it up on a GitHub repository, follow the [plugin's README](../plugins/pr-review/README.md).
 
@@ -710,13 +710,14 @@ a full review and the counters from zero. With `all` and no label on the pull re
 **What Post answers.** After a posted review, the Post job answers the earlier points in their own threads: a fixed point
 gets one reply ("Fixed in `1a2b3c4`. Thanks!") and its thread is collapsed as resolved, a withdrawn point gets one reply ("You're right, I take this back." and the reason) and is collapsed as
 outdated. Points that are still open stay as they are. After a full review, the earlier review's thread comments are collapsed as
-outdated. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. A review that asks for changes also tells a
+outdated. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. It stays when the new
+review was held, and after a full review also when the diff was cut or the result could not be read, since then not everything was checked. A review that asks for changes also tells a
 maintainer how to dismiss it by hand before a new review. Only the reviewer's own comments and reviews are touched. If GitHub
 refuses the dismissal, the Post review job says so in its log and in its summary, and the changes stay requested until a
 maintainer dismisses the review. A repeat of the job answers nothing twice.
 
 **The stored result.** The Post job stores `pr-review-state-N` (N is the pull request number), kept 45 days: the head, the
-counters and the points of the review, only for a review that is on GitHub. A review that was cancelled before it posted stores
+counters, the points of the review and the account that posted it (a recheck reads answers only from its threads), only for a review that is on GitHub. A review that was cancelled before it posted stores
 nothing, so the next push is compared with the last posted review. Only a result made by a Post review job of `pr-review.yml`
 in this repository counts.
 
@@ -805,7 +806,7 @@ budget that cannot be read holds the fix back. A command while another fix runs 
 
 **How the tests run.** On the exact commit that is pushed, in a clone of their own with an empty home, a fresh temporary folder and an environment of only `PATH`, `LANG`, `CI`, `HOME`, `TMPDIR`, `GIT_CONFIG_NOSYSTEM` and `GIT_TERMINAL_PROMPT`. Their processes are ended and the folder is removed afterwards.
 
-**Checks before the push.** In a new empty repository with none of the project's config, hooks, attributes or replace refs, the commit must be one merge commit of the head and the base, with no conflict markers found in the file contents (a lone `=======` line is not one). A conflicted file keeps its kind, a regular file with the mode of the head or the base, and only the conflicted files differ from the plain merge.
+**Checks before the push.** The merged base commit must be on the base branch. In a new empty repository with none of the project's config, hooks, attributes or replace refs, the commit must be one merge commit of the head and the base, with no conflict markers found in the file contents (a lone `=======` line is not one). A conflicted file keeps its kind, a regular file with the mode of the head or the base, and only the conflicted files differ from the plain merge.
 
 **The push.** It is plain, never forced and never with tags, so a branch that moved is rejected. A small gap stays: a branch wound back in the second between the last read and the push gets its removed commits back.
 
