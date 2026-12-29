@@ -104,9 +104,11 @@ worca pr post --pr <url> --verdict <file> [--head <sha>] [--dry-run] [--json]
 worca pr post --verdict <file> --dry-run [--json]
 ```
 
-It posts a run's verdict, or a verdict file, as a review on a GitHub or Azure DevOps pull request, from a script or CI. It uses the same poster as the automation rule: inline comments where a finding names a line, the fold into the review body when the host answers 422, and request changes with its fallback to a comment. It needs no flag.
+It posts a run's verdict, or a verdict file, as a review on a GitHub or Azure DevOps pull request, from a script or CI. It uses the same poster as the automation rule: inline comments where a finding names a line of the diff, and request changes with its fallback to a comment. It needs no flag.
 
 `--dry-run` is the silent mode: it checks the verdict and prints what would be posted, and posts nothing. Run it before anything is posted. The options, the limits on the verdict file, the tokens and the exit codes are in [the CLI guide](cli.md).
+
+On GitHub each line is checked against the hunks of the diff before the review is posted, over all pages of changed files (up to GitHub's 3,000). A point outside the diff, or in a file GitHub shows no diff for, goes into the review body with its place, and the others stay inline. If the host still answers 422, all points go into the body.
 
 ### One review per head, and the size of a review
 

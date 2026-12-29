@@ -28,6 +28,13 @@ export async function newestItems(ghApi, { repo, path, accept, want = 30, perPag
   return { ok: true, items: items.slice(-want) };
 }
 
+const FILE_PAGES = 30;
+const HUNK_RE = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm;
+
+export function patchRanges(patch) {
+  return [...String(patch ?? '').matchAll(HUNK_RE)].map((m) => [Number(m[1]), Number(m[1]) + Number(m[2] ?? 1) - 1]);
+}
+
 export function githubReviewRequest({ commitId, review }) {
   return {
     ...(commitId ? { commit_id: commitId } : {}),
@@ -47,8 +54,15 @@ export function githubReviewOps(ghApi) {
       return r.ok ? { ok: true, items: r.items.map((x) => ({ login: x?.user?.login ?? '', body: x?.body ?? '', commitId: x?.commit_id ?? null, userType: x?.user?.type ?? null, association: x?.author_association ?? null, state: x?.state ?? null })) } : r;
     },
     prFiles: async ({ repo, number }) => {
-      const r = await ghApi({ repo, path: `repos/${repo}/pulls/${Number(number)}/files?per_page=100` });
-      return r.ok ? { ok: true, files: (Array.isArray(r.json) ? r.json : []).map((f) => f.filename) } : r;
+      const items = [];
+      for (let page = 1; page <= FILE_PAGES; page++) {
+        const r = await ghApi({ repo, path: `repos/${repo}/pulls/${Number(number)}/files?per_page=100&page=${page}` });
+        if (!r.ok) return r;
+        const got = Array.isArray(r.json) ? r.json : [];
+        items.push(...got);
+        if (got.length < 100) break;
+      }
+      return { ok: true, files: items.map((f) => f.filename), ranges: new Map(items.map((f) => [f.filename, patchRanges(f.patch)])) };
     },
   };
 }

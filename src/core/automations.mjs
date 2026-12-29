@@ -770,6 +770,7 @@ export function limitDecision(rule, { startedToday = 0, liveInProject = 0, budge
   return null;
 }
 
+const POST_TRIES = 5;
 const SKIP_WORDS = Object.freeze({
   closed: 'it is closed', own: 'Worca opened it', 'before-rule': 'it was opened before the rule was turned on',
   missed: 'it was opened while Worca was not running (missed items are not replayed). A maintainer can add the trigger label to start it', filtered: 'its labels do not match the rule',
@@ -784,6 +785,7 @@ const SKIP_WORDS = Object.freeze({
   'needs-info': 'triage could not tell a bug from a feature. Worca asked for details and started no run',
   comment: 'a trusted comment asked for another round. It starts once the issue has been quiet for the rule\'s debounce time',
   'rule-off': 'the rule was turned off', 'pr-unread-stopped': 'the pull request or its reviews could not be read 5 times in a row, so nothing was posted',
+  'post-failed-stopped': `the result could not be posted ${POST_TRIES} times in a row, so Worca stopped trying`,
   'nothing-new': 'there are no new finished runs to scan', 'no-runs': 'the project has no finished runs yet',
   'scan-running': 'a scan of this project is already running or paused',
 });
@@ -1174,7 +1176,7 @@ export function createAutomationEngine(deps = {}) {
     if (out?.status !== 200 || !out.body?.runId) return fail(event, rule, 'start-refused', out?.body?.error || `HTTP ${out?.status}`);
     const startedAt = nowIso(now());
     const activityAt = nowIso(seenUpTo);
-    const next = upd(event.id, { status: 'starting', reason: null, runId: out.body.runId, pipelineId: out.body.pipelineId || null, posted: false, startedAt, activityAt,
+    const next = upd(event.id, { status: 'starting', reason: null, runId: out.body.runId, pipelineId: out.body.pipelineId || null, posted: false, commentAttempts: 0, startedAt, activityAt,
       ...(action === 'fix' && rule.action === 'propose' ? { phase: 'fix' } : rule.action === 'propose' ? { phase: triage?.kind || 'bug' } : {}) });
     notify('started', next, rule, `${titles[action]} started (${ev.kind === 'pr' ? 'PR' : 'issue'} #${ev.number}, opened by @${ev.author || 'unknown'}).`);
     changed();
@@ -1281,7 +1283,19 @@ export function createAutomationEngine(deps = {}) {
     return next;
   }
 
-  const followUps = createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log });
+  async function tryPost(post) {
+    try { return (await post()) || { ok: false, error: 'failed' }; } catch (err) { return { ok: false, error: err?.message || 'failed' }; }
+  }
+
+  const lastTry = (event) => event.commentAttempts + 1 >= POST_TRIES;
+
+  function postFailed(event, rule, what, r) {
+    log(`automations: ${what} on ${event.url}: ${r.error || 'failed'}`);
+    if (lastTry(event)) return fail(event, rule, 'post-failed-stopped', r.error);
+    return upd(event.id, { reason: 'post-failed', commentAttempts: event.commentAttempts + 1 });
+  }
+
+  const followUps = createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log, tryPost, postFailed });
 
   async function handleEvent(ev, { via = 'poll', headOnly = false } = {}) {
     if (!ev) return [];
@@ -1559,11 +1573,11 @@ export function createAutomationEngine(deps = {}) {
   async function finishPropose(rule, event, pipelineId) {
     if (!event.posted) {
       const plan = await deps.planText?.(pipelineId);
-      const r = await H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
-        body: planComment({ plan, runUrl: deps.runUrl?.(pipelineId) || null, forge: forgeOfRepo(event.repo), triage: event.phase }) });
-      if (!r?.ok) { log(`automations: plan comment on ${event.url}: ${r?.error || 'failed'}`); return event; }
+      const r = await tryPost(() => H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
+        body: planComment({ plan, runUrl: deps.runUrl?.(pipelineId) || null, forge: forgeOfRepo(event.repo), triage: event.phase }) }));
+      if (!r.ok) return postFailed(event, rule, 'plan comment', r);
     }
-    const next = upd(event.id, { status: 'awaiting-approval', posted: true });
+    const next = upd(event.id, { status: 'awaiting-approval', posted: true, reason: null, commentAttempts: 0 });
     notify('awaiting-approval', next, rule, `Plan for #${event.number} posted; waiting for approval.`);
     changed();
     return next;
@@ -1574,10 +1588,10 @@ export function createAutomationEngine(deps = {}) {
     if (!String(text || '').trim()) return fail(event, rule, 'run-failed', 'the run wrote no result');
     const out = parseTriageOutput(text);
     if (!event.posted) {
-      const r = await H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
-        body: triageRoundComment({ comment: out.comment, runUrl: deps.runUrl?.(pipelineId) || null }) });
-      if (!r?.ok) { log(`automations: triage comment on ${event.url}: ${r?.error || 'failed'}`); return event; }
-      event = upd(event.id, { posted: true });
+      const r = await tryPost(() => H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
+        body: triageRoundComment({ comment: out.comment, runUrl: deps.runUrl?.(pipelineId) || null }) }));
+      if (!r.ok) return postFailed(event, rule, 'triage comment', r);
+      event = upd(event.id, { posted: true, reason: null, commentAttempts: 0 });
     }
     let note = '';
     if (event.phase !== 'labeled') {
@@ -1635,20 +1649,22 @@ export function createAutomationEngine(deps = {}) {
     if (!prUrl) {
       const pr = await deps.openDraftPr?.(pipelineId, { event, rule });
       if (!pr?.ok) {
-        await H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number, body: fixComment({ error: pr?.error, forge: forgeOfRepo(event.repo) }) });
+        await tryPost(() => H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number, body: fixComment({ error: pr?.error, forge: forgeOfRepo(event.repo) }) }));
         return fail(event, rule, 'pr-failed', pr?.error);
       }
       prUrl = pr.url;
       event = upd(event.id, { prUrl, ...(Array.isArray(pr.prs) && pr.prs.length ? { prs: pr.prs } : {}) });
     }
+    let r = { ok: true };
     if (!event.posted) {
-      const r = await H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
-        body: fixComment({ prUrl, prs: event.prs, forge: forgeOfRepo(event.repo) }) });
-      if (!r?.ok) return event;
+      r = await tryPost(() => H(event.repo).comment({ projectDir: rule.projectDir, repo: event.repo, number: event.number,
+        body: fixComment({ prUrl, prs: event.prs, forge: forgeOfRepo(event.repo) }) }));
+      if (!r.ok && !lastTry(event)) return postFailed(event, rule, 'fix comment', r);
     }
-    const next = upd(event.id, { status: 'done', posted: true });
+    const next = upd(event.id, { status: 'done', posted: r.ok, reason: r.ok ? null : 'fix-comment-missing' });
     const urls = (event.prs || []).map((p) => p.url).filter(Boolean);
-    notify('done', next, rule, urls.length > 1 ? `Draft PRs created for #${event.number} · ${urls.join(', ')}` : `Draft PR created for #${event.number} · ${prUrl}`);
+    const note = r.ok ? '' : ` · the comment on #${event.number} could not be posted`;
+    notify('done', next, rule, `${urls.length > 1 ? `Draft PRs created for #${event.number} · ${urls.join(', ')}` : `Draft PR created for #${event.number} · ${prUrl}`}${note}`);
     changed();
     return next;
   }

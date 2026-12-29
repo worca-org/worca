@@ -36,6 +36,8 @@ const REASONS = Object.freeze({
   comment: 'a comment asked for another round',
   'already-posted': 'a review of this head was already there · not posted again', 'pr-unread': 'the pull request could not be read',
   'pr-unread-stopped': 'the pull request could not be read 5 times · no review posted',
+  'post-failed': 'the result could not be posted yet · Worca tries again', 'post-failed-stopped': 'the result could not be posted 5 times · Worca stopped trying',
+  'fix-comment-missing': 'the draft PR is there · the comment could not be posted',
 });
 
 const isAzure = (repo) => /^dev\.azure\.com\//i.test(String(repo || ''));
@@ -144,6 +146,12 @@ function stoppedWords(e) {
   return `${host} refused it (HTTP ${code})`;
 }
 
+function reasonWords(reason) {
+  const at = reason.indexOf(': ');
+  const known = at > 0 && REASONS[reason.slice(0, at)];
+  return known ? `${known} · ${reason.slice(at + 2)}` : REASONS[reason] || reason;
+}
+
 export function eventStatus(e, budget = null) {
   if (commentOwed(e)) {
     const what = e.reason === 'question' ? 'a question' : 'unclear';
@@ -151,7 +159,7 @@ export function eventStatus(e, budget = null) {
     return { word: 'Comment pending', family: 'amber', reason: `${what} · the comment is not posted yet, Worca tries again later` };
   }
   const [word, family] = STATUS[e.status] || [e.status, 'grey'];
-  const reason = e.reason === 'monthly-budget' && isHeld(budget) ? 'monthly review budget held by running reviews · starts when a review ends' : e.reason ? (REASONS[e.reason] || e.reason) : '';
+  const reason = e.reason === 'monthly-budget' && isHeld(budget) ? 'monthly review budget held by running reviews · starts when a review ends' : e.reason ? reasonWords(e.reason) : '';
   return { word, family, reason };
 }
 
