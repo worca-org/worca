@@ -38,7 +38,7 @@ What it reads, runs and writes:
 - **Plugin location.** The plugin must be in `plugins/pr-review` of the repository named by `PR_REVIEW_PLUGIN_REPO`. The
   image and the plugin must come from the same release, because the plugin's scripts use modules of the image.
 - **The app key.** The key of the reviewer app is a repository secret. Anyone who can push a branch can use it in a
-  workflow of their own and post as the app. Do not let the app's review count as a required approval, and give the app
+  workflow of their own and post as the app. Do not let the app's review count as the sign-off a branch requires, and give the app
   no more than the two rights the setup names.
 - **Browser checks.** They run the pull request's code as a separate user without sudo or docker, end all of its
   processes before the result is written, and need a runner with password-less `sudo`, such as GitHub's own Ubuntu runners.

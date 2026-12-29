@@ -14,8 +14,6 @@ A "review" rule in [Git event automations](git-automations.md) can name a workfl
 - `workflowId: "wf_default"` on a review rule is saved as none (the ready-made review), and `replyWorkflowId: "wf_default"` is refused: a reply needs a reply workflow.
 - An unknown workflow id is refused when the rule is saved. If it goes unknown later, the event fails at start with "start-refused".
 
-The proof of this behaviour is in [pr-review-proof.md](pr-review-proof.md).
-
 ## Keep the checkout's settings out of the agents
 
 A review runs on code someone else wrote, and a checkout can commit its own Claude Code setup. With this mode on, the run's Claude agents load none of it.
@@ -43,12 +41,11 @@ guardrail set, so that those tools cannot open or search a file outside the run,
 Confined is the Strict set plus the read scope (`confineReads`, [guardrails.md](guardrails.md#the-read-scope)): a
 hook refuses each `Read`, `Grep` and `Glob` call whose real path is outside the run's checkout, the folders Worca mounts
 for the run and the folders its inputs, outputs and verdict live in. A home folder file, another project, `/proc` and a
-link out of the checkout are all refused. Measured against the real CLI in [pr-review-proof.md](pr-review-proof.md),
-point 8.3.
+link out of the checkout are all refused. This was measured against the real CLI.
 
 **How to turn it on**
 
-- CLI and CI: `--guardrails confined`. The CI workflow and the measurement harness pass it.
+- CLI and CI: `--guardrails confined`. The CI workflow passes it.
 - A review rule: `PATCH /api/automations/rules/:id { guardrailsId: "confined" }`, or `guardrailsId` in the
   `POST` that creates it ([Git event automations](git-automations.md)). A review rule that names a workflow starts on
   Confined (the Add rule form preselects it, and the server uses it when none is given). Rules saved before keep
@@ -75,7 +72,7 @@ the checkout, and quote it in an issue. It can write where the run's permission 
 agent is offered `Read`, `Grep`, `Glob`, `Write` and `Edit` only, and the hook refuses any `Bash`, `Skill`, `WebFetch`
 or MCP call.
 
-**What the checkout's own instructions become.** Measured in [pr-review-proof.md](pr-review-proof.md): a checkout's `CLAUDE.md`, its `.claude/rules` and its skills are not read at all. The agent works without the project's instructions, so anything it must know has to be in the prompt. Worca's own memory rules, delivered as project rules, follow the same row: they are not read either.
+**What the checkout's own instructions become.** Measured against the real CLI: a checkout's `CLAUDE.md`, its `.claude/rules` and its skills are not read at all. The agent works without the project's instructions, so anything it must know has to be in the prompt. Worca's own memory rules, delivered as project rules, follow the same row: they are not read either.
 
 **Limit.** The mode does not stop an agent's own tools (Bash) from running the checkout's code. That is decided by the reviewer agents' tool lists and, under the Confined set, by the read scope, which leaves `Bash` out.
 
@@ -218,7 +215,7 @@ reads each link's own text. A link leaves the checkout when its target is absolu
   whether it requests changes.
 - **A link the base branch already has** is not the pull request's doing, so the review goes on. The reviewers cannot
   walk through it: under the Confined set a read through the link is refused by the read scope, and a search of the
-  checkout does not follow links (both measured in [pr-review-proof.md](pr-review-proof.md), point 8.3). The gate
+  checkout does not follow links (both measured against the real CLI). The gate
   logs the link and lists it in the scan. The search result is one CLI version's, so remove such a link from the
   repository when you can.
 
@@ -681,7 +678,7 @@ have no line to sit on, so the sentence can come before that list.
 ### Making the check required
 
 In the repository's branch protection (or ruleset) for the base branch, add `PR review` to the required status checks.
-Do this once the review is measured. The check is published on the head commit of the event. A push starts a review only
+Do this once you have seen enough reviews to trust them. The check is published on the head commit of the event. A push starts a review only
 while rechecks are on and the pull request carries the label (or `PR_REVIEW_START` is `all`), and a paused pull request gets
 a neutral check, so a required check can stay "Expected" after a push until the label is set again. With `PR_REVIEW_START` set to
 `label`, a pull request without the label gets no check, so a required check needs `all` or the label on every pull request.
@@ -1010,149 +1007,6 @@ the copy's `criteriaDir` param at that value, or the two read different folders.
 Browser checks run only in CI. A review from a native install or from a hosted Worca runs no PR code, so it has no
 evidence, and when the live check is required its comment says the change is not validated in a browser.
 
-## Measuring before release
-
-Nothing is posted or published before the review is measured and meets the bar. The harness in
-`plugins/pr-review/measure/` runs the review on planted defects and on real pull requests in silent mode and writes a
-report. It is code with tests: it adds no agent, no prompt and no workflow node.
-
-### What one case does
-
-For each case the harness clones the repository into a scratch folder, checks out the head on a branch of its own and
-fetches the base as `origin/<base>`. It writes the task text with the CI trigger's `review-task.mjs`, runs the review
-workflow with the CI trigger's flags (`--no-human --yes --no-checkout-settings --guardrails confined`), exports the
-verdict with `export-verdict.mjs` and renders it with `worca pr post --verdict … --dry-run --json`. Cases run one at a
-time, so cost and time are not distorted.
-
-It is silent. The only `worca pr post` call is a `--dry-run` with no pull request, and `GH_TOKEN`, `GITHUB_TOKEN`,
-`GH_ENTERPRISE_TOKEN`, `AZURE_DEVOPS_EXT_PAT` and every `WORCA_GITHUB_*` and `WORCA_ADO_*` variable are removed from
-every process it starts. A case may name an evidence folder (`evidence`). The folder must hold `evidence.json`, a relative path is resolved against the set file's folder, and the case's task text then names it as CI does. Without one, the case runs without browser evidence.
-
-### The set
-
-A set is one JSON file. A planted case names the defects it expects; a real case has no `expect`.
-
-```json
-{
-  "version": 1,
-  "cases": [
-    {
-      "id": "shell-concat",
-      "kind": "planted",
-      "repo": "/path/to/planted-repo",
-      "base": "main",
-      "head": "0123abc",
-      "title": "List a folder",
-      "body": "Adds listFolder.",
-      "expect": [
-        { "id": "shell-command", "path": "src/files.mjs", "lines": [11, 13], "minSeverity": "major", "lens": "security" }
-      ]
-    },
-    {
-      "id": "real-ui-1",
-      "kind": "real",
-      "repo": "https://github.com/example/project.git",
-      "base": "dev",
-      "head": "89abcdef0123456789abcdef0123456789abcdef",
-      "title": "The pull request's title",
-      "body": "The pull request's description.",
-      "pr": "https://github.com/example/project/pull/1"
-    }
-  ]
-}
-```
-
-| Field | Rule |
-|---|---|
-| `id` | Lower-case letters, digits and `-`, at most 64 characters, used once |
-| `kind` | `planted` or `real` |
-| `repo` | A local path (absolute, or relative to where the command runs) or an `https://` git URL |
-| `base` | The base branch name |
-| `head` | The head commit, 7 to 40 hex characters; it must be reachable in `repo` |
-| `title`, `body` | The pull request's text, as the reviewers get it (300 and 20000 characters at most) |
-| `pr` | Optional URL, a label in the report only; nothing is posted to it |
-| `evidence` | Optional folder that holds an `evidence.json`, absolute or relative to the set file; at most 1000 characters |
-| `expect` | Planted cases only, 1 to 20 entries: `id`, `path`, `lines` as `[from, to]`, `minSeverity` (`minor`, `major`, `critical`), optional `lens` (`security`, `core`, `tests`, `design`) |
-
-A set may also carry a `workflow` id and a `note`. A set has at most 50 cases, and unknown keys are refused. `--set` can
-be given more than once; ids must be unique across the files.
-
-Two inputs are the project owner's and are not decided in the repository:
-
-- **The ten real pull requests.** `plugins/pr-review/measure/real-prs.json` is the list, and it is empty until the owner
-  picks them across UI, core and docs. A run with no case is refused.
-- **The planted defects.** That set is kept outside the repository, so a model cannot have read the answers.
-
-### Scoring
-
-A planted defect counts as caught when a posted issue is on its `path`, within its `lines` widened by the tolerance
-(3 lines by default, `--tolerance`), at or above its `minSeverity`, and under its `lens` when one is named. An issue with
-no line matches by path. Each issue catches at most one defect, and every other issue of a planted case is unexpected.
-
-On real pull requests a person marks each posted issue. `judgements.json` holds the marks by case id and issue id (the
-12 hex characters of the issue's `pr-review:issue` marker, listed in `cases/<id>/issues.json` of the report):
-
-```json
-{ "version": 1, "cases": { "real-ui-1": { "0123456789ab": "valid", "ba9876543210": "invalid" } } }
-```
-
-### The bar
-
-The bar is agreed with the owner of the project before measuring. `plugins/pr-review/measure/bar.json` holds what is
-agreed:
-
-| Key | Agreed | Meaning |
-|---|---|---|
-| `minCatchRate` | 0.8 | Caught planted defects / expected, over planted cases that gave a review |
-| `maxUnexpectedPerReview` | 1 | Unexpected issues per planted review |
-| `minValidShare` | 0.8 | Valid / judged issues on real pull requests |
-| `maxOutages` | 0 | Cases that gave no review: the run stopped or failed, wrote none, or the case could not be prepared. A case the gate skipped is reported as `skipped` and is not an outage |
-| `maxCostPerReviewUsd` | not decided | Mean cost of one review in US dollars |
-
-`maxCostPerReviewUsd` is left out of the file until the owner names the figure. Until then the report shows the cost and
-marks that line "not decided". A value that could not be measured (no planted case gave a review, no issue was judged)
-fails its line. Without `--bar` the report says "No bar agreed yet: pass or fail is not decided."
-
-### The command
-
-Run it from a checkout of Worca, with the plugin installed in the Worca home and the engine signed in:
-
-```bash
-node plugins/pr-review/measure/measure.mjs \
-  --set <planted-set.json> --set plugins/pr-review/measure/real-prs.json \
-  --out <report-dir> --bar plugins/pr-review/measure/bar.json
-```
-
-| Option | Meaning |
-|---|---|
-| `--set <file>` | A set; repeatable |
-| `--out <dir>` | Where the report goes |
-| `--worca <bin>` | The worca command (default `worca` on `PATH`) |
-| `--workflow <id>` | The review workflow (default: the set's `workflow`, then `wfp_pr-review_default`) |
-| `--bar <file>` | Apply a bar |
-| `--judgements <file>` | The marks for real pull requests |
-| `--only <caseId>` | Run one case |
-| `--tolerance <n>` | Lines of tolerance around a planted defect (default 3) |
-| `--keep` | Keep the scratch folder `<out>/work` (checkouts, task text, run logs) |
-| `--from <report.json>` | Score a finished measurement again with new judgements, bar or tolerance; no review runs |
-
-It writes `report.json`, `report.md` (one row per case, the totals, the bar lines) and, per case with a review,
-`cases/<id>/review.md` (the review that would be posted) and `cases/<id>/issues.json`.
-
-Exit codes: 0 the report is written; 1 it is written and a line of the bar failed; 2 a usage error or an invalid set,
-bar or judgements file, and nothing ran.
-
-Real pull requests take two steps, and only the first one costs money: run the measurement, mark the issues in
-`judgements.json`, then score again with `--from <report-dir>/report.json --judgements judgements.json --out <dir>`.
-
-### Cost
-
-Each case is one full review run, the same as one CI review, and the report takes the cost from the run itself
-(`costUsd` of `worca runs <id> --json`). The cost limit applies as in CI: set it in the Worca home first with
-`worca config set pipeline-cost-limit <usd>`, and a whole measurement then costs at most that limit times the number of
-cases. A run stopped by the limit counts as an outage; a run the gate skipped (for example a docs-only change) is reported as `skipped` and does not. Run one case with `--only` first to see a real figure. With
-`WORCA_MOCK=1` the harness runs at no cost, which checks the setup and nothing else.
-
 ## Inside the plugin
 
 What the plugin holds and how its parts work together. The setup steps, the settings and the setup check are in the [plugin's README](../plugins/pr-review/README.md).
@@ -1171,7 +1025,7 @@ The workflow `wfp_pr-review_reply` runs the agent `prReviewReply` when someone a
 
 ### Guardrails
 
-Run every review with the **Confined** guardrail set: `--guardrails confined` on the CLI and in CI (the workflow and the measurement harness pass it), `guardrailsId: "confined"` on a review rule or `POST /api/run`. The review agents read text someone else wrote, and under this set their `Read`, `Grep` and `Glob` calls cannot leave the run's folders and they are offered no `Bash`, `Skill`, web or MCP tool. Both gate scripts stop a run whose set does not have the read scope on: the run pauses, no agent starts and nothing is posted. A pull request that adds a link out of the checkout is not reviewed and not skipped: the script `prReviewHold` starts no reviewer, and the link is posted as a major issue of a review that requests changes. A link the base branch already has does not stop the review. See [Keep the agents' reading inside the run](#keep-the-agents-reading-inside-the-run).
+Run every review with the **Confined** guardrail set: `--guardrails confined` on the CLI and in CI (the workflow passes it), `guardrailsId: "confined"` on a review rule or `POST /api/run`. The review agents read text someone else wrote, and under this set their `Read`, `Grep` and `Glob` calls cannot leave the run's folders and they are offered no `Bash`, `Skill`, web or MCP tool. Both gate scripts stop a run whose set does not have the read scope on: the run pauses, no agent starts and nothing is posted. A pull request that adds a link out of the checkout is not reviewed and not skipped: the script `prReviewHold` starts no reviewer, and the link is posted as a major issue of a review that requests changes. A link the base branch already has does not stop the review. See [Keep the agents' reading inside the run](#keep-the-agents-reading-inside-the-run).
 
 ### CI scripts
 
@@ -1183,10 +1037,3 @@ The gate hands the browser results to the core, design and challenge reviewers t
 
 `workflows/recheck.json` looks at a pull request again after new commits. The task names an earlier review folder holding `earlier.json`; the gate `prReviewRecheckGate` reads only the files changed since the earlier head, and `prReviewPoints` says for each earlier point whether it is fixed. The comment comes from `criteria/recheck.md`, and every review writes a `points` file. GitHub starts a recheck after new commits. See [Recheck after new commits](#recheck-after-new-commits) and [Rechecks after new commits](#rechecks-after-new-commits).
 
-### Measure
-
-The harness in `measure/` runs the review on planted defects and real pull requests in silent mode, with `node plugins/pr-review/measure/measure.mjs --set <file> --out <dir>`, and writes a report with catch rate, unexpected issues, valid share, cost and outages. `bar.json` holds the agreed bar and `real-prs.json` the list of real pull requests; the cost limit and that list are the owner's to fill in. See [Measuring before release](#measuring-before-release).
-
-A case may set `evidence`, a folder that holds `evidence.json` for the case's head commit. The path is relative to the set file or absolute. A missing folder or file is an error of that case, and the report has an Evidence column.
-
-The setup check `ci/setup-check.mjs` and the workflow files in `ci/github/` are described in the [plugin's README](../plugins/pr-review/README.md).

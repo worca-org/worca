@@ -177,14 +177,14 @@ It is a hook and not a deny rule because Claude Code allows a path no rule
 names, and a deny list cannot say "everything else". It travels in Worca's own
 inline `--settings`, so it also holds in a run that loads none of the checkout's
 settings, and a user setting cannot switch it off. Measured against the real
-CLI: [pr-review-proof.md](pr-review-proof.md), point 8.3.
+CLI.
 
 What it does not do:
 
 - It does not hold writes. `Write` and `Edit` stay under the set's rules and
   the permission mode, as before.
 - It decides a search by the folder the call names. Measured against the real
-  CLI ([pr-review-proof.md](pr-review-proof.md), point 8.3), a `Grep` or `Glob`
+  CLI, a `Grep` or `Glob`
   of the checkout did not walk into a linked folder; the review also holds a
   pull request that adds a link out of its checkout
   ([pr-review.md](pr-review.md#links-that-leave-the-checkout)).
