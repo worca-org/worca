@@ -570,8 +570,8 @@ What an earlier review could not read. When the diff was cut, a file was left ou
 those files (up to 200 names, and a count of the rest). A recheck names them under "Not checked" and stays "not fully checked" until
 a review has read them: a file counts as read when it changed again and its whole diff was handed over (for a file in a [further file](#a-large-diff): and the core reviewer, or the one that judges the earlier points, names every part with it), and it is dropped when the pull request
 no longer changes it. The count of the rest is never higher than the files that are left. A binary file, or one that
-is too large for the further files too, stays listed as long as the pull request changes it: a person looks at it
-and decides on the merge.
+is too large for the further files too, stays listed as long as the pull request changes it: a person looks at it, dismisses the request
+for changes if one is still there, and decides on the merge.
 
 A full review with earlier points. With `"whole": true` in `earlier.json` the same workflow reads the whole pull request again:
 every reviewer a full review needs joins, the earlier head may be gone, and `prReviewUpdate` only judges the earlier points. A point that is judged
@@ -774,7 +774,7 @@ a full review and the counters from zero. With `all` and no label on the pull re
 gets one reply ("Fixed in `1a2b3c4`. Thanks!") and its thread is collapsed as resolved, a withdrawn point gets one reply ("You're right, I take this back." and the reason) and is collapsed as
 outdated. Points that are still open stay as they are. After a full review, the earlier review's thread comments are collapsed as
 outdated, except those of the earlier points it was given. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. It stays when the new
-review was held, when the result could not be read, and while an earlier critical or major point has no judgement. When part of the diff was not read, it goes only when the review was given an earlier critical or major point
+review was held, when the result could not be read, when a possible serious point was not checked a second time, and while an earlier critical or major point has no judgement. When part of the diff was not read, it goes only when the review was given an earlier critical or major point
 and every point in the threads of the open requests is judged. The comment still names what was not read. A review that asks for changes also tells a
 maintainer how to dismiss it by hand before a new review. Only the reviewer's own comments and reviews are touched. If GitHub
 refuses the dismissal, the Post review job says so in its log and in its summary, and the changes stay requested until a
