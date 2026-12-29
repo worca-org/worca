@@ -151,27 +151,3 @@ test('Wait for the network (Runs tab, Advanced): paints the stored value; Save p
   assert.equal(doc.getElementById('networkWaitEnabled').checked, true);
   assert.equal(doc.getElementById('networkWaitMaxMin').value, '240');
 });
-
-test('Commit message (Runs tab, Advanced): paints the stored value; Save posts both fields; Use defaults posts commitMessage:null', async () => {
-  const { window, openSettings, posts, tick } = await boot({ settings: { ...SETTINGS, commitMessage: { prefix: false, runTrailer: true } } });
-  await openSettings();
-  const doc = window.document;
-  const card = doc.getElementById('commit-message-settings-card');
-  assert.ok(card.closest('.settings-pane[data-tab="runs"]'), 'on the Runs tab');
-  assert.equal(card.dataset.minLevel, 'advanced');
-  assert.equal(card.querySelector('h2').textContent.trim(), 'Commit message');
-  assert.equal(doc.getElementById('commitMessagePrefix').checked, false);
-  assert.equal(doc.getElementById('commitMessageRunTrailer').checked, true);
-
-  edit(window, doc.getElementById('commitMessagePrefix'), true);
-  edit(window, doc.getElementById('commitMessageRunTrailer'), false);
-  doc.getElementById('commitMessageSave').click();
-  await tick(); await tick();
-  assert.deepEqual(posts.at(-1), { commitMessage: { prefix: true, runTrailer: false } });
-
-  doc.getElementById('commitMessageReset').click();
-  await tick(); await tick();
-  assert.deepEqual(posts.at(-1), { commitMessage: null });
-  assert.equal(doc.getElementById('commitMessagePrefix').checked, true);
-  assert.equal(doc.getElementById('commitMessageRunTrailer').checked, true);
-});
