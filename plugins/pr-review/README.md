@@ -4,7 +4,7 @@ Reviews your pull requests on GitHub. A person adds a label, and a few minutes l
 with a check named `PR review`. Four reviewers read the change, each through one lens (security, core, tests, design), and a
 fifth keeps only the points the code supports.
 
-Every model step runs on your strongest model, the role Deep thinking, unless you [pick another](#models). A recheck after
+Every model step runs on the model of the role Deep thinking, unless you [pick another](#models). A recheck after
 new commits costs less than a full review: one reviewer judges the earlier points and reads the new changes, and a specialist
 joins only when the files changed since the earlier review call for it.
 
