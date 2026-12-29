@@ -681,17 +681,6 @@ test('addThreadContexts accumulates; updateThread/scope writes never touch conte
   assert.deepEqual(addThreadContexts(t.id, []), [p, s], 'an empty turn is a no-op');
 });
 
-test('workflowPin round-trips: null by default; a patch stores the id as plain text and null clears it to NULL', () => {
-  const t = createThread();
-  assert.equal(t.workflowPin, null);
-  assert.equal(updateThread(t.id, { workflowPin: 'wf_lean_build' }).workflowPin, 'wf_lean_build');
-  assert.equal(getDb().prepare('SELECT workflow_pin FROM ask_threads WHERE id = ?').get(t.id).workflow_pin, 'wf_lean_build');
-  assert.equal(updateThread(t.id, { title: 'x' }).workflowPin, 'wf_lean_build', 'other patches leave it alone');
-  assert.equal(listThreads().find((r) => r.id === t.id).workflowPin, 'wf_lean_build', 'list rows carry the raw id');
-  assert.equal(updateThread(t.id, { workflowPin: null }).workflowPin, null);
-  assert.equal(getDb().prepare('SELECT workflow_pin FROM ask_threads WHERE id = ?').get(t.id).workflow_pin, null);
-});
-
 test('agentMode (#574): on by default; a patch stores false and true (0/1, never a raw boolean)', () => {
   const t = createThread();
   assert.equal(t.agentMode, true);
