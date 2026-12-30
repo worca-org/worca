@@ -217,7 +217,7 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
       const r = await listPaged(`/repos/${repo}/issues/${number}/events`, 'reading the label events');
       return {
         over: r.over,
-        items: r.items.map((e) => ({ event: String(e.event ?? ''), label: e.label?.name ?? null, actor: e.actor?.login ?? null, created_at: e.created_at ?? null })),
+        items: r.items.map((e) => ({ event: String(e.event ?? ''), label: e.label?.name ?? null, actor: e.actor?.login ?? null, created_at: e.created_at ?? null, dismissed: e.dismissed_review ? { id: e.dismissed_review.review_id, state: e.dismissed_review.state } : null })),
       };
     },
     async runJobs({ repo, runId }) {

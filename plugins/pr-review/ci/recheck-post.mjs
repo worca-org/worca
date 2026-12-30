@@ -158,7 +158,7 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
   const { reasons, unread } = checkedOf(result);
   const held = reasons.includes('held');
   mkdirSync(stateOut, { recursive: true });
-  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, base: baseRef, mode, inRow, total, points, unread, held, reasons, earlier, login, label: event ? labelResultOf(result, event) : null, asked })));
+  writeFileSync(join(stateOut, 'state.json'), JSON.stringify(stateOf({ number, head, base: baseRef, mode, inRow, total, points, unread, held, reasons, earlier, login, label: event ? labelResultOf(result, event) : null, asked: already ? undefined : asked })));
   if (held) say('PR review: the review was held, so the next push gets a full review');
   else if (!points) say('PR review: the result holds no points file, so earlier threads keep their state');
 

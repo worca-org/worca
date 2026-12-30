@@ -79,7 +79,9 @@ export function placeText(summary, { tail = '', next = '', runUrl = null, fixes 
 }
 
 const CONFLICT_RE = /Please (merge `[^`\n]{1,90}` into your branch, fix the conflict and push\.)/;
-const LEFT = { approval: ['⏳', 'but needs an approval'], work: ['⚠️', 'but not ready to merge'] };
+const LEFT = { approval: ['⏳', 'but needs an approval'], work: ['⚠️', 'but not ready to merge'], unknown: ['⚠️', 'but the approval could not be checked'] };
+const SIGNATURE_RE = /\n\nYours,<br>[^\n]*(?:\n\n[^\n]*)?\s*$/;
+const ROOM = 2500;
 
 function readWho(file) {
   try {
@@ -89,15 +91,21 @@ function readWho(file) {
 }
 
 export function withWho(summary, who, max = MAX_SUMMARY) {
-  if (!who) return summary;
-  let text = summary;
-  if (LEFT[who.left]) text = text.replace(/^(#+ )✅ ([^\n]*)/, (_, hash, title) => `${hash}${LEFT[who.left][0]} ${title}, ${LEFT[who.left][1]}`);
+  let text = summary.replace(/<!-- worca:asked/g, '<\u200b!-- worca:asked');
+  if (!who) return text;
+  if (LEFT[who.left]) {
+    text = text.replace(/^(#+ )✅ ([^\n]*)/, (_, hash, title) => `${hash}${LEFT[who.left][0]} ${title.replace(/, nothing blocks the merge$/, '')}, ${LEFT[who.left][1]}`)
+      .replace(/^Nothing blocks the merge/m, 'The code review found nothing that blocks the merge');
+  }
   if (who.lead && CONFLICT_RE.test(text)) text = text.replace(CONFLICT_RE, (_, rest) => `${who.lead}please ${rest}`);
   else if (who.sentence) {
     const lines = text.split('\n');
     const at = lines.findIndex((l) => l === CLOSING_MARK || l.endsWith(` ${CLOSING_MARK}`));
-    if (at >= 0) lines.splice(at, 0, who.sentence, '');
-    text = at >= 0 ? lines.join('\n') : `${text.slice(0, max - who.sentence.length - 2)}\n\n${who.sentence}`;
+    if (text.length + lines.length + ROOM > max) lines.splice(1, 0, '', who.sentence);
+    else if (at >= 0) lines.splice(at, 0, who.sentence, '');
+    const signature = at < 0 ? SIGNATURE_RE.exec(text) : null;
+    text = at >= 0 || lines.includes(who.sentence) ? lines.join('\n')
+      : signature ? `${text.slice(0, signature.index)}\n\n${who.sentence}${signature[0]}` : `${text}\n\n${who.sentence}`;
   }
   return who.asked.length ? `<!-- worca:asked ${who.asked.join(' ')} -->\n${text}` : text;
 }
@@ -109,7 +117,7 @@ function postedCopyOf(dir, { commentOnly, note, next, runUrl, fixes, who }) {
     const obj = JSON.parse(readFileSync(file, 'utf8'));
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
     const own = obj.ownText === true;
-    if (!own && !commentOnly && note === undefined && !who) return null;
+    if (!own && !commentOnly && note === undefined && !who?.sentence && !who?.asked.length) return null;
     const out = { ...obj };
     if (commentOnly) out.verdict = 'comment';
     const tail = note === undefined ? '' : [note && obj.verdict === 'request_changes' && !commentOnly ? DISMISS_LINE : '', note].filter(Boolean).join('\n');
@@ -121,7 +129,8 @@ function postedCopyOf(dir, { commentOnly, note, next, runUrl, fixes, who }) {
     } else if (tail) {
       const head = String(obj.summary ?? '').slice(0, Math.max(0, MAX_SUMMARY - tail.length - 2));
       out.summary = `${head}\n\n${tail}`;
-    } else if (note === undefined && obj.verdict === 'comment') return null;
+    } else if (note === undefined && !who && obj.verdict === 'comment') return null;
+    if (!own) out.summary = withWho(String(out.summary ?? ''), who).slice(0, MAX_SUMMARY);
     const path = join(mkdtempSync(join(tmpdir(), 'pr-review-post-')), 'verdict.json');
     writeFileSync(path, JSON.stringify(out));
     return path;

@@ -811,16 +811,20 @@ is tagged comes from `.worca/pr-review/notify.json` on the base branch:
 | Maintainers, `approval` | Only the approval is missing for `ready` (see [State labels](#state-labels)); checks that still run do not matter. So a changed file is under `ready.approval.paths` of `labels.json`, and nobody with the approval role has approved this commit. Only maintainers whose approval counts are tagged. The sentence names up to three of the files. |
 | Maintainers, `bot-author` | The author would be tagged but is a bot. |
 | Maintainers, `held` | New commits came after the recheck limit, so the review is paused until somebody sets the label again. This is a comment of its own, because no review is posted. An author who can set the label is tagged instead, when `author` is `true`. |
-| Nobody | There is nothing to change, or only small ideas. |
+| Nobody | There is nothing to change, or only small ideas, and no approval is missing. |
 
 - A review tags the author or the maintainers, never both. While the author has work, the maintainers are not tagged.
 - The author is never tagged as a maintainer, and nobody is tagged for an approval they already gave to this commit.
-- Maintainers are tagged once for a reason while it goes on, also over rechecks. They are tagged again when the reason ended, for example by an approval, and came back. The stored result remembers this; without it, the last review of the pull request does.
+- Maintainers are tagged once for a reason while it goes on, also over rechecks. They are tagged again when the reason ended, for example by an approval, and came back. The stored result and a hidden mark in the last review remember this.
 - When more than the approval is missing, for example the score is too low, part of the change was not checked or another reviewer asked for changes, nobody is tagged for the approval. The review then says "This also needs an approval from a maintainer, …". The maintainers are tagged when it is their turn.
+- Without a tag, a review still has the sentence for a missing approval, for an author that is a bot, and for a conflict or a failed check that the rest of the review does not name.
+- When GitHub does not say enough to know whether an approval is needed, for example with more than 1000 changed files, the review says so and nobody is tagged.
 - The heading follows: "⏳ 100/100 · Looks good, but needs an approval".
 - The checks are read when the review is posted. A check that ends later tags nobody. The state labels tag nobody.
 - The mentions are added by the Post job from the base branch's file and the author GitHub names. A pull request that changes `notify.json` is handled by the file on the base branch.
 - **Switch it off:** delete the file, or set `author` to `false` and `maintainers` to `[]`. A review still says when an approval is needed. A file that is not valid tags nobody, and the job summary says what is wrong.
+
+**Going back to an older plugin.** A plugin from before this feature does not read the new stored result, so the next push gets a full review and the recheck counters start again.
 
 ### Making the check required
 
