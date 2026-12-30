@@ -103,7 +103,6 @@ function checkReady(ready, errors) {
     return;
   }
   unknownKeys(ready, READY_KEYS, 'ready: ', errors);
-  if ('score' in ready && !whole(ready.score, 0, 100)) errors.push('labels.json: ready: "score" must be a whole number from 0 to 100');
   if ('waitMinutes' in ready && !whole(ready.waitMinutes, 0, 60)) errors.push('labels.json: ready: "waitMinutes" must be a whole number from 0 to 60');
   if ('checks' in ready) {
     const ok = Array.isArray(ready.checks) && ready.checks.length <= 50

@@ -2,7 +2,7 @@
   "key": "prReviewAssemble",
   "metaVersion": 2,
   "displayName": "PR review assemble",
-  "description": "Merges what survived the challenge, scores it and renders the review comment from the template.",
+  "description": "Merges what survived the challenge, decides the state and renders the review comment from the template.",
   "runtime": "node",
   "file": "pr-review-assemble.mjs",
   "timeoutMs": 60000,

@@ -92,7 +92,7 @@ What it reads, runs and writes:
 | Small ideas | `voice.json`, `ideas` | `true`, `false` | `true` |
 | Comment layout | `comment.md`, `recheck.md` | the placeholders | the plugin's |
 | Ask for changes or only comment | `PR_REVIEW_COMMENT_ONLY` (see [Settings](#settings)) | `true` | not set |
-| Labels and "ready" | `labels.json`, `sets`, `ready` | roles, score, checks, wait | no labels |
+| Labels and "ready" | `labels.json`, `sets`, `ready` | roles, checks, wait, approval | no labels |
 | Who is tagged when somebody has to act | `notify.json`, `author`, `maintainers`, `maintainersFor` | `true` or `false`; up to 10 logins; `approval`, `held`, `bot-author` | nobody |
 | Costs | `PR_REVIEW_COST_LIMIT_USD`, `PR_REVIEW_MONTHLY_BUDGET_USD` (see [Settings](#settings)) | an amount in USD | `5`, not set |
 | Replies | `PR_REVIEW_REPLIES` (see [Use](#use)) | `false` turns them off | on |
@@ -232,7 +232,6 @@ Without a file the plugin's own default applies. Every file below is optional.
 - `gate.json`: when a pull request is skipped, the size bands and the reviewers. Copy the starter and change what you need; a file that leaves out `skip`, `size`, `liveCheck`, `reviewers` or `questions` is not valid and the plugin's default applies, with a warning. The part you most often change: `"skip": { "docsOnly": true, "paths": [], "maxChangedLines": 5000 }`.
 - `areas.json`: which paths belong to which area, so each reviewer is pointed at its own files. Example: `{ "version": 1, "areas": [ { "id": "deps", "paths": ["**/package.json"] }, { "id": "docs", "paths": ["**/*.md"] }, { "id": "tests", "paths": ["test/**"] } ], "sensitive": [] }`. The areas `docs` and `tests` and the list `sensitive` have to be there. Without it, the plugin's default.
 - `tripwires.json`: paths and patterns that always get extra attention. Example: `{ "version": 1, "tripwires": [ { "id": "tls-weaken", "lens": "security", "severity": "strong", "pattern": "rejectUnauthorized\\s*:\\s*false", "rule": "TLS verification is switched off." } ] }`. Without it, the plugin's default.
-- `score.json`: how points become a score and a verdict. Example: `{ "version": 1, "weights": { "security": 30, "core": 20, "tests": 30, "design": 10 }, "otherWeight": 10, "penalties": { "minor": 0.08, "major": 0.30 } }`; the plugin's own file also holds `caps` and `bands`, so copy it from the plugin's `criteria` folder to start. Without it, the plugin's default.
 - `comment.md`: the template of the comment. Example: the lines `### {{status}} {{title}}`, an empty line, `{{opening}}`, `{{areas}}` and `{{closing}}`. Without it, the plugin's default.
 - `recheck.md`: the template of the comment for a recheck after new commits. Example: the lines `### {{status}} {{heading}}`, an empty line and `{{points}}`. Without it, the plugin's default.
 - `reply.md`: the template of a reply in a thread. Example: the one line `{{disposition}} {{reply}}`. Without it, the plugin's default.
@@ -334,7 +333,7 @@ Each line is a message or a check title you can see, what causes it and what to 
 - "Superseded: the pull request has moved on": a newer commit came, so this review was not posted. The newer commit has its own review.
 - "Closed: the pull request is closed or merged": nothing was posted. Nothing to do.
 - "Changes requested", "Reviewed" and "Reviewed earlier" are the normal results: the review is on the pull request.
-- "Reviewed: a browser check failed", "Reviewed: not fully checked", "Reviewed: small points to look at", "Reviewed: a change is needed before merge", "Not reviewed yet: a change is needed first" and "No area of this change was reviewed": the review is on the pull request too, and says what to look at.
+- "Reviewed: a browser check failed", "Reviewed: not fully checked", "Reviewed: small things to consider", "Reviewed: a change is needed before merge", "Not reviewed yet: a change is needed first" and "No area of this change was reviewed": the review is on the pull request too, and says what to look at.
 - "Monthly review budget reached": this month's reviews reached `PR_REVIEW_MONTHLY_BUDGET_USD`. Raise it and add the label again.
 - "GitHub API rate limit reached": no review was started. The summary says when it opens. Add the label again then.
 - "Workflow file not counted by the budget": the review runs from a workflow file the budget does not count. Use the plugin's own workflow files.

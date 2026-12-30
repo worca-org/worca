@@ -63,7 +63,7 @@ export function planOf({ config, author, bot, work, state, conflictOnly, approva
     return { ...out, left: 'work', sentence: `${start} ${tagged.length === 1 ? 'have' : 'has'} to take over: please ${todo}.` };
   }
   const tag = config.author && isLogin(author);
-  if (!tag && state !== 'ready') return out;
+  if (!tag && !['ready', 'small'].includes(state)) return out;
   return { ...out, left: 'work', sentence: tag ? `@${author}, please ${todo}.` : `${capital(`please ${todo}`)}.`, lead: tag && conflictOnly ? `@${author}, ` : '' };
 }
 
@@ -115,7 +115,7 @@ async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, 
   if (!missing && files.over && !s.matching.length) return { ...NO_APPROVAL, unknown: true };
   const others = latestReviews(reviews, { skipLogin: own }).filter((r) => r.state === 'CHANGES_REQUESTED');
   const gaps = missingConditions({ ready }, {
-    score: typeof result.verdict.score === 'number' ? result.verdict.score : null, checked: result.checked, otherChangesRequested: others, mergeable: true,
+    checked: result.checked, otherChangesRequested: others, mergeable: true,
     runs: { items: checks, over: false }, statuses: { items: [], over: false }, suites: { items: [], over: false }, files, reviewsOver: false, approvers: s.approvers, sensitive: s.matching,
   });
   const rest = gaps.filter((g) => g.key !== 'approval' && !g.waitable);
@@ -130,7 +130,7 @@ async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, 
   return { missing, unknown: false, alone: rest.length === 0, why, files: [...new Set(s.matching)], here: reviews.filter((r) => r.state === 'APPROVED' && r.commit_id === head).map((r) => r.user.login), able, ended };
 }
 
-async function reviewMode({ values, env, fetch, warn, say, keep }) {
+async function reviewMode({ values, env, fetch, warn, say, note, keep }) {
   const { repo, api, roleOf } = toolsOf({ fetch, env });
   const { number, head, 'base-ref': baseRef } = values;
   const result = readResultFiles(values.result);
@@ -144,6 +144,8 @@ async function reviewMode({ values, env, fetch, warn, say, keep }) {
   const config = await read('notify.json', readNotify({ api, repo, baseRef, warn })) ?? NOBODY;
   const labels = await read('labels.json', readConfig(api, repo, baseRef, DEFAULT_CRITERIA_DIR).then((r) => { if (r.kind === 'bad') throw new Error(r.error); return r; }));
   const ready = labels?.config?.ready ?? {};
+  const unused = [ready.score === undefined ? '' : '`score` in `labels.json`', await read('score.json', api.fileAt({ repo, path: `${DEFAULT_CRITERIA_DIR}/score.json`, ref: baseRef })) ? 'the file `score.json`' : ''].filter(Boolean);
+  if (unused.length) note(`${andList(unused)} ${unused.length > 1 ? 'are' : 'is'} no longer used: a review has no score.`);
   const reviews = await read('the reviews', api.reviews({ repo, number }));
   const own = ownReviews(reviews ?? [], env.PR_REVIEW_LOGIN);
   const state = readState(values.result);
@@ -190,9 +192,10 @@ async function pauseMode({ values, env, fetch, warn, say }) {
 
 export async function main(argv, { fetch = globalThis.fetch, env = process.env } = {}) {
   const say = (s) => { process.stdout.write(`${s}\n`); };
+  const note = (s) => { if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `PR review: ${one(s)}\n`); };
   const warn = (s) => {
     say(`::warning::PR review: ${one(s)}`);
-    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `PR review: ${one(s)}\n`);
+    note(s);
   };
   const [mode, ...rest] = argv;
   let values;
@@ -208,7 +211,7 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
     if (env.GITHUB_OUTPUT && asked) appendFileSync(env.GITHUB_OUTPUT, `asked=${asked}\n`);
   };
   try {
-    await (mode === 'review' ? reviewMode : pauseMode)({ values: { ...values, number: Number(values.number) }, env, fetch, warn, say, keep });
+    await (mode === 'review' ? reviewMode : pauseMode)({ values: { ...values, number: Number(values.number) }, env, fetch, warn, say, note, keep });
   } catch (e) {
     warn(`who has to act next could not be worked out, so nobody is tagged (${one(e?.message ?? e)})`);
   }

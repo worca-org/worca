@@ -1,7 +1,7 @@
 import { areaName, cleanText } from './merge.mjs';
 import { pointLine } from './voice.mjs';
 
-export const TEMPLATE_PLACEHOLDERS = ['status', 'title', 'score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head', 'evidence', 'opening', 'signature', 'commit', 'notChecked'];
+export const TEMPLATE_PLACEHOLDERS = ['status', 'title', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head', 'evidence', 'opening', 'signature', 'commit', 'notChecked'];
 export const RECHECK_PLACEHOLDERS = [...TEMPLATE_PLACEHOLDERS, 'heading', 'points'];
 const MAX_BYTES = 16 * 1024;
 const MAX_CHARS = 20000;
@@ -25,7 +25,7 @@ const lastLineOf = (n) => new RegExp(`\\n[ \\t]*\\{\\{\\s*${n}\\s*\\}\\}[ \\t]*$
 export function renderComment(text, values) {
   const source = DROPPED.filter((n) => String(values[n] ?? '') === '')
     .reduce((s, n) => s.replace(lineOf(n), '').replace(lastLineOf(n), ''), String(text));
-  const out = source.replace(PLACEHOLDER, (_, n) => (RAW.includes(n) ? String(values[n] ?? '') : cleanText(values[n] ?? (n === 'score' ? '–' : ''))));
+  const out = source.replace(PLACEHOLDER, (_, n) => (RAW.includes(n) ? String(values[n] ?? '') : cleanText(values[n] ?? '')));
   return out.length > MAX_CHARS ? out.slice(0, MAX_CHARS) : out;
 }
 

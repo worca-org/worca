@@ -1,5 +1,5 @@
 import { areaName, cleanText } from './merge.mjs';
-import { lensesOf } from './score.mjs';
+import { lensesOf } from './lenses.mjs';
 
 export const VOICE_DEFAULT = { version: 1, signature: 'Worca Reviewer', tone: 'warm', humour: true, wording: 'simple', ideas: true };
 export const PLAIN_MAX = 240;

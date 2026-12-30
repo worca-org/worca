@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanText } from './merge.mjs';
-import { SEVERITIES } from './score.mjs';
+import { SEVERITIES } from './lenses.mjs';
 import { plainTitle } from './voice.mjs';
 
 const SERIOUS = ['critical', 'major'];

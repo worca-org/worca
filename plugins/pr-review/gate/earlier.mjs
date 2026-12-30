@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { readBounded } from './evidence.mjs';
-import { SEVERITIES } from '../assemble/score.mjs';
+import { SEVERITIES } from '../assemble/lenses.mjs';
 import { cleanText } from '../reply/template.mjs';
 
 export const EARLIER_LINE = /^Earlier review folder: `([^`]+)`$/;

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanText } from './merge.mjs';
-import { SEVERITIES } from './score.mjs';
+import { SEVERITIES } from './lenses.mjs';
 import { LIMITS } from '../gate/earlier.mjs';
 import { plainTitle, plainOf, lower } from './voice.mjs';
 

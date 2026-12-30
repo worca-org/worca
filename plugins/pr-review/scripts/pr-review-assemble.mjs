@@ -6,7 +6,7 @@ import { readBaseFile, DEFAULTS_DIR } from '../gate/criteria.mjs';
 import { unreadFrom } from '../gate/earlier.mjs';
 import { linkIssues } from '../gate/scan-checkout.mjs';
 import { mergeIssues, cleanText } from '../assemble/merge.mjs';
-import { scoreReview, validateScoreConfig, lensesOf, SEVERITIES } from '../assemble/score.mjs';
+import { countLenses, lensesOf, SEVERITIES } from '../assemble/lenses.mjs';
 import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
 import { validateVoice, allPassed, browserLine, isUntried, quote, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { stateOf } from '../assemble/state.mjs';
@@ -86,11 +86,6 @@ function baseFile({ cwd, base, dir, file, fallback, check, warn }) {
   return { value: builtIn(), source: 'default' };
 }
 
-function checkScore(text) {
-  let parsed;
-  try { parsed = JSON.parse(text); } catch (err) { return { ok: false, errors: [`score.json: not valid JSON: ${err.message}`] }; }
-  return validateScoreConfig(parsed);
-}
 const checkVoice = (text) => {
   let parsed;
   try { parsed = JSON.parse(text); } catch (err) { return { ok: false, errors: [`voice.json: not valid JSON: ${err.message}`] }; }
@@ -156,7 +151,6 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
 
   const warnings = [];
   const from = { cwd: ctx.cwd, base: scan.base, dir: params.criteriaDir, warn: (w) => { warnings.push(w); log('warn', w); } };
-  const config = baseFile({ ...from, file: 'score.json', fallback: 'score.json', check: checkScore });
   const earlier = Array.isArray(scan.recheck?.points) ? scan.recheck.points : null;
   const rechecking = earlier !== null && held.length === 0;
   const template = baseFile({ ...from, file: params.template, fallback: 'comment.md', check: checkTemplate });
@@ -197,9 +191,8 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     dropped.push(...capped.dropped);
   }
   const counted = rechecking ? [...issues, ...decided.filter((p) => p.status === 'open' || p.status === 'partly')] : all;
-  const s = rechecking
-    ? scoreReview({ issues: counted, scan: { ...scan, reviewers: lookedAt(scan) }, config: config.value, areas: decided.flatMap(lensesOf) })
-    : scoreReview({ issues: counted, scan, config: config.value, held: held.length > 0 });
+  const lenses = held.length ? {} : countLenses({ issues: counted, reviewers: rechecking ? lookedAt(scan) : scan.reviewers, areas: decided.flatMap(lensesOf) });
+  const reviewed = Object.values(lenses).some((l) => l.applies) || (rechecking && ['core', 'tests'].some((l) => scan.reviewers?.[l]?.needed !== false));
   const checked = checkedFrom(scan);
   if (notRead.length && !checked.reasons.includes('diff')) Object.assign(checked, { notFullyChecked: true, reasons: [...checked.reasons, 'diff'] });
   const unanswered = setAside.filter((p) => !p.answered).length;
@@ -213,13 +206,14 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const allPoints = rechecking ? [...decided, ...shown.map(pointOfIssue)] : null;
   const heading = rechecking ? recheckHeading(allPoints) : '';
   const state = stateOf({
-    scored: s, config: config.value, issues: counted, shown: counted.filter((i) => shown.includes(i) || !issues.includes(i)), evidence: scan.evidence, reasons: checked.reasons, held: held.length > 0, conflict: scan.conflict, unanswered,
+    lenses, reviewed, issues: counted, shown: counted.filter((i) => shown.includes(i) || !issues.includes(i)), evidence: scan.evidence, reasons: checked.reasons, held: held.length > 0, conflict: scan.conflict, unanswered,
     recheck: rechecking ? { heading, fresh: shown.filter((i) => i.severity === 'critical' || i.severity === 'major').length } : null,
   });
+  const clear = state.key === 'ready' || state.key === 'small';
   const open = rechecking ? allPoints.some((p) => ['new', 'open', 'partly'].includes(p.status)) : shown.length > 0;
-  const clean = !rechecking && !held.length && counted.length === 0 && s.score !== null;
+  const clean = !rechecking && !held.length && counted.length === 0 && reviewed;
   const brief = clean && /\{\{\s*opening\s*\}\}/.test(String(template.value));
-  const praise = (state.key === 'changes' || (state.key === 'ready' && shown.length > 0)) && !rechecking
+  const praise = (state.key === 'changes' || (clear && shown.length > 0)) && !rechecking
     ? [oneLine(challenge.opening, 200), lightOf({ light: challenge.light, issues: counted, tone: voice.value.tone, humour })] : [];
   const opening = [state.sentence, ...praise].filter(Boolean).join(' ');
   const notChecked = notCheckedText(scan, checked.reasons, setAside);
@@ -227,11 +221,11 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const browser = brief && (allPassed(scan.evidence) || (scan.evidence?.status === 'passed' && !scan.evidence.total)) ? '' : browserLine(scan.evidence);
   const values = {
     status: state.mark,
-    title: state.title, score: s.score, band: state.band,
+    title: state.title, band: state.band,
     areas: brief ? '' : held.length ? [leftOutText, shown.length ? POINTS_MARK : ''].filter(Boolean).join('\n\n')
-      : [renderAreas(s.lenses, shown, { wording }), leftOutText, shown.length ? POINTS_MARK : ''].filter(Boolean).join('\n\n'),
+      : [renderAreas(lenses, shown, { wording }), leftOutText, shown.length ? POINTS_MARK : ''].filter(Boolean).join('\n\n'),
     counts: countPhrase(counts) || 'No points',
-    closing: held.length ? '' : `${open && state.key !== 'ready' ? `${PUSH} ` : ''}${CLOSING_MARK}`,
+    closing: held.length ? '' : `${open && !clear ? `${PUSH} ` : ''}${CLOSING_MARK}`,
     dropped: dropped.length, liveCheck: scan.liveCheck?.why ?? '', base: scan.base ?? '', head: String(scan.head ?? '').slice(0, 7),
     evidence: keepsNotChecked || !notChecked ? browser : [browser, notChecked].filter(Boolean).join('\n\n'),
     notChecked,
@@ -242,17 +236,17 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const text = (recheckTemplate ?? template).value;
   const rendered = renderComment(text, { ...rechecked, ...values }).trim();
   const verdict = verdictWord(params.requestChanges, counted);
-  const criteria = { sources: { score: config.source, voice: voice.source, template: template.source, ...(rechecking ? { recheck: recheckTemplate.source } : {}) }, warnings };
+  const criteria = { sources: { voice: voice.source, template: template.source, ...(rechecking ? { recheck: recheckTemplate.source } : {}) }, warnings };
 
-  const percents = Object.entries(s.lenses).filter(([, l]) => l.applies).map(([k, l]) => `${k} ${l.percent}%`).join(', ');
+  const applied = Object.keys(lenses).filter((k) => lenses[k].applies).join(', ');
   writeFileSync(outputs.review.path, [
     rendered, '', '## Points', '',
     ...(issues.length ? issues.flatMap((i) => [`### ${i.title}`, '', `Severity: ${i.severity}`, `Location: ${i.location ? `\`${i.location}\`` : '(none)'}`,
       `Consequence: ${i.consequence}`, `Evidence: ${i.evidence || '(none given)'}`, '']) : ['No points.', '']),
     '## Audit', '',
     `Verdict: ${verdict}`,
-    `Lenses: ${percents || '(none applies)'}`,
-    `Criteria: score.json (${config.source}), ${rechecking ? 'recheck.md' : cleanText(params.template)} (${(recheckTemplate ?? template).source})`,
+    `Lenses: ${applied || '(none applies)'}`,
+    `Criteria: ${rechecking ? 'recheck.md' : cleanText(params.template)} (${(recheckTemplate ?? template).source})`,
     ...warnings.map((w) => `Warning: ${cleanText(w)}`),
     ...(rechecking ? ['', '## Earlier points', '', ...decided.map((p) => `- ${p.id} ${p.status}: ${cleanText(p.why)}`)] : []),
     '', `Dropped: ${dropped.length}`,
@@ -260,7 +254,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     `Set aside: ${setAside.length}`,
     ...setAside.map((p) => `- ${p.severity}: ${p.title} (${p.lens || 'no lens'}, ${p.location || 'no location'}): ${p.reason}`), '',
   ].join('\n'), 'utf8');
-  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, state: state.key, verdict, ...checked, lenses: s.lenses, issues, dropped, setAside, unread: scan.unread, criteria }, null, 2)}\n`, 'utf8');
+  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, band: state.band, state: state.key, verdict, ...checked, lenses, issues, dropped, setAside, unread: scan.unread, criteria }, null, 2)}\n`, 'utf8');
 
   if (outputs.points) {
     const list = rechecking ? allPoints
@@ -272,15 +266,14 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const tally = (st) => decided.filter((p) => p.status === st).length;
   return {
     summary: rechecking
-      ? `${shown.length} new, ${tally('open')} open, ${tally('partly')} partly fixed, ${tally('fixed')} fixed; score ${s.score ?? '–'} (${state.band}); ${verdict}`
-      : `${shown.length} points; score ${s.score ?? '–'} (${state.band}); ${verdict}`,
+      ? `${shown.length} new, ${tally('open')} open, ${tally('partly')} partly fixed, ${tally('fixed')} fixed; ${state.band}; ${verdict}`
+      : `${shown.length} points; ${state.band}; ${verdict}`,
     verdict: {
       summary: rendered,
       ownText: true,
       issues: shown.map((i) => ({ severity: i.severity, title: i.title, detail: i.detail, location: i.location, comment: lineComment(i, { wording }) })),
       verdict,
       ...checked,
-      ...(s.score === null ? {} : { score: s.score }),
       ...(rechecking ? { openBefore: decided.filter((p) => (p.status === 'open' || p.status === 'partly') && (p.severity === 'critical' || p.severity === 'major')).length } : {}),
     },
   };

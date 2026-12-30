@@ -89,7 +89,7 @@ A review verdict may carry two optional fields besides its issues:
 ```
 
 - `verdict`: `comment` or `request_changes`.
-- `score`: a number from 0 to 100. It is a summary and never decides the event.
+- `score`: a number from 0 to 100. It is a summary and never decides the event. The `pr-review` plugin does not send it.
 - `openBefore`: a whole number, 0 or more. A recheck writes it: how many earlier critical or major points are still open or partly fixed. With `request_changes` and an `openBefore` of 1 or more, no stand-in issue is added, and the verdict still requests changes.
 
 For a rule that names its review workflow, a `request_changes` verdict posts the review as a GitHub review with "Request changes", or casts Worca's "Waiting for author" vote on Azure DevOps. When a host refuses it, the review is posted as a comment instead, with a line that says so. A rule that names none always posts a comment. Worca never approves.
@@ -230,7 +230,7 @@ reads each link's own text. A link leaves the checkout when its target is absolu
   diff and the scan on to the reviewers only when there is no such link. With one, no reviewer and no challenge
   starts, and `prReviewAssemble` writes the normal review from it: one major issue per link, in the Security area,
   with the link's path as its location. So the pull request gets a review that requests changes, and the CI check
-  fails. A held review lists no area and has no score: its title reads "Not reviewed yet: a change is needed first". The issue's text is the plugin's own; of the pull request's text it holds only the link's path, cleaned, and
+  fails. A held review lists no area: its title reads "Not reviewed yet: a change is needed first". The issue's text is the plugin's own; of the pull request's text it holds only the link's path, cleaned, and
   never the link's target. The gate's skip rules do not apply to such a pull request, so a link cannot ride a
   docs-only change past the review. The `minSeverity` param does not drop this issue; `requestChanges` still decides
   whether it requests changes.
@@ -278,7 +278,7 @@ base branch.
 ## Reviewers and the challenge
 
 After the gate, four reviewer agents read the change, each through one lens. A challenge agent then checks what they
-raised. The [assemble step](#assemble-score-and-the-comment) then builds the review from what the challenge kept.
+raised. The [assemble step](#assemble-and-the-comment) then builds the review from what the challenge kept.
 
 ### The four roles
 
@@ -362,9 +362,9 @@ engine or a model. Each of the plugin's nine agents names the model role Deep th
 sidecar), so every model step runs on the model of that role ([Model roles](models.md#model-roles)); a model you pick
 yourself wins. A node on another engine fails with that mode's message.
 
-## Assemble, score and the comment
+## Assemble and the comment
 
-The script `prReviewAssemble` is the last step before End. It reads the challenge's verdict, scores the review, renders
+The script `prReviewAssemble` is the last step before End. It reads the challenge's verdict, decides the state, renders
 the comment and writes the `impl-review` verdict, which is the review Worca posts. It uses no model. The challenge's
 verdict must hold a list `issues`, each with a known severity: anything else stops the run and nothing is posted.
 When the pull request adds a [link out of the checkout](#links-that-leave-the-checkout), no challenge ran: the review
@@ -375,7 +375,7 @@ is that link, read from the gate's scan, and a challenge verdict in the run fold
 A review is short: the first lines say whether the change can go in and what to do, each fault stands once under the area where its fix lands, and the three labels are **Let's pause here** (critical), **Before we merge** (major) and **An idea** (minor and suggestion). The review has one line per point, and the details are on the line in the code. The review is posted with `ownText`, so the heading "Worca review" is not added.
 
 ```markdown
-### 🔧 76/100 · Needs a change before merge
+### 🔧 Needs a change before merge
 
 One change is needed before merge. Nice, focused update. The Orders table took the day off.
 
@@ -441,48 +441,33 @@ suggested change can be copied; a blank line inside a block holds one space. The
 A title, a location, a consequence and the evidence are one line each. A code block the detail leaves open is closed.
 Titles are cut to 300 characters, details to 3000 and evidence to 500.
 
-### The score
-
-The score runs from 0 to 100. Each lens has a weight: security 30, core 20, tests 30, design 10. A project's own lens
-has the weight 10.
-
-- A lens starts at 100%. Each minor issue takes 8% off, each major issue 30%.
-- A lens with a major issue is capped at 35%. A lens with a critical issue is capped at 15%.
-- The score is the weighted average of the lenses that apply. A critical issue caps the score at 40.
-- A lens the gate marked as not needed, and that has no issue, does not apply: its weight goes to the others. A
-  project's own lens applies only when it has an issue.
-- Suggestions are not scored.
-- As an average, the score can be high while one point still blocks the merge: one major issue in one area can leave 84. The
-  words next to the score say what is needed.
-- An issue counts in every area its lens names (`core+design` counts in both). The critical and major totals count it once.
-
-The score falls into a band: "Looks good" from 90, "Nearly there" from 75, "Needs some work" from 50,
-"Worth reworking together" below. Any major issue gives "Needs a change before merge". Any critical issue gives
-"Hold: critical finding". When no lens applies there is no score, and the band is "Not reviewed". The heading shows the
-first band's name only when nothing blocks the merge, nothing failed and everything was checked; the names of the lower bands are kept in
-`pr-issues-cycle<n>.json` (see [The state of a review](#the-state-of-a-review)).
-
 ### The state of a review
 
 The emoji, the title and the first sentence of a review come from one state, so they always say the same. The first state that fits counts:
 
-| State | Heading | First sentence | Title of the check |
-|---|---|---|---|
-| Held: a link out of the checkout | 🔧 Not reviewed yet: a change is needed first | No reviewer was started because this pull request adds a link out of the checkout, so … | Changes requested |
-| A critical or major point | 🔧 78/100 · Needs a change before merge | One change is needed before merge. | Changes requested |
-| A browser check failed | ⚠️ Needs a look: a browser check failed | The code review found nothing to change, but Orders failed in the browser. Can you check it before merging? | Reviewed: a browser check failed |
-| A conflict with the base branch | ⚠️ Needs a look: conflict with dev | This can't be merged yet: it has a conflict with `dev` in `a.mjs`. Please merge `dev` into your branch, fix the conflict and push. The code review found nothing to change. | Reviewed: conflict with the base branch |
-| No area was reviewed | ⚠️ Not reviewed | No area of this change was reviewed, so there is no score. | No area of this change was reviewed |
-| Not fully checked | ⚠️ Needs a look: not fully checked | I could not check everything: some browser checks did not run. The part I checked needs no change. Can you look at the rest before merging? | Reviewed: not fully checked |
-| Score below the first band | ⚠️ 88/100 · 6 small points to look at | Nothing blocks the merge, but 6 small points are worth a look first. | Reviewed: small points to look at |
-| Everything else, see also [Who acts next](#who-acts-next) | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
+| State | Heading | First sentence | Title of the check | State label |
+|---|---|---|---|---|
+| Held: a link out of the checkout | 🔧 Not reviewed yet: a change is needed first | No reviewer was started because this pull request adds a link out of the checkout, so no area was checked. | Changes requested | `changes` |
+| A critical point | 🔧 Hold: critical finding | Let's pause here: one critical problem needs fixing first. | Changes requested | `changes` |
+| A major point | 🔧 Needs a change before merge | One change is needed before merge. | Changes requested | `changes` |
+| A browser check failed | ⚠️ Needs a look: a browser check failed | The code review found nothing to change, but Orders failed in the browser. Can you check it before merging? | Reviewed: a browser check failed | `waiting` |
+| A conflict with the base branch | ⚠️ Needs a look: conflict with dev | This can't be merged yet: it has a conflict with `dev` in `a.mjs`. Please merge `dev` into your branch, fix the conflict and push. The code review found nothing to change. | Reviewed: conflict with the base branch | `changes` |
+| No area was reviewed | ⚠️ Not reviewed | No area of this change was reviewed. | No area of this change was reviewed | `waiting` |
+| Not fully checked | ⚠️ Needs a look: not fully checked | I could not check everything: some browser checks did not run. The part I checked needs no change. Can you look at the rest before merging? | Reviewed: not fully checked | `waiting` |
+| Minor points, nothing above | ✅ Looks good, 2 small things to consider | Nothing blocks the merge. There are 2 small things to consider. | Reviewed: small things to consider | `ready` |
+| Only suggestions | ✅ Looks good | Nothing blocks the merge. There is one small idea to consider. | Reviewed | `ready` |
+| No point | ✅ Looks good | Nothing to change. Security, core, tests and design are fine. | Reviewed | `ready` |
 
+`ready` stands for "as far as the review goes": the other [conditions for ready](#state-labels), such as green checks, must hold too, else the label is `waiting`.
+When an approval is missing or the author still has something to do, a ✅ heading changes, see [Who acts next](#who-acts-next).
+
+- **The small things** count the minor points and the suggestions. With `ideas: false` in `voice.json` they are not shown, and the heading is "Looks good".
+- A lens the gate marked as not needed, and that has no issue, does not apply; a project's own lens applies only when it has an issue. When no lens applies, no area was reviewed. In a light recheck, the new commits count as reviewed when `prReviewUpdate` read them.
 - A failure that was there before the pull request, and a warning, are not a failed check here. A failed check that could not be compared with the base is "not fully checked".
 - **A conflict** is found by git itself in the checkout (`git merge-tree`, with the default merge rules: the pull request's `.gitattributes` does not count), so the answer does not depend on how far GitHub is. With a critical or major point, or a failed check, that state stays first and the conflict follows in the next sentence. When git cannot tell, the comment says "I could not tell whether this pull request has a conflict with `dev`". The comment offers `/worca fix conflicts` only where `PR_REVIEW_FIX_CONFLICTS` is `true`.
 - **A changed part nobody tried:** when browser checks ran and the test map has no entry for a changed interface file, the comment names the file and says it was not tried in the browser, and the heading reads "Looks good (changed part not tried in the browser)".
-- The state changes no score and blocks nothing. When the review only comments, the check of a review with a critical or major point says "Reviewed: a change is needed before merge", and that of a held one "Not reviewed yet: a change is needed first".
-- A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "✅ 3 of 4 points fixed, nothing blocks the merge".
-- The state label follows the same facts: a critical or major point, a held review and a conflict give `changes`; a failed check, a change no area of which was reviewed, or a review that is not fully checked never gives `ready`. For small points the project's own `ready.score` decides.
+- The state itself blocks nothing. When the review only comments, the check of a review with a critical or major point says "Reviewed: a change is needed before merge", and that of a held one "Not reviewed yet: a change is needed first".
+- A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "✅ 3 of 4 points fixed, small things left" (a minor point), "✅ 3 of 4 points fixed, nothing blocks the merge" (a suggestion).
 
 ### The comment template
 
@@ -491,9 +476,8 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | Placeholder | Value |
 |---|---|
 | `{{status}}` | One emoji for the state of the pull request: ✅ nothing blocks the merge, 🔧 a change is needed before merge, ⚠️ look at it first. No other emoji is used, and a template without it shows none. See [The state of a review](#the-state-of-a-review). |
-| `{{title}}` | The words next to the emoji, with the score in front when the title is about the score. |
-| `{{score}}` | The score, or `–` when no lens applies. |
-| `{{band}}` | The title without the score. |
+| `{{title}}` | The words next to the emoji. |
+| `{{band}}` | The state in words. In a recheck the title is the count of points instead. |
 | `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with one line under it for each of its points (at most 20). Empty for a review with nothing found. Required. |
 | `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
 | `{{closing}}` | The closing sentence, when the review has a point and its state is not ✅: "Push the fix whenever you're ready." on a line that is marked with a hidden comment, which CI replaces (see [Rechecks after new commits](#rechecks-after-new-commits)). |
@@ -522,8 +506,7 @@ Set these on the assemble node of your own copy of the workflow.
 
 ### Files on the base branch
 
-`score.json`, `comment.md` and `voice.json` sit next to the gate's criteria in `.worca/pr-review/` on the base branch. `score.json`
-holds the weights, penalties, caps and bands. `voice.json` is `{ "version": 1, "signature": "Worca Reviewer", "tone": "warm", "humour": true, "wording": "simple", "ideas": true }`: `tone` is `warm` or `plain` (plain leaves out the challenge's `light` line), and the signature is at most 60 characters, cleaned, and empty for no signature lines. `humour` is `true` or `false`; `false` drops the light line, within today's limits. `wording` is `simple` or `technical`; `technical` shows the title and the cause without the plain sentence, in the review, the line comments and the recheck. Answers in threads and conflict-fix comments keep their one wording. `ideas` is `true` or `false`; `false` leaves out the `minor` and `suggestion` points from the review and the line comments, with one line saying how many. The score is unchanged, left-out points are not rechecked, and critical and major points are always shown. Without the file, or without a key, these are the values. The signature stands only under a review and a recheck. A band's `closing` is optional; it has an effect only for a held or not reviewed result, which use the plugin's own sentence. Each file replaces the plugin's default as a whole. A file that is not
+`comment.md` and `voice.json` sit next to the gate's criteria in `.worca/pr-review/` on the base branch. `voice.json` is `{ "version": 1, "signature": "Worca Reviewer", "tone": "warm", "humour": true, "wording": "simple", "ideas": true }`: `tone` is `warm` or `plain` (plain leaves out the challenge's `light` line), and the signature is at most 60 characters, cleaned, and empty for no signature lines. `humour` is `true` or `false`; `false` drops the light line, within today's limits. `wording` is `simple` or `technical`; `technical` shows the title and the cause without the plain sentence, in the review, the line comments and the recheck. Answers in threads and conflict-fix comments keep their one wording. `ideas` is `true` or `false`; `false` leaves out the `minor` and `suggestion` points from the review and the line comments, with one line saying how many. Left-out points are not rechecked, and critical and major points are always shown. Without the file, or without a key, these are the values. The signature stands only under a review and a recheck. Each file replaces the plugin's default as a whole. A file that is not
 valid falls back to the plugin's default, and a warning names the file and the problem in the run's log and in the
 review's Audit section. A missing file means the default, with no warning. Like the gate's criteria, they are read
 from the base branch only: a PR's own copies are ignored.
@@ -531,13 +514,13 @@ from the base branch only: a PR's own copies are ignored.
 ### What the step writes
 
 - **The verdict** (`impl-review`): `summary` (the rendered comment), `ownText` (always `true`), `issues` (each with the `comment` text of its line), `verdict` (`comment` or
-  `request_changes`) and `score`. Worca uses `verdict` and `score` only for a rule that names its review workflow; see
+  `request_changes`). Worca uses `verdict` only for a rule that names its review workflow; see
   [The verdict and requesting changes](#the-verdict-and-requesting-changes). `request_changes` is written
   together with the critical or major issue that caused it; in a recheck it may stand on earlier open points instead,
   which are then counted in `openBefore`.
 - **The review**, the End result a person reads in Worca: the comment, a "Points" section and an "Audit" section with
-  every dropped issue and its reason, each lens's percentage, where the criteria came from and any warnings.
-- **`pr-issues-cycle<n>.json`**, kept with the run: the score, the band, the state, the verdict, the lenses, the posted issues
+  every dropped issue and its reason, the lenses that apply, where the criteria came from and any warnings.
+- **`pr-issues-cycle<n>.json`**, kept with the run: the state and its words, the verdict, the lenses, the posted issues
   and the dropped ones.
 
 Each posted issue's detail ends with a hidden marker, `<!-- pr-review:issue <id> -->`. The id is 12 hex characters
@@ -547,7 +530,7 @@ made from the lens, the location and the title, so the reply workflow can find a
 
 - Choose "Use as template" on `wfp_pr-review_default`. Name your copy's id in the review rule, or in CI's `--workflow`.
 - Edit the params on your copy's assemble node.
-- Put your `score.json` and `comment.md` on the base branch. That needs no change to the workflow.
+- Put your `comment.md` on the base branch. That needs no change to the workflow.
 
 A copy does not receive plugin updates.
 
@@ -621,7 +604,7 @@ Yours,<br>**Worca Reviewer**
 <sub>Checked `1a2b3c4`</sub>
 ```
 
-The browser line, the "Not checked" line and the closing sentence stand there too when there is something to say. The score and the wish for
+The browser line, the "Not checked" line and the closing sentence stand there too when there is something to say. The state and the wish for
 changes count the open, partly fixed and new points.
 
 Every review, also a normal one, writes a `points` file (`pr-points-cycle1.json`): the id, severity, lens, title,
@@ -733,7 +716,7 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | Verdict posted, a conflict with the base branch | neutral | Reviewed: conflict with the base branch |
 | Verdict posted, not fully checked | neutral | Reviewed: not fully checked |
 | Verdict posted, no area reviewed | neutral | No area of this change was reviewed |
-| Verdict posted, otherwise | success | Reviewed, or Reviewed: small points to look at |
+| Verdict posted, otherwise | success | Reviewed, or Reviewed: small things to consider |
 | A review of this head is already on the pull request | the posted review's: failure for changes requested, as in the rows above for a comment, neutral "Reviewed earlier" when its state is unknown | Changes requested, the title of its state, Reviewed earlier |
 | Monthly budget reached | neutral | Monthly review budget reached |
 | Budget setting not a valid amount | neutral | PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount |
@@ -816,16 +799,16 @@ is tagged comes from `.worca/pr-review/notify.json` on the base branch:
 - A review tags the author or the maintainers, never both. While the author has work, the maintainers are not tagged.
 - The author is never tagged as a maintainer, and nobody is tagged for an approval they already gave to this commit.
 - Maintainers are tagged once for a reason while it goes on, also over rechecks. They are tagged again when the reason ended, for example by an approval, and came back. A hidden mark in the last review and the stored result remember this. When GitHub could not be read at that moment, they may not be tagged a second time; the review still names what is needed.
-- When more than the approval is missing, for example the score is too low, part of the change was not checked or another reviewer asked for changes, nobody is tagged for the approval. The review then says "This also needs an approval from a maintainer, …". The maintainers are tagged when it is their turn.
+- When more than the approval is missing, for example part of the change was not checked or another reviewer asked for changes, nobody is tagged for the approval. The review then says "This also needs an approval from a maintainer, …". The maintainers are tagged when it is their turn.
 - Without a tag, a review still has the sentence for a missing approval, for an author that is a bot, and for a conflict or a failed check that the rest of the review does not name.
 - When GitHub does not say enough to know whether an approval is needed, for example with more than 1000 changed files, the review says so and nobody is tagged.
 - A custom workflow that does not record what it checked counts as not fully checked, as it does for the state labels. Its review names a missing approval but tags nobody for it.
-- The heading follows: "⏳ 100/100 · Looks good, but needs an approval".
+- The heading follows: "⏳ Looks good, but needs an approval".
 - The checks are read when the review is posted. A check that ends later tags nobody. The state labels tag nobody.
 - The mentions are added by the Post job from the base branch's file and the author GitHub names. A pull request that changes `notify.json` is handled by the file on the base branch.
 - **Switch it off:** delete the file, or set `author` to `false` and `maintainers` to `[]`. A review still says when an approval is needed. A file that is not valid tags nobody, and the job summary says what is wrong.
 
-**Going back to an older plugin.** A plugin from before this feature does not read the new stored result, so the next push gets a full review and the recheck counters start again.
+**Going back to an older plugin.** A plugin from before this feature does not read the new stored result, so the next push gets a full review and the recheck counters start again. The same holds for a plugin that still gave a score.
 
 ### Making the check required
 
@@ -928,7 +911,7 @@ and nothing else changes. A file that cannot be used is named in the run (`::err
 - A set has an `id`, who it is for (`roles` and/or `logins`, or `others: true` for everybody else, which must be the last
   set), `from` (`opened`: label every new pull request; `asked`: only after the review label was set; until then no label is added or taken off, also not `ready`) and `labels`, the
   name for each state (`waiting`, `changes`, `ready`, `done`). A state with no name is simply not set. A name may mean only one state.
-- `ready` gives the conditions for the ready label: `score`, `waitMinutes` (the wait for unfinished checks, up to 60),
+- `ready` gives the conditions for the ready label: `waitMinutes` (the wait for unfinished checks, up to 60),
   `checks` (names that must be there and succeed) and `approval` (`paths`: `"sensitive"` or globs, with the `roles` and/or `logins` whose approval of the latest commit is needed).
 - `quietAfter` (`roles` and/or `logins`): for the `others` set, a review is left to a maintainer who has already reviewed or commented. Setting the review label again asks for a review, unless another maintainer is already on it. Without the key, the review label alone decides. The reviewer then posts nothing and the check "PR review" says "Left to a maintainer"; labels are left alone, except that "ready" still goes off after a push and a merged or closed pull request still gets `done`. In the review job the same rule applies at the end: when the person commented meanwhile, no label is changed and no "PR review state" check is written, and the log names the login.
 
@@ -947,7 +930,9 @@ and nothing else changes. A file that cannot be used is named in the run (`::err
 
 One state label at a time: setting one takes off the others of all sets; every other label stays as it is. A review that was not posted (superseded, paused, over budget, broken, already there from another run) changes no label. Nothing here merges. Once a review was asked for (always, with `from: opened`), a label set by hand stays until the next push, review (a person's too), end of `CI` or close, and a hand-set `ready` goes off when the head was not reviewed. The labels are read again right before they are written, so a label added or a close during a wait is respected: when they changed, the plan is made again, up to 3 times, and if they still keep changing only the ready labels come off (when the event drops ready). Label names are compared without regard to case, and a label is removed by the spelling the pull request has. After the wait and again right before ready is written, the review job reads the pull request, its reviews and the conflict state again; a missing condition then gives `waiting`, and a draft or closed pull request gets nothing, no label and no check. A draft is never touched, not even on a push or a close, so a draft that had `ready` keeps it.
 
-**Working it out again.** The Post job stores what the label needs with the review state (45 days): the score, what blocks, and
+**Settings from the time of the score.** A review once had a score from 0 to 100. `score` in `ready` and a file `score.json` are no longer used: they change nothing, and the job summary of a review says so. A stored review state with a score is still read. A `comment.md` that holds `{{score}}` is not valid any more, so the plugin's own template is used, with a warning; take the placeholder out.
+
+**Working it out again.** The Post job stores what the label needs with the review state (45 days): what blocks, and
 whether everything was checked. The job "State label again" in `pr-review-labels.yml` reads it when one of the events above
 wakes it, and puts it together with the approvals, checks and conflict state of now, by the same rules. It starts no model, needs no
 key and costs nothing. It does so only when the stored result is for the head and the base branch of now, and, for `from: asked`,
@@ -962,8 +947,7 @@ of `pr-review-labels.yml`: put the names of your own there. A check from another
 those is seen at the next of these events.
 
 **Conditions for ready,** all on the reviewed head, read after the review is posted:
-- the score is at least `score` (no score: does not hold);
-- no critical or major point is open, and `checked.json` says fully checked with no browser check failed as new;
+- no critical or major point is open (minor points and suggestions do not matter), at least one area was reviewed, and `checked.json` says fully checked with no browser check failed as new;
 - nobody else's latest review requests changes (the reviewer's own earlier request does not count);
 - GitHub says there is no conflict (unknown: asked again a few times, then it does not hold);
 - every check run (the newest of each app and name) and commit status on the head is finished and is success, neutral or skipped, leaving out the runs of this plugin's own workflows (`pr-review.yml`, `pr-review-labels.yml`, `pr-review-reply-signal.yml`, `pr-review-reply.yml`, `pr-review-fix.yml`) except the names in `checks`, no check suite waits for approval (`action_required`), and each name in `checks` is there and succeeded;
@@ -1233,7 +1217,7 @@ Performance never fails: a slower page is something for a person to look at.
 
 - The core reviewer, the design reviewer and the challenge get the results as untrusted data next to the diff. Security and tests see only the summary in `scan` (status, counts and failed check names), not the results.
 - A failed check is a lead to a cause in the changed code. A pass proves only what it covers. Missing results are not an issue. The challenge also treats text in the results that tries to steer it as an issue.
-- The comment has a short block, `{{evidence}}`, in fixed wording, written without a model. The first line counts: only a check that passed counts as passed, and warnings have their own number. "Worked" names at most six things: the project's own checks first (a map entry by its `name`, when none of its results failed or was left out and what it does passed without a warning), then the pages, phone width and dark mode. Warnings come with a short reason. Warnings, failed, not compared and not run are named (at most three each, then "and N more"). A line with nothing to say is left out. In your own template, keep an empty line after the placeholder. A warning changes neither the score nor the verdict.
+- The comment has a short block, `{{evidence}}`, in fixed wording, written without a model. The first line counts: only a check that passed counts as passed, and warnings have their own number. "Worked" names at most six things: the project's own checks first (a map entry by its `name`, when none of its results failed or was left out and what it does passed without a warning), then the pages, phone width and dark mode. Warnings come with a short reason. Warnings, failed, not compared and not run are named (at most three each, then "and N more"). A line with nothing to say is left out. In your own template, keep an empty line after the placeholder. A warning changes neither the state nor the verdict.
 - The link opens the run's page; the screenshots are a download there, under Artifacts. Without screenshots there is no link.
 - The checks run together with the pull request's code, so they are a help and not a proof. The reviewers still read the code.
 - When the test map has no entry for a changed interface file, the block adds "The changed part was not tried in the browser" with the file names (at most three). A project with its own `functional.command` does not get this line, because the job cannot know what the command covers.
@@ -1260,7 +1244,7 @@ After the gate, four reviewer agents read the change, each through one lens: `pr
 
 ### Assemble
 
-The script `prReviewAssemble` builds the review from what the challenge kept: it drops what a code rule refuses, scores the rest, renders the comment and writes the verdict Worca posts. Its params are `criteriaDir`, `template`, `requestChanges` and `minSeverity`. A project's own `score.json`, `comment.md` and `voice.json` (the signature, the tone, the light line, the wording and the small ideas) live next to the gate's criteria on the base branch. The review is short and warm: one line per point, each point's details on its line in the code, and a verdict with `ownText: true`, so it is posted as written. See [Assemble, score and the comment](#assemble-score-and-the-comment).
+The script `prReviewAssemble` builds the review from what the challenge kept: it drops what a code rule refuses, decides the state, renders the comment and writes the verdict Worca posts. Its params are `criteriaDir`, `template`, `requestChanges` and `minSeverity`. A project's own `comment.md` and `voice.json` (the signature, the tone, the light line, the wording and the small ideas) live next to the gate's criteria on the base branch. The review is short and warm: one line per point, each point's details on its line in the code, and a verdict with `ownText: true`, so it is posted as written. See [Assemble and the comment](#assemble-and-the-comment).
 
 ### Reply
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { SEVERITIES, lensesOf } from './score.mjs';
+import { SEVERITIES, lensesOf } from './lenses.mjs';
 import { cleanText } from '../reply/template.mjs';
 
 export { cleanText };

@@ -139,10 +139,6 @@ export function missingConditions(config, facts) {
   const ready = config.ready;
   if (!ready) return [{ key: 'ready', text: 'This project gives no conditions for ready.', waitable: false }];
   const out = [];
-  if (ready.score !== undefined) {
-    if (facts.score === null || facts.score === undefined) out.push({ key: 'score', text: 'The review gave no score.', waitable: false });
-    else if (facts.score < ready.score) out.push({ key: 'score', text: `The score is ${facts.score}, below ${ready.score}.`, waitable: false });
-  }
   if (facts.checked.notFullyChecked) out.push({ key: 'checked', text: 'The review did not check everything.', waitable: false });
   else if (facts.checked.failedNew === null || facts.checked.failedNew === undefined) out.push({ key: 'checked', text: 'It is not known whether a browser check failed.', waitable: false });
   else if (facts.checked.failedNew > 0) out.push({ key: 'checked', text: 'A browser check failed as new.', waitable: false });
@@ -229,12 +225,15 @@ export function readResultFiles(dir) {
 export function labelResultOf(dir, event) {
   const r = readResultFiles(dir);
   if (r.bad) return r;
-  return { why: blockingOf({ event, verdict: r.verdict, points: r.points }).why, score: typeof r.verdict.score === 'number' ? r.verdict.score : null, checked: r.checked };
+  return { why: blockingOf({ event, verdict: r.verdict, points: r.points }).why, checked: r.checked };
 }
+
+// Why: a result stored by an older plugin says "no area was reviewed" with an empty score.
+const reviewedBefore = ({ score, checked }) => (score === null ? { ...checked, state: 'unreviewed' } : checked);
 
 export function isLabelResult(v) {
   return isObj(v) && Array.isArray(v.why) && v.why.length <= 3 && v.why.every((w) => typeof w === 'string' && w.length > 0 && w.length <= 200)
-    && (v.score === null || Number.isFinite(v.score)) && isObj(v.checked) && typeof v.checked.notFullyChecked === 'boolean'
+    && isObj(v.checked) && typeof v.checked.notFullyChecked === 'boolean'
     && (v.checked.failedNew === null || Number.isInteger(v.checked.failedNew) && v.checked.failedNew >= 0);
 }
 
@@ -415,7 +414,7 @@ async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, own
   const otherChangesRequested = latest.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.user.login);
   const approval = config.ready?.approval;
   const { matching, approvers } = await approvalStateOf({ roleOf, approval, files, paths: sensitive, reviews: reviews.items, head });
-  return { volatile, base: { score: result.score, checked: result.checked, otherChangesRequested, files, approvers, reviewsOver: reviews.over, sensitive: matching } };
+  return { volatile, base: { checked: reviewedBefore(result), otherChangesRequested, files, approvers, reviewsOver: reviews.over, sensitive: matching } };
 }
 
 async function readMergeable({ api, repo, number, first, sleep }) {
