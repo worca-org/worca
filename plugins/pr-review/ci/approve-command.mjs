@@ -51,7 +51,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now, slee
   const refuse = async (reason) => { await answer(REFUSALS[reason]); say(`refused (${reason})`); return 0; };
   try {
     const pr = await api.pullRequest({ repo, number });
-    const blocked = blockOf(pr, repo);
+    const blocked = blockOf(pr, repo, env);
     if (blocked) return await refuse(blocked);
     const head = pr.head.sha;
     const ref = pr.base.ref;

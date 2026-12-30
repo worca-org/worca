@@ -98,7 +98,7 @@ What it reads, runs and writes:
 | Replies | `PR_REVIEW_REPLIES` (see [Use](#use)) | `false` turns them off | on |
 | Conflict fixes | `PR_REVIEW_FIX_CONFLICTS` and `fix.json` (see [Use](#use)) | `true` | off |
 
-Not configurable, because they keep you safe: pull requests from forks are not reviewed; only people with write access may ask for a conflict fix; only the commit the fix built and tested is pushed; Worca never merges; the keys never reach the pull request's code.
+Not configurable, because they keep you safe: nothing from a fork is ever run; only people with write access may ask for a conflict fix; only the commit the fix built and tested is pushed; Worca never merges; the keys never reach the pull request's code.
 
 ## Settings
 
@@ -121,6 +121,7 @@ Repository variables and secrets, set in the repository settings. Only the three
 | `PR_REVIEW_EGRESS_ALLOW` | variable | no | `api.anthropic.com` | The hosts the run may reach. | `api.anthropic.com` |
 | `PR_REVIEW_REPLIES` | variable | no | not set | false turns off the answers to replies in review threads. | `false` |
 | `PR_REVIEW_FIX_CONFLICTS` | variable | no | not set | true turns on the conflict fix. | `true` |
+| `PR_REVIEW_FORKS` | variable | no | not set | true reviews a pull request from a fork when a person with write access asks. | `true` |
 | `PR_REVIEW_APP_ID` | variable | no | not set | The reviewer app's Client ID or App ID. Set it together with PR_REVIEW_APP_PRIVATE_KEY. | `Iv1.0123456789abcdef` |
 | `PR_REVIEW_ENVIRONMENT` | variable | no | not set | The GitHub environment that holds the keys. Recommended; see Keep the keys in an environment. | `pr-review` |
 | `PR_REVIEW_ANTHROPIC_API_KEY` | secret | yes | not set | The model key, with a spend limit of its own. | a key from the Anthropic console |
@@ -169,7 +170,7 @@ share them ([Rate limits](https://platform.claude.com/docs/en/api/rate-limits)).
   request's code; the Post job has a write token (and the app's key, if you use an app), but no model key and no code. The
   conflict fix, when you turn it on, has one job that may push to the branch of the pull request.
 - By default the review and the check are posted as `github-actions`.
-- Pull requests from forks are not reviewed. The `PR review` check ends neutral and says why.
+- A pull request from a fork is reviewed only with `PR_REVIEW_FORKS` set to `true`, and only when a person with write access sets the label or comments `worca review`. New commits start nothing, and nothing from the fork is run, so there are no browser checks. The details: [Pull requests from forks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#pull-requests-from-forks).
 - The reviews start from the workflow event `pull_request_target`. Since 2 December 2026 GitHub may block it in a public
   repository by default. An event policy of the repository or the organization has to allow `pull_request_target` and
   `workflow_run` for `pr-review.yml` and `pr-review-labels.yml`, or nothing starts. The workflow file is read from the default branch, so a change to it takes effect after it
@@ -334,7 +335,8 @@ Each line is a message or a check title you can see, what causes it and what to 
   browser check failed, there is a conflict, or not everything was checked). Open the check, its summary says why. See
   [How the run ends](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#how-the-run-ends).
 - "Review not available": the review run left no result or did not finish. Open the run's log, then add the label again.
-- "Not reviewed: pull requests from forks are not reviewed": the pull request comes from a fork. Nothing to do.
+- "Not reviewed: pull requests from forks are not reviewed": the pull request comes from a fork, and `PR_REVIEW_FORKS` is not `true`.
+- "Not reviewed: the review did not start": on a pull request from a fork, the check says who has to ask, or that there are newer commits. Look at the newest commit and ask again.
 - "Review stopped: the cost limit or an error paused it": the run was paused before it finished. Raise `PR_REVIEW_COST_LIMIT_USD` or read the log, then add the label again.
 - "Not posted: the Worca image and the plugin do not match": move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` to one release.
 - "The review result did not validate": the review left a result that could not be used, so nothing was posted. Add the label again.

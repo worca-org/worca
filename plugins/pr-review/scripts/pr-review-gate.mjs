@@ -5,7 +5,7 @@ import { scanCheckout, conflictOf, linksOut, linkIssues, requireConfined, requir
 import { numberDiff, parseNameStatus } from '../gate/diff.mjs';
 import { EARLIER_LINE, readEarlierFile, applyRecheck, renderEarlierMd, parseLoc, unreadFrom } from '../gate/earlier.mjs';
 import { codeNow } from './pr-review-reply-gate.mjs';
-import { changesChecks, notFullyCheckedOf, readEvidence, triedOf } from '../gate/evidence.mjs';
+import { changesChecks, forkEvidence, FORK_LINE, notFullyCheckedOf, readEvidence, triedOf } from '../gate/evidence.mjs';
 import { decideJoin } from '../gate/join.mjs';
 import { isCovered, renderEvidenceMd } from '../ci/evidence/format.mjs';
 
@@ -57,6 +57,12 @@ export function resolveEvidenceDir({ param, taskText, top }) {
 
 export function resolveEarlierDir({ taskText, top }) {
   return resolveFolder({ param: '', taskText, top, line: EARLIER_LINE, error: 'prReviewGate: the earlier review folder must be an absolute folder outside the checkout' });
+}
+
+export function isForkTask(taskText) {
+  const lines = String(taskText || '').split('\n');
+  const from = lines.findLastIndex((l) => l.startsWith(SENTENCE));
+  return from >= 0 && lines.slice(from + 1).some((l) => l.trim() === FORK_LINE);
 }
 
 function safeDir(dir) {
@@ -281,7 +287,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     ].join('\n'), 'utf8');
   }
 
-  const { evidence, summary: ev } = readEvidence({
+  const { evidence, summary: ev } = isForkTask(taskText) ? forkEvidence() : readEvidence({
     dir: evidenceDir, head, required: scan.liveCheck.required, criteriaDir: params.criteriaDir, log,
   });
   writeEvidence(outputs, evidence, ev);

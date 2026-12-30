@@ -34,8 +34,8 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now, slee
   try {
     const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
     const tools = toolsOf({ fetch, env });
-    const { repo, api } = tools;
-    const pulls = event.pull_request ? [await api.pullRequest({ repo, number: event.pull_request.number })] : await openPulls({ client: api, event, repo });
+    const { repo, api, forks } = tools;
+    const pulls = event.pull_request ? [await api.pullRequest({ repo, number: event.pull_request.number })] : await openPulls({ client: api, event, repo, forks });
     if (!pulls.length) say('PR review labels: no open pull request of this repository was found');
     let code = 0;
     for (const pr of pulls) {

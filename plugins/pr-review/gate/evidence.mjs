@@ -103,11 +103,19 @@ export function changesChecks(paths, criteriaDir, entries, command = '') {
   return paths.some((p) => p === `${dir}/browser-checks.json` || p.startsWith(`${dir}/checks/`) || scripts.has(p) || words.includes(p));
 }
 
-export const NOT_FULLY_CHECKED_REASONS = ['evidence', 'diff', 'result', 'held', 'challenge'];
+export const FORK_LINE = 'Browser checks: none, because this pull request comes from a fork.';
+
+export const forkEvidence = () => ({
+  evidence: null,
+  summary: { ...evidenceSummary(null), status: 'fork', line: 'Live check: not run. This pull request comes from a fork, and nothing from a fork is run.' },
+});
+
+export const NOT_FULLY_CHECKED_REASONS = ['evidence', 'fork', 'diff', 'result', 'held', 'challenge'];
 
 export function notFullyCheckedOf({ liveRequired, summary, diffCut, held }) {
   const reasons = [];
-  if ((liveRequired === true && !['passed', 'failed'].includes(summary?.status)) || summary?.counts?.notRun > 0 || summary?.counts?.notCompared > 0) reasons.push('evidence');
+  if (summary?.status === 'fork') { if (liveRequired === true) reasons.push('fork'); }
+  else if ((liveRequired === true && !['passed', 'failed'].includes(summary?.status)) || summary?.counts?.notRun > 0 || summary?.counts?.notCompared > 0) reasons.push('evidence');
   if (diffCut?.count > 0) reasons.push('diff');
   if (held === true) reasons.push('held');
   return { notFullyChecked: reasons.length > 0, reasons };

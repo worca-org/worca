@@ -5,6 +5,7 @@ import { createApi, findTally, monthOf, monthState, parseUsd } from './budget.mj
 import { commandOf } from './commands.mjs';
 import { MARKER } from './approvals.mjs';
 import { isFreshComment, WRITE_ROLES } from './conflict/texts.mjs';
+import { forksOn, isFork } from './forks.mjs';
 import { gateOf, permissionOf } from './fix-decide.mjs';
 import { labelledSince } from './review-decide.mjs';
 import { githubClient } from './threads.mjs';
@@ -23,9 +24,9 @@ const REFUSALS = {
 };
 export const refusalText = (reason, ctx) => `${MARKER}\n${REFUSALS[reason](ctx)}`;
 
-export function blockOf(pr, repo) {
+export function blockOf(pr, repo, env) {
   if (pr?.state !== 'open') return 'closed';
-  if (pr.head?.repo?.full_name !== repo) return 'fork';
+  if (isFork(pr, repo) && !forksOn(env)) return 'fork';
   return pr.draft ? 'draft' : '';
 }
 
@@ -70,7 +71,7 @@ async function decide({ env, fetch, now, gate, command }) {
     say(oneLine(e));
     return write(false, 'unread');
   }
-  const blocked = blockOf(pr, repo) || (env.PR_REVIEW_APP_ID ? '' : 'no-app') || await budgetBlock({ env, fetch, now });
+  const blocked = blockOf(pr, repo, env) || (env.PR_REVIEW_APP_ID ? '' : 'no-app') || await budgetBlock({ env, fetch, now });
   return write(!blocked, blocked);
 }
 
@@ -80,7 +81,7 @@ async function setLabel({ env, fetch, now, event, number, label }) {
   const reader = githubClient({ fetch, apiUrl, token: env.GH_TOKEN });
   const app = githubClient({ fetch, apiUrl, token: env.APP_TOKEN });
   const pr = await reader.pullRequest({ repo, number });
-  const blocked = blockOf(pr, repo);
+  const blocked = blockOf(pr, repo, env);
   if (blocked) return blocked;
   const sinceMs = Date.parse(event.comment.created_at);
   if (await labelledSince({ api: createApi({ fetch, base: apiUrl, token: env.GH_TOKEN, now }), repo, number, label, sinceMs })) {

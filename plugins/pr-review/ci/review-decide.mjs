@@ -7,6 +7,7 @@ import { LIMITS, parsePoints, earlierFrom, parseEarlier, isUnread, unreadFrom } 
 import { pointOf } from '../reply/thread.mjs';
 import { githubClient } from './threads.mjs';
 import { permissionOf } from './fix-decide.mjs';
+import { FORK_NEXT, forkStop, forksOn, isFork } from './forks.mjs';
 import { REASONS } from './notify-config.mjs';
 import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
 import { setOf, needsRole, quietOf, quietFacts, isLabelResult } from './labels.mjs';
@@ -40,7 +41,7 @@ export function settingsOf(env) {
   if (total === null) return { ok: false, name: 'PR_REVIEW_RECHECK_TOTAL' };
   return {
     ok: true, label: env.PR_REVIEW_LABEL || 'worca-review', startAll: env.PR_REVIEW_START === 'all', limit, total,
-    ownWorkflow: Boolean(env.PR_REVIEW_WORKFLOW), recheckWorkflow: Boolean(env.PR_REVIEW_RECHECK_WORKFLOW),
+    forks: forksOn(env), ownWorkflow: Boolean(env.PR_REVIEW_WORKFLOW), recheckWorkflow: Boolean(env.PR_REVIEW_RECHECK_WORKFLOW),
   };
 }
 
@@ -212,16 +213,17 @@ export async function postedByThisRun({ client, repo, number, head, runId }) {
   });
 }
 
-const isFork = (pr, repo) => !pr.head?.repo || pr.head.repo.full_name !== repo;
-
 export function precheck({ start, pr, settings, repo }) {
   const stop = (why) => ({ go: false, why });
-  if (start.eventHead && start.eventHead !== pr.head?.sha && !(start.kind === 'full' && (settings.limit === 0 || settings.total === 0))) return stop('a newer push has its own run');
+  const fork = isFork(pr, repo);
+  const forkAsked = fork && settings.forks && start.action === 'labeled';
+  if (!forkAsked && start.eventHead && start.eventHead !== pr.head?.sha && !(start.kind === 'full' && (settings.limit === 0 || settings.total === 0))) return stop('a newer push has its own run');
   if (pr.state !== 'open' || pr.draft) return stop('the pull request is closed or a draft');
   const labelOn = (pr.labels ?? []).some((l) => l?.name === settings.label);
   if (!labelOn && !settings.startAll) return stop('the pull request has no review label');
   if (start.action === 'opened' && !settings.startAll) return stop('only PR_REVIEW_START=all reviews an opened pull request');
-  const fork = isFork(pr, repo);
+  if (forkAsked) return { pass: true, labelOn, fork };
+  if (fork && settings.forks) return stop('a review of a fork starts only when a person asks for it');
   if (start.kind === 'full') {
     return fork ? { go: true, mode: 'full', fork: true, inRow: 0, total: 0, held: '', note: '', why: 'a fork gets the neutral check' } : { pass: true, labelOn, fork };
   }
@@ -233,7 +235,7 @@ export function precheck({ start, pr, settings, repo }) {
 export function decide({ start, pr, state, ahead, settings, repo }) {
   const pre = precheck({ start, pr, settings, repo });
   if (!pre.pass) return { held: '', note: '', fork: false, inRow: 0, total: 0, mode: 'full', ...pre };
-  const base = { fork: false, held: '', note: '', earlier: null };
+  const base = { fork: pre.fork, held: '', note: '', earlier: null };
   const noteFor = (inRow, total) => {
     if (!(settings.limit > 0 && settings.total > 0)) return '';
     const text = (which) => pauseText({ which, limit: settings.limit, total: settings.total, label: settings.label, startAll: settings.startAll, labelOn: pre.labelOn });
@@ -246,7 +248,7 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
     const earlier = { version: 1, number: state.number, head: state.head, points: earlierFrom(state.points), whole, unread: whole ? unreadFrom([]) : state.unread };
     return (whole && !earlier.points.length) || !parseEarlier(JSON.stringify(earlier)).ok ? null : earlier;
   };
-  if (start.kind === 'full') return { ...base, go: true, mode: 'full', inRow: 0, total: 0, earlier: handOn(true), note: noteFor(0, 0), why: 'a review was asked for' };
+  if (start.kind === 'full') return { ...base, go: true, mode: 'full', inRow: 0, total: 0, earlier: handOn(true), note: pre.fork ? '' : noteFor(0, 0), why: 'a review was asked for' };
   if (start.action === 'edited' && state && state.head === pr.head.sha && state.base === pr.base?.ref) return { ...base, go: false, mode: 'full', inRow: 0, total: 0, why: 'the stored review has this head and this base branch' };
   if (start.fix && state && state.head === pr.head.sha) return { ...base, go: false, mode: 'full', inRow: 0, total: 0, why: 'the fix pushed nothing' };
   const was = state ?? { inRow: 0, total: 0 };
@@ -332,10 +334,23 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
   let pr;
   let state = null;
   let ahead = null;
+  let forkReview = false;
   try {
     if (start.fix && !(await fixPushed({ api, repo, runId: start.runId }))) return stop(0, 'PR review: no review: the fix pushed nothing');
     pr = await api.getJson(`/repos/${repo}/pulls/${start.number}`, 'reading the pull request');
     const pre = precheck({ start, pr, settings, repo });
+    forkReview = Boolean(pre.pass && pre.fork);
+    if (forkReview) {
+      const base = env.GITHUB_API_URL || 'https://api.github.com';
+      const why = await forkStop({
+        client: githubClient({ fetch, apiUrl: base, graphqlUrl: env.GITHUB_GRAPHQL_URL, token: env.GH_TOKEN }), repo, pr, label: settings.label, event,
+        permissionOf: async (login) => (await permissionOf({ fetch, base, token: env.GH_TOKEN, repo, login })).permission,
+      });
+      if (why) {
+        if (SHA.test(pr.head?.sha)) Object.assign(out, { 'fork-stop': why, number: String(start.number), head: pr.head.sha });
+        return stop(0, `PR review: no review of the fork (${why})`);
+      }
+    }
     const attempt = env.GITHUB_RUN_ATTEMPT ?? '';
     const rerun = /^[1-9][0-9]*$/.test(attempt) && Number(attempt) > 1;
     const push = pre.pass && start.kind === 'push';
@@ -376,7 +391,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
   }
   const d = decide({ start, pr, state, ahead, settings, repo });
   let quiet = { quiet: false };
-  if (d.go && !d.fork) {
+  if (d.go && (!d.fork || forkReview)) {
     try {
       const base = env.GITHUB_API_URL || 'https://api.github.com';
       quiet = await quietCheck({ client: githubClient({ fetch, apiUrl: base, token: env.GH_TOKEN }), fetch, base, token: env.GH_TOKEN, repo, pr, label: settings.label });
@@ -401,7 +416,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
   Object.assign(out, {
     go: String(go), mode: d.mode, judge: String(d.earlier?.whole === true), number: String(pr.number ?? ''), url: one(pr.html_url), head: SHA.test(head) ? head : '',
     'base-ref': BASE_REF.test(baseRef) && !baseRef.startsWith('-') ? baseRef : '', title: one(pr.title, 300), author: LOGIN.test(author) ? author : '',
-    fork: String(Boolean(d.fork)), held: one(quiet.quiet ? quiet.text : d.held), 'held-title': quiet.quiet ? QUIET_TITLE : d.held ? PAUSE_TITLE : '', note: one(d.note), next: one(nextSentence({ settings, inRow: d.inRow, total: d.total })), 'in-row': String(d.inRow), total: String(d.total), asked: state?.asked ? state.asked.join(',') || 'none' : '',
+    fork: String(Boolean(d.fork)), 'fork-review': String(go && forkReview), held: one(quiet.quiet ? quiet.text : d.held), 'held-title': quiet.quiet ? QUIET_TITLE : d.held ? PAUSE_TITLE : '', note: one(d.note), next: forkReview ? FORK_NEXT : one(nextSentence({ settings, inRow: d.inRow, total: d.total })), 'in-row': String(d.inRow), total: String(d.total), asked: state?.asked ? state.asked.join(',') || 'none' : '',
   });
   if (go && env.PR_REVIEW_DECIDE_DIR) {
     mkdirSync(join(env.PR_REVIEW_DECIDE_DIR, 'earlier'), { recursive: true });

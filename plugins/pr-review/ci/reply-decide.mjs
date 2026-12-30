@@ -129,19 +129,21 @@ function candidatesOf(event, repo) {
     .map((p) => p.number);
 }
 
-export async function openPulls({ client, event, repo }) {
+export async function openPulls({ client, event, repo, forks = false }) {
   const run = event.workflow_run ?? {};
+  const from = forks ? run.head_repository?.full_name : repo;
+  if (!from) return [];
   let numbers = candidatesOf(event, repo);
   if (!numbers.length) {
     const owner = run.head_repository?.owner?.login ?? String(run.head_repository?.full_name ?? '').split('/')[0];
     const found = await client.openPullsForHead({ repo, owner, branch: String(run.head_branch ?? '') });
-    numbers = found.filter((p) => p?.head?.repo?.full_name === repo && Number.isSafeInteger(p.number)).map((p) => p.number);
+    numbers = found.filter((p) => p?.head?.repo?.full_name === from && Number.isSafeInteger(p.number)).map((p) => p.number);
   }
   numbers = [...new Set(numbers)].sort((a, b) => a - b);
   const pulls = [];
   for (const number of numbers) {
     const pr = await client.pullRequest({ repo, number });
-    if (pr?.state === 'open' && pr.head?.repo?.full_name === repo) pulls.push(pr);
+    if (pr?.state === 'open' && pr.head?.repo?.full_name === from) pulls.push(pr);
   }
   return pulls;
 }

@@ -1,4 +1,4 @@
-# Reviews a same-repository pull request with Worca, headless, and posts the result as a check run.
+# Reviews a pull request with Worca, headless, and posts the result as a check run.
 #
 # Why pull_request_target: this workflow file and the plugin scripts come from the base branch, so a
 # pull request cannot change its own reviewer. The PR code is checked out in the Browser checks and Review jobs,
@@ -7,6 +7,8 @@
 # The Browser checks job is the only job that builds and runs the PR's code. It holds no secret and only a read
 # token, does not persist it, writes no cache, and runs the PR's code as a separate system user that cannot
 # write the result. Its result is untrusted data for the review.
+# A pull request from a fork gets a neutral check. With PR_REVIEW_FORKS=true it is reviewed when a person with write access asks:
+# only the commit they asked for, read and never run, so the Browser checks job stays off for it. Its other events start nothing.
 # The workflow does nothing until the repository variables PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF are set.
 # A review starts when the trigger label is added (or as PR_REVIEW_START says: label, or all). New commits, a new base
 # branch and a successful conflict fix start a recheck or a full review; the "Is a review needed?" job alone reads the event and decides which.
@@ -26,7 +28,7 @@ permissions: {}
 
 # Why: a workflow_run event carries the pull request number only in the fix run's title, so both events share that title as the key.
 concurrency:
-  group: "pr-review-${{ (vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base.ref.from != '')) && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0'))) && (github.event_name == 'workflow_run' && github.event.workflow_run.display_title || format('Fix conflicts of PR #{0}', github.event.pull_request.number)) || github.run_id }}"
+  group: "pr-review-${{ (vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && (vars.PR_REVIEW_FORKS != 'true' || github.event.action == 'labeled' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base.ref.from != '')) && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0'))) && (github.event_name == 'workflow_run' && github.event.workflow_run.display_title || format('Fix conflicts of PR #{0}', github.event.pull_request.number)) || github.run_id }}"
   # Why: a fix run's success waits behind a running review and never cancels it; only a push, a label or a new base branch cancels.
   cancel-in-progress: ${{ github.event_name != 'workflow_run' }}
 
@@ -35,7 +37,7 @@ jobs:
     name: Is a review needed?
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base.ref.from != '')) && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) }}
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && (vars.PR_REVIEW_FORKS != 'true' || github.event.action == 'labeled' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base.ref.from != '')) && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) }}
     permissions:
       actions: read
       contents: read
@@ -51,6 +53,8 @@ jobs:
       title: ${{ steps.decide.outputs.title }}
       author: ${{ steps.decide.outputs.author }}
       fork: ${{ steps.decide.outputs.fork }}
+      fork-review: ${{ steps.decide.outputs.fork-review }}
+      fork-stop: ${{ steps.decide.outputs.fork-stop }}
       held: ${{ steps.decide.outputs.held }}
       held-title: ${{ steps.decide.outputs.held-title }}
       note: ${{ steps.decide.outputs.note }}
@@ -89,6 +93,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
           PR_REVIEW_START: ${{ vars.PR_REVIEW_START }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
           PR_REVIEW_RECHECK_LIMIT: ${{ vars.PR_REVIEW_RECHECK_LIMIT }}
           PR_REVIEW_RECHECK_TOTAL: ${{ vars.PR_REVIEW_RECHECK_TOTAL }}
           PR_REVIEW_WORKFLOW: ${{ vars.PR_REVIEW_WORKFLOW }}
@@ -112,7 +117,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [decide]
-    if: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD != '' && needs.decide.outputs.go == 'true' && needs.decide.outputs.fork != 'true' }}
+    if: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD != '' && needs.decide.outputs.go == 'true' && (needs.decide.outputs.fork != 'true' || needs.decide.outputs.fork-review == 'true') }}
     permissions:
       actions: read
       contents: read
@@ -252,7 +257,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: [decide, evidence, budget]
-    if: ${{ !cancelled() && needs.decide.outputs.go == 'true' && needs.decide.outputs.fork != 'true' && (vars.PR_REVIEW_MONTHLY_BUDGET_USD == '' || needs.budget.outputs.allowed == 'true') }}
+    if: ${{ !cancelled() && needs.decide.outputs.go == 'true' && (needs.decide.outputs.fork != 'true' || needs.decide.outputs.fork-review == 'true') && (vars.PR_REVIEW_MONTHLY_BUDGET_USD == '' || needs.budget.outputs.allowed == 'true') }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
@@ -260,6 +265,7 @@ jobs:
       contents: read
     outputs:
       result-id: ${{ steps.result.outputs.artifact-id }}
+      stop: ${{ steps.fresh.outputs.stop }}
     env:
       PR_URL: ${{ needs.decide.outputs.url }}
       HEAD_SHA: ${{ needs.decide.outputs.head }}
@@ -292,6 +298,7 @@ jobs:
           fi
           exit $bad
 
+      # Why: the action refuses a fork's commit in this event unless it is told to. The files are read here and never run.
       - name: Check out the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -299,6 +306,7 @@ jobs:
           path: pr
           fetch-depth: 0
           persist-credentials: false
+          allow-unsafe-pr-checkout: ${{ needs.decide.outputs.fork-review == 'true' }}
 
       # The checkout above leaves HEAD detached. A run starts from the checkout's current branch, and with none it
       # may start from the default branch and find nothing to review. Refs only: no file of the checkout is touched.
@@ -351,13 +359,30 @@ jobs:
             '
 
       - name: Download the browser checks
+        if: needs.decide.outputs.fork != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: browser-checks
           path: ${{ runner.temp }}/pr-review-evidence
 
+      # Why: the steps above take minutes, and the model key is used only for the commit that was asked for.
+      - name: Is this still the newest commit?
+        id: fresh
+        if: needs.decide.outputs.fork == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.decide.outputs.number }}
+        run: |
+          newest="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/pull/$NUMBER/head" --jq .object.sha)" || newest=""
+          if [ "$newest" != "$HEAD_SHA" ]; then
+            if [ -n "$newest" ]; then echo "stop=moved" >> "$GITHUB_OUTPUT"; else echo "stop=unread" >> "$GITHUB_OUTPUT"; fi
+            mkdir -p "$RUNNER_TEMP/worca/cost"
+            echo '{"version":1,"costUsd":0}' > "$RUNNER_TEMP/worca/cost/cost.json"
+          fi
+
       - name: Review
+        if: steps.fresh.outputs.stop == ''
         env:
           ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
           ANTHROPIC_API_KEY_2: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_2 }}
@@ -389,6 +414,7 @@ jobs:
         shell: bash
 
       - name: Export the verdict
+        if: steps.fresh.outputs.stop == ''
         run: |
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/worca:/work" \
@@ -410,7 +436,7 @@ jobs:
 
       # Why: an older pinned plugin has no export-cost.mjs, and a missing cost only counts at the cost limit; neither may fail the review.
       - name: Record the cost
-        if: always()
+        if: always() && steps.fresh.outputs.stop == ''
         continue-on-error: true
         run: |
           docker run --rm --user "$(id -u):$(id -g)" \
@@ -437,7 +463,7 @@ jobs:
     needs: [decide, budget, review]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ !cancelled() && needs.decide.result == 'success' && (needs.decide.outputs.go == 'true' || needs.decide.outputs.held != '') }}
+    if: ${{ !cancelled() && needs.decide.result == 'success' && (needs.decide.outputs.go == 'true' || needs.decide.outputs.held != '' || needs.decide.outputs.fork-stop != '') }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
@@ -453,7 +479,8 @@ jobs:
       PR_URL: ${{ needs.decide.outputs.url }}
       HEAD_SHA: ${{ needs.decide.outputs.head }}
       REPO: ${{ github.repository }}
-      FORK: ${{ needs.decide.outputs.fork }}
+      FORK: ${{ needs.decide.outputs.fork == 'true' && needs.decide.outputs.fork-review != 'true' }}
+      FORK_STOP: ${{ needs.decide.outputs.fork-stop || needs.review.outputs.stop }}
       NUMBER: ${{ needs.decide.outputs.number }}
       BASE_REF: ${{ needs.decide.outputs.base-ref }}
       MODE: ${{ needs.decide.outputs.mode }}
@@ -466,7 +493,7 @@ jobs:
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
       PR_REVIEW_COMMENT_ONLY: ${{ vars.PR_REVIEW_COMMENT_ONLY }}
-      PR_REVIEW_FIX_CONFLICTS: ${{ vars.PR_REVIEW_FIX_CONFLICTS }}
+      PR_REVIEW_FIX_CONFLICTS: ${{ needs.decide.outputs.fork != 'true' && vars.PR_REVIEW_FIX_CONFLICTS || '' }}
     steps:
       - name: Check the pins
         run: |
@@ -548,14 +575,23 @@ jobs:
           script="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/notify.mjs"
           if [ -f "$script" ]; then node "$script" pause --number "$NUMBER" --head "$HEAD_SHA" --base-ref "$BASE_REF" --text "$PR_REVIEW_HELD"; fi
 
+      - name: Say why the review of a fork did not start
+        if: env.FORK_STOP != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
+          PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
+          PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
+        run: node "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/forks.mjs" --reason "$FORK_STOP" --number "$NUMBER" --head "$HEAD_SHA"
+
       # Why: the reviewer app cannot read files, so the rules on the base branch are read with the workflow's own token.
       - name: Work out who acts next
-        if: needs.decide.outputs.go == 'true' && needs.decide.outputs.fork != 'true'
+        if: needs.decide.outputs.go == 'true' && (needs.decide.outputs.fork != 'true' || needs.decide.outputs.fork-review == 'true') && env.FORK_STOP == ''
         id: who
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           ASKED: ${{ needs.decide.outputs.asked }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
           PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/pr-review-who"
@@ -563,7 +599,7 @@ jobs:
           if [ -f "$script" ]; then node "$script" review --result "$RUNNER_TEMP/result" --number "$NUMBER" --head "$HEAD_SHA" --base-ref "$BASE_REF" --asked "$ASKED" --out "$RUNNER_TEMP/pr-review-who/who.json"; fi
 
       - name: Post the check run
-        if: needs.decide.outputs.go == 'true'
+        if: needs.decide.outputs.go == 'true' && env.FORK_STOP == ''
         id: post
         env:
           GH_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
@@ -588,14 +624,14 @@ jobs:
           exit "$code"
 
       - name: Download the earlier points
-        if: ${{ always() && steps.post.outputs.posted == 'true' && needs.decide.outputs.fork != 'true' && (needs.decide.outputs.mode == 'recheck' || needs.decide.outputs.judge == 'true') }}
+        if: ${{ always() && steps.post.outputs.posted == 'true' && (needs.decide.outputs.fork != 'true' || needs.decide.outputs.fork-review == 'true') && (needs.decide.outputs.mode == 'recheck' || needs.decide.outputs.judge == 'true') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.decide.outputs.facts-id }}
           path: ${{ runner.temp }}/pr-review-decide
 
       - name: Answer the earlier points
-        if: ${{ always() && steps.post.outputs.posted == 'true' && needs.decide.outputs.fork != 'true' }}
+        if: ${{ always() && steps.post.outputs.posted == 'true' && (needs.decide.outputs.fork != 'true' || needs.decide.outputs.fork-review == 'true') }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
           PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
@@ -622,7 +658,7 @@ jobs:
             '
 
       - name: Store the review state
-        if: ${{ always() && steps.post.outputs.posted == 'true' && needs.decide.outputs.fork != 'true' }}
+        if: ${{ always() && steps.post.outputs.posted == 'true' && (needs.decide.outputs.fork != 'true' || needs.decide.outputs.fork-review == 'true') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-review-state-${{ needs.decide.outputs.number }}
@@ -672,7 +708,7 @@ jobs:
     needs: [decide, review, post]
     runs-on: ubuntu-latest
     timeout-minutes: 70
-    if: ${{ !cancelled() && needs.post.outputs.posted == 'true' && needs.decide.outputs.fork != 'true' }}
+    if: ${{ !cancelled() && needs.post.outputs.posted == 'true' && (needs.decide.outputs.fork != 'true' || needs.decide.outputs.fork-review == 'true') }}
     permissions:
       contents: read
       pull-requests: write
@@ -724,6 +760,7 @@ jobs:
           EVENT: ${{ needs.post.outputs.event }}
           PR_REVIEW_LOGIN: ${{ needs.post.outputs.login }}
           PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
           RESULT_DIR: ${{ runner.temp }}/result
         run: |
           node "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/labels.mjs" review --result "$RESULT_DIR" --number "$NUMBER" --head "$HEAD_SHA" --base-ref "$BASE_REF" --author "$AUTHOR" --event "$EVENT"

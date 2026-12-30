@@ -33,6 +33,7 @@ export const SETTINGS = Object.freeze([
   v('PR_REVIEW_EGRESS_ALLOW', false, 'api.anthropic.com', 'The hosts the run may reach.', 'api.anthropic.com'),
   v('PR_REVIEW_REPLIES', false, null, 'false turns off the answers to replies in review threads.', 'false'),
   v('PR_REVIEW_FIX_CONFLICTS', false, null, 'true turns on the conflict fix.', 'true'),
+  v('PR_REVIEW_FORKS', false, null, 'true reviews a pull request from a fork when a person with write access asks.', 'true'),
   v('PR_REVIEW_APP_ID', false, null, "The reviewer app's Client ID or App ID. Set it together with PR_REVIEW_APP_PRIVATE_KEY.", 'Iv1.0123456789abcdef'),
   v('PR_REVIEW_ENVIRONMENT', false, null, 'The GitHub environment that holds the keys. Recommended.', 'pr-review'),
   s('PR_REVIEW_ANTHROPIC_API_KEY', true, null, 'The model key, with a spend limit of its own.', 'a key from the Anthropic console'),

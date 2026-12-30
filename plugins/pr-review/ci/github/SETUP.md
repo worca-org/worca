@@ -8,6 +8,9 @@ Set these in the repository settings under Secrets and variables, Actions:
 Every other setting is optional and has a default.
 Recommended: keep the two keys in a GitHub environment, as README.md says under "Keep the keys in an environment".
 
+Pull requests from forks are reviewed only with the variable PR_REVIEW_FORKS set to true, and only when a
+person with write access asks.
+
 Create the trigger label that starts a review: gh label create worca-review
 GitHub never gets a label from the plugin.
 

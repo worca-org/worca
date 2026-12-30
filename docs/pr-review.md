@@ -630,7 +630,7 @@ A later recheck takes its earlier points from it.
 
 ## Reviewing in CI (GitHub Actions)
 
-The workflow `.github/workflows/pr-review.yml` reviews same-repository pull requests headless with Worca and reports
+The workflow `.github/workflows/pr-review.yml` reviews pull requests headless with Worca and reports
 in a check named `PR review`. The job is off until the repository sets `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`; then the label starts a review.
 
 Three short comments on a pull request start something: see [Commands in a comment](#commands-in-a-comment).
@@ -659,9 +659,21 @@ push or a new base branch starts a recheck or a full review as [Rechecks after n
 
 A newer triggering event cancels the older review of the same pull request. An event that starts no review never does.
 
-Pull requests from forks are not reviewed yet. The `PR review` check ends neutral and says why.
+A pull request from a fork is reviewed only when that is turned on and a person asks: see [Pull requests from forks](#pull-requests-from-forks).
 
 **Public repositories.** GitHub starts a `pull_request_target` workflow in a public repository only when an Actions policy allows it. Add one under Settings, Actions, Policies: enforcement Active, workflow paths `.github/workflows/pr-review.yml` and `.github/workflows/pr-review-labels.yml`, allowed events `pull_request_target` and `workflow_run`. Do it before the files are on the default branch: without it both show a failed start on every pull request event, also while the variables below are empty.
+
+### Pull requests from forks
+
+Off by default: the `PR review` check ends neutral and says why. Set the repository variable `PR_REVIEW_FORKS` to `true` and a pull request from a fork is reviewed when a person asks.
+
+- **Who starts it.** Only a person with write access: the trigger label set by hand, or the comment `worca review`. The person who set the label is read from GitHub. For a label set by a bot, somebody with write access must have written `worca review` for it. `PR_REVIEW_START=all` starts nothing here, and neither does a label from anybody else.
+- **Which commit.** The one that was the newest when the person asked, read from the list of pushes GitHub keeps for the branch. It is compared before the review starts and once more right before the model runs. When there is a newer one, or a fact cannot be read, no review starts and one comment says so. The fork must be public, because its list of pushes is read with the workflow's own token.
+- **New commits** start nothing and cost nothing. The state label goes back to waiting, and a person asks again. There is no recheck; a new full review knows the open points of the one before.
+- **Nothing from a fork is run.** No job installs, builds or starts anything from it, so there are no browser checks. The commit is only read: it is fetched by its SHA and checked, with no credentials, submodules or LFS files. `actions/checkout` refuses a fork's commit in this event unless `allow-unsafe-pr-checkout` is set; the workflow sets it for this one checkout, in a job that runs no code of it.
+- **What counts as fully checked.** The review always says that nothing was tried in the browser. When the change touches `liveCheck.paths` in `gate.json`, it is not fully checked: the title says so and shows no score unless a change is needed first, and the pull request does not become ready to merge by label. Any other change can be fully checked and become ready.
+- **No answers to replies and no conflict fix.** `worca conflict` is refused.
+- The rules come from the base branch, and the cost limit and the monthly budget hold as for every review. State labels, tagging, approvals and `worca approve` work the same.
 
 ### Settings
 
@@ -682,11 +694,12 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_COST_LIMIT_USD` | `5` | The most one review may cost. |
 | `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. A value that is not an amount stops the Budget job with "… is not a valid amount. No review was started." |
 | `PR_REVIEW_REPLIES` | not set | `false` turns off the answers to replies in review threads. Anything else, or not set, leaves them on. |
+| `PR_REVIEW_FORKS` | not set | `true` reviews a pull request from a fork when a person with write access asks (see [Pull requests from forks](#pull-requests-from-forks)). |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 | `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
-Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin, and move the pin when they are on the default branch. Until then, with an older plugin, everything works as before and the new [commands in a comment](#commands-in-a-comment) do nothing. Keep `PR_REVIEW_FIX_CONFLICTS` off until the pin is moved: with it on, `worca conflict` starts a short run that fixes nothing.
+Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin, and move the pin when they are on the default branch. Until then, with an older plugin, everything works as before and the new [commands in a comment](#commands-in-a-comment) do nothing. Keep `PR_REVIEW_FIX_CONFLICTS` off until the pin is moved: with it on, `worca conflict` starts a short run that fixes nothing. Turn `PR_REVIEW_FORKS` on after the pin is moved too: an older plugin reviews no fork.
 
 Repository secrets:
 
@@ -718,6 +731,7 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | Situation | Check | Title |
 | --- | --- | --- |
 | Pull request from a fork | neutral | Not reviewed: pull requests from forks are not reviewed |
+| The review of a fork did not start (see [Pull requests from forks](#pull-requests-from-forks)) | neutral | Not reviewed: the review did not start |
 | No outcome file, or null | neutral | Review not available |
 | Outcome invalid | failure | The review result did not validate |
 | GitHub API rate limit reached | neutral | GitHub API rate limit reached |
@@ -896,7 +910,7 @@ still works, and there only the first line counts. All commands are read in one 
 It needs [your own app](#post-as-your-own-app), with no permission beyond the two it has: a label set with the workflow's own token starts no
 workflow. The reaction uses the workflow's own token. For `quietAfter`, the person who commented counts as the one who set the label.
 
-When it cannot start, one comment says why: the pull request is closed, a draft or from a fork, the monthly budget is used up or could
+When it cannot start, one comment says why: the pull request is closed, a draft or from a fork while `PR_REVIEW_FORKS` is off, the monthly budget is used up or could
 not be read, there is no app or no label, or GitHub could not be read. A comment without a command cancels and delays nothing; one that
 only contains the words uses a runner for some seconds.
 
