@@ -232,14 +232,8 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     u3 = parts.filter((_, i) => keep[i]).join('');
     sections = sections.filter((_, i) => keep[i]);
     renames = renames.filter((r) => recheck.only.has(r.to) || recheck.only.has(r.from));
-    let testPoints = [];
-    if (scan.reviewsTests === false) {
-      const adapted = pointsWithoutTests(recheck.earlier.points, { criteria, codeAt: (loc) => codeNow(ctx.cwd, loc) });
-      recheck.earlier = { ...recheck.earlier, points: adapted.points };
-      testPoints = adapted.testPoints;
-    }
+    if (scan.reviewsTests === false) recheck.earlier = { ...recheck.earlier, points: pointsWithoutTests(recheck.earlier.points) };
     applyRecheck(scan, { from: recheck.earlier.head, files: recheck.files, points: recheck.earlier.points, reviewers: scanned.wholeReviewers, whole: recheck.earlier.whole });
-    if (testPoints.length) scan.recheck.testPoints = testPoints;
   }
 
   const maxBytes = Number.isFinite(params.maxDiffBytes) && params.maxDiffBytes > 0 ? params.maxDiffBytes : 512000;

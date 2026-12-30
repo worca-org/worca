@@ -11,7 +11,7 @@ import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, 
 import { validateVoice, allPassed, browserLine, isUntried, quote, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { stateOf } from '../assemble/state.mjs';
 import { isSerious, partsNotRead, raisedIn, reviewsIn, setAsideOf, setAsideLine } from '../assemble/set-aside.mjs';
-import { notAboutTests, takeBack, withoutTests } from '../assemble/tests-off.mjs';
+import { notAboutTests, withoutTests } from '../assemble/tests-off.mjs';
 import { readJudged, decidePoints, splitNew, keepRaised, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
@@ -183,7 +183,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     dropped.push(...split.dropped);
     const read = readJudged({ dir: ctx.pipelineDir, cycle: cycleOf({ inputs, outputs }) });
     judgeWarning = read.warning;
-    decided = keepRaised(takeBack(decidePoints(earlier, read.judged), read.judged, scan.recheck.testPoints), split.again);
+    decided = keepRaised(decidePoints(earlier, read.judged), split.again);
     const capped = capNew(split.fresh, decided.filter((p) => p.status === 'open' || p.status === 'partly').length);
     issues = capped.fresh;
     dropped.push(...capped.dropped);
