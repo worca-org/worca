@@ -9,6 +9,7 @@ export const WORKFLOW_FILES = Object.freeze([
   'pr-review-reply-signal.yml',
   'pr-review-reply.yml',
   'pr-review-fix.yml',
+  'pr-review-command.yml',
 ]);
 
 const v = (name, required, def, meaning, example) => Object.freeze({ name, kind: 'variable', required, default: def, meaning, example });
@@ -221,6 +222,7 @@ const FILE_NEEDS = Object.freeze({
   'pr-review-reply-signal.yml': 'without it there are no answers to replies, and an approval does not set the state label at once',
   'pr-review-reply.yml': 'without it there are no answers to replies',
   'pr-review-fix.yml': 'without it there is no conflict fix',
+  'pr-review-command.yml': 'without it the comment worca review starts nothing',
 });
 
 function labelItem({ gh, base, have, lists }) {

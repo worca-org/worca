@@ -28,6 +28,10 @@
       "to": ".github/workflows/pr-review-fix.yml"
     },
     {
+      "from": "ci/github/pr-review-command.yml",
+      "to": ".github/workflows/pr-review-command.yml"
+    },
+    {
       "from": "criteria/gate.json",
       "to": ".worca/pr-review/gate.json",
       "starter": true

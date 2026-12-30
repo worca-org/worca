@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { githubClient, GithubError } from './threads.mjs';
+import { commandOf } from './commands.mjs';
 import { permissionOf } from './fix-decide.mjs';
 import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
 import { matchesAny } from '../gate/glob.mjs';
@@ -23,7 +24,7 @@ const GOOD_CONCLUSIONS = ['success', 'neutral', 'skipped'];
 const CHECK_NAME = 'PR review state';
 const OWN_CHECKS = ['PR review', CHECK_NAME];
 const SEVERE = ['critical', 'major'];
-const OWN_WORKFLOWS = ['pr-review.yml', 'pr-review-labels.yml', 'pr-review-reply-signal.yml', 'pr-review-reply.yml', 'pr-review-fix.yml'];
+const OWN_WORKFLOWS = ['pr-review.yml', 'pr-review-labels.yml', 'pr-review-reply-signal.yml', 'pr-review-reply.yml', 'pr-review-fix.yml', 'pr-review-command.yml'];
 const STAMP = /^<!-- worca:review head=[0-9a-f]{7,40}(?: key=[A-Za-z0-9._:-]{1,80})? -->$/;
 const REPLANS = 3;
 
@@ -99,9 +100,10 @@ export async function quietFacts({ api, repo, number, label }) {
   const reviews = await api.reviews({ repo, number });
   const comments = await api.issueComments({ repo, number });
   const events = (await api.issueEvents({ repo, number })).items;
-  const people = [...reviews.map((r) => r.user), ...comments.map((c) => c.user)].filter((u) => !isBot(u)).map((u) => u.login);
-  const labelSetter = events.filter((e) => e.event === 'labeled' && lower(e.label) === lower(label)).at(-1)?.actor ?? null;
-  return { people, labelSetter };
+  const people = [...reviews.map((r) => r.user), ...comments.filter((c) => !commandOf(c.body)).map((c) => c.user)].filter((u) => !isBot(u)).map((u) => u.login);
+  const set = events.filter((e) => e.event === 'labeled' && lower(e.label) === lower(label)).at(-1);
+  const asker = isBot({ login: set?.actor }) ? comments.filter((c) => !isBot(c.user) && commandOf(c.body) === 'review' && Date.parse(c.created_at) <= Date.parse(set.created_at)).at(-1) : null;
+  return { people, labelSetter: asker?.user.login ?? set?.actor ?? null };
 }
 
 export function blockingOf({ event, verdict, points }) {

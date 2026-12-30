@@ -17,9 +17,9 @@ const SHA_RE = /^[0-9a-f]{40,64}$/;
 const LOGIN_RE = /^[A-Za-z0-9-]{1,39}(\[bot\])?$/;
 export const COUNT_EXTRA = 'I could not count the earlier fixes';
 
-export function gateOf(event, { isFixCommand, isFreshComment }) {
+export function gateOf(event, { isCommand, isFreshComment }) {
   if (!event?.issue?.pull_request || !Number.isInteger(event.issue.number)) return { ok: false, why: 'not-a-pr' };
-  if (event.action !== 'created' || !isFixCommand(event.comment?.body)) return { ok: false, why: 'not-the-command' };
+  if (event.action !== 'created' || !isCommand(event.comment?.body)) return { ok: false, why: 'not-the-command' };
   if (!isFreshComment(event.comment)) return { ok: false, why: 'edited' };
   const login = event.comment?.user?.login;
   if (typeof login !== 'string' || !LOGIN_RE.test(login)) return { ok: false, why: 'login' };
@@ -161,7 +161,7 @@ export async function main(argv, { spawn = defaultSpawn, fetch = globalThis.fetc
     };
     let event;
     try { event = JSON.parse(readFileSync(values.event, 'utf8')); } catch { event = null; }
-    const gate = gateOf(event, { isFixCommand, isFreshComment });
+    const gate = gateOf(event, { isCommand: isFixCommand, isFreshComment });
     if (!gate.ok) {
       process.stdout.write(`fix-decide: not a command to answer (${gate.why})\n`);
       write({ ...decisionOf({ gate }), 'pr-url': '' });

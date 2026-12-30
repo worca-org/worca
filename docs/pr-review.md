@@ -478,7 +478,7 @@ The emoji, the title and the first sentence of a review come from one state, so 
 | Everything else, see also [Who acts next](#who-acts-next) | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
 
 - A failure that was there before the pull request, and a warning, are not a failed check here. A failed check that could not be compared with the base is "not fully checked".
-- **A conflict** is found by git itself in the checkout (`git merge-tree`, with the default merge rules: the pull request's `.gitattributes` does not count), so the answer does not depend on how far GitHub is. With a critical or major point, or a failed check, that state stays first and the conflict follows in the next sentence. When git cannot tell, the comment says "I could not tell whether this pull request has a conflict with `dev`". The comment offers `/worca fix conflicts` only where `PR_REVIEW_FIX_CONFLICTS` is `true`.
+- **A conflict** is found by git itself in the checkout (`git merge-tree`, with the default merge rules: the pull request's `.gitattributes` does not count), so the answer does not depend on how far GitHub is. With a critical or major point, or a failed check, that state stays first and the conflict follows in the next sentence. When git cannot tell, the comment says "I could not tell whether this pull request has a conflict with `dev`". The comment offers `worca conflict` only where `PR_REVIEW_FIX_CONFLICTS` is `true`.
 - **A changed part nobody tried:** when browser checks ran and the test map has no entry for a changed interface file, the comment names the file and says it was not tried in the browser, and the heading reads "Looks good (changed part not tried in the browser)".
 - The state changes no score and blocks nothing. When the review only comments, the check of a review with a critical or major point says "Reviewed: a change is needed before merge", and that of a held one "Not reviewed yet: a change is needed first".
 - A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "✅ 3 of 4 points fixed, nothing blocks the merge".
@@ -633,7 +633,7 @@ A later recheck takes its earlier points from it.
 The workflow `.github/workflows/pr-review.yml` reviews same-repository pull requests headless with Worca and reports
 in a check named `PR review`. The job is off until the repository sets `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`; then the label starts a review.
 
-The review job never offers to fix conflicts. The command `/worca fix conflicts` is answered by its own workflow: see [Fix conflicts from GitHub](#fix-conflicts-from-github).
+Two short comments on a pull request start work: see [Commands in a comment](#commands-in-a-comment).
 
 ### Jobs
 
@@ -872,17 +872,47 @@ Limits: 3 threads per run (the oldest first), 10 answers a day per pull request,
 
 GitHub sends no signal while the pull request conflicts with its base, so such a reply is answered with the next signal. Pull requests from forks are not answered.
 
+### Commands in a comment
+
+| Comment | What it does | Who | Cost |
+| --- | --- | --- | --- |
+| `worca review` | starts a full review, as setting the review label does | write access or more | one full review |
+| `worca conflict` | fixes the merge conflicts; needs `PR_REVIEW_FIX_CONFLICTS` | write access or more | one fix, at most 5 dollars |
+
+The whole comment must be the command, with or without a slash in front, in any case; spaces at the ends do not matter. "worca
+review was nice" does nothing. Only a new, unedited comment on the pull request itself counts, never one by a bot. The
+permission is read first: without write access nothing else is read, posted or started. The older `/worca fix conflicts`
+still works, and there only the first line counts. All commands are read in one place, `ci/commands.mjs`.
+
+**How `worca review` starts the review.** The workflow `.github/workflows/pr-review-command.yml` runs on the comment.
+- **Can a review start?** reads the comment, the permission, the pull request and the monthly budget, with a read token and no secret.
+- **Start the review** puts an eyes reaction on the comment and sets the review label as the reviewer app, taking it off first
+  when it is on. That one label event starts `PR review`, so everything works as with a label set by hand: the head commit
+  is read then, a running review is cancelled, a commit that was already reviewed is reviewed again, the pause ends, and
+  later pushes are rechecked. When the label was set after the comment, by hand or by an earlier command, nothing is
+  set again, so two comments in a row start one review.
+
+It needs [your own app](#post-as-your-own-app), with no permission beyond the two it has: a label set with the workflow's own token starts no
+workflow. The reaction uses the workflow's own token. For `quietAfter`, the person who commented counts as the one who set the label.
+
+When it cannot start, one comment says why: the pull request is closed, a draft or from a fork, the monthly budget is used up or could
+not be read, there is no app or no label, or GitHub could not be read. A comment without a command cancels and delays nothing; one that
+only contains the words uses a runner for some seconds.
+
+**Public repositories.** The workflow starts on `issue_comment`. An Actions policy that limits the events of
+`pr-review-command.yml` or `pr-review-fix.yml` has to allow it. The policy for `pr-review.yml` stays as it is.
+
 ### Fix conflicts from GitHub
 
 The workflow `.github/workflows/pr-review-fix.yml` fixes the merge conflicts of a pull request when a person comments
-`/worca fix conflicts` on it. It pushes one merge commit, with the base branch as its second parent, to the pull request's
+`worca conflict` (or `/worca fix conflicts`) on it. It pushes one merge commit, with the base branch as its second parent, to the pull request's
 own branch, or posts one comment that says why it did not. It never merges the pull request, and no other Worca install runs.
 
 **Turn it on.** Set the repository variable `PR_REVIEW_FIX_CONFLICTS` to `true`, next to the review's own settings:
 `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and the model key secret. Without all of them nothing starts. Switching `PR_REVIEW_FIX_CONFLICTS` off stops new fixes; to stop one that is running, cancel its run in the Actions tab.
 
-**Who may ask.** A person with write, maintain or admin access, in a new comment that has not been edited and whose first
-line is the command. Bots, edited comments and other comments get no answer. The permission is read first: without it nothing is counted and nothing is posted. Pull requests from forks are refused.
+**Who may ask.** A person with write, maintain or admin access, in a new comment that has not been edited and is the command, as
+[Commands in a comment](#commands-in-a-comment) says. Bots, edited comments and other comments get no answer. The permission is read first: without it nothing is counted and nothing is posted. Pull requests from forks are refused.
 
 **What it needs.** A tests file named `fix.json` in the folder `.worca/pr-review` on the
 base branch, with `version`, `setup`, `test` and `timeoutMs`. Worca runs these on the merge before it pushes anything.
@@ -1273,7 +1303,7 @@ Run every review with the **Confined** guardrail set: `--guardrails confined` on
 
 ### CI scripts
 
-The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text), `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and `post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Browser checks job runs the scripts in `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in [Reviewing in CI](#reviewing-in-ci-github-actions); the job is described in [Browser checks (CI)](#browser-checks-ci). The conflict fix is run by `fix-decide.mjs`, `fix-resolve.mjs`, `fix-bundle.mjs`, `fix-answer.mjs` and `conflict.mjs`, which share the modules in `ci/conflict/`. `labels.mjs` sets the optional state labels, as described in [State labels](#state-labels). `notify.mjs` works out [who acts next](#who-acts-next).
+The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text), `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and `post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Browser checks job runs the scripts in `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in [Reviewing in CI](#reviewing-in-ci-github-actions); the job is described in [Browser checks (CI)](#browser-checks-ci). The conflict fix is run by `fix-decide.mjs`, `fix-resolve.mjs`, `fix-bundle.mjs`, `fix-answer.mjs` and `conflict.mjs`, which share the modules in `ci/conflict/`. `labels.mjs` sets the optional state labels, as described in [State labels](#state-labels). `notify.mjs` works out [who acts next](#who-acts-next). `commands.mjs` reads the [commands in a comment](#commands-in-a-comment), and `review-command.mjs` answers `worca review`.
 
 The gate hands the browser results to the core, design and challenge reviewers through the hold step, as data. A failed check is a lead to find in the changed code, and a pass proves only what that check covers. The comment has one line on what was checked or failed, or that the change was not tested in a browser.
 

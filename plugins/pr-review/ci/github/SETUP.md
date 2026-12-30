@@ -1,4 +1,4 @@
-The PR review plugin brings five workflow files for .github/workflows and two starter rule files for .worca/pr-review.
+The PR review plugin brings six workflow files for .github/workflows and two starter rule files for .worca/pr-review.
 The starters (gate.json and voice.json) are written only when the project does not have them; a file you edited is never touched.
 
 Set these in the repository settings under Secrets and variables, Actions:
@@ -10,6 +10,11 @@ Recommended: keep the two keys in a GitHub environment, as README.md says under 
 
 Create the trigger label that starts a review: gh label create worca-review
 GitHub never gets a label from the plugin.
+
+A person with write access can also comment on a pull request. The whole comment must be the command:
+  | Comment        | What it does                                                | Cost            |
+  | worca review   | starts a full review; needs your own app                    | one full review |
+  | worca conflict | fixes the merge conflicts; needs PR_REVIEW_FIX_CONFLICTS    | one fix         |
 
 Commit the workflow files to the default branch; the reply signal file
 (pr-review-reply-signal.yml) must also be on every base branch you want answers on,

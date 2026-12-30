@@ -53,9 +53,9 @@ What it reads, runs and writes:
 1. Install the plugin: `worca plugin install pr-review`. You should see it in `worca plugin list`. Or install it on the Marketplace page of the app (Interface mode Advanced). The page only installs the
    plugin: the files for your repository still come from `worca plugin files` (steps 2 and 3), and the settings are made on
    GitHub (step 5).
-2. In the root folder of your repository, look at what it would write: `worca plugin files pr-review`. You should see seven
-   rows marked `new` (five workflow files and two starter rule files), and the setup notes.
-3. Write them: `worca plugin files pr-review --write`. You should see the same seven rows as written. Nothing is committed. A
+2. In the root folder of your repository, look at what it would write: `worca plugin files pr-review`. You should see eight
+   rows marked `new` (six workflow files and two starter rule files), and the setup notes.
+3. Write them: `worca plugin files pr-review --write`. You should see the same eight rows as written. Nothing is committed. A
    starter file you already edited is never touched.
 4. Commit the files to the default branch. The workflow files must be on the default branch, and the reply signal file
    (`pr-review-reply-signal.yml`) on every base branch you want answers on, and where an approval sets the state label
@@ -252,11 +252,20 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
 - Add the label `worca-review` to a pull request, or mark a draft that carries it ready for review. The label on a
   draft starts nothing. With `PR_REVIEW_START` set to `all`, an
   opened pull request starts a review too.
+- Two short comments on a pull request start work too. The whole comment must be the command, with or without a slash in front:
+
+  | Comment | What it does | Who | Cost |
+  | --- | --- | --- | --- |
+  | `worca review` | starts a full review, as setting the review label does | write access or more | one full review |
+  | `worca conflict` | fixes the merge conflicts; needs `PR_REVIEW_FIX_CONFLICTS` | write access or more | one fix, at most 5 dollars |
+
+  `worca review` needs your own app; without it, set the label. When it cannot start, one comment says why. See
+  [Commands in a comment](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#commands-in-a-comment).
 - New commits start a recheck as long as the pull request carries the label (or `PR_REVIEW_START` is `all`). A new base branch starts a full review.
   See [Rechecks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#rechecks-after-new-commits).
 - A person who answers a review thread gets an answer in the thread. `PR_REVIEW_REPLIES` set to `false` turns that off. A pull
   request that is already open gets answers only after its next push, or after a close and reopen.
-- To fix merge conflicts, set `PR_REVIEW_FIX_CONFLICTS` to `true`, write a `fix.json` file and comment `/worca fix conflicts`. The new commit starts no
+- To fix merge conflicts, set `PR_REVIEW_FIX_CONFLICTS` to `true`, write a `fix.json` file and comment `worca conflict`. The new commit starts no
   other workflow until a person with write access clicks "Approve and run".
 - To make the check required, add `PR review` to the branch protection. See
   [Making the check required](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#making-the-check-required).
@@ -301,7 +310,7 @@ shows it on each step as "inherit (Deep thinking)".
 - Turn off the conflict fix: switching `PR_REVIEW_FIX_CONFLICTS` off stops new fixes; to stop one that is running, cancel its run in the Actions tab.
 - Uninstall: `worca plugin remove pr-review` (`worca plugin purge pr-review` also deletes its data). It does not remove the files
   you committed to a repository. Delete these there:
-  - the five files `.github/workflows/pr-review.yml`, `pr-review-labels.yml`, `pr-review-reply-signal.yml`, `pr-review-reply.yml` and `pr-review-fix.yml`;
+  - the six files `.github/workflows/pr-review.yml`, `pr-review-labels.yml`, `pr-review-reply-signal.yml`, `pr-review-reply.yml`, `pr-review-fix.yml` and `pr-review-command.yml`;
   - the folder `.worca/pr-review/`: the starters `gate.json` and `voice.json`, and any rule file you wrote.
   The repository variables, secrets and labels stay until you delete them in the repository settings.
 
@@ -378,7 +387,8 @@ Each line is a message or a check title you can see, what causes it and what to 
 - The label line says "the repository variables could not be read, so the label name is not known": run it as an admin.
 - A file line says "no review starts without it" (`pr-review.yml`): commit it to the default branch. The other file lines say
   "without it there are no state labels" (`pr-review-labels.yml`), "without it there are no answers to replies"
-  (`pr-review-reply-signal.yml` and `pr-review-reply.yml`) and "without it there is no conflict fix" (`pr-review-fix.yml`).
+  (`pr-review-reply-signal.yml` and `pr-review-reply.yml`), "without it there is no conflict fix" (`pr-review-fix.yml`)
+  and "without it the comment worca review starts nothing" (`pr-review-command.yml`).
 - A line says "PR_REVIEW_APP_ID is set, but PR_REVIEW_APP_PRIVATE_KEY is not. Set both, or neither to post as github-actions."
   or "PR_REVIEW_APP_PRIVATE_KEY is set, but PR_REVIEW_APP_ID is not. Set both, or neither to post as github-actions.": set the
   missing one, or remove the other.

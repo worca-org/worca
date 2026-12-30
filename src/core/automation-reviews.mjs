@@ -40,7 +40,8 @@ export function reviewRuleGuardrails(rule) {
 export const automationNotificationKind = (kind) => (kind === 'paused' ? 'run_paused' : `automation_${kind}`);
 
 const threadIdOf = (event) => /:([^:]+)$/.exec(baseSubject(event.subject))?.[1];
-const isCommandComment = (comment) => /^\s*\/worca[ \t]+\S/.test(String(comment?.body ?? '').split(/\r?\n/)[0]);
+const REVIEWER_COMMAND_RE = /^\s*\/?worca (?:review|conflict)\s*$/i;
+const isCommandComment = (comment) => /^\s*\/worca[ \t]+\S/.test(String(comment?.body ?? '').split(/\r?\n/)[0]) || REVIEWER_COMMAND_RE.test(String(comment?.body ?? ''));
 const isAzure = (repo) => forgeOfRepo(repo) === 'azure';
 const nowIso = (ms) => new Date(ms).toISOString();
 
