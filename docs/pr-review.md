@@ -686,7 +686,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 | `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
-Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin.
+Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin, and move the pin right after they are on the default branch: with an older plugin the [commands in a comment](#commands-in-a-comment) do not work.
 
 Repository secrets:
 
@@ -880,7 +880,7 @@ GitHub sends no signal while the pull request conflicts with its base, so such a
 | `worca conflict` | fixes the merge conflicts; needs `PR_REVIEW_FIX_CONFLICTS` | write access or more | one fix, at most 5 dollars |
 | `worca approve` | counts as your approval for the state label | a core maintainer, not the author | nothing |
 
-The whole comment must be the command, with or without a slash in front, in any case; spaces at the ends do not matter. "worca
+The whole comment must be the command, with or without a slash in front, in any case, and spaces or a line break at the ends do not matter (for `worca conflict`: one space before, two spaces or one line break after). "worca
 review was nice" does nothing. Only a new, unedited comment on the pull request itself counts, never one by a bot. The
 permission is read first: without write access nothing else is read, posted or started. The older `/worca fix conflicts`
 still works, and there only the first line counts. All commands are read in one place, `ci/commands.mjs`.

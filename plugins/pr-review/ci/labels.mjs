@@ -101,10 +101,11 @@ export async function quietFacts({ api, repo, number, label }) {
   const reviews = await api.reviews({ repo, number });
   const comments = await api.issueComments({ repo, number });
   const events = (await api.issueEvents({ repo, number })).items;
-  const people = [...reviews.map((r) => r.user), ...comments.filter((c) => !commandOf(c.body)).map((c) => c.user)].filter((u) => !isBot(u)).map((u) => u.login);
-  const set = events.filter((e) => e.event === 'labeled' && lower(e.label) === lower(label)).at(-1);
-  const asker = isBot({ login: set?.actor }) ? comments.filter((c) => !isBot(c.user) && commandOf(c.body) === 'review' && Date.parse(c.created_at) <= Date.parse(set.created_at)).at(-1) : null;
-  return { people, labelSetter: asker?.user.login ?? set?.actor ?? null };
+  const [before, set] = [null, null, ...events.filter((e) => e.event === 'labeled' && lower(e.label) === lower(label))].slice(-2);
+  const at = (e) => Date.parse(e?.created_at ?? 0);
+  const askers = isBot({ login: set?.actor }) ? comments.filter((c) => commandOf(c.body) === 'review' && at(c) >= at(before) && at(c) <= at(set)).map((c) => c.user.login) : [];
+  const people = [...reviews.map((r) => r.user), ...comments.filter((c) => !commandOf(c.body)).map((c) => c.user)].filter((u) => !isBot(u) && !has(askers, u.login)).map((u) => u.login);
+  return { people, labelSetter: set?.actor ?? null };
 }
 
 export function blockingOf({ event, verdict, points }) {

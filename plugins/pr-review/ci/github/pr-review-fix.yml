@@ -24,13 +24,13 @@ jobs:
     name: Can a conflict fix start?
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && (startsWith(github.event.comment.body, '/worca fix conflicts') || (contains(github.event.comment.body, 'worca conflict') && github.event.comment.user.type != 'Bot')) && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' }}
+    # Why: a run that ends well wakes PR review and can replace a waiting recheck, so a sentence must not start this job.
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && (startsWith(github.event.comment.body, '/worca fix conflicts') || contains(fromJSON('["worca conflict", "worca conflict ", "worca conflict  ", "worca conflict\n", "worca conflict\r\n", "/worca conflict", "/worca conflict ", "/worca conflict  ", "/worca conflict\n", "/worca conflict\r\n", " worca conflict", " worca conflict ", " worca conflict  ", " worca conflict\n", " worca conflict\r\n", " /worca conflict", " /worca conflict ", " /worca conflict  ", " /worca conflict\n", " /worca conflict\r\n"]'), github.event.comment.body)) && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' }}
     permissions:
       actions: read
       contents: read
       pull-requests: read
     outputs:
-      asked: ${{ steps.command.outputs.asked }}
       go: ${{ steps.decide.outputs.go }}
       answer: ${{ steps.decide.outputs.answer }}
       reason: ${{ steps.decide.outputs.reason }}
@@ -77,15 +77,10 @@ jobs:
         with:
           node-version: 24
 
-      # Why: the job's condition cannot trim a comment, so a sentence with the command in it ends here.
-      - name: Is it the command?
-        id: command
-        run: node plugins/pr-review/ci/commands.mjs conflict
-
       # Why: counting reads many runs, so a person without write access must not start it; the decision reads the permission again.
       - name: Who asks?
         id: asker
-        if: ${{ steps.command.outputs.asked == 'true' && vars.PR_REVIEW_MONTHLY_BUDGET_USD != '' }}
+        if: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           ASKER: ${{ github.event.comment.user.login }}
@@ -104,7 +99,6 @@ jobs:
         run: node plugins/pr-review/ci/budget.mjs
 
       - name: Upload the budget tally
-        if: ${{ steps.command.outputs.asked == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
@@ -116,7 +110,6 @@ jobs:
 
       - name: Can a conflict fix start?
         id: decide
-        if: ${{ steps.command.outputs.asked == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           FIX_BUDGET_SET: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD != '' }}
@@ -138,7 +131,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: [decide]
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && (startsWith(github.event.comment.body, '/worca fix conflicts') || (contains(github.event.comment.body, 'worca conflict') && github.event.comment.user.type != 'Bot')) && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.decide.outputs.go == 'true' && needs.decide.outputs.attempt == github.run_attempt }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.decide.outputs.go == 'true' && needs.decide.outputs.attempt == github.run_attempt }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
@@ -336,7 +329,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [decide, resolve]
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && (startsWith(github.event.comment.body, '/worca fix conflicts') || (contains(github.event.comment.body, 'worca conflict') && github.event.comment.user.type != 'Bot')) && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.resolve.outputs.status == 'yes' && needs.resolve.outputs.bundle-id != '' }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.resolve.outputs.status == 'yes' && needs.resolve.outputs.bundle-id != '' }}
     permissions:
       contents: read
     outputs:
@@ -422,7 +415,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [decide, resolve, test]
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && (startsWith(github.event.comment.body, '/worca fix conflicts') || (contains(github.event.comment.body, 'worca conflict') && github.event.comment.user.type != 'Bot')) && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.test.outputs.result == 'passed' }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.test.outputs.result == 'passed' }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
@@ -630,7 +623,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [decide, resolve, test, push]
-    if: ${{ always() && github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && (startsWith(github.event.comment.body, '/worca fix conflicts') || (contains(github.event.comment.body, 'worca conflict') && github.event.comment.user.type != 'Bot')) && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && (needs.decide.outputs.go == 'true' || (vars.PR_REVIEW_FIX_CONFLICTS == 'true' && (needs.decide.outputs.asker == 'person' || (needs.decide.result != 'success' && (needs.decide.outputs.asked == 'true' || startsWith(github.event.comment.body, '/worca fix conflicts')))))) && needs.push.outputs.answered != 'true' }}
+    if: ${{ always() && github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && (needs.decide.outputs.go == 'true' || (vars.PR_REVIEW_FIX_CONFLICTS == 'true' && (needs.decide.outputs.asker == 'person' || needs.decide.result != 'success'))) && needs.push.outputs.answered != 'true' }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
