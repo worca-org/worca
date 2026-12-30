@@ -815,7 +815,7 @@ is tagged comes from `.worca/pr-review/notify.json` on the base branch:
 
 - A review tags the author or the maintainers, never both. While the author has work, the maintainers are not tagged.
 - The author is never tagged as a maintainer, and nobody is tagged for an approval they already gave to this commit.
-- Maintainers are tagged once for a reason while it goes on, also over rechecks. They are tagged again when the reason ended, for example by an approval, and came back. A hidden mark in the last review and the stored result remember this.
+- Maintainers are tagged once for a reason while it goes on, also over rechecks. They are tagged again when the reason ended, for example by an approval, and came back. A hidden mark in the last review and the stored result remember this. When GitHub could not be read at that moment, they may not be tagged a second time; the review still names what is needed.
 - When more than the approval is missing, for example the score is too low, part of the change was not checked or another reviewer asked for changes, nobody is tagged for the approval. The review then says "This also needs an approval from a maintainer, …". The maintainers are tagged when it is their turn.
 - Without a tag, a review still has the sentence for a missing approval, for an author that is a bot, and for a conflict or a failed check that the rest of the review does not name.
 - When GitHub does not say enough to know whether an approval is needed, for example with more than 1000 changed files, the review says so and nobody is tagged.

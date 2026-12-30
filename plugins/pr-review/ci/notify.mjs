@@ -142,7 +142,7 @@ async function reviewMode({ values, env, fetch, warn, say, keep }) {
     return null;
   });
   const config = await read('notify.json', readNotify({ api, repo, baseRef, warn })) ?? NOBODY;
-  const labels = await read('labels.json', readConfig(api, repo, baseRef, DEFAULT_CRITERIA_DIR));
+  const labels = await read('labels.json', readConfig(api, repo, baseRef, DEFAULT_CRITERIA_DIR).then((r) => { if (r.kind === 'bad') throw new Error(r.error); return r; }));
   const ready = labels?.config?.ready ?? {};
   const reviews = await read('the reviews', api.reviews({ repo, number }));
   const own = ownReviews(reviews ?? [], env.PR_REVIEW_LOGIN);

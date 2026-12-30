@@ -132,7 +132,10 @@ function postedCopyOf(dir, { commentOnly, note, next, runUrl, fixes, who }) {
       const head = String(obj.summary ?? '').slice(0, Math.max(0, MAX_SUMMARY - tail.length - 2));
       out.summary = `${head}\n\n${tail}`;
     } else if (note === undefined && !who && obj.verdict === 'comment') return null;
-    if (!own) out.summary = withWho(String(out.summary ?? ''), who).slice(0, MAX_SUMMARY);
+    if (!own) {
+      const n = Array.isArray(obj.issues) ? obj.issues.length : 0;
+      out.summary = withWho(String(out.summary ?? '').trim() || (n ? `${n} finding${n === 1 ? '' : 's'}.` : 'No findings.'), who).slice(0, MAX_SUMMARY);
+    }
     const path = join(mkdtempSync(join(tmpdir(), 'pr-review-post-')), 'verdict.json');
     writeFileSync(path, JSON.stringify(out));
     return path;
