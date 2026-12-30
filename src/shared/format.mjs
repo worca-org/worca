@@ -46,7 +46,7 @@ function agoMin(ms, { round, dateAfter }, date) {
   const m = round === 'floor' ? Math.floor(ms / 60_000) : Math.round(ms / 60_000);
   if (m < 1) return 'just now';
   if (m < 60) return `${m} min ago`;
-  const h = round === 'floor' ? Math.floor(m / 60) : Math.round(m / 60);
+  const h = Math.round(m / 60);
   if (h < 48) return `${h} h ago`;
   const d = Math.round(h / 24);
   return d < dateAfter ? `${d} d ago` : date();
@@ -108,7 +108,10 @@ export function messageTime(t, { now = Date.now(), locale, timeZone } = {}) {
   if (!Number.isFinite(at) || !Number.isFinite(now)) return '';
   const ms = now - at;
   if (ms < 60_000) return 'just now';
-  const ago = () => relTime(at, { now, style: 'min', round: 'floor' });
+  const ago = () => {
+    const m = Math.floor(ms / 60_000);
+    return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`;
+  };
   if (ms < 6 * 3_600_000) return ago();
   const [then, today] = [at, now].map((x) => say(x, DAY, 'en-CA', timeZone).split('-').map(Number));
   const days = Math.round((Date.UTC(...today.map((v, i) => (i === 1 ? v - 1 : v))) - Date.UTC(...then.map((v, i) => (i === 1 ? v - 1 : v)))) / 86_400_000);

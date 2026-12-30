@@ -1,5 +1,5 @@
 .msg-line-band{pointer-events:none;user-select:none;}
-.msg-line-band::before{content:"";position:absolute;top:0;left:0;right:0;height:var(--msg-line-ground,80px);
+.msg-line-band::before{content:"";position:absolute;top:calc(-1 * var(--msg-line-reach,0px));left:0;right:0;height:calc(var(--msg-line-reach,0px) + var(--msg-line-ground,80px));
   background:linear-gradient(to bottom,var(--panel) calc(100% - 24px),color-mix(in srgb,var(--panel) 0%,transparent));transition:opacity .16s;}
 .msg-line-band:has(> .msg-line.is-away)::before{opacity:0;}
 .msg-line{pointer-events:auto;position:relative;max-width:78%;min-width:0;padding:10px 14px;border-radius:var(--r-card) var(--r-card) var(--r-sm) var(--r-card);
@@ -8,7 +8,8 @@
 .msg-line:is(:hover,:focus-within){color:var(--ink);}
 .msg-line-go{display:block;width:100%;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer;
   white-space:nowrap;overflow:hidden;}
-.msg-line:is(:hover,:focus-within) .msg-line-go{white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(6 * 1.6em);}
+.msg-line:is(:hover,:focus-within) .msg-line-go{white-space:pre-wrap;overflow-wrap:anywhere;}
+.msg-line:is(:hover,:focus-within) .msg-line-text{max-height:calc(6 * 1.6em);overflow:hidden;}
 .msg-line-go:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .msg-line-text{display:block;transition:opacity .16s;}
 .msg-line-text.is-away{opacity:0;}

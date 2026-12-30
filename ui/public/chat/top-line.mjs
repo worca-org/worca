@@ -49,7 +49,7 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
 
   function measureCut() {
     const open = line.matches(':hover, :focus-within');
-    text.classList.toggle('is-cut', open ? go.scrollHeight > go.clientHeight + 1 : text.scrollWidth > go.clientWidth + 1);
+    text.classList.toggle('is-cut', open ? text.scrollHeight > text.clientHeight + 1 : text.scrollWidth > go.clientWidth + 1);
   }
 
   function setContent(row) {
@@ -107,6 +107,13 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
     paintJump();
   }
 
+  const bandVars = {};
+  function setBand(name, px) {
+    if (bandVars[name] === px) return;
+    bandVars[name] = px;
+    band.style.setProperty(name, `${px}px`);
+  }
+
   function measure() {
     list = turns();
     const base = scroller.getBoundingClientRect().top - scroller.scrollTop;
@@ -120,6 +127,8 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
       if (!line.matches(':hover, :focus-within') && line.offsetHeight) slot = INSET + line.offsetHeight;
       measureCut();
     }
+    setBand('--msg-line-reach', parseFloat(win.getComputedStyle(scroller).paddingTop) || 0);
+    setBand('--msg-line-ground', slot + 24);
     measureCards();
   }
 

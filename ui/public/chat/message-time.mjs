@@ -32,8 +32,10 @@ export function mountMessageTime({ doc, win, scroller, column, page, now, rowFor
   let restTimer = null;
   let showTimer = null;
   let described = null;
+  let focusArmed = null;
 
   function clearTimers() {
+    focusArmed = null;
     if (restTimer != null) { win.clearTimeout(restTimer); restTimer = null; }
     if (showTimer != null) { win.clearTimeout(showTimer); showTimer = null; }
   }
@@ -126,20 +128,30 @@ export function mountMessageTime({ doc, win, scroller, column, page, now, rowFor
     const hit = readable(t);
     if (!hit || hit.surface !== t) return;
     hide();
+    focusArmed = t;
     restTimer = win.setTimeout(() => {
       restTimer = null;
+      focusArmed = null;
       if (dead || selecting() || blocked()) return;
       const box = t.getBoundingClientRect();
       showAt(box.left + box.width / 2, box.bottom - 16, hit);
     }, restMs);
   }
 
+  function onFocusOut(e) {
+    if (e.target === focusArmed || e.target === described) cancel();
+  }
+
+  function onLeave(e) {
+    if (e.pointerType !== 'touch') cancel();
+  }
+
   function onKey() { cancel(); }
 
   const listeners = [
-    [scroller, 'pointermove', onMove], [scroller, 'pointerleave', cancel], [scroller, 'scroll', cancel],
+    [scroller, 'pointermove', onMove], [scroller, 'pointerleave', onLeave], [scroller, 'scroll', cancel],
     [scroller, 'pointerdown', onDown], [doc, 'pointerup', onUp], [doc, 'pointercancel', onUp],
-    [doc, 'keydown', onKey, true], [column, 'focusin', onFocusIn], [column, 'focusout', cancel],
+    [doc, 'keydown', onKey, true], [scroller, 'focusin', onFocusIn], [scroller, 'focusout', onFocusOut],
   ];
   for (const [target, type, fn, capture] of listeners) target.addEventListener(type, fn, capture);
 
