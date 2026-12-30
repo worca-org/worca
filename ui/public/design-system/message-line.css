@@ -12,6 +12,7 @@
 .msg-line:is(:hover,:focus-within) .msg-line-text{max-height:calc(6 * 1.6em);overflow:hidden;}
 .msg-line-go:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .msg-line-text{display:block;transition:opacity .16s;}
+.msg-line-text::after{content:attr(data-line);display:block;height:0;overflow:hidden;visibility:hidden;white-space:nowrap;}
 .msg-line-text.is-away{opacity:0;}
 .msg-line-text.is-cut{-webkit-mask-image:linear-gradient(to right,var(--ink) calc(100% - 28px),transparent);mask-image:linear-gradient(to right,var(--ink) calc(100% - 28px),transparent);}
 .msg-line-text.is-cut:dir(rtl){-webkit-mask-image:linear-gradient(to left,var(--ink) calc(100% - 28px),transparent);mask-image:linear-gradient(to left,var(--ink) calc(100% - 28px),transparent);}

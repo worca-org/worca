@@ -55,6 +55,7 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
   function setContent(row) {
     const { text: words, copy } = lineText(row);
     text.textContent = words;
+    text.setAttribute('data-line', words);
     copyValue = copy;
     if (copy && !copyBtn) {
       copyBtn = copyButton(doc, { name: 'Copy message', cls: 'msg-copy' });

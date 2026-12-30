@@ -700,9 +700,11 @@ to tell when a message was sent, after the pointer rests on it for 2 s.
 ### Message line
 `.msg-line` is the sticky line on top of a chat: the person's message that the text at the top of the view answers. It takes
 the bubble's tokens (`--field`, `10px 14px`, 13px/1.6, at most 78% wide) in `--ink-2`, one line that fades at its end
-(`.is-cut`); on hover or focus it shows up to 6 lines in `--ink`. `.msg-line-band` carries a `--panel` ground with a 24px fade
-beneath it, so no answer text reads behind the line. The ground also covers the scroller's top padding above the band
-(`--msg-line-reach`), and its fade begins at the line's bottom (`--msg-line-ground`); both are set by the line's script. `.is-away` fades it out. A copy button, `.msg-copy`, sits in its corner.
+(`.is-cut`); on hover or focus it shows up to 6 lines in `--ink`, and the open box keeps the closed box's width, so it never
+gets narrower than closed (a hidden one-line copy of the text, `data-line`, sizes it). `.msg-line-band` carries a `--panel`
+ground with a 24px fade beneath it, so no answer text reads behind the line. The ground also covers the scroller's top
+padding above the band (`--msg-line-reach`), and its fade begins at the line's bottom (`--msg-line-ground`); both are set
+by the line's script. `.is-away` fades it out. A copy button, `.msg-copy`, sits in its corner.
 
 ### Menu
 One menu skin. The box is `.menu`: 4px padding, `--menu`, 1px `--line`, `--r-md` (8px), `--shadow-menu`, 13px. A row is
