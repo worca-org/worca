@@ -174,5 +174,9 @@ started (`ui.json` in the Worca home), so they usually need no flag. See `worca 
 Settings › General › Appearance picks **System** (follow the operating system), **Light** or **Dark**. It's one
 setting for every browser that opens this Worca.
 
+**Your name** (1 to 40 characters, saved on Tab or Enter, cleared by emptying it) is what the account corner, the Chat
+home title and the away screen's question headline call you. It never leaves this machine and is hidden when you sign in
+through Cloudflare Access or a sign-in proxy.
+
 The web UI relies on CSS `light-dark()`, and on `::backdrop` inheriting the dialog's colour scheme. It needs Chrome
 or Edge 123, Firefox 120 or Safari 17.5, or newer.

@@ -6,6 +6,8 @@ const clean = (v) => {
   return VALUE_RE.test(s) ? s : null;
 };
 
+export const cleanIdentityText = clean;
+
 export function resolveIdentity(req, env = process.env) {
   const verified = clean(req?.worcaUser?.email);
   if (verified) return { name: verified, source: 'access' };

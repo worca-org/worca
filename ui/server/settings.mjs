@@ -106,6 +106,7 @@ const SETTINGS_PATCH_ROWS = Object.freeze([
   patchRow('hideBuiltinModels', { assert: assertHideBuiltinModelsInput }),
   patchRow('hideBuiltinEngines', { assert: assertHideBuiltinEnginesInput }),
   patchRow('theme', { assert: assertThemeInput }),
+  patchRow('displayName', { field: true }),
   patchRow('screensaver', { assert: assertScreensaverInput }),
   patchRow('uiLevel', { assert: assertUiLevelInput }),
   patchRow('flags', { assert: (value) => { checkFlags(value); }, set: (value) => setFlags(value), field: true, emits: null }),

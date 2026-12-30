@@ -115,6 +115,7 @@ import {
 } from './guardrails-view.mjs';
 import { renderStatsBody, renderStatsView, statsQuery, groupsToCsv, statsRangeLabel, DEFAULT_FMT } from './stats-view.mjs';
 import { createCostReport } from './cost-report.mjs';
+import { setSavedName, setNameSource, shownName, nameApplies, onShownName } from './display-name.mjs';
 import { personInitials, describeAccount, paintAccountCorner, paintIdentityCard, renderSpendCard, paintAwayRow, paintAppearanceIcon } from './account-menu.mjs';
 import { usageModel, ringParts, paintUsageRings, paintUsageRow, renderUsageMenu } from './usage-view.mjs';
 import { createComposer, isReservedWorkflowId, isBuiltinWorkflow } from './graph/composer.mjs';
@@ -689,6 +690,8 @@ const el = {
   viewerClose: $('#viewer-close'),
 
   settingsRoot: $('#settingsRoot'),
+  displayNameRow: $('#displayNameRow'),
+  displayName: $('#displayName'),
   screensaverOn: $('#screensaverOn'),
   screensaverAfter: $('#screensaverAfter'),
   screensaverAfterRow: $('#screensaverAfterRow'),
@@ -1244,7 +1247,7 @@ const settingsPage = createSettingsView({
     paintExecEnvStatus: (...a) => paintExecEnvStatus(...a), setPreviewPortGate: (...a) => setPreviewPortGate(...a),
     setChatSummariesPref: (...a) => setChatSummariesPref(...a), setChatLinksPref: (...a) => setChatLinksPref(...a),
     confirmModal: (...a) => confirmModal(...a), refreshBudget: (...a) => refreshBudget(...a), repaintJobs: (...a) => repaintJobs(...a),
-    promptModal: (...a) => promptModal(...a), paintAwayMenuRow: (...a) => paintAwayMenuRow(...a), paintTheme: (...a) => paintTheme(...a),
+    promptModal: (...a) => promptModal(...a), paintAwayMenuRow: (...a) => paintAwayMenuRow(...a), paintTheme: (...a) => paintTheme(...a), paintDisplayName: (...a) => paintDisplayName(...a),
     paintScreensaver: (...a) => paintScreensaver(...a), syncRunEngine: (...a) => syncRunEngine(...a),
     refreshVersionStatus: (...a) => refreshVersionStatus(...a), paintKeepAwakeRow: (...a) => paintKeepAwakeRow(...a),
     paintExtensionInstall: (...a) => paintExtensionInstall(...a), paintExtensionPairings: (...a) => paintExtensionPairings(...a),
@@ -1267,7 +1270,7 @@ const infoTips = createInfoTips();
 const { hideInfoTip } = infoTips;
 
 const lookSettings = createLookSettings({ host: el });
-const { paintTheme, paintScreensaver } = lookSettings;
+const { paintTheme, paintScreensaver, paintDisplayName } = lookSettings;
 
 const modelsPage = createModelsView({
   host: el,
@@ -2112,7 +2115,10 @@ async function loadWhoami() {
     const name = attributedName(who && who.name);
     viewer.shared = !!(who && who.shared === true && name);
     viewer.name = viewer.shared ? name : null;
-    acctState.account = describeAccount(who);
+    acctState.who = who;
+    setNameSource(who && who.source);
+    acctState.account = describeAccount(who, shownName());
+    lookSettings.showNameRow(nameApplies());
     paintAccount();
     paintIdentityCard(document.getElementById('acct-id'), acctState.account);
     if (viewer.shared) repaintPeople();
@@ -2126,7 +2132,12 @@ function repaintPeople() {
   try { schedulesView.repaint(); } catch {}
 }
 
-const acctState = { account: describeAccount(null), away: null };
+const acctState = { account: describeAccount(null), who: null, away: null };
+onShownName(() => {
+  if (acctState.who) acctState.account = describeAccount(acctState.who, shownName());
+  lookSettings.showNameRow(nameApplies());
+  paintAccount();
+});
 const acctBtn = document.getElementById('side-acct');
 const acctMenu = document.getElementById('acct-menu');
 const acctFly = createFlyout({ trigger: acctBtn, menu: acctMenu, mode: 'up', focusChecked: false, onOpen: () => { void paintTeamNotice(); } });
@@ -5488,6 +5499,7 @@ awayScreensaver = createAwayScreensaver({
     const asking = live.filter((r) => r.pendingQuestion != null);
     const lingered = [...runs.values()].filter(isLingering);
     return {
+      name: shownName(),
       enabled: lookSettings.screensaverPref.enabled,
       idleMinutes: lookSettings.screensaverPref.idleMinutes,
       runs: {
@@ -5787,6 +5799,8 @@ Promise.resolve().then(() => fetch('/api/settings')).then((r) => safeJson(r)).th
   setPreviewPortGate(d);
   if (setWorcaBox(d && d.box)) paintRunExecEnv();
   paintScreensaver(d && d.screensaver);
+  setSavedName(d && d.displayName);
+  paintDisplayName(d && d.displayName);
 }).catch(() => { setChatLinksPref(true); });
 onFlagChange('commandSummaries', () => { chatPage.askPanel?.refreshCommandCards(); repaintJobs(); });
 document.addEventListener('click', (e) => {

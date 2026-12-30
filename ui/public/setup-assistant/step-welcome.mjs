@@ -38,6 +38,24 @@ export function paintWelcome(ctx) {
   const findings = welcomeFindings(S.detect);
 
   const panel = el('div', 'sg-found-panel');
+  if (S.yourName?.shown) {
+    const row = el('div', 'sg-found-row'); row.dataset.group = 'name';
+    const head = el('div', 'sg-found-head');
+    const title = el('h3', 'sg-tile-name', 'Your name'); title.id = 'sg-name-title';
+    const line = el('span', 'sg-tile-line', 'What Worca calls you'); line.id = 'sg-name-line';
+    const titleRow = el('div', 'sg-found-name-row'); titleRow.append(title);
+    head.append(titleRow, line);
+    const field = el('div', 'sg-name-field');
+    const input = doc.createElement('input');
+    input.className = 'input'; input.type = 'text'; input.autocomplete = 'off'; input.spellcheck = false;
+    input.value = S.yourName.value;
+    input.dataset.saField = 'yourName';
+    input.setAttribute('aria-labelledby', title.id); input.setAttribute('aria-describedby', line.id);
+    input.addEventListener('input', () => { S.yourName.value = input.value; S.yourName.touched = true; });
+    field.append(input);
+    row.append(head, field);
+    panel.append(row);
+  }
   for (const g of FOUND_GROUPS) {
     const items = findings.found.filter((f) => f.group === g.id);
     const team = g.id === 'tool' ? teamItem(ctx, el, btn) : null;

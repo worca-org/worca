@@ -184,6 +184,7 @@ each run. This is attribution, not permissions: everyone keeps the same rights.
   sidebar rows show an initials circle and "by …" ("by you" for your own runs); both run detail
   headers show a person chip with the full name. History gets a *Started by* filter. Scheduled
   runs keep the name of whoever scheduled them.
+- A name saved in Settings › Appearance is ignored while you are signed in, and comes back when sign-in is off.
 - People are shown only when each viewer signs in as themselves (Cloudflare Access or
   `WORCA_IDENTITY_HEADER`). A local install, or a self-hosted worca with only
   `WORCA_IDENTITY_NAME`, records the name but shows none of it: there is only one person.

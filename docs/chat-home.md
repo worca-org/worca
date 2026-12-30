@@ -1,6 +1,6 @@
 # Chat home
 
-The Chat home is the page Chat opens on: the heading ("What should worca do?", the verb slowly turning), the composer,
+The Chat home is the page Chat opens on: the heading ("What should worca do?", the verb slowly turning; with a saved name, "Mira, what should worca do?"), the composer,
 and below it one block of tabs and cards. The heading sits a little above the middle of the page (its top at about a
 fifth of the page's height), and the heading, the composer and the tabs stay where they are when you switch tabs. A
 card only arms the composer. Nothing is sent until you send.

@@ -57,6 +57,7 @@ const ROWS = {
   hideBuiltinModels: { good: true, bad: 'yes', frame: 'settings-changed' },
   hideBuiltinEngines: { good: { codex: true }, bad: { claude: true }, frame: 'settings-changed' },
   theme: { good: 'dark', bad: 'neon', frame: 'settings-changed' },
+  displayName: { good: 'Mira Example', bad: '<b>x</b>', frame: 'settings-changed' },
   screensaver: { good: { enabled: true }, bad: { idleMinutes: 7 }, frame: 'settings-changed' },
   uiLevel: { good: 'advanced', bad: 'guru', frame: 'settings-changed' },
   flags: { good: { smartRunNaming: null }, bad: { noSuchFlag: true }, frame: null, writeField: true },

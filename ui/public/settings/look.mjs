@@ -1,6 +1,7 @@
 import { jsonResult, refusalText } from '../http.mjs';
-import { notify } from '../feedback.mjs';
+import { notify, fieldError, clearFieldErrors } from '../feedback.mjs';
 import { failedTitle } from '../action-errors.mjs';
+import { setSavedName } from '../display-name.mjs';
 
 const THEME_MODES = ['system', 'light', 'dark'];
 function syncThemeColorMeta() {
@@ -80,7 +81,52 @@ export function createLookSettings({ host: el }) {
     paintScreensaver(data.screensaver);
   }
 
+  let confirmedName = '';
+  let pendingName = null;
+  let nameSeq = 0;
+  let nameTyped = false;
+  function paintDisplayName(value) {
+    confirmedName = typeof value === 'string' ? value : '';
+    const input = el.displayName;
+    if (input && !nameTyped && input.ownerDocument.activeElement !== input) input.value = confirmedName;
+  }
+  function showNameRow(on) {
+    if (el.displayNameRow) el.displayNameRow.hidden = !on;
+  }
+  async function commitName(fromBlur) {
+    const input = el.displayName;
+    if (!input) return;
+    if (!nameTyped) {
+      if (fromBlur) input.value = confirmedName;
+      return;
+    }
+    const value = input.value.trim();
+    if (value === confirmedName) { nameTyped = false; return; }
+    if (value === pendingName) { nameTyped = false; return; }
+    nameTyped = false;
+    const mine = ++nameSeq;
+    pendingName = value;
+    const { ok, status, data } = await jsonResult('POST', '/api/settings', { displayName: value });
+    if (mine !== nameSeq) return;
+    pendingName = null;
+    if (!ok) {
+      nameTyped = true;
+      fieldError(input, refusalText(status, data), { focus: !fromBlur });
+      return;
+    }
+    clearFieldErrors(el.displayNameRow);
+    setSavedName(data.displayName);
+    paintDisplayName(data.displayName);
+    if (input.ownerDocument.activeElement !== input) input.value = confirmedName;
+  }
+
   function wire() {
+    el.displayName?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); void commitName(false); }
+      else if (e.key === 'Escape') { nameTyped = false; el.displayName.value = confirmedName; clearFieldErrors(el.displayNameRow); }
+    });
+    el.displayName?.addEventListener('input', () => { nameTyped = true; });
+    el.displayName?.addEventListener('blur', () => { void commitName(true); });
     el.screensaverOn?.addEventListener('change', () => chooseScreensaver({ enabled: el.screensaverOn.checked }));
     el.screensaverAfter?.addEventListener('change', () => chooseScreensaver({ idleMinutes: Number(el.screensaverAfter.value) }));
     for (const id of ['theme-seg', 'acct-theme']) {
@@ -105,7 +151,7 @@ export function createLookSettings({ host: el }) {
   }
 
   return {
-    paintTheme, paintScreensaver, wire,
+    paintTheme, paintScreensaver, paintDisplayName, showNameRow, wire,
     get screensaverPref() { return screensaverPref; },
   };
 }

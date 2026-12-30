@@ -65,4 +65,5 @@ Turning **Away** off in the account menu ends it.
 ## The screensaver
 
 The screensaver is no longer part of Away mode. It is a setting in **Settings › General › Appearance**, off by
-default. Turn on **Screensaver** and pick **Start after** (5 to 30 idle minutes, 5 by default).
+default. Turn on **Screensaver** and pick **Start after** (5 to 30 idle minutes, 5 by default). With a saved name, the
+headline when a run or chat waits for you reads "Mira, we could use you for a moment."

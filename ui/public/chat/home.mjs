@@ -42,7 +42,7 @@ export function createChatHome({ doc, host, heroSlot = null, deps, timers = null
   const section = host.closest('section[data-view="chat"]');
   const st = { visiting: false, visit: 0 };
 
-  const hero = createHeroTitle({ doc, win, clock });
+  const hero = createHeroTitle({ doc, win, clock, name: (typeof deps.shownName === 'function' && deps.shownName()) || '' });
   const title = hero.el;
   host.insertBefore(title, heroSlot && heroSlot.parentNode === host ? heroSlot : host.firstChild);
 
@@ -136,6 +136,7 @@ export function createChatHome({ doc, host, heroSlot = null, deps, timers = null
     pushDesignFrame(f) { if (st.visiting) features.pushDesignFrame(f); },
     onHello() { if (st.visiting) features.loadDesigns(); },
     armFlip() { return !!page && page.dataset.view === 'home' && flip.arm(); },
+    setName(n) { hero.setName(n); },
     setDesignVerb(on) { hero.setVerb(on ? 'design' : null); },
     destroy() {
       if (mo) mo.disconnect();

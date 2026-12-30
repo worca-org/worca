@@ -19,6 +19,7 @@ const plural = (n, one, many) => (n === 1 ? one : many);
 export function pickScene(s = {}) {
   const n = (k) => (Number.isFinite(s[k]) && s[k] > 0 ? s[k] : 0);
   const running = n('running'), questions = n('questions'), paused = n('paused'), failed = n('failed'), done = n('done');
+  const name = typeof s.name === 'string' ? s.name.trim() : '';
   const replying = n('chatsReplying'), proposals = n('chatProposals'), unread = s.chatUnread ? 1 : 0;
   const items = [];
   if (running) items.push({ model: RUN_STATES.working, text: `${running} running` });
@@ -32,7 +33,7 @@ export function pickScene(s = {}) {
 
   if (questions || proposals) {
     const what = questions ? (s.askTitle ? `“${s.askTitle}” has a question` : 'a run has a question') : 'a chat has a proposal for you';
-    return { scene: 'ask', headline: 'We could use you for a moment.', bubble: `When you have a moment, ${what}`, items };
+    return { scene: 'ask', headline: name ? `${name}, we could use you for a moment.` : 'We could use you for a moment.', bubble: `When you have a moment, ${what}`, items };
   }
   if (failed) {
     const headline = failed === 1 ? 'One run would like a look, no rush.' : `${failed} runs would like a look, no rush.`;
@@ -218,7 +219,7 @@ export function createAwayScreensaver({ doc, win, getState, now = () => Date.now
       const on = shouldShow({ enabled: st.enabled, idleMinutes: st.idleMinutes, idleMs: now() - lastInput });
       if (!on) { hide(); return; }
       if (!root) show();
-      paint(pickScene({ ...(st.runs || {}), ...chats.counts(), chatUnread: !!st.chatUnread }));
+      paint(pickScene({ ...(st.runs || {}), ...chats.counts(), chatUnread: !!st.chatUnread, name: st.name || '' }));
     },
     onAskFrame(msg) { chats.onFrame(msg); },
     isShown() { return !!root; },
