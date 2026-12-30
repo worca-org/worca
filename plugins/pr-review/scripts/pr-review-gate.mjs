@@ -77,7 +77,7 @@ function readTask(inputs) {
   try { return readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
-const MEDIA = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'tif', 'tiff', 'avif', 'heic', 'heif',
+const MEDIA = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'tif', 'tiff', 'icns', 'avif', 'heic', 'heif',
   'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp3', 'wav', 'ogg', 'oga', 'flac', 'm4a', 'aac', 'opus',
   'mp4', 'm4v', 'webm', 'mov', 'avi', 'mkv', 'mpeg', 'mpg', 'pdf']);
 
