@@ -15,7 +15,7 @@
   "reviewers": {
     "security": {"always":true},
     "core": {"always":true},
-    "tests": {"always":true},
+    "tests": {"always":false},
     "design": {"paths":["ui/public/**","extension/**","src/core/index-html.mjs"]}
   },
   "questions": [

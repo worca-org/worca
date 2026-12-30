@@ -4,9 +4,10 @@ import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { scanCheckout, conflictOf, linksOut, linkIssues, requireConfined, requireWritesOutputs, DIFF_ARGS } from '../gate/scan-checkout.mjs';
 import { numberDiff, parseNameStatus } from '../gate/diff.mjs';
 import { EARLIER_LINE, readEarlierFile, applyRecheck, renderEarlierMd, parseLoc, unreadFrom } from '../gate/earlier.mjs';
-import { codeNow } from './pr-review-reply-gate.mjs';
+import { codeNow, linesAround } from './pr-review-reply-gate.mjs';
 import { changesChecks, forkEvidence, FORK_LINE, notFullyCheckedOf, readEvidence, triedOf } from '../gate/evidence.mjs';
 import { decideJoin } from '../gate/join.mjs';
+import { pointsWithoutTests } from '../assemble/tests-off.mjs';
 import { isCovered, renderEvidenceMd } from '../ci/evidence/format.mjs';
 
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
@@ -231,7 +232,14 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     u3 = parts.filter((_, i) => keep[i]).join('');
     sections = sections.filter((_, i) => keep[i]);
     renames = renames.filter((r) => recheck.only.has(r.to) || recheck.only.has(r.from));
+    let testPoints = [];
+    if (scan.reviewsTests === false) {
+      const adapted = pointsWithoutTests(recheck.earlier.points, { criteria, linesAt: (loc) => linesAround(ctx.cwd, loc)?.lines ?? [] });
+      recheck.earlier = { ...recheck.earlier, points: adapted.points };
+      testPoints = adapted.testPoints;
+    }
     applyRecheck(scan, { from: recheck.earlier.head, files: recheck.files, points: recheck.earlier.points, reviewers: scanned.wholeReviewers, whole: recheck.earlier.whole });
+    if (testPoints.length) scan.recheck.testPoints = testPoints;
   }
 
   const maxBytes = Number.isFinite(params.maxDiffBytes) && params.maxDiffBytes > 0 ? params.maxDiffBytes : 512000;

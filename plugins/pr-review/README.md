@@ -85,6 +85,7 @@ What it reads, runs and writes:
 | Recheck | `.worca/pr-review/gate.json`, `recheck.mode` | `light`, `full` | `light` |
 | Models | a copy of the workflow, or Models › Jobs in Worca (see [Models](#models)) | any Claude model | the role Deep thinking for every step |
 | Reviewers | `.worca/pr-review/gate.json`, `reviewers` (see [Project rules](#project-rules)) | which run always, which on file paths | security, core and tests always; design on UI files |
+| No review of tests | `gate.json`, `tests.ask` and `reviewers.tests` | `"tests": { "ask": false }` together with `"tests": { "always": false }` under `reviewers`: tests count for nothing, and core reads the CI and gate files | tests are reviewed |
 | Skipped files | `gate.json`, `skip` | `docsOnly`, `paths`, `maxChangedLines` | `true`, none, `5000` |
 | Signature, tone | `voice.json`, `signature`, `tone` | text up to 60; `warm` or `plain` | `Worca Reviewer`, `warm` |
 | Light line | `voice.json`, `humour` | `true`, `false` | `true` |

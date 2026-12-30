@@ -248,7 +248,8 @@ The criteria are three JSON files in `.worca/pr-review/` on the base branch:
 
 - `gate.json`: the skip rules, the size bands, the live-check paths, which reviewers run and when, the questions
   asked of certain changes, and `tests` (`{ "ask": true }` by default; `false` when the project asks for no new tests: the
-  gate drops its test questions and `notCovered`, and no review asks for a test).
+  gate drops its test questions and `notCovered`, and no review asks for a test). See also [Without tests as a
+  criterion](#without-tests-as-a-criterion).
 - `areas.json`: named areas with their paths, and the sensitive paths with the reason each one matters.
 - `tripwires.json`: patterns that flag a line in the diff, each with a lens, a severity, paths to skip and the rule it
   breaks.
@@ -262,12 +263,37 @@ not valid, the gate uses the plugin's default for that file and records a warnin
 A PR never changes its own criteria. The gate reads them from the base branch only, so a PR that edits
 `.worca/pr-review/` is judged by the old rules, and its edit applies from the next PR on.
 
+### Without tests as a criterion
+
+A project that does not want its tests reviewed at all sets two keys in `gate.json`: `tests.ask` to `false` and the
+tests reviewer off, without `paths`:
+
+```json
+"tests": { "ask": false },
+"reviewers": { "security": { "always": true }, "core": { "always": true }, "tests": { "always": false } }
+```
+
+The scan then says `reviewsTests: false`, and:
+
+- No point is raised about a test that is missing, weakened, skipped, deleted, red or poorly written, nor about a CI step
+  that only runs tests. Checks and questions with the lens `tests` are dropped, and so is an issue that still names it.
+- The comment has no "Tests and gates" area, and the score has no share for it: the weight goes to the other areas.
+- Checks and questions with the lens `gates` go to the core reviewer. CI and gate files are still reviewed, and in a recheck
+  core joins for them. A test file that reaches the real home folder, starts a real paid tool or reaches the network is
+  still raised, for what it does and not as a test: give such a check in `tripwires.json` the lens `gates`.
+- In a recheck an earlier point of the tests area is taken back, also when the points check gave no answer. A point on a CI or
+  gate file, or at a place that hits a `gates` check, is judged as usual and counts under core.
+
+With only one of the two keys nothing of this applies: `tests.ask` alone still reports an old test that is weakened, skipped or
+deleted without a reason.
+
 ### The rules of this repository
 
 This repository keeps its own `gate.json`, `areas.json` and `tripwires.json` in `.worca/pr-review/`. Each one replaces
 the plugin's default as a whole.
 
-`tests.ask` is `false`: this repository keeps its test suite small, so a review here never asks for a new test.
+Tests are no criterion here: `tests.ask` is `false` and the tests reviewer is off (see [Without tests as a
+criterion](#without-tests-as-a-criterion)).
 
 `skip.maxChangedLines` is `0`, so every pull request is reviewed and the cost limit per review bounds a large one:
 `PR_REVIEW_COST_LIMIT_USD` in the GitHub job, and the review rule's Cost cap per run in Worca
@@ -588,7 +614,8 @@ them. The gate decides this in code and writes each decision, with a reason, int
 - Security joins when a changed file is a sensitive path of `areas.json`, sits on the path of a security check of
   `tripwires.json`, or has a security hit or question.
 - Design joins when the full review's rule for design says so for those files.
-- Tests joins when a changed file is a test, CI or gate file, or sits in the criteria folder.
+- Tests joins when a changed file is a test, CI or gate file, or sits in the criteria folder. When the project does not
+  review tests, core joins for the CI and gate files and that folder instead.
 - Core joins when more than 200 lines or more than 8 files changed, or a changed file is in no area of `areas.json`.
 - In doubt, every reviewer that is needed joins: the diff was cut, left out or shown as binary, the scan holds more checks
   than it keeps, or a project criteria file was refused.

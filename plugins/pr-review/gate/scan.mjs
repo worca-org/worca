@@ -59,6 +59,14 @@ function tripwireHits(files, tripwires) {
   return hits;
 }
 
+export function testsOff(gate) {
+  const role = gate?.reviewers?.tests;
+  return gate?.tests?.ask === false && role?.always !== true && !role?.paths?.length;
+}
+
+export const isGateFile = (path, { gate, areas }) => areaOf(path, areas.areas) === 'ci'
+  || gate.questions.some((q) => q.lens === 'gates' && anyMatch(path, q.when));
+
 function reviewerNeed(role, paths) {
   if (role.always) return { needed: true, why: 'always reviewed' };
   const hit = paths.find((p) => anyMatch(p, role.paths));
@@ -110,15 +118,19 @@ export function scanDiff(files, criteria, map = null) {
     else codeAdded += f.added.length;
   }
 
-  const all = tripwireHits(files, tripwires.tripwires);
+  const noTests = testsOff(gate);
+  const reader = (lens) => (noTests && lens === 'gates' ? 'core' : lens);
+  const found = tripwireHits(files, noTests ? tripwires.tripwires.filter((t) => t.lens !== 'tests') : tripwires.tripwires);
+  const all = found.map((h) => ({ ...h, lens: reader(h.lens) }));
   const hits = all.slice(0, MAX_HITS);
 
   const asksNoTests = gate.tests?.ask === false;
   const questions = gate.questions
+    .filter((q) => !(noTests && q.lens === 'tests'))
     .filter((q) => !(asksNoTests && q.lens === 'tests' && (q.unless || []).some((g) => TEST_GLOB.test(g))))
     .map((q) => ({ q, on: paths.filter((p) => anyMatch(p, q.when)) }))
     .filter(({ q, on }) => on.length > 0 && !paths.some((p) => anyMatch(p, q.unless)))
-    .map(({ q, on }) => ({ id: q.id, lens: q.lens, text: q.text, paths: on }));
+    .map(({ q, on }) => ({ id: q.id, lens: reader(q.lens), text: q.text, paths: on }));
 
   const band = gate.size.bands.find((b) => b.max === undefined || codeAdded <= b.max).name;
 
@@ -135,6 +147,7 @@ export function scanDiff(files, criteria, map = null) {
 
   const reviewers = {};
   for (const role of ['security', 'core', 'tests', 'design']) reviewers[role] = reviewerNeed(gate.reviewers[role] || {}, paths);
+  if (noTests) reviewers.tests.why = 'this project does not review tests';
 
   const result = {
     files: files.size,
@@ -155,5 +168,9 @@ export function scanDiff(files, criteria, map = null) {
   }
   if (all.length > MAX_HITS) result.hitsCapped = true;
   if (asksNoTests) result.asksForTests = false;
+  if (noTests) {
+    result.reviewsTests = false;
+    result.gateSpots = [...paths.filter((p) => isGateFile(p, criteria)), ...found.filter((h) => h.lens === 'gates').map((h) => `${h.path}:${h.line}`)].slice(0, MAX_HITS * 2);
+  }
   return result;
 }

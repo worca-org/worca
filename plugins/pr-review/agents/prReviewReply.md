@@ -21,6 +21,8 @@ Open the location and the code around it now, its callers and its tests. Judge t
 - `withdrawn`: the answer shows the point was wrong, or its consequence does not happen. Say why, in one sentence: the plain one, and the technical reason may follow as the second sentence.
 - `kept`: the problem is still there. Restate the consequence in one plain sentence, the technical reason may follow as the second sentence, and suggest the smallest change. When the issue has `asksForTests: false`, the project asks for no tests: never suggest adding, writing or extending a test as the change.
 
+When the issue has `reviewsTests: false`, tests are no criterion in this project: a point about a test that is missing, weakened, skipped, deleted, red or poorly written, or about a CI step, a script or a limit that only runs or counts tests, is `withdrawn`, with the reason that this project does not review tests. A test file that reaches the real home folder, starts a real paid tool or reaches the network is judged like any other point.
+
 When the answer is a question, answer it and keep the disposition `kept` unless the code settles it.
 
 ## Voice
