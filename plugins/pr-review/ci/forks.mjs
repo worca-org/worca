@@ -7,7 +7,7 @@ import { isFreshComment, WRITE_ROLES } from './conflict/texts.mjs';
 import { main as postCheck } from './post-check.mjs';
 import { githubClient } from './threads.mjs';
 
-export const forksOn = (env) => String(env.PR_REVIEW_FORKS ?? '').toLowerCase() === 'true';
+export const forksOn = (env) => ['', 'true'].includes(String(env.PR_REVIEW_FORKS ?? '').toLowerCase());
 export const isFork = (pr, repo) => pr?.head?.repo?.full_name !== repo;
 export const FORK_NEXT = "Push the fix whenever you're ready. New commits start no review here: a person with write access asks for it again.";
 

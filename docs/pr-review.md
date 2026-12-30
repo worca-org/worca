@@ -687,19 +687,19 @@ push or a new base branch starts a recheck or a full review as [Rechecks after n
 
 A newer triggering event cancels the older review of the same pull request. An event that starts no review never does.
 
-A pull request from a fork is reviewed only when that is turned on and a person asks: see [Pull requests from forks](#pull-requests-from-forks).
+A pull request from a fork is reviewed only when a person asks: see [Pull requests from forks](#pull-requests-from-forks).
 
 **Public repositories.** GitHub starts a `pull_request_target` workflow in a public repository only when an Actions policy allows it. Add one under Settings, Actions, Policies: enforcement Active, workflow paths `.github/workflows/pr-review.yml` and `.github/workflows/pr-review-labels.yml`, allowed events `pull_request_target` and `workflow_run`. Do it before the files are on the default branch: without it both show a failed start on every pull request event, also while the variables below are empty.
 
 ### Pull requests from forks
 
-Off by default: the `PR review` check ends neutral and says why. Set the repository variable `PR_REVIEW_FORKS` to `true` and a pull request from a fork is reviewed when a person asks.
+**On by default.** A pull request from a fork is reviewed when a person asks. The repository variable `PR_REVIEW_FORKS` is the one setting: not set or `true` is on, `false` is off, and any other value counts as off (`setup-check.mjs` says so). When it is off, the `PR review` check ends neutral and says why. Before, the default was off: a project that wants to keep that sets `PR_REVIEW_FORKS` to `false` when it moves the pin and the workflow files.
 
 - **Who starts it.** Only a person with write access: the trigger label set by hand, or the comment `worca review`. The person who set the label is read from GitHub. For a label set by a bot, somebody with write access must have written `worca review` for it within the hour before. `PR_REVIEW_START=all` starts nothing here, and neither does a label from anybody else.
 - **Which commit.** The one that was the newest when the person asked, read from the list of pushes GitHub keeps for the branch. It is compared before the review starts and once more right before the model runs. When there is a newer one, the base branch was changed after the ask, or a fact cannot be read, no review starts and one comment says so. When new commits arrive or the base branch changes while the review runs, it is not posted, and one comment says that too. A new base branch after a posted review takes the ready label off and starts nothing; the `PR review` check stays as it was. The fork must be public, because its list of pushes is read with the workflow's own token.
 - **New commits** start nothing and cost nothing. The state label goes back to waiting, and a person asks again. There is no recheck; a new full review knows the open points of the one before.
 - **Nothing from a fork is run.** No job installs, builds or starts anything from it, so there are no browser checks. The commit is only read: it is fetched by its SHA and checked, with no credentials, submodules or LFS files. `actions/checkout` refuses a fork's commit in this event unless `allow-unsafe-pr-checkout` is set; the workflow sets it for this one checkout, in a job that runs no code of it. The files are then removed and only the git data stays, so no project file of the fork is loaded and a symbolic link is a plain text file for the run.
-- **What counts as fully checked.** The review always says that nothing was tried in the browser. When the change touches `liveCheck.paths` in `gate.json`, it is not fully checked: the title says so and shows no score unless a change is needed first, and the pull request does not become ready to merge by label. Any other change can be fully checked and become ready.
+- **Result.** The comment says "Not tried in the browser.". That is no gap: the title, the score, the check and the labels follow the same rules as for any other pull request, so it can become ready to merge.
 - **No answers to replies and no conflict fix.** `worca conflict` is refused.
 - The rules come from the base branch, and the cost limit and the monthly budget hold as for every review. State labels, tagging, approvals and `worca approve` work the same.
 
@@ -722,12 +722,12 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_COST_LIMIT_USD` | `5` | The most one review may cost. |
 | `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. A value that is not an amount stops the Budget job with "… is not a valid amount. No review was started." |
 | `PR_REVIEW_REPLIES` | not set | `false` turns off the answers to replies in review threads. Anything else, or not set, leaves them on. |
-| `PR_REVIEW_FORKS` | not set | `true` reviews a pull request from a fork when a person with write access asks (see [Pull requests from forks](#pull-requests-from-forks)). |
+| `PR_REVIEW_FORKS` | `true` | Whether pull requests from forks are reviewed, when a person with write access asks. `false` turns it off, and so does any other value (see [Pull requests from forks](#pull-requests-from-forks)). |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 | `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
-Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin, and move the pin when they are on the default branch. Until then, with an older plugin, everything works as before and the new [commands in a comment](#commands-in-a-comment) do nothing. Keep `PR_REVIEW_FIX_CONFLICTS` off until the pin is moved: with it on, `worca conflict` starts a short run that fixes nothing. Turn `PR_REVIEW_FORKS` on after the pin is moved too: an older plugin reviews no fork.
+Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin, and move the pin when they are on the default branch. Until then, with an older plugin, everything works as before and the new [commands in a comment](#commands-in-a-comment) do nothing. Keep `PR_REVIEW_FIX_CONFLICTS` off until the pin is moved: with it on, `worca conflict` starts a short run that fixes nothing. With an older plugin and `PR_REVIEW_FORKS` not set, no fork is reviewed.
 
 Repository secrets:
 
@@ -758,7 +758,7 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 
 | Situation | Check | Title |
 | --- | --- | --- |
-| Pull request from a fork | neutral | Not reviewed: pull requests from forks are not reviewed |
+| Pull request from a fork while `PR_REVIEW_FORKS` is off | neutral | Not reviewed: pull requests from forks are not reviewed |
 | The review of a fork did not start (see [Pull requests from forks](#pull-requests-from-forks)) | neutral | Not reviewed: the review did not start |
 | No outcome file, or null | neutral | Review not available |
 | Outcome invalid | failure | The review result did not validate |
@@ -1069,7 +1069,7 @@ Left out of the checks: the jobs of this workflow run, the check "PR review" and
 
 **The check "PR review state"** is on the head, written by the workflow's own token: the title is "Ready", "Reviewed, not ready to merge yet", "Reviewed, conflict to fix" or "Changes requested". The summary names the commit, the time (UTC), each condition that is missing in plain words, and each label that the repository does not have. It is `success` for ready and `neutral` otherwise, so it never blocks a merge.
 
-**Permissions.** The job "State label" in `pr-review.yml` has `contents: read`, `pull-requests: write`, `checks: write`, `statuses: read` and `actions: read`, and no secret. The workflow `pr-review-labels.yml` has `pull-requests: write` and `contents: read` (its job "State label again" the same permissions as "State label"), checks out only the plugin scripts at the pinned ref and never the pull request's code. Both run on GitHub only, and pull requests from forks and drafts get no label.
+**Permissions.** The job "State label" in `pr-review.yml` has `contents: read`, `pull-requests: write`, `checks: write`, `statuses: read` and `actions: read`, and no secret. The workflow `pr-review-labels.yml` has `pull-requests: write` and `contents: read` (its job "State label again" the same permissions as "State label"), checks out only the plugin scripts at the pinned ref and never the pull request's code. Both run on GitHub only, and drafts get no label, nor do pull requests from forks while `PR_REVIEW_FORKS` is off.
 
 **Limits.** A label that does not exist in the repository is never created: it is skipped and named in the check. Labels that are not state labels are never touched. A check of another workflow than `CI` that turns red after `ready` was set does not take it off at once. Do not give a state label the name of the review label.
 

@@ -1,6 +1,6 @@
 # Sets one state label on a pull request (waiting, changes, ready, done) as .worca/pr-review/labels.json on the base branch says.
 #
-# Why pull_request_target: the labels need a write token. A pull request from a fork gets a label only with PR_REVIEW_FORKS=true. No pull request code is
+# Why pull_request_target: the labels need a write token. A pull request from a fork gets none with PR_REVIEW_FORKS=false. No pull request code is
 # checked out, and the scripts come from the pinned plugin ref. Without the file nothing is labelled.
 #
 # Why workflow_run: an approval and a finished CI can change the label after the review. They only wake the job "State label
@@ -25,7 +25,7 @@ jobs:
       group: pr-review-labels-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: false
     timeout-minutes: 10
-    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && (github.event.pull_request.head.repo.full_name == github.repository || vars.PR_REVIEW_FORKS == 'true') && (github.event.action != 'labeled' || github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) && (github.event.action != 'edited' || github.event.changes.base.ref.from != '') }}
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && (github.event.pull_request.head.repo.full_name == github.repository || (vars.PR_REVIEW_FORKS == '' || vars.PR_REVIEW_FORKS == 'true')) && (github.event.action != 'labeled' || github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) && (github.event.action != 'edited' || github.event.changes.base.ref.from != '') }}
     permissions:
       contents: read
       pull-requests: write
@@ -68,7 +68,7 @@ jobs:
       group: pr-review-labels-again-${{ github.event.pull_request.head.repo.full_name || github.event.workflow_run.head_repository.full_name }}-${{ github.event.pull_request.head.ref || github.event.workflow_run.head_branch }}
       cancel-in-progress: false
     timeout-minutes: 10
-    if: ${{ !cancelled() && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.action == 'edited' && github.event.changes.base.ref.from != '' && (github.event.pull_request.head.repo.full_name == github.repository || vars.PR_REVIEW_FORKS == 'true')) || (github.event_name == 'workflow_run' && (github.event.workflow_run.head_repository.full_name == github.repository || vars.PR_REVIEW_FORKS == 'true') && (github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.conclusion == 'success')))) }}
+    if: ${{ !cancelled() && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.action == 'edited' && github.event.changes.base.ref.from != '' && (github.event.pull_request.head.repo.full_name == github.repository || (vars.PR_REVIEW_FORKS == '' || vars.PR_REVIEW_FORKS == 'true'))) || (github.event_name == 'workflow_run' && (github.event.workflow_run.head_repository.full_name == github.repository || (vars.PR_REVIEW_FORKS == '' || vars.PR_REVIEW_FORKS == 'true')) && (github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.conclusion == 'success')))) }}
     permissions:
       contents: read
       pull-requests: write
