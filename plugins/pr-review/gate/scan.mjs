@@ -170,7 +170,7 @@ export function scanDiff(files, criteria, map = null) {
   if (asksNoTests) result.asksForTests = false;
   if (noTests) {
     result.reviewsTests = false;
-    result.gateSpots = [...paths.filter((p) => isGateFile(p, criteria)), ...found.filter((h) => h.lens === 'gates').map((h) => `${h.path}:${h.line}`)].slice(0, MAX_HITS * 2);
+    result.gateSpots = [...paths.filter((p) => isGateFile(p, criteria)), ...found.filter((h) => h.lens === 'gates').map((h) => (areaOf(h.path, areas.areas) === 'tests' ? h.path : `${h.path}:${h.line}`))].slice(0, MAX_HITS * 2);
   }
   return result;
 }

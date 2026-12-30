@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { scanCheckout, conflictOf, linksOut, linkIssues, requireConfined, requireWritesOutputs, DIFF_ARGS } from '../gate/scan-checkout.mjs';
 import { numberDiff, parseNameStatus } from '../gate/diff.mjs';
 import { EARLIER_LINE, readEarlierFile, applyRecheck, renderEarlierMd, parseLoc, unreadFrom } from '../gate/earlier.mjs';
-import { codeNow, linesAround } from './pr-review-reply-gate.mjs';
+import { codeNow } from './pr-review-reply-gate.mjs';
 import { changesChecks, forkEvidence, FORK_LINE, notFullyCheckedOf, readEvidence, triedOf } from '../gate/evidence.mjs';
 import { decideJoin } from '../gate/join.mjs';
 import { pointsWithoutTests } from '../assemble/tests-off.mjs';
@@ -234,7 +234,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     renames = renames.filter((r) => recheck.only.has(r.to) || recheck.only.has(r.from));
     let testPoints = [];
     if (scan.reviewsTests === false) {
-      const adapted = pointsWithoutTests(recheck.earlier.points, { criteria, linesAt: (loc) => linesAround(ctx.cwd, loc)?.lines ?? [] });
+      const adapted = pointsWithoutTests(recheck.earlier.points, { criteria, codeAt: (loc) => codeNow(ctx.cwd, loc) });
       recheck.earlier = { ...recheck.earlier, points: adapted.points };
       testPoints = adapted.testPoints;
     }

@@ -279,10 +279,11 @@ The scan then says `reviewsTests: false`, and:
   that only runs tests. Checks and questions with the lens `tests` are dropped, and so is an issue that still names it.
 - The comment has no "Tests and gates" area, and the score has no share for it: the weight goes to the other areas.
 - Checks and questions with the lens `gates` go to the core reviewer. CI and gate files are still reviewed, and in a recheck
-  core joins for them. A test file that reaches the real home folder, starts a real paid tool or reaches the network is
+  core joins for CI and gate files, while `prReviewUpdate` reads every other such check. A test file that reaches the real home folder, starts a real paid tool or reaches the network is
   still raised, for what it does and not as a test: give such a check in `tripwires.json` the lens `gates`.
-- In a recheck an earlier point of the tests area is taken back, also when the points check gave no answer. A point on a CI or
-  gate file, or at a place that hits a `gates` check, is judged as usual and counts under core.
+- In a recheck `prReviewUpdate` takes an earlier point about tests back. When it gives no answer on a point of the tests area,
+  the point is taken back too, unless it is on a CI or gate file or on a line that hits a `gates` check. A point that stays
+  counts under core.
 
 With only one of the two keys nothing of this applies: `tests.ask` alone still reports an old test that is weakened, skipped or
 deleted without a reason.
@@ -605,7 +606,7 @@ fixed or taken back but raised again by another reviewer stays open, and a point
 skip rule for a change that is too large holds here, as in every full review. The comment comes from `recheck.md`.
 
 Who looks at what. One reviewer, `prReviewUpdate`, judges every earlier point against the whole new head (fixed, partly
-fixed, still open or taken back). It also reads the changes since the earlier review through the core and tests lens and
+fixed, still open or taken back). It also reads the changes since the earlier review through the core and tests lens (only core when the project does not review tests) and
 raises new issues in the same shape as the other reviewers. An answer that is not clear leaves the point as it was.
 
 The four specialists (security, core, tests, design) join only when the files changed since the earlier review call for

@@ -11,7 +11,6 @@
     {"paths":["src/core/db.mjs"],"why":"Schema ladder: forward-only, runs at boot on user data"},
     {"paths":["src/core/migrate-fs-to-db.mjs"],"why":"Data migration"},
     {"paths":["tools/record-upgrade-snapshot.mjs"],"why":"Upgrade fixture recorder"},
-    {"paths":["test/fixtures/upgrade-snapshot/**"],"why":"Upgrade fixture"},
     {"paths":["src/core/{orchestrator,run-harness,run-context,failure-policy,drain,limit-resume,stop-paused}.mjs"],"why":"The engine and the pause and resume state machine"},
     {"paths":["src/core/graph/**"],"why":"Graph semantics, including the gate re-fire rule"},
     {"paths":["src/shared/graph/**"],"why":"Graph vocabulary shared with the UI"},
