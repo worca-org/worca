@@ -808,7 +808,7 @@ is tagged comes from `.worca/pr-review/notify.json` on the base branch:
 | Who | When |
 |---|---|
 | The author | A critical or major point is open, there is a conflict with the base branch, a browser check failed, or a check named in `ready.checks` of `labels.json` failed on this commit and not on the base commit. |
-| Maintainers, `approval` | The author has nothing to do, a changed file is under `ready.approval.paths` of `labels.json`, and nobody with the approval role has approved this commit. Only maintainers whose approval counts are tagged. The sentence names up to three of the files. |
+| Maintainers, `approval` | Only the approval is missing for `ready` (see [State labels](#state-labels)); checks that still run do not matter. So a changed file is under `ready.approval.paths` of `labels.json`, and nobody with the approval role has approved this commit. Only maintainers whose approval counts are tagged. The sentence names up to three of the files. |
 | Maintainers, `bot-author` | The author would be tagged but is a bot. |
 | Maintainers, `held` | New commits came after the recheck limit, so the review is paused until somebody sets the label again. This is a comment of its own, because no review is posted. An author who can set the label is tagged instead, when `author` is `true`. |
 | Nobody | There is nothing to change, or only small ideas. |
@@ -816,6 +816,7 @@ is tagged comes from `.worca/pr-review/notify.json` on the base branch:
 - A review tags the author or the maintainers, never both. While the author has work, the maintainers are not tagged.
 - The author is never tagged as a maintainer, and nobody is tagged for an approval they already gave to this commit.
 - Maintainers are tagged once for a reason while it goes on, also over rechecks. They are tagged again when the reason ended, for example by an approval, and came back. The stored result remembers this; without it, the last review of the pull request does.
+- When more than the approval is missing, for example the score is too low, part of the change was not checked or another reviewer asked for changes, nobody is tagged for the approval. The review then says "This also needs an approval from a maintainer, …". The maintainers are tagged when it is their turn.
 - The heading follows: "⏳ 100/100 · Looks good, but needs an approval".
 - The checks are read when the review is posted. A check that ends later tags nobody. The state labels tag nobody.
 - The mentions are added by the Post job from the base branch's file and the author GitHub names. A pull request that changes `notify.json` is handled by the file on the base branch.

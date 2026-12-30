@@ -238,7 +238,7 @@ export function isLabelResult(v) {
     && (v.checked.failedNew === null || Number.isInteger(v.checked.failedNew) && v.checked.failedNew >= 0);
 }
 
-function latestReviews(reviews, { skipLogin } = {}) {
+export function latestReviews(reviews, { skipLogin } = {}) {
   const byLogin = new Map();
   const sorted = [...reviews].sort((a, b) => String(a.submitted_at).localeCompare(String(b.submitted_at)) || a.id - b.id);
   for (const r of sorted) {

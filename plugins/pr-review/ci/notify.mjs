@@ -3,7 +3,7 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { githubClient } from './threads.mjs';
-import { approvalPathsOf, approvalStateOf, canApprove, readConfig, readResultFiles, toolsOf } from './labels.mjs';
+import { approvalPathsOf, approvalStateOf, canApprove, latestReviews, missingConditions, readConfig, readResultFiles, toolsOf } from './labels.mjs';
 import { DEFAULT_CRITERIA_DIR } from './labels-config.mjs';
 import { MAX_NOTIFY_BYTES, NOBODY, isLogin, notifyPathOf, parseNotifyText } from './notify-config.mjs';
 import { readState } from './post-check.mjs';
@@ -43,14 +43,15 @@ export function planOf({ config, author, bot, work, state, conflictOnly, approva
   const active = [...(approval.missing ? ['approval'] : []), ...(bot && work.length ? ['bot-author'] : [])];
   const asked = active.filter((r) => before.includes(r) && !(r === 'approval' && approval.ended));
   const reason = work.length ? (bot ? 'bot-author' : null) : approval.missing ? 'approval' : null;
-  const tagged = reason && config.maintainersFor.includes(reason) && !asked.includes(reason)
+  const turn = reason === 'approval' ? approval.alone : true;
+  const tagged = reason && turn && config.maintainersFor.includes(reason) && !asked.includes(reason)
     ? config.maintainers.filter((m) => !same(m, author) && !has(approval.here, m) && (reason !== 'approval' || has(approval.able, m))) : [];
   if (tagged.length) asked.push(reason);
   const out = { sentence: '', lead: '', left: null, asked };
   if (reason === 'approval') {
     const more = approval.files.length - SHOWN_FILES;
     const files = andList([...approval.files.slice(0, SHOWN_FILES).map(quote), ...(more > 0 ? [`${more} more`] : [])]);
-    const start = tagged.length > 1 ? `${at(tagged)}, this needs an approval from one of you` : tagged.length ? `${at(tagged)}, this needs your approval` : 'This needs an approval from a maintainer';
+    const start = tagged.length > 1 ? `${at(tagged)}, this needs an approval from one of you` : tagged.length ? `${at(tagged)}, this needs your approval` : `${approval.others ? 'Another reviewer asked for changes. ' : ''}This ${turn ? '' : 'also '}needs an approval from a maintainer`;
     return { ...out, left: 'approval', sentence: `${start}, because it changes ${files}.` };
   }
   if (!work.length) return out;
@@ -85,30 +86,33 @@ async function readNotify({ api, repo, baseRef, warn }) {
   return NOBODY;
 }
 
-async function failedChecksOf({ api, repo, pr, names }) {
+async function namedChecks({ api, repo, sha, names }) {
   if (!names.length) return [];
-  const failed = async (sha) => {
-    const { items } = await api.checkRuns({ repo, sha });
-    return names.filter((n) => FAILED.includes(items.filter((r) => r.name === n).sort((a, b) => a.id - b.id).at(-1)?.conclusion));
-  };
-  const here = await failed(pr.head.sha);
-  if (!here.length) return [];
-  const there = await failed(pr.base.sha);
-  return here.filter((n) => !there.includes(n));
+  const { items } = await api.checkRuns({ repo, sha });
+  return names.map((n) => items.filter((r) => r.name === n).sort((a, b) => a.id - b.id).at(-1)).filter(Boolean);
 }
 
-async function approvalFacts({ api, repo, roleOf, approval, number, baseRef, head, reviews, last, config }) {
-  if (!approval) return { missing: false, files: [], here: [], able: [], ended: false };
+const failedIn = (checks) => checks.filter((r) => FAILED.includes(r.conclusion)).map((r) => r.name);
+
+async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last, config, own, result, checks }) {
+  const { approval } = ready;
+  if (!approval) return { missing: false, alone: false, others: false, files: [], here: [], able: [], ended: false };
   const paths = await approvalPathsOf({ api, repo, approval, ref: baseRef, dir: DEFAULT_CRITERIA_DIR });
   const files = await api.pullFiles({ repo, number });
   const s = await approvalStateOf({ roleOf, approval, files, paths, reviews, head });
   const missing = s.matching.length > 0 && s.approvers.length === 0;
+  const others = latestReviews(reviews, { skipLogin: own }).filter((r) => r.state === 'CHANGES_REQUESTED');
+  const gaps = missingConditions({ ready }, {
+    score: typeof result.verdict.score === 'number' ? result.verdict.score : null, checked: result.checked, otherChangesRequested: others, mergeable: true,
+    runs: { items: checks, over: false }, statuses: { items: [], over: false }, suites: { items: [], over: false }, files, reviewsOver: false, approvers: s.approvers, sensitive: s.matching,
+  });
+  const alone = gaps.every((g) => g.key === 'approval' || g.waitable);
   const able = [];
   if (missing) for (const m of config.maintainers) if (await canApprove({ approval, roleOf, login: m })) able.push(m);
   const since = missing ? reviews.filter((r) => r.state === 'APPROVED' && last && String(r.submitted_at) > String(last.submitted_at)) : [];
   let ended = false;
   for (const r of since) if (!ended && await canApprove({ approval, roleOf, login: r.user.login })) ended = true;
-  return { missing, files: [...new Set(s.matching)], here: reviews.filter((r) => r.state === 'APPROVED' && r.commit_id === head).map((r) => r.user.login), able, ended };
+  return { missing, alone, others: others.length > 0, files: [...new Set(s.matching)], here: reviews.filter((r) => r.state === 'APPROVED' && r.commit_id === head).map((r) => r.user.login), able, ended };
 }
 
 async function reviewMode({ values, env, fetch, warn, say }) {
@@ -125,14 +129,17 @@ async function reviewMode({ values, env, fetch, warn, say }) {
   const last = lastOwnReview(reviews, env.PR_REVIEW_LOGIN);
   const state = readState(values.result);
   const open = result.points.length ? result.points.filter((p) => ['new', 'open', 'partly'].includes(p.status)) : result.verdict.issues ?? [];
-  const severe = open.filter((p) => SEVERE.includes(p?.severity)).length;
+  const severe = open.filter((p) => SEVERE.includes(p?.severity)).length || (state === 'held' ? 1 : 0);
   const failedBrowser = state === 'failed' || (result.checked.failedNew ?? 0) > 0;
-  const failedChecks = await failedChecksOf({ api, repo, pr, names: ready.checks ?? [] });
+  const checks = await namedChecks({ api, repo, sha: head, names: ready.checks ?? [] });
+  const failedHere = failedIn(checks);
+  const failedThere = failedHere.length ? failedIn(await namedChecks({ api, repo, sha: pr.base.sha, names: failedHere })) : [];
+  const failedChecks = failedHere.filter((n) => !failedThere.includes(n));
   const conflict = pr.mergeable === false || state === 'conflict';
   const plan = planOf({
     config, author: pr.user?.login ?? '', bot: isBotUser(pr.user), state,
     work: workOf({ severe, failedBrowser, failedChecks, conflict, base: baseRef, bot: isBotUser(pr.user) }), conflictOnly: conflict && !severe && !failedBrowser && !failedChecks.length,
-    approval: await approvalFacts({ api, repo, roleOf, approval: ready.approval, number, baseRef, head, reviews, last, config }),
+    approval: await approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last, config, own: env.PR_REVIEW_LOGIN, result, checks }),
     before: askedBefore(values.asked, last),
   });
   writeFileSync(values.out, JSON.stringify(plan));
