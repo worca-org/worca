@@ -9,6 +9,7 @@ export const DEFAULT_ALLOW = Object.freeze([
   'api.anthropic.com',
   'github.com', '.github.com', '.githubusercontent.com',
   'registry.npmjs.org',
+  'docs.worca.dev',
 ]);
 
 export function normalizeHost(host) {

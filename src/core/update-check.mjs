@@ -206,3 +206,50 @@ export function createVersionLister({ fetchList, now = Date.now, intervalMs = CH
   }
   return { get, peek: () => cache?.list ?? null, clear() { cache = null; failedAt = 0; } };
 }
+
+export const CHANGELOG_FEED_URL = `${CHANGELOG_URL}index.json`;
+export const CHANGELOG_RETRY_MS = 5 * 60_000;
+const FEED_MAX_RELEASES = 200;
+const FEED_MAX_SECTIONS = 30;
+const capped = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+export function parseChangelogFeed(doc) {
+  if (!doc || typeof doc !== 'object' || !Array.isArray(doc.releases)) throw new Error('changelog feed is malformed');
+  const rows = [];
+  for (const r of doc.releases) {
+    const p = r && typeof r === 'object' ? parseVersion(r.version) : null;
+    if (!p) continue;
+    const version = formatVersion(p);
+    const sections = (Array.isArray(r.sections) ? r.sections : [])
+      .filter((s) => s && typeof s === 'object' && typeof s.title === 'string' && s.title)
+      .slice(0, FEED_MAX_SECTIONS)
+      .map((s) => ({ kicker: capped(s.kicker, 40), title: capped(s.title, 200) }));
+    rows.push({ p, version,
+      date: typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : '',
+      sub: capped(r.sub, 400),
+      url: typeof r.url === 'string' && r.url.length <= 200 && r.url.startsWith(CHANGELOG_URL) ? r.url : `${CHANGELOG_URL}${version}/`,
+      sections });
+  }
+  rows.sort((a, b) => compareVersions(b.p, a.p));
+  return rows.slice(0, FEED_MAX_RELEASES).map(({ p, ...r }) => r);
+}
+
+export async function fetchChangelogFeed({ fetchImpl = globalThis.fetch, timeoutMs = FETCH_TIMEOUT_MS, url = CHANGELOG_FEED_URL } = {}) {
+  const res = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`changelog feed answered ${res.status}`);
+  return parseChangelogFeed(await res.json().catch(() => null));
+}
+
+export function changesBetween(releases, current, target) {
+  const c = parseVersion(current); const t = parseVersion(target);
+  const out = { state: 'unavailable', from: c ? formatVersion(c) : null, to: t ? formatVersion(t) : null, rollback: false, prerelease: !!t?.pre.length, targetListed: false, releases: [] };
+  if (!c || !t) return out;
+  if (compareVersions(t, c) <= 0) return { ...out, state: 'none', rollback: true };
+  if (!Array.isArray(releases)) return out;
+  const list = releases.filter((r) => {
+    const p = parseVersion(r.version);
+    if (!p || compareVersions(p, c) <= 0 || compareVersions(p, t) > 0) return false;
+    return !p.pre.length || compareVersions(p, t) === 0;
+  });
+  return { ...out, state: list.length ? 'ok' : 'none', targetListed: list.some((r) => r.version === out.to), releases: list };
+}

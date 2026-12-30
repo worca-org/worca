@@ -15,7 +15,8 @@ import { preflightNode } from '../src/core/preflight-node.mjs';
 import { preflightDeps } from '../src/core/preflight-deps.mjs';
 import { runFolderHosting } from '../src/core/preflight-host.mjs';
 import {
-  createUpdateChecker, fetchNpmLatest, isSourceBuild, parseVersion, createVersionLister, fetchNpmVersions, fakeVersionList, canonicalVersion,
+  createUpdateChecker, fetchChangelogFeed, fetchNpmLatest, isSourceBuild, parseVersion, createVersionLister, fetchNpmVersions, fakeVersionList,
+  canonicalVersion, changesBetween, CHANGELOG_RETRY_MS,
 } from '../src/core/update-check.mjs';
 import { UPDATE_EXIT_CODE, supervisorMatches, readUpdateRecord, writeUpdateRecord } from '../src/core/ui-update.mjs';
 import { isSharedInstall, updateEligibility, probeNpmGlobal, UPDATE_MESSAGES } from '../src/core/update-eligibility.mjs';
@@ -316,6 +317,24 @@ function defaultVersionsFetcher() {
   return fetchNpmVersions();
 }
 const versionLister = createVersionLister({ fetchList: () => (versionsFetcherOverride || defaultVersionsFetcher)() });
+let changelogFetcherOverride = null;
+function defaultChangelogFetcher() {
+  if (serverMockMode() || process.env.NODE_TEST_CONTEXT) return Promise.reject(new Error('changelog feed is off under mock / tests'));
+  return fetchChangelogFeed();
+}
+const changelogFeed = createVersionLister({ fetchList: () => (changelogFetcherOverride || defaultChangelogFetcher)(), failedRetryMs: CHANGELOG_RETRY_MS });
+let changelogForcedAt = 0;
+async function changelogChanges(target) {
+  const on = updateCheckEnabled() && !(!changelogFetcherOverride && (serverMockMode() || process.env.NODE_TEST_CONTEXT));
+  const feed = on ? await changelogFeed.get() : changelogFeed.peek();
+  let changes = changesBetween(feed, PKG_VERSION, target);
+  if (!on) return !feed && !changes.rollback ? { ...changes, state: 'off' } : changes;
+  if (changes.state !== 'unavailable' && !changes.rollback && !changes.targetListed && !changes.prerelease && Date.now() - changelogForcedAt > CHANGELOG_RETRY_MS) {
+    changelogForcedAt = Date.now();
+    changes = changesBetween(await changelogFeed.get({ force: true }), PKG_VERSION, target);
+  }
+  return changes;
+}
 
 let npmProbeOverride = null; let npmProbePromise = null; let updateDeploymentOverride = null; let updateMockOverride = null;
 function npmProbe() {
@@ -345,7 +364,7 @@ const updatePort = () => Number(server.address?.()?.port) || PORT;
 provide(ctx, {
   PROJECT_ROOT, AGENTS_DIR, SKILLS_DIR, PKG_VERSION, APP_REPO_URL, APP_INFO, updateChecker, PORT, HOST, REMOTE_MODE, DEPLOYMENT,
   isTrustedPeer, hostGuard, dropUntrustedIdentityHeader, get designChatActions() { return designChatActions; }, appendDesignCardRow, soundCards,
-  KEEP_AWAKE_EVENTS, syncKeepAwake, extensionPairing, requestIdentity, liveRunIds, EVENT_NAMES, FINISHED_RUN_CAP, app, server, versionLister,
+  KEEP_AWAKE_EVENTS, syncKeepAwake, extensionPairing, requestIdentity, liveRunIds, EVENT_NAMES, FINISHED_RUN_CAP, app, server, versionLister, changelogChanges,
   RUNNING_VERSION, currentUpdateEligibility, updatePort, updateDeployment,
   get updateRequested() { return updateRequested; }, set updateRequested(v) { updateRequested = v; },
 });
@@ -1451,6 +1470,7 @@ export const _testing = {
   resetSetup: () => { setupDepsOverride = {}; setupProbesOverride = null; setupRunning = null; SETUP_JOBS.clear(); },
   setUpdateFetcher: (fn) => { updateFetcherOverride = typeof fn === 'function' ? fn : null; updateChecker.clear(); },
   setSourceBuild: (v) => { sourceBuildOverride = typeof v === 'boolean' ? v : null; updateChecker.clear(); },
+  setChangelogFetcher: (fn) => { changelogFetcherOverride = typeof fn === 'function' ? fn : null; changelogFeed.clear(); changelogForcedAt = 0; },
   setVersionsFetcher: (fn) => { versionsFetcherOverride = typeof fn === 'function' ? fn : null; versionLister.clear(); },
   setNpmProbe: (fn) => { npmProbeOverride = typeof fn === 'function' ? fn : null; },
   setUpdateDeployment: (d) => { updateDeploymentOverride = d || null; },
