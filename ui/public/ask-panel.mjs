@@ -383,7 +383,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     convo.appendChild(buildDropTarget(convo));
     page.appendChild(convo);
 
-    el.widgets = make('aside', 'chat-widgets');
+    el.widgets = make('aside', 'chat-widgets scroll-fade');
     el.widgets.id = 'chat-widgets';
     el.widgets.setAttribute('data-chat-widgets', '');
     el.widgets.setAttribute('aria-label', 'Widgets');

@@ -389,6 +389,15 @@ export const COMPONENTS = Object.freeze([
     examples: [{ name: 'card alert', html: '<div class="card-alert err" role="alert"><span class="ca-ic"></span><div class="ca-body"><strong class="ca-title">Could not save</strong><div class="ca-detail">The name is taken.</div></div></div>' }],
     builder: { file: 'feedback.mjs', export: 'cardAlert' },
   },
+  {
+    id: 'scroll-fade', name: 'Scroll fade', kind: 'surface',
+    purpose: 'The ends of a side bar\'s list fade out while more of it lies past them.',
+    css: ['design-system/scroll-fade.css'], base: ['scroll-fade'], elements: [],
+    variants: [], sizes: [], shapes: [], tones: [], states: [], parts: [], guests: [], hooks: [],
+    example: null,
+    examples: [{ name: 'a short list', html: '<div class="scroll-fade" tabindex="0" role="group" aria-label="Rows" style="width:320px;max-height:160px;overflow-y:auto"><div class="drows"><div class="drow"><div class="drow-label">Row 1</div></div><div class="drow"><div class="drow-label">Row 2</div></div><div class="drow"><div class="drow-label">Row 3</div></div><div class="drow"><div class="drow-label">Row 4</div></div><div class="drow"><div class="drow-label">Row 5</div></div><div class="drow"><div class="drow-label">Row 6</div></div><div class="drow"><div class="drow-label">Row 7</div></div><div class="drow"><div class="drow-label">Row 8</div></div></div></div>' }],
+    builder: null,
+  },
 ]);
 
 export const PATTERNS = Object.freeze([
