@@ -107,7 +107,7 @@ export async function fixPushed({ api, repo, runId }) {
   return items.some((j) => j?.name === 'Push' && j.conclusion === 'success');
 }
 
-export async function findState({ api, repo, number, nowMs }) {
+export async function findState({ api, repo, number, nowMs, headRepoId }) {
   const name = `${STATE_PREFIX}${number}`;
   let foreign = 0;
   for (let page = 1; page <= STATE_PAGES; page++) {
@@ -120,6 +120,7 @@ export async function findState({ api, repo, number, nowMs }) {
     }
     if (!json || !Array.isArray(json.artifacts)) throw new BudgetReadError('the answer to listing artifacts had no artifacts', { kind: 'listing artifacts' });
     const candidates = json.artifacts
+      .filter((a) => headRepoId == null || a?.workflow_run?.head_repository_id == null || a.workflow_run.head_repository_id === headRepoId)
       .filter((a) => a && a.name === name && a.expired === false && nowMs - Date.parse(a.created_at) <= STATE_RETENTION_DAYS * DAY_MS)
       .sort((a, b) => (Date.parse(b.created_at) - Date.parse(a.created_at)) || (b.id - a.id));
     for (const artifact of candidates) {
@@ -156,7 +157,7 @@ export async function findState({ api, repo, number, nowMs }) {
     }
     if (json.artifacts.length < 100) return null;
   }
-  return null;
+  throw new StateSearchError(`the stored state was not found among the newest ${STATE_PAGES * 100} artifacts named ${name}`);
 }
 
 async function eventSince({ api, repo, number, sinceMs, match, over, pages = 5 }) {
@@ -355,7 +356,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
     const rerun = /^[1-9][0-9]*$/.test(attempt) && Number(attempt) > 1;
     const push = pre.pass && start.kind === 'push';
     if (pre.pass) {
-      try { state = await findState({ api, repo, number: start.number, nowMs: now() }); } catch (e) {
+      try { state = await findState({ api, repo, number: start.number, nowMs: now(), headRepoId: pr.head?.repo?.id }); } catch (e) {
         if (!(e instanceof StateSearchError) || push) throw e;
         say(`::warning::PR review: ${e.message}; this review starts without the earlier points`);
       }

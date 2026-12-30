@@ -20,7 +20,7 @@ const TEXTS = {
   who: ({ label }) => `I can't start a review: on a pull request from a fork, only a person with write access can ask for one, with the label \`${label}\` or the comment \`worca review\`.`,
   moved: () => 'I did not start the review, because the newest commit or the base branch is not the one it was asked for: please look at the change and ask again.',
   unread: () => "I did not start the review, because I can't tell who asked for it or for which commit: please ask again.",
-  newer: () => 'The review is finished but not posted, because new commits arrived while it ran: please look at them and ask again.',
+  newer: () => 'The review is finished but not posted, because new commits arrived or the base branch changed while it ran: please look at the change and ask again.',
 };
 
 const lower = (v) => String(v ?? '').toLowerCase();
@@ -67,7 +67,7 @@ export async function main(argv, { env = process.env, fetch = globalThis.fetch, 
   }
   const repo = env.GITHUB_REPOSITORY;
   const text = TEXTS[reason]({ label: env.PR_REVIEW_LABEL || 'worca-review' });
-  const code = reason === 'newer' ? 0 : await check(['--neutral', 'true', '--repo', repo, '--head', head, '--login', env.PR_REVIEW_LOGIN ?? '', '--title', TITLE, '--summary', text]);
+  const code = await check(['--neutral', 'true', '--repo', repo, '--head', head, '--login', env.PR_REVIEW_LOGIN ?? '', '--title', reason === 'newer' ? 'Superseded: the pull request has moved on' : TITLE, '--summary', text]);
   // Why: a bot can set the label again and again from text a stranger writes, so only a person gets a comment.
   if (reason === 'bot') return code;
   try {

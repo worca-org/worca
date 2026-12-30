@@ -266,7 +266,7 @@ jobs:
       pull-requests: read
     outputs:
       result-id: ${{ steps.result.outputs.artifact-id }}
-      stop: ${{ steps.fresh.outputs.stop }}
+      stop: ${{ steps.fresh.outputs.stop || steps.after.outputs.stop }}
     env:
       PR_URL: ${{ needs.decide.outputs.url }}
       HEAD_SHA: ${{ needs.decide.outputs.head }}
@@ -432,6 +432,16 @@ jobs:
             "$PR_REVIEW_IMAGE" sh -c '
               node /plugin/ci/export-verdict.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --exit "$(cat /work/run.exit)" --out /work/result
             '
+
+      - name: Did the pull request stay the same?
+        id: after
+        if: needs.decide.outputs.fork == 'true' && steps.fresh.outputs.stop == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.decide.outputs.number }}
+        run: |
+          newest="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.head.sha + " " + .base.ref')" || newest=""
+          if [ -n "$newest" ] && [ "$newest" != "$HEAD_SHA $BASE_REF" ]; then echo "stop=newer" >> "$GITHUB_OUTPUT"; fi
 
       - name: Upload the result
         id: result
