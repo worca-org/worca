@@ -1,0 +1,186 @@
+// Usage: node notify.mjs review --result DIR --number N --head SHA --base-ref REF --asked LIST --out FILE | pause --number N --head SHA --base-ref REF --text TEXT, with GH_TOKEN, GITHUB_REPOSITORY and PR_REVIEW_LOGIN in the environment (pause: POST_TOKEN too). Exit: 0, also when GitHub or the setting cannot be read (nobody is tagged then); 2 a bad argument.
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
+import { githubClient } from './threads.mjs';
+import { approvalPathsOf, approvalStateOf, canApprove, readConfig, readResultFiles, toolsOf } from './labels.mjs';
+import { DEFAULT_CRITERIA_DIR } from './labels-config.mjs';
+import { MAX_NOTIFY_BYTES, NOBODY, isLogin, notifyPathOf, parseNotifyText } from './notify-config.mjs';
+import { readState } from './post-check.mjs';
+import { quote } from '../assemble/voice.mjs';
+
+export const askedMark = (asked) => `<!-- worca:asked ${asked.join(' ')} -->`;
+
+const SHA = /^[0-9a-f]{40}$/;
+const BASE_REF = /^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$/;
+const NUMBER = /^[1-9][0-9]{0,9}$/;
+const MARKER = '<!-- worca:automation -->';
+const STAMP = /^<!-- worca:review head=[0-9a-f]{7,40}(?: key=[A-Za-z0-9._:-]{1,80})? -->$/;
+const ASKED = /^<!-- worca:asked ([a-z -]{1,60}) -->$/;
+const SEVERE = ['critical', 'major'];
+const FAILED = ['failure', 'timed_out'];
+const CAN_LABEL = ['admin', 'maintain', 'write', 'triage'];
+const SHOWN_FILES = 3;
+
+const lower = (v) => String(v ?? '').toLowerCase();
+const same = (a, b) => lower(a) === lower(b);
+const one = (v) => String(v ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300);
+const andList = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] ?? '');
+const at = (logins) => logins.map((l) => `@${l}`).join(' ');
+const capital = (s) => `${s[0].toUpperCase()}${s.slice(1)}`;
+const isBotUser = (u) => u?.type === 'Bot' || lower(u?.login).endsWith('[bot]');
+
+export function workOf({ severe = 0, failedBrowser = false, failedChecks = [], conflict = false, base, bot = false }) {
+  const work = [];
+  if (severe) work.push(severe === 1 ? 'make the change that is needed before the merge' : `make the ${severe} changes that are needed before the merge`);
+  if (failedBrowser) work.push('look at the browser check that failed');
+  if (failedChecks.length) work.push(`look at the failed check${failedChecks.length > 1 ? 's' : ''} ${andList(failedChecks.slice(0, SHOWN_FILES).map(quote))}`);
+  if (conflict) work.push(`merge ${quote(base)} into ${bot ? 'its' : 'your'} branch, fix the conflict and push`);
+  return work;
+}
+
+export function planOf({ config, author, bot, work, state, conflictOnly, approval, before = [] }) {
+  const active = [...(approval.missing ? ['approval'] : []), ...(bot && work.length ? ['bot-author'] : [])];
+  const asked = active.filter((r) => before.includes(r) && !(r === 'approval' && approval.ended));
+  const reason = work.length ? (bot ? 'bot-author' : null) : approval.missing ? 'approval' : null;
+  const tagged = reason && config.maintainersFor.includes(reason) && !asked.includes(reason)
+    ? config.maintainers.filter((m) => !same(m, author) && !has(approval.here, m) && (reason !== 'approval' || has(approval.able, m))) : [];
+  if (tagged.length) asked.push(reason);
+  const out = { sentence: '', lead: '', left: null, asked };
+  if (reason === 'approval') {
+    const more = approval.files.length - SHOWN_FILES;
+    const files = andList([...approval.files.slice(0, SHOWN_FILES).map(quote), ...(more > 0 ? [`${more} more`] : [])]);
+    const start = tagged.length > 1 ? `${at(tagged)}, this needs an approval from one of you` : tagged.length ? `${at(tagged)}, this needs your approval` : 'This needs an approval from a maintainer';
+    return { ...out, left: 'approval', sentence: `${start}, because it changes ${files}.` };
+  }
+  if (!work.length) return out;
+  const todo = andList(work);
+  if (bot) {
+    const start = tagged.length ? `${at(tagged)}, the author of this pull request is a bot, so ${tagged.length > 1 ? 'one of you' : 'you'}` : 'The author of this pull request is a bot, so a maintainer';
+    return { ...out, left: 'work', sentence: `${start} ${tagged.length === 1 ? 'have' : 'has'} to take over: please ${todo}.` };
+  }
+  const tag = config.author && isLogin(author);
+  if (!tag && state !== 'ready') return out;
+  return { ...out, left: 'work', sentence: tag ? `@${author}, please ${todo}.` : `${capital(`please ${todo}`)}.`, lead: tag && conflictOnly ? `@${author}, ` : '' };
+}
+
+const has = (list, v) => list.some((x) => same(x, v));
+
+export function lastOwnReview(reviews, login) {
+  return reviews.filter((r) => isBotUser(r.user) && same(r.user.login, login) && STAMP.test(r.body.split('\n', 3)[1]?.trim() ?? ''))
+    .sort((a, b) => String(a.submitted_at).localeCompare(String(b.submitted_at)) || a.id - b.id).at(-1) ?? null;
+}
+
+export function askedBefore(stored, last) {
+  if (stored) return stored === 'none' ? [] : stored.split(',');
+  return ASKED.exec(last?.body.split('\n', 4)[2]?.trim() ?? '')?.[1].split(' ') ?? [];
+}
+
+async function readNotify({ api, repo, baseRef, warn }) {
+  const file = await api.fileAt({ repo, path: notifyPathOf(DEFAULT_CRITERIA_DIR), ref: baseRef });
+  if (!file) return NOBODY;
+  const parsed = file.size > MAX_NOTIFY_BYTES ? { ok: false, error: 'notify.json: larger than 16 KiB' } : parseNotifyText(file.text);
+  if (parsed.ok) return parsed.value;
+  warn(`${parsed.error}; nobody is tagged`);
+  return NOBODY;
+}
+
+async function failedChecksOf({ api, repo, pr, names }) {
+  if (!names.length) return [];
+  const failed = async (sha) => {
+    const { items } = await api.checkRuns({ repo, sha });
+    return names.filter((n) => FAILED.includes(items.filter((r) => r.name === n).sort((a, b) => a.id - b.id).at(-1)?.conclusion));
+  };
+  const here = await failed(pr.head.sha);
+  if (!here.length) return [];
+  const there = await failed(pr.base.sha);
+  return here.filter((n) => !there.includes(n));
+}
+
+async function approvalFacts({ api, repo, roleOf, approval, number, baseRef, head, reviews, last, config }) {
+  if (!approval) return { missing: false, files: [], here: [], able: [], ended: false };
+  const paths = await approvalPathsOf({ api, repo, approval, ref: baseRef, dir: DEFAULT_CRITERIA_DIR });
+  const files = await api.pullFiles({ repo, number });
+  const s = await approvalStateOf({ roleOf, approval, files, paths, reviews, head });
+  const missing = s.matching.length > 0 && s.approvers.length === 0;
+  const able = [];
+  if (missing) for (const m of config.maintainers) if (await canApprove({ approval, roleOf, login: m })) able.push(m);
+  const since = missing ? reviews.filter((r) => r.state === 'APPROVED' && last && String(r.submitted_at) > String(last.submitted_at)) : [];
+  let ended = false;
+  for (const r of since) if (!ended && await canApprove({ approval, roleOf, login: r.user.login })) ended = true;
+  return { missing, files: [...new Set(s.matching)], here: reviews.filter((r) => r.state === 'APPROVED' && r.commit_id === head).map((r) => r.user.login), able, ended };
+}
+
+async function reviewMode({ values, env, fetch, warn, say }) {
+  const { repo, api, roleOf } = toolsOf({ fetch, env });
+  const { number, head, 'base-ref': baseRef } = values;
+  const result = readResultFiles(values.result);
+  if (result.bad) return say(`PR review: nobody is tagged: ${result.bad}`);
+  const pr = await api.pullRequest({ repo, number });
+  if (pr.head?.sha !== head || pr.state !== 'open' || pr.head?.repo?.full_name !== repo) return say('PR review: nobody is tagged: the pull request moved on, is closed or comes from a fork');
+  const config = await readNotify({ api, repo, baseRef, warn });
+  const labels = await readConfig(api, repo, baseRef, DEFAULT_CRITERIA_DIR);
+  const ready = labels.config?.ready ?? {};
+  const reviews = await api.reviews({ repo, number });
+  const last = lastOwnReview(reviews, env.PR_REVIEW_LOGIN);
+  const state = readState(values.result);
+  const open = result.points.length ? result.points.filter((p) => ['new', 'open', 'partly'].includes(p.status)) : result.verdict.issues ?? [];
+  const severe = open.filter((p) => SEVERE.includes(p?.severity)).length;
+  const failedBrowser = state === 'failed' || (result.checked.failedNew ?? 0) > 0;
+  const failedChecks = await failedChecksOf({ api, repo, pr, names: ready.checks ?? [] });
+  const conflict = pr.mergeable === false || state === 'conflict';
+  const plan = planOf({
+    config, author: pr.user?.login ?? '', bot: isBotUser(pr.user), state,
+    work: workOf({ severe, failedBrowser, failedChecks, conflict, base: baseRef, bot: isBotUser(pr.user) }), conflictOnly: conflict && !severe && !failedBrowser && !failedChecks.length,
+    approval: await approvalFacts({ api, repo, roleOf, approval: ready.approval, number, baseRef, head, reviews, last, config }),
+    before: askedBefore(values.asked, last),
+  });
+  writeFileSync(values.out, JSON.stringify(plan));
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `asked=${plan.asked.join(',') || 'none'}\n`);
+  say(`PR review: next: ${plan.left ?? 'nothing to add'}`);
+}
+
+async function pauseMode({ values, env, fetch, warn, say }) {
+  const { repo, api, roleOf } = toolsOf({ fetch, env });
+  const { number, head, 'base-ref': baseRef } = values;
+  const config = await readNotify({ api, repo, baseRef, warn });
+  const pr = await api.pullRequest({ repo, number });
+  if (pr.head?.sha !== head || pr.state !== 'open') return say('PR review: nobody is tagged: the pull request moved on or is closed');
+  const author = pr.user?.login ?? '';
+  const own = !isBotUser(pr.user) && isLogin(author) && CAN_LABEL.includes(await roleOf(author));
+  const people = own ? (config.author ? [author] : []) : config.maintainersFor.includes('held') ? config.maintainers.filter((m) => !same(m, author)) : [];
+  if (!people.length) return say('PR review: the pause tags nobody');
+  const last = lastOwnReview(await api.reviews({ repo, number }), env.PR_REVIEW_LOGIN);
+  const mark = askedMark(['held']);
+  const told = (await api.issueComments({ repo, number })).some((c) => isBotUser(c.user) && same(c.user.login, env.PR_REVIEW_LOGIN)
+    && c.body.split('\n', 3)[1] === mark && (!last || String(c.created_at) > String(last.submitted_at)));
+  if (told) return say('PR review: the pause was already named, nobody is tagged again');
+  const poster = githubClient({ fetch, apiUrl: env.GITHUB_API_URL || 'https://api.github.com', token: env.POST_TOKEN });
+  await poster.addIssueComment({ repo, number, body: `${MARKER}\n${mark}\n${at(people)}, the new commits are not reviewed yet. ${one(values.text)}` });
+  say('PR review: the pause was named in a comment');
+}
+
+export async function main(argv, { fetch = globalThis.fetch, env = process.env } = {}) {
+  const say = (s) => { process.stdout.write(`${s}\n`); };
+  const warn = (s) => {
+    say(`::warning::PR review: ${one(s)}`);
+    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `PR review: ${one(s)}\n`);
+  };
+  const [mode, ...rest] = argv;
+  let values;
+  try {
+    ({ values } = parseArgs({ args: rest, options: Object.fromEntries(['result', 'number', 'head', 'base-ref', 'asked', 'out', 'text'].map((k) => [k, { type: 'string' }])), strict: true }));
+  } catch { values = {}; }
+  const ok = { review: values.result && values.out, pause: values.text }[mode] && NUMBER.test(values.number ?? '') && SHA.test(values.head ?? '') && BASE_REF.test(values['base-ref'] ?? '');
+  if (!ok) { say('::error::PR review: usage: notify.mjs review | pause …'); return 2; }
+  try {
+    await (mode === 'review' ? reviewMode : pauseMode)({ values: { ...values, number: Number(values.number) }, env, fetch, warn, say });
+  } catch (e) {
+    warn(`who has to act next could not be worked out, so nobody is tagged (${one(e?.message ?? e)})`);
+  }
+  return 0;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  main(process.argv.slice(2)).then((c) => { process.exitCode = c; });
+}

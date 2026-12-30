@@ -188,7 +188,7 @@ export function checkText({ state, head, nowIso, missing, skipped }) {
 
 const one = (v, max = 300) => String(v ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, max);
 
-async function readConfig(api, repo, ref, dir) {
+export async function readConfig(api, repo, ref, dir) {
   const file = await api.fileAt({ repo, path: labelsPathOf(dir), ref });
   if (!file) return { kind: 'none' };
   if (file.size > MAX_LABELS_BYTES) return { kind: 'bad', error: 'labels.json: larger than 64 KiB' };
@@ -205,7 +205,7 @@ function readResult(dir, name, { optional }) {
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-function readResultFiles(dir) {
+export function readResultFiles(dir) {
   const verdict = readResult(dir, 'verdict.json', { optional: false });
   if (verdict.bad) return verdict;
   if (!isObj(verdict.value) || ('issues' in verdict.value && !Array.isArray(verdict.value.issues))) return { bad: 'verdict.json is not a verdict' };
@@ -384,6 +384,24 @@ async function eventMode({ env, fetch, say }) {
   }
 }
 
+export const canApprove = async ({ approval, roleOf, login }) => has(approval.logins, login) || (Array.isArray(approval.roles) && has(approval.roles, await roleOf(login)));
+
+export async function approvalPathsOf({ api, repo, approval, ref, dir }) {
+  if (approval?.paths === 'sensitive') return sensitiveGlobs({ api, repo, ref, dir });
+  return Array.isArray(approval?.paths) ? approval.paths : [];
+}
+
+export async function approvalStateOf({ roleOf, approval, files, paths, reviews, head }) {
+  const matching = approval && paths.length > 0 ? files.items.filter((f) => matchesAny(f, paths)) : [];
+  const approvers = [];
+  if (matching.length > 0) {
+    for (const r of latestReviews(reviews)) {
+      if (r.state === 'APPROVED' && r.commit_id === head && await canApprove({ approval, roleOf, login: r.user.login })) approvers.push(r.user.login);
+    }
+  }
+  return { matching, approvers };
+}
+
 async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, own, jobIds, files, sensitive }) {
   const head = pr.head.sha;
   const keep = config.ready?.checks ?? [];
@@ -396,14 +414,7 @@ async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, own
   const latest = latestReviews(reviews.items, { skipLogin: own });
   const otherChangesRequested = latest.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.user.login);
   const approval = config.ready?.approval;
-  const matching = approval && sensitive.length > 0 ? files.items.filter((f) => matchesAny(f, sensitive)) : [];
-  const approvers = [];
-  if (matching.length > 0) {
-    for (const r of latestReviews(reviews.items)) {
-      if (r.state !== 'APPROVED' || r.commit_id !== head) continue;
-      if (has(approval.logins, r.user.login) || (Array.isArray(approval.roles) && has(approval.roles, await roleOf(r.user.login)))) approvers.push(r.user.login);
-    }
-  }
+  const { matching, approvers } = await approvalStateOf({ roleOf, approval, files, paths: sensitive, reviews: reviews.items, head });
   return { volatile, base: { score: result.score, checked: result.checked, otherChangesRequested, files, approvers, reviewsOver: reviews.over, sensitive: matching } };
 }
 
@@ -465,8 +476,7 @@ export async function setState({ tools, env, now, sleep, say, number, head, base
       config.ready?.approval ? api.pullFiles({ repo, number }) : { items: [], over: false },
       api.runJobs({ repo, runId: env.GITHUB_RUN_ID }),
     ]);
-    const approvalPaths = config.ready?.approval?.paths;
-    const sensitive = approvalPaths === 'sensitive' ? await sensitiveGlobs({ api, repo, ref: baseRef, dir: DEFAULT_CRITERIA_DIR }) : Array.isArray(approvalPaths) ? approvalPaths : [];
+    const sensitive = await approvalPathsOf({ api, repo, approval: config.ready?.approval, ref: baseRef, dir: DEFAULT_CRITERIA_DIR });
     facts = (p, r) => reviewFacts({ api, repo, roleOf, config, pr: p, reviews: r, result, own: own || 'github-actions[bot]', jobIds: jobs.items, files, sensitive });
     let seen = { pr, reviews };
     let mergeable = await readMergeable({ api, repo, number, first: pr.mergeable ?? null, sleep });

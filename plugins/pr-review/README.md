@@ -93,6 +93,7 @@ What it reads, runs and writes:
 | Comment layout | `comment.md`, `recheck.md` | the placeholders | the plugin's |
 | Ask for changes or only comment | `PR_REVIEW_COMMENT_ONLY` (see [Settings](#settings)) | `true` | not set |
 | Labels and "ready" | `labels.json`, `sets`, `ready` | roles, score, checks, wait | no labels |
+| Who is tagged when somebody has to act | `notify.json`, `author`, `maintainers`, `maintainersFor` | `true` or `false`; up to 10 logins; `approval`, `held`, `bot-author` | nobody |
 | Costs | `PR_REVIEW_COST_LIMIT_USD`, `PR_REVIEW_MONTHLY_BUDGET_USD` (see [Settings](#settings)) | an amount in USD | `5`, not set |
 | Replies | `PR_REVIEW_REPLIES` (see [Use](#use)) | `false` turns them off | on |
 | Conflict fixes | `PR_REVIEW_FIX_CONFLICTS` and `fix.json` (see [Use](#use)) | `true` | off |
@@ -237,6 +238,7 @@ Without a file the plugin's own default applies. Every file below is optional.
 - `reply.md`: the template of a reply in a thread. Example: the one line `{{disposition}} {{reply}}`. Without it, the plugin's default.
 - `voice.json`: the signature, the tone, the light line (`humour`), the wording (`simple` or `technical`) and whether small ideas are shown (`ideas`). Example: `{ "version": 1, "signature": "Reviewer", "tone": "plain", "humour": false, "wording": "technical", "ideas": false }`. Without it, the signature is `Worca Reviewer`, the tone `warm`, `humour` and `ideas` are `true` and the wording `simple`.
 - `labels.json`: state labels. Example: `{ "version": 1, "sets": [ { "id": "all", "others": true, "from": "opened", "labels": { "waiting": "needs-review", "changes": "needs-changes", "ready": "merge-ready", "done": "reviewed" } } ] }`. Without it, no label is set.
+- `notify.json`: who a review tags when somebody has to act. Example: `{ "version": 1, "author": true, "maintainers": ["octo-one", "octo-two"], "maintainersFor": ["approval", "held", "bot-author"] }`. Without it, nobody is tagged; a review still says when an approval is needed. See [Who acts next](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#who-acts-next).
 - `browser-checks.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. The optional `prepare` names a script that takes the app past its first-run windows. Without the file, no browser job runs. See [Browser checks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#browser-checks-ci).
 - `fix.json`: the tests the conflict fix runs. Example: `{ "version": 1, "setup": "npm ci", "test": "npm test", "timeoutMs": 1800000 }`. Without it, the conflict fix does nothing.
 

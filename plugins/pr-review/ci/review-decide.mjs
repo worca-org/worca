@@ -7,6 +7,7 @@ import { LIMITS, parsePoints, earlierFrom, parseEarlier, isUnread, unreadFrom } 
 import { pointOf } from '../reply/thread.mjs';
 import { githubClient } from './threads.mjs';
 import { permissionOf } from './fix-decide.mjs';
+import { REASONS } from './notify-config.mjs';
 import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
 import { setOf, needsRole, quietOf, quietFacts, isLabelResult } from './labels.mjs';
 
@@ -73,9 +74,10 @@ export function parseState(text) {
   try { s = JSON.parse(raw); } catch { return { ok: false, error: 'state.json is not valid JSON' }; }
   const fail = (error) => ({ ok: false, error });
   if (!s || typeof s !== 'object' || Array.isArray(s)) return fail('state.json is not a JSON object');
-  const keys = Object.keys(s).filter((k) => k !== 'login' && k !== 'label');
+  const keys = Object.keys(s).filter((k) => !['login', 'label', 'asked'].includes(k));
   if ('login' in s && !(typeof s.login === 'string' && LOGIN.test(s.login))) return fail('state.json: "login" is not a login');
   if ('label' in s && !isLabelResult(s.label)) return fail('state.json: "label" is not what the state label needs');
+  if ('asked' in s && !(Array.isArray(s.asked) && s.asked.length <= REASONS.length && s.asked.every((r) => REASONS.includes(r)))) return fail('state.json: "asked" is not a list of reasons');
   if (s.version !== 1 && s.version !== 2) return fail('state.json: "version" must be 1 or 2');
   const wanted = s.version === 1 ? OLD_STATE_KEYS : STATE_KEYS;
   if (keys.length !== wanted.length || !wanted.every((k) => k in s)) return fail(`state.json: the keys are not ${wanted.join(', ')}`);
@@ -399,7 +401,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
   Object.assign(out, {
     go: String(go), mode: d.mode, judge: String(d.earlier?.whole === true), number: String(pr.number ?? ''), url: one(pr.html_url), head: SHA.test(head) ? head : '',
     'base-ref': BASE_REF.test(baseRef) && !baseRef.startsWith('-') ? baseRef : '', title: one(pr.title, 300), author: LOGIN.test(author) ? author : '',
-    fork: String(Boolean(d.fork)), held: one(quiet.quiet ? quiet.text : d.held), 'held-title': quiet.quiet ? QUIET_TITLE : d.held ? PAUSE_TITLE : '', note: one(d.note), next: one(nextSentence({ settings, inRow: d.inRow, total: d.total })), 'in-row': String(d.inRow), total: String(d.total),
+    fork: String(Boolean(d.fork)), held: one(quiet.quiet ? quiet.text : d.held), 'held-title': quiet.quiet ? QUIET_TITLE : d.held ? PAUSE_TITLE : '', note: one(d.note), next: one(nextSentence({ settings, inRow: d.inRow, total: d.total })), 'in-row': String(d.inRow), total: String(d.total), asked: state?.asked ? state.asked.join(',') || 'none' : '',
   });
   if (go && env.PR_REVIEW_DECIDE_DIR) {
     mkdirSync(join(env.PR_REVIEW_DECIDE_DIR, 'earlier'), { recursive: true });

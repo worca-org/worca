@@ -475,7 +475,7 @@ The emoji, the title and the first sentence of a review come from one state, so 
 | No area was reviewed | ⚠️ Not reviewed | No area of this change was reviewed, so there is no score. | No area of this change was reviewed |
 | Not fully checked | ⚠️ Needs a look: not fully checked | I could not check everything: some browser checks did not run. The part I checked needs no change. Can you look at the rest before merging? | Reviewed: not fully checked |
 | Score below the first band | ⚠️ 88/100 · 6 small points to look at | Nothing blocks the merge, but 6 small points are worth a look first. | Reviewed: small points to look at |
-| Everything else | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
+| Everything else, see also [Who acts next](#who-acts-next) | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
 
 - A failure that was there before the pull request, and a warning, are not a failed check here. A failed check that could not be compared with the base is "not fully checked".
 - **A conflict** is found by git itself in the checkout (`git merge-tree`, with the default merge rules: the pull request's `.gitattributes` does not count), so the answer does not depend on how far GitHub is. With a critical or major point, or a failed check, that state stays first and the conflict follows in the next sentence. When git cannot tell, the comment says "I could not tell whether this pull request has a conflict with `dev`". The comment offers `/worca fix conflicts` only where `PR_REVIEW_FIX_CONFLICTS` is `true`.
@@ -781,7 +781,7 @@ refuses the dismissal, the Post review job says so in its log and in its summary
 maintainer dismisses the review. A repeat of the job answers nothing twice.
 
 **The stored result.** The Post job stores `pr-review-state-N` (N is the pull request number), kept 45 days: the head, the base branch, the
-counters, the points of the review (also the earlier ones a held review did not judge), the files that were not read and the account that posted it (a recheck reads answers only from its threads), only for a review that is on GitHub. A review that was cancelled before it posted stores
+counters, the points of the review (also the earlier ones a held review did not judge), the files that were not read and the account that posted it (a recheck reads answers only from its threads), and the reasons the maintainers were tagged for, only for a review that is on GitHub. A review that was cancelled before it posted stores
 nothing, so the next push is compared with the last posted review. Only a result made by a Post review job of `pr-review.yml`
 in this repository counts.
 
@@ -790,6 +790,36 @@ newer one cancels the older.
 
 **Known limit.** The update's pause sentence is the last line of its summary, but the review body goes on with the points that
 have no line to sit on, so the sentence can come before that list.
+
+### Who acts next
+
+When somebody has to act, the review says so in one sentence, for example "@octo-author, please merge `dev` into your branch, fix the
+conflict and push." or "@octo-one @octo-two, this needs an approval from one of you, because it changes `package.json`." Who
+is tagged comes from `.worca/pr-review/notify.json` on the base branch:
+
+```json
+{ "version": 1, "author": true, "maintainers": ["octo-one", "octo-two"], "maintainersFor": ["approval", "held", "bot-author"] }
+```
+
+- `author`: `true` tags the author of the pull request. Without it: `false`.
+- `maintainers`: up to 10 GitHub logins, without `@`, teams or bots.
+- `maintainersFor`: the reasons the maintainers are tagged for. Without it: all three.
+
+| Who | When |
+|---|---|
+| The author | A critical or major point is open, there is a conflict with the base branch, a browser check failed, or a check named in `ready.checks` of `labels.json` failed on this commit and not on the base commit. |
+| Maintainers, `approval` | The author has nothing to do, a changed file is under `ready.approval.paths` of `labels.json`, and nobody with the approval role has approved this commit. Only maintainers whose approval counts are tagged. The sentence names up to three of the files. |
+| Maintainers, `bot-author` | The author would be tagged but is a bot. |
+| Maintainers, `held` | New commits came after the recheck limit, so the review is paused until somebody sets the label again. This is a comment of its own, because no review is posted. An author who can set the label is tagged instead, when `author` is `true`. |
+| Nobody | There is nothing to change, or only small ideas. |
+
+- A review tags the author or the maintainers, never both. While the author has work, the maintainers are not tagged.
+- The author is never tagged as a maintainer, and nobody is tagged for an approval they already gave to this commit.
+- Maintainers are tagged once for a reason while it goes on, also over rechecks. They are tagged again when the reason ended, for example by an approval, and came back. The stored result remembers this; without it, the last review of the pull request does.
+- The heading follows: "⏳ 100/100 · Looks good, but needs an approval".
+- The checks are read when the review is posted. A check that ends later tags nobody. The state labels tag nobody.
+- The mentions are added by the Post job from the base branch's file and the author GitHub names. A pull request that changes `notify.json` is handled by the file on the base branch.
+- **Switch it off:** delete the file, or set `author` to `false` and `maintainers` to `[]`. A review still says when an approval is needed. A file that is not valid tags nobody, and the job summary says what is wrong.
 
 ### Making the check required
 
@@ -1236,7 +1266,7 @@ Run every review with the **Confined** guardrail set: `--guardrails confined` on
 
 ### CI scripts
 
-The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text), `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and `post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Browser checks job runs the scripts in `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in [Reviewing in CI](#reviewing-in-ci-github-actions); the job is described in [Browser checks (CI)](#browser-checks-ci). The conflict fix is run by `fix-decide.mjs`, `fix-resolve.mjs`, `fix-bundle.mjs`, `fix-answer.mjs` and `conflict.mjs`, which share the modules in `ci/conflict/`. `labels.mjs` sets the optional state labels, as described in [State labels](#state-labels).
+The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text), `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and `post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Browser checks job runs the scripts in `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in [Reviewing in CI](#reviewing-in-ci-github-actions); the job is described in [Browser checks (CI)](#browser-checks-ci). The conflict fix is run by `fix-decide.mjs`, `fix-resolve.mjs`, `fix-bundle.mjs`, `fix-answer.mjs` and `conflict.mjs`, which share the modules in `ci/conflict/`. `labels.mjs` sets the optional state labels, as described in [State labels](#state-labels). `notify.mjs` works out [who acts next](#who-acts-next).
 
 The gate hands the browser results to the core, design and challenge reviewers through the hold step, as data. A failed check is a lead to find in the changed code, and a pass proves only what that check covers. The comment has one line on what was checked or failed, or that the change was not tested in a browser.
 

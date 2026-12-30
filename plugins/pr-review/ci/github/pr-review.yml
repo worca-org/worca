@@ -57,6 +57,7 @@ jobs:
       next: ${{ steps.decide.outputs.next }}
       in-row: ${{ steps.decide.outputs.in-row }}
       total: ${{ steps.decide.outputs.total }}
+      asked: ${{ steps.decide.outputs.asked }}
       facts-id: ${{ steps.facts.outputs.artifact-id }}
     env:
       PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
@@ -536,6 +537,31 @@ jobs:
         run: |
           node "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/post-check.mjs" --neutral true --repo "$REPO" --head "$HEAD_SHA" --login "$PR_REVIEW_LOGIN" --title "$PR_REVIEW_HELD_TITLE" --summary "$PR_REVIEW_HELD"
 
+      # Why: an older pinned plugin has no notify.mjs; nobody is tagged then.
+      - name: Tell who can go on after a pause
+        if: needs.decide.outputs.held-title == 'Review paused'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POST_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
+          PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
+        run: |
+          script="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/notify.mjs"
+          if [ -f "$script" ]; then node "$script" pause --number "$NUMBER" --head "$HEAD_SHA" --base-ref "$BASE_REF" --text "$PR_REVIEW_HELD"; fi
+
+      # Why: the reviewer app cannot read files, so the rules on the base branch are read with the workflow's own token.
+      - name: Work out who acts next
+        if: needs.decide.outputs.go == 'true' && needs.decide.outputs.fork != 'true'
+        id: who
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ needs.decide.outputs.asked }}
+          PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pr-review-who"
+          script="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/notify.mjs"
+          if [ -f "$script" ]; then node "$script" review --result "$RUNNER_TEMP/result" --number "$NUMBER" --head "$HEAD_SHA" --base-ref "$BASE_REF" --asked "$ASKED" --out "$RUNNER_TEMP/pr-review-who/who.json"; fi
+
       - name: Post the check run
         if: needs.decide.outputs.go == 'true'
         id: post
@@ -544,10 +570,11 @@ jobs:
           PR_REVIEW_BUDGET: ${{ needs.budget.outputs.held }}
           PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
         run: |
-          mkdir -p "$RUNNER_TEMP/result"
+          mkdir -p "$RUNNER_TEMP/result" "$RUNNER_TEMP/pr-review-who"
           code=0
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/result:/work/result:ro" \
+            -v "$RUNNER_TEMP/pr-review-who:/work/who:ro" \
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
             -v "$GITHUB_STEP_SUMMARY:/work/summary.md" \
             -v "$GITHUB_OUTPUT:/work/output" \
@@ -555,7 +582,7 @@ jobs:
             -e GH_TOKEN -e HOME=/tmp/home -e WORCA_HOME=/tmp/home \
             -e PR_URL -e HEAD_SHA -e REPO -e FORK -e PR_REVIEW_COMMENT_ONLY -e PR_REVIEW_FIX_CONFLICTS -e PR_REVIEW_BUDGET -e PR_REVIEW_NOTE -e PR_REVIEW_NEXT -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID -e GITHUB_SERVER_URL -e GITHUB_REPOSITORY \
             "$PR_REVIEW_IMAGE" sh -c '
-              node /plugin/ci/post-check.mjs --result /work/result --pr "$PR_URL" --head "$HEAD_SHA" --repo "$REPO" --fork "$FORK" --comment-only "$PR_REVIEW_COMMENT_ONLY" --budget "$PR_REVIEW_BUDGET" --key "$GITHUB_RUN_ID" --login "$PR_REVIEW_LOGIN" --note "$PR_REVIEW_NOTE" --next "$PR_REVIEW_NEXT" --outputs /work/output
+              node /plugin/ci/post-check.mjs --result /work/result --pr "$PR_URL" --head "$HEAD_SHA" --repo "$REPO" --fork "$FORK" --comment-only "$PR_REVIEW_COMMENT_ONLY" --budget "$PR_REVIEW_BUDGET" --key "$GITHUB_RUN_ID" --login "$PR_REVIEW_LOGIN" --note "$PR_REVIEW_NOTE" --next "$PR_REVIEW_NEXT" --who /work/who/who.json --outputs /work/output
             ' || code=$?
           if [ "$code" = 3 ]; then echo "published=true" >> "$GITHUB_OUTPUT"; fi
           exit "$code"
@@ -576,6 +603,7 @@ jobs:
           GITHUB_GRAPHQL_URL: ${{ github.graphql_url }}
           ALREADY: ${{ steps.post.outputs.already }}
           EVENT: ${{ steps.post.outputs.event }}
+          ASKED: ${{ steps.who.outputs.asked }}
         run: |
           mkdir -p "$RUNNER_TEMP/result" "$RUNNER_TEMP/pr-review-state" "$RUNNER_TEMP/pr-review-decide/earlier"
           docker run --rm --user "$(id -u):$(id -g)" \
@@ -586,11 +614,11 @@ jobs:
             -v "$GITHUB_STEP_SUMMARY:/work/summary.md" \
             -e GITHUB_STEP_SUMMARY=/work/summary.md \
             -e GH_TOKEN -e GITHUB_API_URL -e GITHUB_GRAPHQL_URL -e HOME=/tmp/home -e WORCA_HOME=/tmp/home \
-            -e REPO -e HEAD_SHA -e BASE_REF -e NUMBER -e MODE -e JUDGE -e IN_ROW -e TOTAL -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID -e ALREADY -e EVENT \
+            -e REPO -e HEAD_SHA -e BASE_REF -e NUMBER -e MODE -e JUDGE -e IN_ROW -e TOTAL -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID -e ALREADY -e EVENT -e ASKED \
             "$PR_REVIEW_IMAGE" sh -c '
               earlier=""
               if [ "$MODE" = recheck ] || [ "$JUDGE" = true ]; then earlier="--earlier /work/earlier"; fi
-              node /plugin/ci/recheck-post.mjs --worca-app "$(npm root -g)/@worca/app" --result /work/result --repo "$REPO" --number "$NUMBER" --head "$HEAD_SHA" --login "$PR_REVIEW_LOGIN" --key "$GITHUB_RUN_ID" --mode "$MODE" --in-row "$IN_ROW" --total "$TOTAL" --state-out /work/state --base-ref "$BASE_REF" --already "$ALREADY" --event "$EVENT" $earlier
+              node /plugin/ci/recheck-post.mjs --worca-app "$(npm root -g)/@worca/app" --result /work/result --repo "$REPO" --number "$NUMBER" --head "$HEAD_SHA" --login "$PR_REVIEW_LOGIN" --key "$GITHUB_RUN_ID" --mode "$MODE" --in-row "$IN_ROW" --total "$TOTAL" --state-out /work/state --base-ref "$BASE_REF" --already "$ALREADY" --event "$EVENT" --asked "$ASKED" $earlier
             '
 
       - name: Store the review state

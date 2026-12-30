@@ -1,4 +1,4 @@
-// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--note <text>] [--next <text>] [--outputs <file>] [--key <text>] [--login <name>].
+// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--note <text>] [--next <text>] [--who <file>] [--outputs <file>] [--key <text>] [--login <name>].
 // Usage: --neutral true --head <sha> --repo <owner/name> --title <text> --summary <text> [--login <name>].
 // Exit: 0 once the check is published or an earlier failed check is kept, 1 when the check-run call fails or the earlier check cannot be read, 2 on a bad argument, 3 when the check is published and the job is worth a re-run.
 import { readFileSync, statSync, mkdtempSync, writeFileSync, appendFileSync } from 'node:fs';
@@ -39,7 +39,7 @@ function readVerdictField(dir) {
   } catch { return undefined; }
 }
 
-function readState(dir) {
+export function readState(dir) {
   try {
     const file = join(dir, 'checked.json');
     if (statSync(file).size > MAX_VERDICT_BYTES) return undefined;
@@ -78,19 +78,43 @@ export function placeText(summary, { tail = '', next = '', runUrl = null, fixes 
   return lines.join('\n');
 }
 
-function postedCopyOf(dir, { commentOnly, note, next, runUrl, fixes }) {
+const CONFLICT_RE = /Please (merge `[^`\n]{1,90}` into your branch, fix the conflict and push\.)/;
+const LEFT = { approval: ['⏳', 'but needs an approval'], work: ['⚠️', 'but not ready to merge'] };
+
+function readWho(file) {
+  try {
+    const w = JSON.parse(readFileSync(file, 'utf8'));
+    return typeof w?.sentence === 'string' && Array.isArray(w.asked) ? w : null;
+  } catch { return null; }
+}
+
+export function withWho(summary, who, max = MAX_SUMMARY) {
+  if (!who) return summary;
+  let text = summary;
+  if (LEFT[who.left]) text = text.replace(/^(#+ )✅ ([^\n]*)/, (_, hash, title) => `${hash}${LEFT[who.left][0]} ${title}, ${LEFT[who.left][1]}`);
+  if (who.lead && CONFLICT_RE.test(text)) text = text.replace(CONFLICT_RE, (_, rest) => `${who.lead}please ${rest}`);
+  else if (who.sentence) {
+    const lines = text.split('\n');
+    const at = lines.findIndex((l) => l === CLOSING_MARK || l.endsWith(` ${CLOSING_MARK}`));
+    if (at >= 0) lines.splice(at, 0, who.sentence, '');
+    text = at >= 0 ? lines.join('\n') : `${text.slice(0, max - who.sentence.length - 2)}\n\n${who.sentence}`;
+  }
+  return who.asked.length ? `<!-- worca:asked ${who.asked.join(' ')} -->\n${text}` : text;
+}
+
+function postedCopyOf(dir, { commentOnly, note, next, runUrl, fixes, who }) {
   try {
     const file = join(dir, 'verdict.json');
     if (statSync(file).size > MAX_VERDICT_BYTES) return null;
     const obj = JSON.parse(readFileSync(file, 'utf8'));
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
     const own = obj.ownText === true;
-    if (!own && !commentOnly && note === undefined) return null;
+    if (!own && !commentOnly && note === undefined && !who) return null;
     const out = { ...obj };
     if (commentOnly) out.verdict = 'comment';
     const tail = note === undefined ? '' : [note && obj.verdict === 'request_changes' && !commentOnly ? DISMISS_LINE : '', note].filter(Boolean).join('\n');
     if (own) {
-      const summary = String(obj.summary ?? '');
+      const summary = withWho(String(obj.summary ?? ''), who);
       const placed = placeText(summary, { tail, next, runUrl, fixes }).slice(0, MAX_SUMMARY);
       out.summary = tail && !summary.includes(CLOSING_MARK)
         ? `${placed.slice(0, Math.max(0, MAX_SUMMARY - tail.length - 2))}\n\n${tail}` : placed;
@@ -149,6 +173,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   const note = arg(argv, '--note');
   const next = arg(argv, '--next');
   const outputsFile = arg(argv, '--outputs');
+  const who = arg(argv, '--who') ? readWho(arg(argv, '--who')) : null;
   if (note !== undefined && (note.length > MAX_NOTE || /\0/.test(note))) {
     process.stderr.write(`post-check: --note is longer than ${MAX_NOTE} characters\n`);
     return 2;
@@ -176,7 +201,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   if (!fork) {
     outcome = readOutcome(result);
     if (outcome?.outcome === 'verdict') {
-      const posted = postedCopyOf(result, { commentOnly, note, next: next ?? '', runUrl: runUrlOf(process.env), fixes: process.env.PR_REVIEW_FIX_CONFLICTS === 'true' }) || join(result, 'verdict.json');
+      const posted = postedCopyOf(result, { commentOnly, note, next: next ?? '', runUrl: runUrlOf(process.env), fixes: process.env.PR_REVIEW_FIX_CONFLICTS === 'true', who }) || join(result, 'verdict.json');
       const key = arg(argv, '--key');
       const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json',
         ...(key ? ['--key', key] : []), ...(login ? ['--as', login] : [])], { encoding: 'utf8' });
