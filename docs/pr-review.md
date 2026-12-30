@@ -908,13 +908,13 @@ example "Noted: `maintainer_one` approved commit `1a2b3c4`. Still missing: Check
 - **Who:** a login in `maintainers` of `notify.json` that also fits `ready.approval` of `labels.json`, both read from the base branch, and not the author
   of the pull request. Anybody else with write access gets one sentence that says so; everybody else gets nothing.
 - **For which commit:** the newest one, and only when the reviewer has already posted a review of it and the comment is newer than that review.
-  A push ends the approval.
+  Any push ends the approval, also one that comes back to the same commit, and so does a new base branch: comment again after the review that follows.
 - **How it is remembered:** in a hidden mark in the reviewer's own answer. It holds the pull request, the commit, the person and the number of their comment, and proves nothing alone.
   Each time the state is worked out, the comment, its author, the lists and the role are checked again.
 - **Take it back:** delete or edit the comment, or request changes on GitHub. It counts from the next time the state is worked out (a push, a
-  review, the end of `CI`). On a pull request with more than 1000 comments, approve on GitHub instead.
+  review, the end of `CI`). On a pull request with more than 1000 comments or events, approve on GitHub instead.
 
-The job **Note the approval** does this, with the workflow's own token for the label and the reviewer's login for the answer. `/worca approve` on an issue
+The job **Note the approval** does this, with the workflow's own token for the label and the reviewer's login for the answer. [Your own app](#post-as-your-own-app) is the safer choice here, because every workflow of the repository can post as `github-actions`. `/worca approve` on an issue
 belongs to Worca's Automations and is not touched.
 
 **Public repositories.** The workflow starts on `issue_comment`. An Actions policy that limits the events of

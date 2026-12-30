@@ -20,7 +20,9 @@ export const REFUSALS = {
   who: 'Only a core maintainer other than the author of this pull request can approve it with a comment.',
   review: `${CANNOT}: a review of the newest commit is needed first. Then comment \`worca approve\` again.`,
   rule: `${CANNOT}: this repository has no approval rule in \`labels.json\`.`,
-  comment: `${CANNOT}: the comment was changed or removed.`,
+  comment: `${CANNOT}: the comment was changed or removed, or you requested changes after it.`,
+  many: `${CANNOT}, because this pull request is too long for me to read. Please approve it on GitHub instead.`,
+  unread: `${CANNOT} right now: I could not read GitHub. Please try again later.`,
 };
 const SHOWN = 4;
 const same = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
@@ -43,7 +45,8 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now, slee
   const own = env.PR_REVIEW_LOGIN;
   const tools = toolsOf({ fetch, env });
   const { repo, api, roleOf } = tools;
-  const answer = (text) => githubClient({ fetch, apiUrl: env.GITHUB_API_URL || 'https://api.github.com', token: env.POST_TOKEN }).addIssueComment({ repo, number, body: `${MARKER}\n${text}` });
+  let answered = false;
+  const answer = (text) => githubClient({ fetch, apiUrl: env.GITHUB_API_URL || 'https://api.github.com', token: env.POST_TOKEN }).addIssueComment({ repo, number, body: `${MARKER}\n${text}` }).then(() => { answered = true; });
   const refuse = async (reason) => { await answer(REFUSALS[reason]); say(`refused (${reason})`); return 0; };
   try {
     const pr = await api.pullRequest({ repo, number });
@@ -62,8 +65,9 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now, slee
     const last = ownReviews(reviews, own).filter((r) => r.commit_id === head).at(-1);
     if (!last || !(Date.parse(event.comment.created_at) > Date.parse(last.submitted_at))) return await refuse('review');
     const claim = { login, id: event.comment.id };
-    const approvers = await commentApprovers({ api, repo, number, head, author, own, reviews, ref, mayApprove, claim });
-    if (!approvers.some((a) => same(a, login))) return await refuse('comment');
+    const why = {};
+    const approvers = await commentApprovers({ api, repo, number, head, author, own, reviews, ref, mayApprove, claim, why });
+    if (!approvers.some((a) => same(a, login))) return await refuse(why.reason ?? 'comment');
     const work = (dry) => workOut({ tools, env, fetch, now, sleep, say, pr, claim, dry });
     const result = await work(true);
     if ((await api.pullRequest({ repo, number })).head?.sha !== head) return await refuse('review');
@@ -72,6 +76,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now, slee
     return await work(false);
   } catch (e) {
     say(`::error::${oneLine(e)}`);
+    if (!answered) await refuse('unread').catch(() => {});
     return 1;
   }
 }

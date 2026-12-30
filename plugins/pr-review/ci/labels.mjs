@@ -402,7 +402,7 @@ export async function approvalStateOf({ roleOf, approval, files, paths, reviews,
     for (const r of latestReviews(reviews)) {
       if (r.state === 'APPROVED' && r.commit_id === head && await canApprove({ approval, roleOf, login: r.user.login })) approvers.push(r.user.login);
     }
-    for (const login of await commented()) if (!has(approvers, login)) approvers.push(login);
+    if (!approvers.length) approvers.push(...await commented());
   }
   return { matching, approvers };
 }
@@ -506,10 +506,11 @@ export async function setState({ tools, env, now, sleep, say, number, head, base
   const before = await api.pullRequest({ repo, number });
   if (isMoved(before)) return say('PR review labels: the head or the base branch moved, nothing changed'), 0;
   if (gone(before)) return say(goneText), 0;
-  if (state === 'ready') {
+  if (state === 'ready' || (facts && missing.some((m) => m.key === 'approval'))) {
     const f = await facts(before, await readReviews(api, repo, number));
     const last = missingConditions(config, { ...f.base, base: baseRef, mergeable: await readMergeable({ api, repo, number, first: before.mergeable ?? null, sleep }), ...(await f.volatile()) });
-    if (last.length > 0) { state = 'waiting'; missing = last; }
+    state = last.length > 0 ? 'waiting' : 'ready';
+    missing = last;
   }
   if (state === 'waiting' && missing.some((m) => m.key === 'conflict' && m.certain)) state = 'changes';
   if (set.others === true && config.quietAfter) {

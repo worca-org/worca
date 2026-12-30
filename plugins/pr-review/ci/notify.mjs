@@ -107,8 +107,8 @@ async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, 
   if (!approval) return NO_APPROVAL;
   const paths = await approvalPathsOf({ api, repo, approval, ref: baseRef, dir: DEFAULT_CRITERIA_DIR });
   const files = await api.pullFiles({ repo, number });
-  const byComment = (sha) => commentApprovers({ api, repo, number, head: sha, author, own, reviews, ref: baseRef, mayApprove: (login) => canApprove({ approval, roleOf, login }) });
-  const s = await approvalStateOf({ roleOf, approval, files, paths, reviews, head, commented: () => byComment(head) });
+  const byComment = (sha, wasHead) => commentApprovers({ api, repo, number, head: sha, author, own, reviews, ref: baseRef, mayApprove: (login) => canApprove({ approval, roleOf, login }), wasHead });
+  const s = await approvalStateOf({ roleOf, approval, files, paths, reviews, head, commented: () => byComment(head, false) });
   const missing = s.matching.length > 0 && s.approvers.length === 0;
   if (!missing && files.over && !s.matching.length) return { ...NO_APPROVAL, unknown: true };
   const others = latestReviews(reviews, { skipLogin: own }).filter((r) => r.state === 'CHANGES_REQUESTED');
@@ -125,7 +125,7 @@ async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, 
   const since = later.filter((r) => r.state === 'APPROVED' || taken.includes(r.id));
   let ended = false;
   for (const r of since) if (!ended && await canApprove({ approval, roleOf, login: r.user.login }).catch(() => false)) ended = true;
-  if (missing && last && !ended) ended = (await byComment(last.commit_id).catch(() => [])).length > 0;
+  if (missing && last && !ended) ended = (await byComment(last.commit_id, last.commit_id !== head).catch(() => [])).length > 0;
   return { missing, unknown: false, alone: rest.length === 0, why, files: [...new Set(s.matching)], here: reviews.filter((r) => r.state === 'APPROVED' && r.commit_id === head).map((r) => r.user.login), able, ended };
 }
 

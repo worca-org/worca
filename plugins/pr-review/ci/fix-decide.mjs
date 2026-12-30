@@ -14,7 +14,7 @@ const PUSH_JOB = 'Push';
 const RUN_STATUSES = ['requested', 'waiting', 'pending', 'queued', 'in_progress', 'success', 'failure', 'cancelled', 'timed_out'];
 const WRITE_PERMISSIONS = ['admin', 'write'];
 const SHA_RE = /^[0-9a-f]{40,64}$/;
-const LOGIN_RE = /^[A-Za-z0-9-]{1,39}(\[bot\])?$/;
+const LOGIN_RE = /^[A-Za-z0-9_-]{1,39}(\[bot\])?$/;
 export const COUNT_EXTRA = 'I could not count the earlier fixes';
 
 export function gateOf(event, { isCommand, isFreshComment }) {
