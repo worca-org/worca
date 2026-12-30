@@ -180,7 +180,9 @@ export async function newerReview({ api, repo, pr, settings, state, reviews }) {
   const starts = settings.startAll || (pr.labels ?? []).some((l) => l?.name === settings.label);
   const asked = labelledAs(settings.label);
   const match = (e) => asked(e) || e?.event === 'head_ref_force_pushed' || (starts && e?.event === 'ready_for_review');
-  if (await eventSince({ api, repo, number: pr.number, sinceMs: state.madeAt, match, over: true, pages: 30 })) return true;
+  const newer = await eventSince({ api, repo, number: pr.number, sinceMs: state.madeAt, match, over: null, pages: 30 });
+  if (newer === null) throw new StateSearchError('the events of the pull request are more than can be read');
+  if (newer) return true;
   const own = reviews.filter((r) => r.user?.login?.toLowerCase() === state.login.toLowerCase()).map((r) => ({ at: r.submitted_at, id: r.id, stamp: stampOf(r) }))
     .filter(({ stamp }) => stamp && state.head.startsWith(stamp.head)).sort((x, y) => String(x.at).localeCompare(String(y.at)) || x.id - y.id).at(-1);
   return Boolean(own?.stamp.key) && own.stamp.key !== String(state.runId);

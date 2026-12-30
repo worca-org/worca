@@ -54,8 +54,8 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now, slee
         if (!unknown(e)) continue;
         try {
           await workOut({ tools, env, fetch, now, sleep, say, pr: await tools.api.pullRequest({ repo, number: pr.number }) });
-        } catch (again) {
-          if (unknown(again)) await takeOffReady({ tools, env, now, say, pr, text: `The result of the last review could not be worked out again. Set the label ${tools.label} again for a new review.` }).catch((x) => say(`::error::PR review labels: #${pr.number}: ${one(x?.message ?? x)}`));
+        } catch {
+          await takeOffReady({ tools, env, now, say, pr, text: `The result of the last review could not be worked out again. Set the label ${tools.label} again for a new review.` }).catch((x) => say(`::error::PR review labels: #${pr.number}: ${one(x?.message ?? x)}`));
         }
       }
     }
