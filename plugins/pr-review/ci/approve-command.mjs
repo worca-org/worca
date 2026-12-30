@@ -16,7 +16,7 @@ const CANNOT = 'I can\'t note the approval';
 export const REFUSALS = {
   closed: `${CANNOT}: this pull request is closed.`,
   draft: `${CANNOT}: this pull request is a draft.`,
-  fork: `${CANNOT}: this pull request comes from a fork.`,
+  fork: `${CANNOT}: this pull request comes from a fork, and those are not reviewed here.`,
   who: 'Only a core maintainer other than the author of this pull request can approve it with a comment.',
   review: `${CANNOT}: a review of the newest commit is needed first. Then comment \`worca approve\` again.`,
   moved: `${CANNOT}: I can't tell that this commit was the newest one when you wrote the comment. Please comment \`worca approve\` again.`,

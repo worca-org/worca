@@ -281,9 +281,8 @@ The scan then says `reviewsTests: false`, and:
 - Checks and questions with the lens `gates` go to the core reviewer. CI and gate files are still reviewed, and in a recheck
   core joins for CI and gate files, while `prReviewUpdate` reads every other such check. A test file that reaches the real home folder, starts a real paid tool or reaches the network is
   still raised, for what it does and not as a test: give such a check in `tripwires.json` the lens `gates`.
-- In a recheck `prReviewUpdate` takes an earlier point about tests back. When it gives no answer on a point of the tests area,
-  the point is taken back too, unless it is on a CI or gate file or on a line that hits a `gates` check. A point that stays
-  counts under core.
+- In a recheck `prReviewUpdate` takes an earlier point about tests back. As for every point, one it gives no clear
+  answer on stays as it was. A point of the tests area that stays, for example on a CI file, counts under core.
 
 With only one of the two keys nothing of this applies: `tests.ask` alone still reports an old test that is weakened, skipped or
 deleted without a reason.
@@ -727,7 +726,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 | `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
-Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin, and move the pin when they are on the default branch. Until then, with an older plugin, everything works as before and the new [commands in a comment](#commands-in-a-comment) do nothing. Keep `PR_REVIEW_FIX_CONFLICTS` off until the pin is moved: with it on, `worca conflict` starts a short run that fixes nothing. With an older plugin and `PR_REVIEW_FORKS` not set, no fork is reviewed.
+Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin, and move the pin when they are on the default branch. Until then, with an older plugin, everything works as before and the new [commands in a comment](#commands-in-a-comment) do nothing. Keep `PR_REVIEW_FIX_CONFLICTS` off until the pin is moved: with it on, `worca conflict` starts a short run that fixes nothing. The workflow files hold the default of `PR_REVIEW_FORKS`: with older files and the variable not set, no fork is reviewed.
 
 Repository secrets:
 

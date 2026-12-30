@@ -65,7 +65,7 @@ jobs:
           PR_REVIEW_APP_ID: ${{ vars.PR_REVIEW_APP_ID }}
           PR_REVIEW_MONTHLY_BUDGET_USD: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD }}
           PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD }}
-          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
         run: |
           if [ ! -f plugins/pr-review/ci/review-command.mjs ]; then
             echo "The plugin at PR_REVIEW_PLUGIN_REF is older than the commands: nothing to do"; exit 0
@@ -156,7 +156,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || '' }}
           PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
-          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
           GO: ${{ needs.decide.outputs.go }}
           REASON: ${{ needs.decide.outputs.reason }}
         run: node plugins/pr-review/ci/review-command.mjs start
@@ -234,6 +234,6 @@ jobs:
           POST_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
           PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
           PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
-          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
           PR_REVIEW_START: ${{ vars.PR_REVIEW_START }}
         run: node plugins/pr-review/ci/approve-command.mjs
