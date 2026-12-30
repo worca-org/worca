@@ -1273,7 +1273,8 @@ Worn by the sidebar (`.side-scroll`), the Runs list and the Chats column (`.runs
 solid ground: a mask would let the page behind show through. A browser without scroll timelines shows the list with
 sharp ends, and there the sidebar draws a `--line` under its logo row and over its foot instead.
 Use it for a side bar's list on the ground it shares with its frame. Never on a scroller with a sticky head or foot, on
-one that draws its own ground, border or shadow, or on a dialog's body, which marks its ends with a line.
+one whose ground differs from what lies behind it or that draws a border or shadow of its own, or on a dialog's body,
+which marks its ends with a line.
 ### Side panel
 `aside#model-panel.mdl-side` (`renderModelPanel` in `ui/public/models/catalogue-view.mjs`, in `#model-panel-host`):
 the Catalogue's open model, over the page's right edge under the top bar at full height (`position:absolute`, z 30:
