@@ -2,9 +2,9 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createApi } from './budget.mjs';
-import { setState, toolsOf } from './labels.mjs';
+import { setState, takeOffReady, toolsOf } from './labels.mjs';
 import { openPulls } from './reply-decide.mjs';
-import { findState, newerReview, settingsOf } from './review-decide.mjs';
+import { StateSearchError, findState, newerReview, settingsOf } from './review-decide.mjs';
 
 const one = (v) => String(v ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300);
 
@@ -44,6 +44,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now, slee
       } catch (e) {
         say(`::error::PR review labels: #${pr.number}: ${one(e?.message ?? e)}`);
         code = 1;
+        if (e instanceof StateSearchError) await takeOffReady({ tools, env, now, say, pr, text: `The stored result of the last review was not found. Set the label ${tools.label} again for a new review.` });
       }
     }
     return code;

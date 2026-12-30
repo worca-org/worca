@@ -389,6 +389,20 @@ async function eventMode({ env, fetch, say }) {
   }
 }
 
+export async function takeOffReady({ tools, env, now, say, pr, text }) {
+  const { repo, api } = tools;
+  const loaded = await readConfig(api, repo, String(pr.base?.ref ?? ''), DEFAULT_CRITERIA_DIR);
+  if (loaded.kind !== 'ok') return;
+  const { ready } = stateNames(loaded.config);
+  const latest = await api.pullRequest({ repo, number: pr.number });
+  const off = (latest.labels ?? []).map((l) => l.name).filter((n) => ready.has(lower(n)));
+  if (!off.length) return;
+  await writeLabels({ api, repo, number: pr.number, change: { add: null, remove: off }, dropped: [] });
+  const check = checkText({ state: 'waiting', head: latest.head.sha, nowIso: new Date(now()).toISOString(), missing: [{ text }], skipped: [] });
+  await api.createCheckRun({ repo, head: latest.head.sha, name: CHECK_NAME, conclusion: check.conclusion, title: check.title, summary: check.summary });
+  summaryWriter(env, say)(`PR review labels: took off ${off.map((n) => one(n)).join(', ')}: ${text}`);
+}
+
 export const canApprove = async ({ approval, roleOf, login }) => has(approval.logins, login) || (Array.isArray(approval.roles) && has(approval.roles, await roleOf(login)));
 
 export async function approvalPathsOf({ api, repo, approval, ref, dir }) {

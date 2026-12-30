@@ -1019,7 +1019,8 @@ key and costs nothing. It does so only when the stored result is for the head an
 only when a review was asked for. When a newer review was asked for or posted since, on the same head, it changes nothing:
 that review sets the label. It does not wait: while `CI` runs, the label is `waiting`, and the end of `CI` wakes it again.
 So `ready` also goes when a rerun of `CI` fails or an approval is dismissed. When `quietAfter` leaves the pull request to a
-maintainer, the labels are left alone here too.
+maintainer, the labels are left alone here too. When the stored result cannot be found, because
+the newest 30 artifacts of that name come from other workflows, the `ready` label goes and the check says to ask for a new review.
 
 A `pull_request_review` workflow is taken from the pull request, so `pr-review-reply-signal.yml` only wakes this job, as it does for
 the replies. The job runs from the default branch and reads everything from GitHub. `CI` is the name of the workflow in `workflow_run: workflows:`
