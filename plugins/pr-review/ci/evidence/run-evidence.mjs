@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, copyFileSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -19,6 +19,7 @@ const HEAD = /^[0-9a-f]{40}$/;
 const LOG_KEEP = 200 * 1024;
 const PREPARE_MS = 60000;
 const WARNINGS_LEAVE_MS = 5000;
+const HAND_OVER_BY_MS = 38 * 60000;
 const FLAGS = ['checkout', 'base-ref', 'head', 'out'];
 const USER_FLAGS = ['app-user', 'checks-user'];
 const OPTIONAL_FLAGS = ['bundle'];
@@ -207,6 +208,7 @@ export async function main(argv, deps = {}) {
   const checkout = resolve(parsed.args.checkout);
   const users = Boolean(appUser);
   const criteriaDir = DEFAULT_CRITERIA_DIR;
+  const startedAt = Date.now();
   mkdirSync(out, { recursive: true });
   const tmp = mkdtempSync(join(tmpdir(), 'pr-review-evidence-'));
   const home = join(out, '..', 'evidence-home');
@@ -317,14 +319,20 @@ export async function main(argv, deps = {}) {
   // Why: the build is made here, where no key is, and only run later. The project's files are read as the user that owns them.
   const packBuild = async (side, dir, role) => {
     if (!bundle) return;
-    mkdirSync(bundle, { recursive: true });
-    const file = join(bundle, `${side}.tar`);
-    const fd = openSync(file, 'w');
-    const args = ['-C', dir, '--exclude=./.git', '-cf', '-', '.'];
-    const child = users ? d.spawn('sudo', ['-n', '-u', userOf(role), 'tar', ...args], { stdio: ['ignore', fd, 'ignore'] }) : d.spawn('tar', args, { stdio: ['ignore', fd, 'ignore'] });
-    const code = await new Promise((r) => { child.on('exit', r); child.on('error', () => r(1)); });
-    closeSync(fd);
-    if (code !== 0) { rmSync(file, { force: true }); console.log(`pr-review browser checks: the ${side} build could not be packed`); }
+    const part = join(bundle, `${side}.part`);
+    try {
+      mkdirSync(bundle, { recursive: true });
+      const fd = openSync(part, 'w');
+      const args = ['-C', dir, '--exclude=./.git', '-cf', '-', '.'];
+      const child = users ? d.spawn('sudo', ['-n', '-u', userOf(role), 'tar', ...args], { stdio: ['ignore', fd, 'ignore'] }) : d.spawn('tar', args, { stdio: ['ignore', fd, 'ignore'] });
+      const code = await new Promise((r) => { child.on('exit', r); child.on('error', () => r(1)); });
+      closeSync(fd);
+      if (code !== 0) throw new Error('tar failed');
+      renameSync(part, join(bundle, `${side}.tar`));
+    } catch {
+      rmSync(part, { force: true });
+      console.log(`pr-review browser checks: the ${side} build could not be packed`);
+    }
   };
 
   function stopGroup(child) {
@@ -781,9 +789,13 @@ export async function main(argv, deps = {}) {
     // Why: the base is asked last, so a slow one never takes time from the checks of the head.
     for (const [u, at, n] of warned) checks.splice(at, n, ...await compareWarnings(u, checks.slice(at, at + n)));
     if (bundle) {
-      const built = await ensureBaseBuild();
-      if (built.error) console.log(`pr-review browser checks: no base build to hand over: ${built.error}`);
-      else await packBuild('base', built.dir, 'checks');
+      const handOver = async () => {
+        const built = await ensureBaseBuild();
+        if (built.error) console.log(`pr-review browser checks: no base build to hand over: ${cleanText(built.error, 200)}`);
+        else await packBuild('base', built.dir, 'checks');
+      };
+      const left = HAND_OVER_BY_MS - (Date.now() - startedAt);
+      await Promise.race([handOver().catch(() => {}), sleep(Math.max(0, left))]);
     }
     verdict = timedOut ? { status: 'error', reason: 'timeout' } : { status: null, reason: null };
     await write(verdict.status, verdict.reason);

@@ -107,7 +107,7 @@ export function capNew(issues, open) {
   return { fresh, dropped };
 }
 
-export function recheckLines(points, { room = Infinity, wording = 'simple' } = {}) {
+export function recheckLines(points, { room = Infinity, wording = 'simple', fresh = true } = {}) {
   const of = (s) => points.filter((p) => p.status === s);
   const twice = (p) => points.filter((x) => x.location === p.location).length > 1;
   const plain = (p) => { const t = cutTitle({ title: (wording === 'simple' && plainOf(p)) || plainTitle(p) }); return /[.?!…]$/.test(t) ? t : `${t}.`; };
@@ -120,7 +120,7 @@ export function recheckLines(points, { room = Infinity, wording = 'simple' } = {
   if (of('partly').length) rows.push(row('Partly fixed', list(of('partly'), withTitle)));
   rows.push(row('Still open', list(of('open'), withTitle)));
   if (of('withdrawn').length) rows.push(row('Taken back', list(of('withdrawn'), withTitle)));
-  rows.push(row('New', list(of('new'), withTitle)));
+  if (fresh) rows.push(row('New', list(of('new'), withTitle)));
   const full = rows.join('\n');
   if (full.length <= room) return full;
   const labelled = [['Fixed', 'fixed', where], ['Partly fixed', 'partly', withTitle], ['Still open', 'open', withTitle], ['Taken back', 'withdrawn', withTitle], ['New', 'new', withTitle]];

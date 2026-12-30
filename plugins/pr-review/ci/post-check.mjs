@@ -53,6 +53,7 @@ const MAX_SUMMARY = 20000;
 const DISMISS_LINE = 'To merge before a new review, a maintainer dismisses this review: ⋯ on the review › Dismiss review.';
 
 const CLOSING_MARK = '<!-- worca:closing -->';
+const PICTURE_RE = /<!-- worca:picture:([1-9]\d?) -->/g;
 const SCREENSHOTS_RE = /(\n\n| )?<!-- worca:screenshots -->/;
 const FIX_TEXT = ` Someone with write access can also comment \`${COMMAND_TEXT}\`, and I'll try to fix it.`;
 const MAX_NEXT = 300;
@@ -71,7 +72,7 @@ export function picturesUrlOf(env) {
 }
 
 export function placeText(summary, { tail = '', next = '', runUrl = null, picturesUrl = null, fixes = false } = {}) {
-  const lines = String(summary).replace(FIX_MARK, fixes ? FIX_TEXT : '').replace(SCREENSHOTS_RE, (_, gap = '') => (picturesUrl ? `${gap}[See the screenshots](${picturesUrl})` : runUrl ? `${gap}[Download the screenshots](${runUrl}) (at the bottom of the page, under Artifacts)` : '')).split('\n');
+  const lines = String(summary).replace(FIX_MARK, fixes ? FIX_TEXT : '').replace(PICTURE_RE, (_, n) => (picturesUrl ? ` [Screenshot](${picturesUrl}#p${n})` : '')).replace(SCREENSHOTS_RE, (_, gap = '') => (picturesUrl ? `${gap}[See the screenshots](${picturesUrl})` : runUrl ? `${gap}[Download the screenshots](${runUrl}) (at the bottom of the page, under Artifacts)` : '')).split('\n');
   const at = lines.findIndex((l) => l === CLOSING_MARK || l.endsWith(` ${CLOSING_MARK}`));
   if (at < 0) return lines.join('\n');
   const rest = lines[at].replace(CLOSING_MARK, '').trim();

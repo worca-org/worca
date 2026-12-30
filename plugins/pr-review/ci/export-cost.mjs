@@ -1,4 +1,4 @@
-// Usage: --worca-app <dir> --log <file>... --out <dir> [--cost-limit USD] [--extra <file>]. Always exits 0.
+// Usage: --worca-app <dir> --log <file>... --out <dir> [--cost-limit USD] [--extra <file>].... Always exits 0.
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -70,8 +70,8 @@ export async function main(argv) {
   if (costs.length > 0 && limit !== null) {
     costUsd = Math.round(costs.reduce((sum, c) => sum + (c.started ? c.cost ?? limit : 0), 0) * 100) / 100;
   }
-  const extra = arg(argv, '--extra');
-  if (extra && existsSync(extra) && costUsd !== null) {
+  for (const extra of argAll(argv, '--extra').filter((f) => existsSync(f))) {
+    if (costUsd === null) break;
     let more = null;
     try { more = JSON.parse(readFileSync(extra, 'utf8')).costUsd; } catch {}
     costUsd = Number.isFinite(more) && more >= 0 ? Math.round((costUsd + more) * 100) / 100 : null;

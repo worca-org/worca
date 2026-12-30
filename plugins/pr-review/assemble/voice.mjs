@@ -41,8 +41,8 @@ export function oneLine(text, max) {
 export const labelSeverity = (label) => LABEL_SEVERITY[label] ?? null;
 
 export const lower = (s) => (s.length > 1 && /[A-Z]/.test(s[0]) && !/[A-Z]/.test(s[1]) ? `${s[0].toLowerCase()}${s.slice(1)}` : s);
-const upper = (s) => (s ? `${s[0].toUpperCase()}${s.slice(1)}` : s);
-const sentence = (s) => (s && !/[.?!]$/.test(s) ? `${s}.` : s);
+export const upper = (s) => (s ? `${s[0].toUpperCase()}${s.slice(1)}` : s);
+export const sentence = (s) => (s && !/[.?!]$/.test(s) ? `${s}.` : s);
 const AREA_PREFIX = ' · ';
 
 export function plainTitle(issue) {
@@ -118,31 +118,21 @@ export const isUntried = (evidence) => (evidence?.tryout ? evidence.tryout.statu
 
 const untriedLine = (evidence) => `**The change itself was not tried in the browser**${evidence.tryout ? `: ${sentence(oneLine(evidence.tryout.why, 240))}` : '.'}`;
 
-function tryoutLines(t) {
-  if (t.status === 'not-needed') return `**In the browser:** nothing to try. ${sentence(upper(oneLine(t.why, 240)))}`;
-  const say = (x) => {
-    const t = upper(oneLine(x, 240));
-    return /[.!?]["'”’]$/.test(t) ? t : sentence(t);
-  };
-  const rows = [
-    ...t.tried.map((x) => `- ${say(x.saw)}`),
-    ...t.problems.filter((p) => p.kind === 'before').map((p) => `- **There before this pull request too:** ${say(p.consequence)}`),
-    ...t.problems.filter((p) => p.kind === 'unsure').map((p) => `- **Not sure:** ${say(p.consequence)} ${p.times === 'sometimes' ? 'It happened only sometimes.' : 'It could not be compared with the version before this pull request.'}`),
-    ...t.notReached.map((x) => `- **Not reached:** ${sentence(oneLine(x.what, 240))} ${say(x.why)}`),
-  ];
-  return ['**Tried in the browser:**', '', ...rows].join('\n');
-}
-
 export const allPassed = (evidence) => evidence?.status === 'passed' && Number.isInteger(evidence.total) && evidence.total > 0
   && evidence.counts?.pass === evidence.total && evidence.checksChanged !== true && !isUntried(evidence);
+
+export function quickLook(evidence) {
+  const { tryout: _, untried: __, screenshots: ___, ...pages } = evidence;
+  const counts = pages.counts ?? {};
+  const say = pages.status === 'error' || pages.checksChanged === true || pages.warned?.length > 0 || pages.covered?.length > 0 || ['fail', 'notRun', 'notCompared'].some((k) => counts[k] > 0);
+  return say ? browserLine({ ...pages, worked: [], before: [] }).replace(/^\*\*(?:Tried in the browser:|Not tried in the browser\.)\*\*/, '**Quick look at the main pages:**') : '';
+}
 
 export function browserLine(evidence) {
   if (!evidence) return '';
   const { status, tryout } = evidence;
-  if (tryout && tryout.status !== 'stopped') {
-    const { tryout: _, untried: __, screenshots, ...pages } = evidence;
-    const quick = Number.isInteger(pages.total) && pages.total > 0 && pages.counts?.pass !== pages.total ? browserLine({ ...pages, worked: [] }).replace('**Tried in the browser:**', '**Quick look at the main pages:**') : '';
-    return [tryoutLines(tryout), quick, screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join('\n\n');
+  if (tryout?.status === 'not-needed') {
+    return [`**In the browser:** nothing to try. ${sentence(upper(oneLine(tryout.why, 240)))}`, quickLook(evidence), evidence.screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join('\n\n');
   }
   if (status === 'fork') return '**Not tried in the browser.** This pull request comes from a fork, and nothing from a fork is run.';
   const counts = evidence.counts ?? {};
@@ -176,6 +166,7 @@ export function browserLine(evidence) {
 }
 
 export function cleanSentence(lenses, evidence) {
+  if (evidence?.tryout?.status === 'done') return 'Nothing to change before merge.';
   const words = lenses.map((l) => l.toLowerCase());
   const list = andList(words);
   const browser = allPassed(evidence) ? `, and all ${evidence.total} browser checks passed` : '';

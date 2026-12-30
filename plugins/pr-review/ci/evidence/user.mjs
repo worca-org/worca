@@ -339,23 +339,25 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     await sleep(80);
   };
 
-  const click = async (role, name, { within } = {}) => {
+  const click = async (role, name, { within, times = 1 } = {}) => {
     const { what, point } = await pointAt(role, name, within);
-    await pressAt(point);
+    await pressAt(point, times);
     last = what;
     acted = true;
     await sleep(80);
   };
 
-  const pressAt = async (point) => {
+  const pressAt = async (point, times = 1) => {
     if (touch) {
       await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
       await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       return;
     }
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+    for (let clickCount = 1; clickCount <= times; clickCount += 1) {
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount });
+    }
   };
 
   const view = async (v) => {
@@ -497,6 +499,13 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
       await send('Page.reload');
       await load(`the page did not load again in ${secs(timeout)} s`);
     },
+    async back() {
+      const { currentIndex, entries } = await send('Page.getNavigationHistory');
+      const to = entries[currentIndex - 1];
+      if (!to || to.url === 'about:blank') throw new Error('there is no page to go back to');
+      await send('Page.navigateToHistoryEntry', { entryId: to.id });
+      await sleep(400);
+    },
     find,
     click,
     hover,
@@ -515,7 +524,7 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     controls,
     scrollers: () => evalPage(pageScrollers),
     where: () => evalPage(() => ({ path: `${location.pathname}${location.search}${location.hash}`, title: document.title })),
-    clickAt: async (x, y) => { await pressAt({ x, y }); await sleep(80); },
+    clickAt: async (x, y, times = 1) => { await pressAt({ x, y }, times); await sleep(80); },
     hoverAt: async (x, y) => { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' }); await sleep(80); },
     wheel: async (x, y, down, across = 0) => { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: across, deltaY: down }); await sleep(250); },
     takeNotes: () => { const got = noted.slice(0, 10); noted = []; return got; },

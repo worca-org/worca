@@ -88,7 +88,7 @@ function makeImage(run) {
 }
 
 export function dockerBoxes({ bundleDir, chrome, spawn = nodeSpawn, node = process.execPath, run = (args, opts = {}) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120000, stdio: ['pipe', 'pipe', 'pipe'], ...opts }) }) {
-  const tag = `pr-review-${randomBytes(4).toString('hex')}`;
+  const tag = `pr-review-box-${randomBytes(4).toString('hex')}`;
   const nodeDir = resolve(dirname(realpathSync(node)), '..');
   const names = [];
   let image = null;

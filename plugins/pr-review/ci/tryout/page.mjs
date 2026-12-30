@@ -29,12 +29,13 @@ const ACTIONS = {
     await p.goto(url.toString());
   },
   async view(v) { await (await open()).view(v); },
-  async click(a) { const p = await open(); if (a.role) await p.click(a.role, a.name, within(a)); else await p.clickAt(a.x, a.y); },
+  async click(a) { const p = await open(); if (a.role) await p.click(a.role, a.name, { ...within(a), times: a.times }); else await p.clickAt(a.x, a.y, a.times); },
   async hover(a) { const p = await open(); if (a.role) await p.hover(a.role, a.name, within(a)); else await p.hoverAt(a.x, a.y); },
   async type({ text }) { await (await open()).type(text); },
   async press({ key, times }) { const p = await open(); for (let i = 0; i < times; i += 1) await p.press(key); },
   async scroll({ x, y, down, across }) { await (await open()).wheel(x, y, down, across); },
   async wait({ ms }) { await sleep(ms); },
+  async back() { await (await open()).back(); },
   async reload() { await (await open()).reload(); },
   async look({ region, settle }) {
     const p = await open();

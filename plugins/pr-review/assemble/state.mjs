@@ -18,7 +18,7 @@ function browserFacts(evidence) {
   const notCompared = list(evidence?.notCompared);
   const names = list(evidence?.failed).filter((n) => !notCompared.includes(n));
   const failed = evidence?.status !== 'failed' ? 0 : names.length || Math.max((counts.fail ?? 0) - (counts.notCompared ?? 0), notCompared.length ? 0 : 1);
-  return { failed, failedNames: named(names) || (failed > 1 ? `${failed} browser checks` : 'a browser check'), notCompared: named(notCompared), covered: named(list(evidence?.covered)), notRun: (counts.notRun ?? 0) > 0 && list(evidence?.notRun).some((n) => !list(evidence?.coveredChecks).includes(n)), status: evidence?.status };
+  return { failed, failedNames: named(names) || (failed > 1 ? `${failed} browser checks` : 'a browser check'), notCompared: named(notCompared), covered: named(list(evidence?.covered)), notRun: (counts.notRun ?? 0) > 0 && list(evidence?.notRun).some((n) => !list(evidence?.coveredChecks).includes(n)), status: evidence?.status, tried: evidence?.tryout?.status === 'done' };
 }
 
 function conflictFacts(conflict) {
@@ -35,7 +35,7 @@ function uncheckedParts(reasons, b, unanswered) {
     if (b.notCompared) parts.push(`${b.notCompared} failed in the browser, and I can't tell whether this pull request caused it`);
     if (b.covered) parts.push(`a window covered ${b.covered}, so I could not look there`);
     if (b.notRun) parts.push('some browser checks did not run');
-    if (!b.notCompared && !b.notRun && !b.covered) parts.push('this change needs a browser check and got none');
+    if (!b.notCompared && !b.notRun && !b.covered) parts.push(b.tried ? 'the checks of the main pages did not run' : 'this change needs a browser check and got none');
   }
   if (reasons.includes('fork')) parts.push('this change needs a browser check, and nothing from a fork is run');
   if (reasons.includes('diff')) parts.push('part of the diff could not be read');

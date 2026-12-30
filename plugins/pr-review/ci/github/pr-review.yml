@@ -270,7 +270,7 @@ jobs:
   review:
     name: Review
     runs-on: ubuntu-latest
-    timeout-minutes: 85
+    timeout-minutes: 100
     needs: [decide, evidence, budget]
     if: ${{ !cancelled() && needs.decide.outputs.go == 'true' && (needs.decide.outputs.fork != 'true' || needs.decide.outputs.fork-review == 'true') && (vars.PR_REVIEW_MONTHLY_BUDGET_USD == '' || needs.budget.outputs.allowed == 'true') }}
     environment:
@@ -414,21 +414,8 @@ jobs:
         run: |
           # Why: only the step below may write a report; one that came with the browser checks is not ours.
           rm -rf "$RUNNER_TEMP/pr-review-evidence/tryout.json"
-          serve="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/serve.mjs"
-          if [ ! -f "$serve" ] || [ ! -f "$RUNNER_TEMP/pr-review-app/head.tar" ]; then echo "PR review: nothing to try in the browser"; exit 0; fi
-          out="$RUNNER_TEMP/pr-review-tryout"
-          mkdir -p "$out" "$RUNNER_TEMP/pr-review-socket"
-          RUNNER_TRACKING_ID="" nohup node "$serve" --checkout pr --base-ref "$BASE_REF" --head "$HEAD_SHA" --bundle "$RUNNER_TEMP/pr-review-app" \
-            --facts "$RUNNER_TEMP/pr-review-decide" --out "$out" --socket "$RUNNER_TEMP/pr-review-socket/browser.sock" --cost-limit "$PR_REVIEW_COST_LIMIT_USD" > "$out/serve.log" 2>&1 < /dev/null &
-          pid=$!
-          for _ in $(seq 60); do
-            if [ -f "$out/go.json" ] || ! kill -0 "$pid" 2> /dev/null; then break; fi
-            sleep 1
-          done
-          cat "$out/serve.log"
-          if [ -f "$out/go.json" ]; then
-            { echo "pid=$pid"; echo "usd=$(jq -r .costUsd "$out/go.json")"; echo "seconds=$(jq -r .seconds "$out/go.json")"; } >> "$GITHUB_OUTPUT"
-          fi
+          start="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/start.sh"
+          if [ -f "$start" ] && [ -f "$RUNNER_TEMP/pr-review-app/head.tar" ]; then . "$start" tryout; else echo "PR review: nothing to try in the browser"; fi
 
       # Why: the model has no tool of its own here, only the browser actions and the reading of this repository that come through the socket.
       - name: Try the change in the browser
@@ -443,46 +430,19 @@ jobs:
           USD: ${{ steps.sealed.outputs.usd }}
           SECONDS_LEFT: ${{ steps.sealed.outputs.seconds }}
         run: |
-          pick="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/pick-key.sh"
-          if [ -f "$pick" ]; then . "$pick"; fi
-          docker run --rm -i --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
-            -v "$RUNNER_TEMP/pr-review-socket:/socket" \
-            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
-            -e HOME=/tmp/home -e ANTHROPIC_API_KEY -e USD -e SECONDS_LEFT -e MCP_TOOL_TIMEOUT=180000 -e DISABLE_AUTOUPDATER=1 \
-            --workdir /tmp "$PR_REVIEW_IMAGE" sh -c '
-              mkdir -p /tmp/home
-              exec timeout -k 10 "$SECONDS_LEFT" claude -p --model opus --tools "" --strict-mcp-config --mcp-config /plugin/ci/tryout/mcp.json \
-                --allowedTools mcp__browser --permission-mode dontAsk --setting-sources "" --no-session-persistence \
-                --max-budget-usd "$USD" --output-format json --system-prompt-file /plugin/ci/tryout/prompt.md
-            ' < "$RUNNER_TEMP/pr-review-tryout/task.md" > "$RUNNER_TEMP/pr-review-tryout/claude.json"
-        shell: bash
+          . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/model.sh" tryout prompt.md
 
       - name: Stop the sealed app and count its cost
         if: always() && steps.sealed.outputs.pid != ''
         env:
           PID: ${{ steps.sealed.outputs.pid }}
           USD: ${{ steps.sealed.outputs.usd }}
+          RESERVE: ${{ steps.sealed.outputs.reserve }}
         run: |
-          out="$RUNNER_TEMP/pr-review-tryout"
-          kill "$PID" 2> /dev/null || true
-          for _ in $(seq 60); do if ! kill -0 "$PID" 2> /dev/null; then break; fi; sleep 1; done
-          tail -n 5 "$out/serve.log"
-          mkdir -p "$RUNNER_TEMP/pr-review-evidence" "$RUNNER_TEMP/worca"
-          cp "$out/tryout.json" "$RUNNER_TEMP/pr-review-evidence/tryout.json"
-          left="$(node "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/spent.mjs" --result "$out/claude.json" --cap "$USD" --limit "$PR_REVIEW_COST_LIMIT_USD" --out "$RUNNER_TEMP/worca/tryout-cost.json")"
+          . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/stop.sh" tryout
+          mkdir -p "$RUNNER_TEMP/pr-review-evidence"
+          cp "$out/tryout.json" "$RUNNER_TEMP/pr-review-evidence/tryout.json" || true
           docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -e HOME=/work/home -e WORCA_HOME=/work/home "$PR_REVIEW_IMAGE" worca config set pipeline-cost-limit "$left"
-
-      - name: Upload the pictures
-        id: pictures
-        if: always() && steps.sealed.outputs.pid != ''
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: ${{ runner.temp }}/pr-review-tryout/browser-pictures.html
-          archive: false
-          overwrite: true
-          retention-days: 7
-          if-no-files-found: ignore
 
       # Why: the steps above take minutes, and the model key is used only for the commit that was asked for.
       - name: Is this still the newest commit?
@@ -542,6 +502,60 @@ jobs:
               node /plugin/ci/export-verdict.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --exit "$(cat /work/run.exit)" --out /work/result
             '
 
+      # The reviewers read the code after the change was tried. A point of theirs that a screen can settle is now looked at too.
+      - name: Start the sealed app for the points from the code
+        id: points
+        if: steps.sealed.outputs.pid != ''
+        continue-on-error: true
+        run: |
+          # Why: a finished review must not be lost to the job's time limit, so a late second look is left out.
+          if [ $(( $(date +%s) - $(cat "$RUNNER_TEMP/pr-review-tryout-began") )) -gt 4200 ]; then echo "PR review: no time left to look at the points"; exit 0; fi
+          rm -rf "$RUNNER_TEMP/worca/points.json"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            "$PR_REVIEW_IMAGE" node /plugin/ci/tryout/confirm.mjs collect --log /work/run.log --out /work/points.json
+          if [ -f "$RUNNER_TEMP/worca/points.json" ]; then . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/start.sh" points "$RUNNER_TEMP/worca/points.json"; fi
+
+      - name: Look at the points in the browser
+        if: steps.points.outputs.pid != ''
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY_2: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_2 }}
+          ANTHROPIC_API_KEY_3: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_3 }}
+          ANTHROPIC_API_KEY_4: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_4 }}
+          ANTHROPIC_API_KEY_5: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_5 }}
+          USD: ${{ steps.points.outputs.usd }}
+          SECONDS_LEFT: ${{ steps.points.outputs.seconds }}
+        run: |
+          . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/model.sh" points points.md
+
+      # Why: when this fails, the review stays as it was exported above.
+      - name: Put what the screen showed into the review
+        if: always() && steps.points.outputs.pid != ''
+        continue-on-error: true
+        env:
+          PID: ${{ steps.points.outputs.pid }}
+          USD: ${{ steps.points.outputs.usd }}
+          RESERVE: ${{ steps.points.outputs.reserve }}
+        run: |
+          . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/stop.sh" points
+          rm -rf "$RUNNER_TEMP/worca/answers.json"
+          cp "$out/answers.json" "$RUNNER_TEMP/worca/answers.json"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -v "$GITHUB_WORKSPACE/pr:/work/pr" -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp "$PR_REVIEW_IMAGE" node /plugin/ci/tryout/confirm.mjs apply --log /work/run.log --answers /work/answers.json --checkout /work/pr --head "$HEAD_SHA" --result /work/result
+
+      - name: Upload the pictures
+        id: pictures
+        if: always() && steps.sealed.outputs.pid != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/pr-review-pictures/browser-pictures.html
+          archive: false
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Did the pull request stay the same?
         id: after
         if: needs.decide.outputs.fork == 'true' && steps.fresh.outputs.stop == ''
@@ -572,7 +586,7 @@ jobs:
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
             -e HOME=/work/home -e WORCA_HOME=/work/home \
             "$PR_REVIEW_IMAGE" sh -c '
-              node /plugin/ci/export-cost.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --out /work/cost --extra /work/tryout-cost.json
+              node /plugin/ci/export-cost.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --out /work/cost --extra /work/tryout-cost.json --extra /work/points-cost.json
             '
 
       - name: Upload the cost

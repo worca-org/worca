@@ -48,7 +48,7 @@ What it reads, runs and writes:
   The checks run together with the pull request's code, so they are a help and not a proof: the reviewers still read the code. The
   screenshots are a download on the run's page, under Artifacts.
 - **Trying the change.** For a change to the interface, a model opens the app, looks at the changed parts, clicks, types and scrolls, and
-  says what it saw. It plans this from the change; you write no steps. The app runs in sealed containers with no network and no
+  says what it saw. It plans this from the change; you write no steps. Points that come from reading the code are tried on the screen too. The app runs in sealed containers with no network and no
   secret, and the model has only browser actions. Set its limits or turn it off in `tryout.json`. See
   [Trying the change](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#trying-the-change).
 
@@ -245,7 +245,7 @@ Without a file the plugin's own default applies. Every file below is optional.
 - `labels.json`: state labels. Example: `{ "version": 1, "sets": [ { "id": "all", "others": true, "from": "opened", "labels": { "waiting": "needs-review", "changes": "needs-changes", "ready": "merge-ready", "done": "reviewed" } } ] }`. Without it, no label is set.
 - `notify.json`: who a review tags when somebody has to act. Example: `{ "version": 1, "author": true, "maintainers": ["maintainer_one", "maintainer_two"], "maintainersFor": ["approval", "held", "bot-author"] }`. Without it, or when one of the maintainers is the author, nobody is tagged; a review still says what is needed. See [Who acts next](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#who-acts-next).
 - `browser-checks.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. The optional `prepare` names a script that takes the app past its first-run windows. Without the file, no browser job runs. See [Browser checks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#browser-checks-ci).
-- `tryout.json`: the limits for [trying the change](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#trying-the-change). Example: `{ "version": 1, "maxSteps": 60, "maxMinutes": 12, "maxCostUsd": 3 }`. Without it, these values hold.
+- `tryout.json`: the limits for [trying the change](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#trying-the-change). Example: `{ "version": 1, "maxSteps": 80, "maxMinutes": 16, "maxCostUsd": 5 }`. Without it, these values hold.
 - `fix.json`: the tests the conflict fix runs. Example: `{ "version": 1, "setup": "npm ci", "test": "npm test", "timeoutMs": 1800000 }`. Without it, the conflict fix does nothing.
 
 `gate.json` and `voice.json` are written as starters. They hold the plugin's own defaults, so they change nothing. Edit them as

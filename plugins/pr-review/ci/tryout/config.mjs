@@ -1,7 +1,7 @@
 import { readBaseFile } from '../../gate/criteria.mjs';
 
-export const DEFAULTS = { enabled: true, maxSteps: 60, maxMinutes: 12, maxCostUsd: 3 };
-const LIMITS = { maxSteps: [5, 200], maxMinutes: [2, 30], maxCostUsd: [0.1, 50] };
+export const DEFAULTS = { enabled: true, maxSteps: 80, maxMinutes: 16, maxCostUsd: 5 };
+const LIMITS = { maxSteps: [5, 200], maxMinutes: [2, 20], maxCostUsd: [0.1, 50] };
 
 export function validateTryout(obj) {
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, error: 'it must be a JSON object' };
@@ -27,4 +27,9 @@ export function loadTryout({ cwd, base, criteriaDir, read = readBaseFile }) {
   return r.ok ? { config: r.value } : { error: `${path} is not valid: ${r.error}` };
 }
 
-export const costFor = (config, reviewLimit) => Math.round(Math.min(config.maxCostUsd, reviewLimit / 2) * 100) / 100;
+const FIRST_SHARE = 0.7;
+const cents = (n) => Math.floor(n * 100) / 100;
+export const costFor = (config, reviewLimit) => cents(Math.min(config.maxCostUsd, reviewLimit / 2));
+export const firstCost = (total) => cents(total * FIRST_SHARE);
+export const pointsCost = (total) => cents(total - firstCost(total));
+export const pointsLimits = (config) => ({ ...config, maxSteps: Math.ceil(config.maxSteps * 0.6), maxMinutes: Math.ceil(config.maxMinutes * 0.6) });

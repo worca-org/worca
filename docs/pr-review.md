@@ -386,16 +386,11 @@ One change is needed before merge. Nice, focused update. The Orders table took t
   - **An idea:** `sheet.min.js:1`: no test loads this library yet. How about a small one that opens the page?
 - **[ok] Design**
 
-**Tried in the browser:**
-
-- Opened Orders with three orders in the shop: the page loads, and the table stays empty.
-- Opened a refund at phone width: the form fits and saves.
-
-**Quick look at the main pages:** 9 of 12 checks passed, 1 warning.
+**Tried in the browser:** 9 of 12 checks passed, 1 warning.
 - **Warning:** the page is missing some security headers
 - **Failed:** Orders, Console errors
 
-[See the screenshots](https://github.com/o/r/actions/runs/1/artifacts/2)
+[Download the screenshots](https://github.com/o/r/actions/runs/1) (at the bottom of the page, under Artifacts)
 
 Push the fix whenever you're ready and I'll take another look.
 
@@ -403,6 +398,33 @@ Yours,<br>**Worca Reviewer**
 
 <sub>Reviewed `cc50a0c`</sub>
 ```
+
+When a model [tried the change](#trying-the-change) in the browser, the review reads like a colleague's note instead of a list of areas:
+
+```markdown
+### 🔧 76/100 · Needs a change before merge
+
+The Orders table can now be sorted by date, but the order is lost when you go back to it. One change is needed before merge.
+
+1. **Before we merge:** the chosen order is gone after a visit to an order. (`orders.js:42`)
+   - **To see it:** Open Orders › Click "Date" › Open the first order › Press back
+   - **Expected:** The table is still sorted by date.
+   - **Happened:** The table is back in its first order. [Screenshot](https://github.com/o/r/actions/runs/1/artifacts/2#p1)
+   - Could you keep the order in the address of the page?
+
+**Tried, and it held up:**
+
+- Sorted 40 orders by date, both ways: the newest and the oldest order stand first.
+- Sorted a table without orders: the empty message stays.
+
+Reading the code for security, tests and gates and design turned up nothing else.
+
+[See the screenshots](https://github.com/o/r/actions/runs/1/artifacts/2)
+```
+
+It starts with what the change does for people and whether it does that. The points follow, the most important first. A point that was seen has the steps to
+repeat it, what was expected, what happened and its picture; one that was not says so. Areas with nothing to say share one sentence. The page checks are named only when
+one failed, warned about something new or did not run.
 
 A review with nothing found is a few lines: "Nothing to change. Security, core, tests and design are fine, and all 10 browser checks passed." When a check only warned, the sentence leaves the browser out and the browser lines follow it. The comment on a line has the label and area, the plain sentence in bold (what goes wrong for people), `**Detail:**` with the title and at most two sentences on the cause, and the next step as a question:
 
@@ -498,17 +520,17 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{title}}` | The words next to the emoji, with the score in front when the title is about the score. |
 | `{{score}}` | The score, or `–` when no lens applies. |
 | `{{band}}` | The title without the score. |
-| `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with one line under it for each of its points (at most 20). Empty for a review with nothing found. Required. |
+| `{{areas}}` | The points with their steps and pictures when the change was [tried in the browser](#trying-the-change); otherwise one line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with one line under it for each of its points (at most 20). Empty for a review with nothing found. Required. |
 | `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
 | `{{closing}}` | The closing sentence, when the review has a point and its state is not ✅: "Push the fix whenever you're ready." on a line that is marked with a hidden comment, which CI replaces (see [Rechecks after new commits](#rechecks-after-new-commits)). |
-| `{{opening}}` | The opening paragraph. It always starts with the sentence of the state. When a change is needed, or there are only ideas, the challenge's `opening` and, when it fits, its `light` line follow. In a recheck it is the sentence alone. |
+| `{{opening}}` | The opening paragraph. It always starts with the sentence of the state. When a change is needed, or there are only ideas, the challenge's `opening` and, when it fits, its `light` line follow. In a recheck it is the sentence alone. When the change was tried in the browser, it starts with what the change does for people, and neither `opening` nor `light` follows. |
 | `{{signature}}` | `Yours,` and the signature of `voice.json`; empty when the signature is empty. |
 | `{{commit}}` | The first 7 characters of the head commit. |
 | `{{notChecked}}` | The line "Good to know: …" with how many possible serious points were set aside and how many changed files no browser check covers, and the line "Not checked: …" that names what was cut from the diff; empty when there is nothing to say. A template without it gets this text inside `{{evidence}}`; one without either does not show it. |
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
-| `{{evidence}}` | The browser lines: what was tried and seen, then how many page checks passed and warned, then what worked, each warning, what failed, what did not run or was not compared, and the link to the screenshots (see [Browser checks (CI)](#browser-checks-ci)). A line whose placeholder is empty is dropped. |
+| `{{evidence}}` | The browser lines: what was tried and held up, or how many page checks passed and warned, then what worked, each warning, what failed, what did not run or was not compared, and the link to the screenshots (see [Browser checks (CI)](#browser-checks-ci)). A line whose placeholder is empty is dropped. |
 
 The points themselves are not in the template. The review builder posts each one once: on its line when that line is
 in the diff, in a list otherwise.
@@ -1315,8 +1337,9 @@ Performance never fails: a slower page is something for a person to look at.
 ### Trying the change
 
 For a pull request that changes the interface, a model also uses the app: it reads the change, plans what a person would notice,
-looks at real pictures of the changed parts, then clicks, types and scrolls and looks again after every step. No step is written
-in advance. When something is broken, it does it again from the start, and then on the version without the change:
+looks at real pictures of the changed parts, then clicks, types and scrolls and looks again after every step, as a person with
+a mouse and a keyboard does. No step is written in advance, and the plan changes with what the screen shows. It sets up the
+state it needs through the app, such as enough entries to make a list scroll, uses the changed part inside a whole task, and looks at what stands next to it. When something is broken, it does it again from the start, and then on the version without the change:
 
 | What it saw | In the comment |
 | --- | --- |
@@ -1324,9 +1347,21 @@ in advance. When something is broken, it does it again from the start, and then 
 | Broken before this change too | "There before this pull request too" |
 | Broken only sometimes, or it could not be compared | "Not sure", which never blocks |
 
-The review checks these rules against the recorded steps, not only the model's word. A change with no visible effect gets one
+The review checks these rules against the recorded steps, not only the model's word: "twice" means that the page was opened again in between. A change with no visible effect gets one
 line that says so. On a recheck it tries the earlier "Browser" points again. The link in the comment opens a page with the
 pictures; it needs a GitHub sign-in and works for 7 days.
+
+**Points from the code.** The reviewers read the code after that. Then the model goes back to the browser with the points they
+raised, brings the app into the state each one describes, and answers:
+
+| Answer | What happens to the point |
+| --- | --- |
+| It happens | It stays, with the steps to repeat it, what was expected, what happened and a picture |
+| It happened before this change too | It is taken out and named under "There before this pull request too" |
+| It does not happen, tried twice from the start | It is taken out, and what was seen is named under "Tried, and it held up" |
+| It could not get there, or no screen can show it | It stays, marked as found by reading the code; for the first, with what was in the way |
+
+A critical point and a point in the area Security are never taken out this way. When this second look does not finish, the review stays as the reviewers wrote it.
 
 **How the key stays apart from the pull request's code.** Three parts, each with less than it would need to do harm:
 
@@ -1340,7 +1375,8 @@ pictures; it needs a GitHub sign-in and works for 7 days.
   network. Every container drops all capabilities, cannot gain new ones, has a read-only file system and limits on memory and processes.
 - A go-between program passes the browser actions on. It is started in a step of its own, before the step that has the key, and
   never holds it. To the model it offers a fixed list: open a path of the app, look, click, hover, type, press, scroll,
-  wait, reload, read or search the repository at the two commits, and hand in the report. An address outside the app is refused.
+  wait, go back, reload, read or search the repository at the two commits, and hand in the report. An address outside the app is refused.
+- The go-between reads the repository from a copy that is made before the review starts and is never handed to it.
 - The build is unpacked only inside the box. The go-between reads answers from the box as data: one line of JSON of limited
   size, and a picture that must be a PNG.
 - Text on a page and in the change is handed to the model as data. Whatever a page says, the model can only use the app and
@@ -1353,11 +1389,11 @@ pictures; it needs a GitHub sign-in and works for 7 days.
 | --- | --- | --- |
 | `version` | none, must be `1` | The format version. |
 | `enabled` | `true` | `false` turns it off. |
-| `maxSteps` | `60` | Browser steps, 5 to 200. |
-| `maxMinutes` | `12` | Minutes, 2 to 30. |
-| `maxCostUsd` | `3` | The most it may cost, never more than half of `PR_REVIEW_COST_LIMIT_USD`. |
+| `maxSteps` | `80` | Browser steps, 5 to 200. The second look, at the points from the code, gets 60% more on top. |
+| `maxMinutes` | `16` | Minutes, 2 to 20. The second look gets 60% more on top. |
+| `maxCostUsd` | `5` | The most both looks may cost together, never more than half of `PR_REVIEW_COST_LIMIT_USD`. |
 
-The cost is part of the review's cost: the rest of the review gets what is left of `PR_REVIEW_COST_LIMIT_USD`, and the sum counts for
+The first look may use 70% of `maxCostUsd`, the second one 30%. The defaults leave room for a proper look at a change of ordinary size: measured on a change to five lists, the first look took 48 to 72 steps, 3 to 5 minutes and $1.40 to $2.70, the second 36 steps, 3 minutes and $1. When a limit cuts a look short, the comment says what was not reached. The cost is part of the review's cost: the reviewers get what is left of `PR_REVIEW_COST_LIMIT_USD`, and the sum counts for
 the monthly limit. A cost that cannot be read counts as the most it may cost.
 
 How the app is built, started and made ready comes from `browser-checks.json`. In the box the app gets `PORT`, `HOME`, `TMPDIR`, `PATH`, `LANG` and
