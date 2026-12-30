@@ -159,8 +159,9 @@ export async function mergeBack(host, key, info, branchRecord, { retained = fals
   if (!branchRecord || branchRecord.sameAsSource !== true || host._isWorkspaceScan() || host._isTestTry()) return false;
   const source = branchRecord.source;
   const at = new Date().toISOString();
+  let to = '';
   const notMerged = async (kind, reason, paths = null, holder = null) => {
-    branchRecord.mergeBack = { merged: false, kind, reason, at, ...(Array.isArray(paths) && paths.length ? { paths } : {}),
+    branchRecord.mergeBack = { merged: false, kind, reason, at, ...(to ? { sha: to } : {}), ...(Array.isArray(paths) && paths.length ? { paths } : {}),
       ...(holder ? { holder } : {}) };
     host._log('worktree', 'warn', `${key}: not merged back into ${source} (${kind}): ${reason}`);
     if (host.pipeline) {
@@ -172,7 +173,7 @@ export async function mergeBack(host, key, info, branchRecord, { retained = fals
     if (retained) return await notMerged('commit-failed', 'the run\'s last changes could not be committed');
     const dir = resolve(host.memberByKey.get(key)?.projectDir || host.projectDir);
     const tip = await host._git(['rev-parse', '--verify', '--quiet', `refs/heads/${info.branch}^{commit}`], { cwd: dir, ignoreAbort: true });
-    const to = tip.ok ? tip.stdout.trim() : '';
+    to = tip.ok ? tip.stdout.trim() : '';
     if (host.state.status !== 'done') {
       const ahead = to ? await host._git(['rev-list', '--count', `refs/heads/${source}..${to}`], { cwd: dir, ignoreAbort: true }) : null;
       if (ahead && ahead.ok && ahead.stdout.trim() === '0') {

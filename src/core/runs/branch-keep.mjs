@@ -76,7 +76,7 @@ function neededByWaitingRun(row, t, name) {
 export function leftByARun(row, t, name, tip) {
   const left = (b) => [b.baseSha, b.published?.sha, ...(b.movedOutside === 'yes' ? [] : [b.tipSha, b.commit, b.retainedApplied?.sha])];
   return !!tip && runsNaming(row, name).some((r) => branchRecordsOf(r).some(([k, b]) => k === t.key && b
-    && ((b.feature === name && left(b).includes(tip)) || (b.source === name && b.movedOutside !== 'yes' && b.mergeBack?.sha === tip))));
+    && ((b.feature === name && left(b).includes(tip)) || (b.source === name && b.movedOutside !== 'yes' && b.mergeBack?.merged === true && b.mergeBack.sha === tip))));
 }
 
 export const pausedAt = (row, t, name, tip) => runsNaming(row, name)

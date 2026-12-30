@@ -327,6 +327,7 @@ test('archive deletes a branch with commits that are on no other branch only whe
       .map(([name, br]) => ({ name: `the run left it there: ${name}`, br: ({ tip }) => br(tip) })),
     { name: 'an archived run of the project left it there', br: () => ({}), also: ({ tip }) => another({ source: 'main', feature, commit: tip }) },
     { name: 'an archived run committed onto it (run on the source branch)', br: () => ({}), also: ({ tip }) => another({ source: feature, feature: 'worca-cc/hidden', sameAsSource: true, mergeBack: { merged: true, sha: tip } }) },
+    { name: 'an archived run on the source branch was refused its merge back, and a person merged it by hand', br: () => ({}), also: ({ tip }) => another({ source: feature, feature: 'worca-cc/hidden', sameAsSource: true, mergeBack: { merged: false, sha: tip } }), kept: true },
     { name: 'the same, but a person had committed while that run was paused', br: () => ({}), also: ({ tip }) => another({ source: feature, feature: 'worca-cc/hidden', sameAsSource: true, movedOutside: 'yes', mergeBack: { merged: true, sha: tip } }), kept: true },
     { name: 'it is on another branch too', br: () => ({}), also: ({ repo }) => gitIn(repo, 'branch', 'keeps-it', feature) },
     { name: 'it was pushed', br: () => ({}), also: ({ repo, tip }) => gitIn(repo, 'update-ref', `refs/remotes/origin/${feature}`, tip) },
