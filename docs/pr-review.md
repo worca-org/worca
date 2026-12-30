@@ -793,12 +793,12 @@ have no line to sit on, so the sentence can come before that list.
 
 ### Who acts next
 
-When somebody has to act, the review says so in one sentence, for example "@octo-author, please merge `dev` into your branch, fix the
-conflict and push." or "@octo-one @octo-two, this needs an approval from one of you, because it changes `package.json`." Who
+When somebody has to act, the review says so in one sentence, for example "`@author_login`, please merge `dev` into your branch, fix the
+conflict and push." or "`@maintainer_one` `@maintainer_two`, this needs an approval from one of you, because it changes `package.json`." Who
 is tagged comes from `.worca/pr-review/notify.json` on the base branch:
 
 ```json
-{ "version": 1, "author": true, "maintainers": ["octo-one", "octo-two"], "maintainersFor": ["approval", "held", "bot-author"] }
+{ "version": 1, "author": true, "maintainers": ["maintainer_one", "maintainer_two"], "maintainersFor": ["approval", "held", "bot-author"] }
 ```
 
 - `author`: `true` tags the author of the pull request. Without it: `false`.
