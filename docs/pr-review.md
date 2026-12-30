@@ -686,7 +686,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 | `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
-Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin, and move the pin right after they are on the default branch: with an older plugin the [commands in a comment](#commands-in-a-comment) do not work.
+Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin, and move the pin when they are on the default branch. Until then, with an older plugin, everything works as before and the new [commands in a comment](#commands-in-a-comment) do nothing.
 
 Repository secrets:
 

@@ -65,7 +65,11 @@ jobs:
           PR_REVIEW_APP_ID: ${{ vars.PR_REVIEW_APP_ID }}
           PR_REVIEW_MONTHLY_BUDGET_USD: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD }}
           PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD }}
-        run: node plugins/pr-review/ci/review-command.mjs decide
+        run: |
+          if [ ! -f plugins/pr-review/ci/review-command.mjs ]; then
+            echo "The plugin at PR_REVIEW_PLUGIN_REF is older than the commands: nothing to do"; exit 0
+          fi
+          node plugins/pr-review/ci/review-command.mjs decide
 
   start:
     name: Start the review
