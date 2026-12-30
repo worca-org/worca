@@ -19,6 +19,7 @@ export const REFUSALS = {
   fork: `${CANNOT}: this pull request comes from a fork.`,
   who: 'Only a core maintainer other than the author of this pull request can approve it with a comment.',
   review: `${CANNOT}: a review of the newest commit is needed first. Then comment \`worca approve\` again.`,
+  moved: `${CANNOT}: I can't tell that this commit was the newest one when you wrote the comment. Please comment \`worca approve\` again.`,
   rule: `${CANNOT}: this repository has no approval rule in \`labels.json\`.`,
   comment: `${CANNOT}: the comment was changed or removed, or you requested changes after it.`,
   many: `${CANNOT}, because this pull request is too long for me to read. Please approve it on GitHub instead.`,
@@ -66,7 +67,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now, slee
     if (!last || !(Date.parse(event.comment.created_at) > Date.parse(last.submitted_at))) return await refuse('review');
     const claim = { login, id: event.comment.id };
     const why = {};
-    const approvers = await commentApprovers({ api, repo, number, head, author, own, reviews, ref, mayApprove, claim, why });
+    const approvers = await commentApprovers({ api, repo, pr, head, own, reviews, mayApprove, claim, why });
     if (!approvers.some((a) => same(a, login))) return await refuse(why.reason ?? 'comment');
     const work = (dry) => workOut({ tools, env, fetch, now, sleep, say, pr, claim, dry });
     const result = await work(true);

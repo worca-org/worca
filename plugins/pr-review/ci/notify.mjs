@@ -102,12 +102,12 @@ const failedIn = (checks) => checks.filter((r) => FAILED.includes(r.conclusion))
 
 const NO_APPROVAL = { missing: false, unknown: false, alone: false, why: '', files: [], here: [], able: [], ended: false };
 
-async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last, config, own, result, checks, author }) {
+async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last, config, own, result, checks, pr }) {
   const { approval } = ready;
   if (!approval) return NO_APPROVAL;
   const paths = await approvalPathsOf({ api, repo, approval, ref: baseRef, dir: DEFAULT_CRITERIA_DIR });
   const files = await api.pullFiles({ repo, number });
-  const byComment = (sha, wasHead) => commentApprovers({ api, repo, number, head: sha, author, own, reviews, ref: baseRef, mayApprove: (login) => canApprove({ approval, roleOf, login }), wasHead });
+  const byComment = (sha, wasHead) => commentApprovers({ api, repo, pr, head: sha, own, reviews, mayApprove: (login) => canApprove({ approval, roleOf, login }), wasHead });
   const s = await approvalStateOf({ roleOf, approval, files, paths, reviews, head, commented: () => byComment(head, false) });
   const missing = s.matching.length > 0 && s.approvers.length === 0;
   if (!missing && files.over && !s.matching.length) return { ...NO_APPROVAL, unknown: true };
@@ -155,7 +155,7 @@ async function reviewMode({ values, env, fetch, warn, say, keep }) {
   const failedChecks = failedHere.filter((n) => !failedThere.includes(n));
   const conflict = pr.mergeable === false || state === 'conflict';
   const facts = labels && (reviews || !ready.approval)
-    ? await read('the approval state', approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last: own.at(-1), config, own: env.PR_REVIEW_LOGIN, result, checks, author: pr.user?.login })) : null;
+    ? await read('the approval state', approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last: own.at(-1), config, own: env.PR_REVIEW_LOGIN, result, checks, pr })) : null;
   const approval = facts ?? { ...NO_APPROVAL, unknown: true };
   const plan = planOf({
     config, author: pr.user?.login ?? '', bot: isBotUser(pr.user), state,

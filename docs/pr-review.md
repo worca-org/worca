@@ -909,8 +909,10 @@ example "Noted: `maintainer_one` approved commit `1a2b3c4`. Still missing: Check
   of the pull request. Anybody else with write access gets one sentence that says so; everybody else gets nothing.
 - **For which commit:** the newest one, and only when the reviewer has already posted a review of it and the comment is newer than that review.
   Any push ends the approval, also one that comes back to the same commit, and so does a new base branch: comment again after the review that follows.
+  The commit has to be the head of the branch at the moment the comment was written. GitHub's list of pushes says so; a push in the same second does not count as before.
 - **How it is remembered:** in a hidden mark in the reviewer's own answer. It holds the pull request, the commit, the person and the number of their comment, and proves nothing alone.
   Each time the state is worked out, the comment, its author, the lists and the role are checked again.
+  The comment and the answer must never have been edited: GitHub's own time of the last edit says so. When GitHub does not give the pushes or that time, the approval does not count.
 - **Take it back:** delete or edit the comment, or request changes on GitHub. It counts from the next time the state is worked out (a push, a
   review, the end of `CI`). On a pull request with more than 1000 comments or events, approve on GitHub instead.
 

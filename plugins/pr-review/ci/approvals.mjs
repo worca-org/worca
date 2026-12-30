@@ -30,10 +30,20 @@ function markedBy(comment, { own, repo, number, head }) {
   if (!isBotUser(comment.user) || !same(comment.user.login, own) || !isFreshComment(comment)) return null;
   const [marker, mark] = comment.body.split('\n', 2);
   const m = marker === MARKER ? APPROVED.exec(mark ?? '') : null;
-  return m && same(m[1], `${repo}#${number}`) && m[2] === head ? { login: m[3], id: Number(m[4]) } : null;
+  return m && same(m[1], `${repo}#${number}`) && m[2] === head ? { login: m[3], id: Number(m[4]), from: comment.id } : null;
 }
 
-export async function commentApprovers({ api, repo, number, head, author, own, reviews, ref, mayApprove, claim = null, wasHead = false, why = {} }) {
+export function headThen(pushes, { sha, time }) {
+  const last = pushes.findIndex((p) => p.at < time);
+  const since = pushes.slice(0, last + 1);
+  if (!since.length || since[0].after !== sha || !since.every((p, i) => i === 0 || (p.at <= since[i - 1].at && p.after === since[i - 1].before))) return null;
+  // Why: both times are whole seconds, so a push in the second of the comment may be on either side of it.
+  return since.some((p) => p.at === time) ? null : since[last].after;
+}
+
+export async function commentApprovers({ api, repo, pr, head, own, reviews, mayApprove, claim = null, wasHead = false, why = {} }) {
+  const { number } = pr;
+  const author = pr.user?.login;
   const reviewed = ownReviews(reviews, own).filter((r) => r.commit_id === head);
   if (!reviewed.length) return [];
   let comments;
@@ -49,9 +59,20 @@ export async function commentApprovers({ api, repo, number, head, author, own, r
     why.reason = 'many';
     return [];
   }
-  const maintainers = await maintainersOf({ api, repo, ref });
+  const maintainers = await maintainersOf({ api, repo, ref: pr.base.ref });
+  const named = comments.filter((c) => marks.some((m) => m.id === c.id || m.from === c.id));
+  let unedited;
+  let pushes;
+  try {
+    unedited = await api.uneditedComments(named);
+    pushes = await api.pushes({ repo: pr.head.repo.full_name, branch: pr.head.ref });
+  } catch {
+    why.reason = 'unread';
+    return [];
+  }
   const approvers = [];
-  for (const { login, id } of marks) {
+  for (const { login, id, from } of marks) {
+    if (!unedited.includes(id) || (from && !unedited.includes(from))) continue;
     const c = comments.find((x) => x.id === id);
     if (!c || isBotUser(c.user) || !same(c.user.login, login) || !isFreshComment(c) || commandOf(c.body) !== 'approve') continue;
     if (same(login, author) || !maintainers.some((m) => same(m, login)) || approvers.some((a) => same(a, login))) continue;
@@ -59,6 +80,10 @@ export async function commentApprovers({ api, repo, number, head, author, own, r
     // Why: a comment names no commit, so a force push or a new base branch since the review could put it on another change.
     if (!seen || events.items.some((e) => MOVES.includes(e.event) && !(at(e.created_at) < at(seen.submitted_at)))) {
       why.reason = 'review';
+      continue;
+    }
+    if (headThen(pushes, { sha: pr.head.sha, time: at(c.created_at) }) !== head) {
+      why.reason = 'moved';
       continue;
     }
     if (reviews.some((r) => same(r.user.login, login) && ['CHANGES_REQUESTED', 'DISMISSED'].includes(r.state) && !(at(r.submitted_at) <= at(c.created_at)))) continue;

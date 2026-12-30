@@ -420,7 +420,7 @@ async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, own
   const otherChangesRequested = latest.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.user.login);
   const approval = config.ready?.approval;
   const commented = () => commentApprovers({
-    api, repo, number: pr.number, head, author: pr.user?.login, own, reviews: reviews.items, ref: pr.base.ref, mayApprove: (login) => canApprove({ approval, roleOf, login }), claim,
+    api, repo, pr, head, own, reviews: reviews.items, mayApprove: (login) => canApprove({ approval, roleOf, login }), claim,
   });
   const { matching, approvers } = await approvalStateOf({ roleOf, approval, files, paths: sensitive, reviews: reviews.items, head, commented });
   return { volatile, base: { score: result.score, checked: result.checked, otherChangesRequested, files, approvers, reviewsOver: reviews.over, sensitive: matching } };
