@@ -1,0 +1,55 @@
+import { commandOf } from './commands.mjs';
+import { isFreshComment } from './conflict/texts.mjs';
+import { DEFAULT_CRITERIA_DIR } from './labels-config.mjs';
+import { MAX_NOTIFY_BYTES, notifyPathOf, parseNotifyText } from './notify-config.mjs';
+
+export const MARKER = '<!-- worca:automation -->';
+const STAMP = /^<!-- worca:review head=[0-9a-f]{7,40}(?: key=[A-Za-z0-9._:-]{1,80})? -->$/;
+const APPROVED = /^<!-- worca:approved pr=(\S{3,200}) head=([0-9a-f]{40}) by=([A-Za-z0-9_-]{1,40}) comment=([1-9][0-9]{0,18}) -->$/;
+
+const same = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
+const isBotUser = (u) => u?.type === 'Bot' || String(u?.login ?? '').toLowerCase().endsWith('[bot]');
+const at = (v) => Date.parse(v ?? '');
+
+export const approvedMark = ({ repo, number, head, login, id }) => `<!-- worca:approved pr=${repo}#${number} head=${head} by=${login} comment=${id} -->`;
+
+export function ownReviews(reviews, login) {
+  return reviews.filter((r) => isBotUser(r.user) && same(r.user.login, login) && STAMP.test(r.body.split('\n', 3)[1]?.trim() ?? ''))
+    .sort((a, b) => String(a.submitted_at).localeCompare(String(b.submitted_at)) || a.id - b.id);
+}
+
+export async function maintainersOf({ api, repo, ref }) {
+  const file = await api.fileAt({ repo, path: notifyPathOf(DEFAULT_CRITERIA_DIR), ref });
+  const parsed = file && file.size <= MAX_NOTIFY_BYTES ? parseNotifyText(file.text) : { ok: false };
+  return parsed.ok ? parsed.value.maintainers : [];
+}
+
+function markedBy(comment, { own, repo, number, head }) {
+  if (!isBotUser(comment.user) || !same(comment.user.login, own) || !isFreshComment(comment)) return null;
+  const [marker, mark] = comment.body.split('\n', 2);
+  const m = marker === MARKER ? APPROVED.exec(mark ?? '') : null;
+  return m && same(m[1], `${repo}#${number}`) && m[2] === head ? { login: m[3], id: Number(m[4]) } : null;
+}
+
+export async function commentApprovers({ api, repo, number, head, author, own, reviews, ref, mayApprove, claim = null }) {
+  const reviewed = ownReviews(reviews, own).filter((r) => r.commit_id === head);
+  if (!reviewed.length) return [];
+  let comments;
+  try { comments = await api.issueComments({ repo, number }); } catch (e) {
+    if (e?.over) return [];
+    throw e;
+  }
+  const marks = [...comments.map((c) => markedBy(c, { own, repo, number, head })).filter(Boolean), ...(claim ? [claim] : [])];
+  if (!marks.length) return [];
+  const maintainers = await maintainersOf({ api, repo, ref });
+  const approvers = [];
+  for (const { login, id } of marks) {
+    const c = comments.find((x) => x.id === id);
+    if (!c || isBotUser(c.user) || !same(c.user.login, login) || !isFreshComment(c) || commandOf(c.body) !== 'approve') continue;
+    if (same(login, author) || !maintainers.some((m) => same(m, login)) || approvers.some((a) => same(a, login))) continue;
+    if (!(at(c.created_at) > at(reviewed[0].submitted_at))) continue;
+    if (reviews.some((r) => same(r.user.login, login) && ['CHANGES_REQUESTED', 'DISMISSED'].includes(r.state) && !(at(r.submitted_at) <= at(c.created_at)))) continue;
+    if (await mayApprove(login)) approvers.push(c.user.login);
+  }
+  return approvers;
+}

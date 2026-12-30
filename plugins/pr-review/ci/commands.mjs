@@ -2,7 +2,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const COMMANDS = new Map([['worca review', 'review'], ['worca conflict', 'conflict']]);
+const COMMANDS = new Map([['worca review', 'review'], ['worca conflict', 'conflict'], ['worca approve', 'approve']]);
 const OLD_FIX_RE = /^\/worca[ \t]+fix[ \t]+conflicts[ \t]*$/i;
 
 export function commandOf(body) {

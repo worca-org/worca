@@ -91,7 +91,7 @@ function readWho(file) {
 }
 
 export function withWho(summary, who, max = MAX_SUMMARY) {
-  let text = summary.replace(/<!-- worca:asked/g, '<\u200b!-- worca:asked');
+  let text = summary.replace(/<!-- worca:(asked|approved)/g, '<\u200b!-- worca:$1');
   if (!who) return text;
   if (LEFT[who.left]) {
     text = text.replace(/^(#+ )✅ ([^\n]*)/, (_, hash, title) => `${hash}${LEFT[who.left][0]} ${title.replace(/, nothing blocks the merge$/, '')}, ${LEFT[who.left][1]}`)

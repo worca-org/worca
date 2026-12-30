@@ -222,7 +222,7 @@ const FILE_NEEDS = Object.freeze({
   'pr-review-reply-signal.yml': 'without it there are no answers to replies, and an approval does not set the state label at once',
   'pr-review-reply.yml': 'without it there are no answers to replies',
   'pr-review-fix.yml': 'without it there is no conflict fix',
-  'pr-review-command.yml': 'without it the comment worca review starts nothing',
+  'pr-review-command.yml': 'without it the comments worca review and worca approve do nothing',
 });
 
 function labelItem({ gh, base, have, lists }) {

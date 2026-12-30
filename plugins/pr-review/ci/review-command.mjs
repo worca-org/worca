@@ -3,12 +3,12 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createApi, findTally, monthOf, monthState, parseUsd } from './budget.mjs';
 import { commandOf } from './commands.mjs';
+import { MARKER } from './approvals.mjs';
 import { isFreshComment, WRITE_ROLES } from './conflict/texts.mjs';
 import { gateOf, permissionOf } from './fix-decide.mjs';
 import { labelledSince } from './review-decide.mjs';
 import { githubClient } from './threads.mjs';
 
-const MARKER = '<!-- worca:automation -->';
 const CANNOT = 'I can\'t start a review';
 const REFUSALS = {
   closed: () => `${CANNOT}: this pull request is closed.`,
@@ -50,10 +50,10 @@ async function budgetBlock({ env, fetch, now }) {
   }
 }
 
-async function decide({ env, fetch, now, gate }) {
+async function decide({ env, fetch, now, gate, command }) {
   const write = (go, reason = '') => {
-    say(go ? 'a review can start' : `no review (${reason})`);
-    appendFileSync(env.GITHUB_OUTPUT, `asked=true\ngo=${go}\nreason=${reason}\n`);
+    say(go ? 'the command can go on' : `no review (${reason})`);
+    appendFileSync(env.GITHUB_OUTPUT, `command=${command}\ngo=${go}\nreason=${reason}\n`);
     return 0;
   };
   const base = env.GITHUB_API_URL || 'https://api.github.com';
@@ -64,6 +64,7 @@ async function decide({ env, fetch, now, gate }) {
     return 1;
   }
   if (!WRITE_ROLES.includes(permission)) { say('the person who asked has no write access'); return 0; }
+  if (command === 'approve') return write(true);
   let pr;
   try { pr = await githubClient({ fetch, apiUrl: base, token: env.GH_TOKEN }).pullRequest({ repo, number: gate.number }); } catch (e) {
     say(oneLine(e));
@@ -121,9 +122,10 @@ async function start({ env, fetch, now, event, gate }) {
 export async function main([mode], env, { fetch = globalThis.fetch, now = Date.now } = {}) {
   if (mode !== 'decide' && mode !== 'start') { process.stderr.write('review-command: decide or start is required\n'); return 2; }
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-  const gate = gateOf(event, { isCommand: (body) => commandOf(body) === 'review', isFreshComment });
+  const command = commandOf(event?.comment?.body);
+  const gate = gateOf(event, { isCommand: () => command === 'review' || (mode === 'decide' && command === 'approve'), isFreshComment });
   if (!gate.ok) { say(`nothing to do (${gate.why})`); return 0; }
-  return mode === 'decide' ? decide({ env, fetch, now, gate }) : start({ env, fetch, now, event, gate });
+  return mode === 'decide' ? decide({ env, fetch, now, gate, command }) : start({ env, fetch, now, event, gate });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

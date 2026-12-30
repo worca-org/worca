@@ -15,6 +15,7 @@ A person with write access can also comment on a pull request. The whole comment
   | Comment        | What it does                                                | Cost            |
   | worca review   | starts a full review; needs your own app                    | one full review |
   | worca conflict | fixes the merge conflicts; needs PR_REVIEW_FIX_CONFLICTS    | one fix         |
+  | worca approve  | a core maintainer's approval, for the state label only      | nothing         |
 
 Commit the workflow files to the default branch; the reply signal file
 (pr-review-reply-signal.yml) must also be on every base branch you want answers on,

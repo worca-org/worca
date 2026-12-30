@@ -252,13 +252,15 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
 - Add the label `worca-review` to a pull request, or mark a draft that carries it ready for review. The label on a
   draft starts nothing. With `PR_REVIEW_START` set to `all`, an
   opened pull request starts a review too.
-- Two short comments on a pull request start work too. The whole comment must be the command, with or without a slash in front:
+- Three short comments on a pull request do something too. The whole comment must be the command, with or without a slash in front:
 
   | Comment | What it does | Who | Cost |
   | --- | --- | --- | --- |
   | `worca review` | starts a full review, as setting the review label does | write access or more | one full review |
   | `worca conflict` | fixes the merge conflicts; needs `PR_REVIEW_FIX_CONFLICTS` | write access or more | one fix, at most 5 dollars |
+  | `worca approve` | counts as your approval for the state label | a core maintainer, not the author | nothing |
 
+  A core maintainer is a login in `maintainers` of `notify.json` that fits the approval rule of `labels.json`. `worca approve` submits no GitHub review.
   `worca review` needs your own app; without it, set the label. When it cannot start, one comment says why. See
   [Commands in a comment](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#commands-in-a-comment).
 - New commits start a recheck as long as the pull request carries the label (or `PR_REVIEW_START` is `all`). A new base branch starts a full review.
@@ -388,7 +390,7 @@ Each line is a message or a check title you can see, what causes it and what to 
 - A file line says "no review starts without it" (`pr-review.yml`): commit it to the default branch. The other file lines say
   "without it there are no state labels" (`pr-review-labels.yml`), "without it there are no answers to replies"
   (`pr-review-reply-signal.yml` and `pr-review-reply.yml`), "without it there is no conflict fix" (`pr-review-fix.yml`)
-  and "without it the comment worca review starts nothing" (`pr-review-command.yml`).
+  and "without it the comments worca review and worca approve do nothing" (`pr-review-command.yml`).
 - A line says "PR_REVIEW_APP_ID is set, but PR_REVIEW_APP_PRIVATE_KEY is not. Set both, or neither to post as github-actions."
   or "PR_REVIEW_APP_PRIVATE_KEY is set, but PR_REVIEW_APP_ID is not. Set both, or neither to post as github-actions.": set the
   missing one, or remove the other.

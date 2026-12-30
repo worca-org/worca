@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { githubClient, GithubError } from './threads.mjs';
+import { commentApprovers } from './approvals.mjs';
 import { commandOf } from './commands.mjs';
 import { permissionOf } from './fix-decide.mjs';
 import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
@@ -393,18 +394,19 @@ export async function approvalPathsOf({ api, repo, approval, ref, dir }) {
   return Array.isArray(approval?.paths) ? approval.paths : [];
 }
 
-export async function approvalStateOf({ roleOf, approval, files, paths, reviews, head }) {
+export async function approvalStateOf({ roleOf, approval, files, paths, reviews, head, commented }) {
   const matching = approval && paths.length > 0 ? files.items.filter((f) => matchesAny(f, paths)) : [];
   const approvers = [];
   if (matching.length > 0) {
     for (const r of latestReviews(reviews)) {
       if (r.state === 'APPROVED' && r.commit_id === head && await canApprove({ approval, roleOf, login: r.user.login })) approvers.push(r.user.login);
     }
+    for (const login of await commented()) if (!has(approvers, login)) approvers.push(login);
   }
   return { matching, approvers };
 }
 
-async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, own, jobIds, files, sensitive }) {
+async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, own, jobIds, files, sensitive, claim }) {
   const head = pr.head.sha;
   const keep = config.ready?.checks ?? [];
   const volatile = async () => {
@@ -416,7 +418,10 @@ async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, own
   const latest = latestReviews(reviews.items, { skipLogin: own });
   const otherChangesRequested = latest.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.user.login);
   const approval = config.ready?.approval;
-  const { matching, approvers } = await approvalStateOf({ roleOf, approval, files, paths: sensitive, reviews: reviews.items, head });
+  const commented = () => commentApprovers({
+    api, repo, number: pr.number, head, author: pr.user?.login, own, reviews: reviews.items, ref: pr.base.ref, mayApprove: (login) => canApprove({ approval, roleOf, login }), claim,
+  });
+  const { matching, approvers } = await approvalStateOf({ roleOf, approval, files, paths: sensitive, reviews: reviews.items, head, commented });
   return { volatile, base: { score: result.score, checked: result.checked, otherChangesRequested, files, approvers, reviewsOver: reviews.over, sensitive: matching } };
 }
 
@@ -446,7 +451,7 @@ async function reviewMode({ argv, env, fetch, now, sleep, say }) {
   });
 }
 
-export async function setState({ tools, env, now, sleep, say, number, head, baseRef, author, own, waits, resultOf, isOld = async () => false }) {
+export async function setState({ tools, env, now, sleep, say, number, head, baseRef, author, own, waits, resultOf, isOld = async () => false, claim = null, dry = false }) {
   const { repo, api, roleOf, label } = tools;
   const write = summaryWriter(env, say);
   const loaded = await readConfig(api, repo, baseRef, DEFAULT_CRITERIA_DIR);
@@ -479,7 +484,7 @@ export async function setState({ tools, env, now, sleep, say, number, head, base
       api.runJobs({ repo, runId: env.GITHUB_RUN_ID }),
     ]);
     const sensitive = await approvalPathsOf({ api, repo, approval: config.ready?.approval, ref: baseRef, dir: DEFAULT_CRITERIA_DIR });
-    facts = (p, r) => reviewFacts({ api, repo, roleOf, config, pr: p, reviews: r, result, own: own || 'github-actions[bot]', jobIds: jobs.items, files, sensitive });
+    facts = (p, r) => reviewFacts({ api, repo, roleOf, config, pr: p, reviews: r, result, own: own || 'github-actions[bot]', jobIds: jobs.items, files, sensitive, claim });
     let seen = { pr, reviews };
     let mergeable = await readMergeable({ api, repo, number, first: pr.mergeable ?? null, sleep });
     const deadline = now() + (waits ? config.ready?.waitMinutes ?? 0 : 0) * 60000;
@@ -511,6 +516,7 @@ export async function setState({ tools, env, now, sleep, say, number, head, base
     const q = await quietOf({ config, set, author, labelSetter: k.labelSetter, people: k.people, roleOf });
     if (q.quiet) return write(`PR review labels: ${one(q.by)} (quietAfter) reviewed or commented meanwhile, no label changed`), 0;
   }
+  if (dry) return { state, missing };
   const latest = await api.pullRequest({ repo, number });
   if (isMoved(latest)) return say('PR review labels: the head or the base branch moved, nothing changed'), 0;
   if (gone(latest)) return say(goneText), 0;

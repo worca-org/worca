@@ -153,11 +153,11 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
       let url = `${prefix}/repos/${repo}/issues/${number}/comments?per_page=100`;
       const items = [];
       for (let page = 0; ; page++) {
-        if (page >= MAX_ISSUE_PAGES) throw new GithubError(`more than ${MAX_ISSUE_PAGES} pages ${what}`, { what });
+        if (page >= MAX_ISSUE_PAGES) throw new GithubError(`more than ${MAX_ISSUE_PAGES} pages ${what}`, { what, over: true });
         const res = await send(url, { method: 'GET' }, what);
         const json = await jsonOf(res, what);
         if (!Array.isArray(json)) throw new GithubError(`the answer to ${what} was not a list`, { what });
-        items.push(...json.map((c) => ({ id: c.id, body: String(c.body ?? ''), user: { login: c.user?.login ?? 'ghost', type: c.user?.type ?? 'User' }, created_at: c.created_at })));
+        items.push(...json.map((c) => ({ id: c.id, body: String(c.body ?? ''), user: { login: c.user?.login ?? 'ghost', type: c.user?.type ?? 'User' }, created_at: c.created_at, updated_at: c.updated_at })));
         const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers?.get?.('link') ?? '')?.[1];
         if (!next) return items;
         if (new URL(next).origin !== root.origin) throw new GithubError(`a next page of ${what} left the API`, { what });

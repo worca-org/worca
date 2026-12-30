@@ -2,6 +2,7 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { commentApprovers, MARKER, ownReviews } from './approvals.mjs';
 import { githubClient } from './threads.mjs';
 import { approvalPathsOf, approvalStateOf, canApprove, latestReviews, missingConditions, readConfig, readResultFiles, toolsOf } from './labels.mjs';
 import { DEFAULT_CRITERIA_DIR } from './labels-config.mjs';
@@ -14,8 +15,6 @@ export const askedMark = (asked) => `<!-- worca:asked ${asked.join(' ')} -->`;
 const SHA = /^[0-9a-f]{40}$/;
 const BASE_REF = /^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$/;
 const NUMBER = /^[1-9][0-9]{0,9}$/;
-const MARKER = '<!-- worca:automation -->';
-const STAMP = /^<!-- worca:review head=[0-9a-f]{7,40}(?: key=[A-Za-z0-9._:-]{1,80})? -->$/;
 const ASKED = /^<!-- worca:asked ([a-z -]{1,60}) -->$/;
 const SEVERE = ['critical', 'major'];
 const FAILED = ['failure', 'timed_out'];
@@ -70,11 +69,6 @@ export function planOf({ config, author, bot, work, unnamed = [], state, conflic
 
 const has = (list, v) => list.some((x) => same(x, v));
 
-export function ownReviews(reviews, login) {
-  return reviews.filter((r) => isBotUser(r.user) && same(r.user.login, login) && STAMP.test(r.body.split('\n', 3)[1]?.trim() ?? ''))
-    .sort((a, b) => String(a.submitted_at).localeCompare(String(b.submitted_at)) || a.id - b.id);
-}
-
 const storedReasons = (stored) => String(stored ?? '').split(',').filter((r) => REASONS.includes(r));
 
 function markOf(review) {
@@ -108,12 +102,13 @@ const failedIn = (checks) => checks.filter((r) => FAILED.includes(r.conclusion))
 
 const NO_APPROVAL = { missing: false, unknown: false, alone: false, why: '', files: [], here: [], able: [], ended: false };
 
-async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last, config, own, result, checks }) {
+async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last, config, own, result, checks, author }) {
   const { approval } = ready;
   if (!approval) return NO_APPROVAL;
   const paths = await approvalPathsOf({ api, repo, approval, ref: baseRef, dir: DEFAULT_CRITERIA_DIR });
   const files = await api.pullFiles({ repo, number });
-  const s = await approvalStateOf({ roleOf, approval, files, paths, reviews, head });
+  const byComment = (sha) => commentApprovers({ api, repo, number, head: sha, author, own, reviews, ref: baseRef, mayApprove: (login) => canApprove({ approval, roleOf, login }) });
+  const s = await approvalStateOf({ roleOf, approval, files, paths, reviews, head, commented: () => byComment(head) });
   const missing = s.matching.length > 0 && s.approvers.length === 0;
   if (!missing && files.over && !s.matching.length) return { ...NO_APPROVAL, unknown: true };
   const others = latestReviews(reviews, { skipLogin: own }).filter((r) => r.state === 'CHANGES_REQUESTED');
@@ -130,6 +125,7 @@ async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, 
   const since = later.filter((r) => r.state === 'APPROVED' || taken.includes(r.id));
   let ended = false;
   for (const r of since) if (!ended && await canApprove({ approval, roleOf, login: r.user.login }).catch(() => false)) ended = true;
+  if (missing && last && !ended) ended = (await byComment(last.commit_id).catch(() => [])).length > 0;
   return { missing, unknown: false, alone: rest.length === 0, why, files: [...new Set(s.matching)], here: reviews.filter((r) => r.state === 'APPROVED' && r.commit_id === head).map((r) => r.user.login), able, ended };
 }
 
@@ -159,7 +155,7 @@ async function reviewMode({ values, env, fetch, warn, say, keep }) {
   const failedChecks = failedHere.filter((n) => !failedThere.includes(n));
   const conflict = pr.mergeable === false || state === 'conflict';
   const facts = labels && (reviews || !ready.approval)
-    ? await read('the approval state', approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last: own.at(-1), config, own: env.PR_REVIEW_LOGIN, result, checks })) : null;
+    ? await read('the approval state', approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last: own.at(-1), config, own: env.PR_REVIEW_LOGIN, result, checks, author: pr.user?.login })) : null;
   const approval = facts ?? { ...NO_APPROVAL, unknown: true };
   const plan = planOf({
     config, author: pr.user?.login ?? '', bot: isBotUser(pr.user), state,
