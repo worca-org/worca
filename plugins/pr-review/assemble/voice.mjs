@@ -113,13 +113,24 @@ const andList = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} an
 const CHECKS_CHANGED = 'This pull request changes the browser checks themselves. The checks that ran are the ones on the base branch.';
 const COMMAND_CHANGED = "This pull request changes the browser checks themselves. The project's own check command runs from the pull request, so it may have run the changed version.";
 
-export const isUntried = (evidence) => (evidence?.untried?.count ?? 0) > 0 && Number.isInteger(evidence?.total) && evidence.total > 0;
+export const isUntried = (evidence) => (evidence?.tryout ? evidence.tryout.status === 'stopped'
+  : (evidence?.untried?.count ?? 0) > 0 && Number.isInteger(evidence?.total) && evidence.total > 0);
 
-function untriedLine(evidence) {
-  const { count, paths } = evidence.untried;
-  const shown = (Array.isArray(paths) ? paths : []).slice(0, SHOWN_NAMES).map(quote);
-  const more = count - shown.length;
-  return `**The changed part was not tried in the browser:** no check covers ${andList(more > 0 ? [...shown, `${more} more`] : shown)}.`;
+const untriedLine = (evidence) => `**The change itself was not tried in the browser**${evidence.tryout ? `: ${sentence(oneLine(evidence.tryout.why, 240))}` : '.'}`;
+
+function tryoutLines(t) {
+  if (t.status === 'not-needed') return `**In the browser:** nothing to try. ${sentence(upper(oneLine(t.why, 240)))}`;
+  const say = (x) => {
+    const t = upper(oneLine(x, 240));
+    return /[.!?]["'”’]$/.test(t) ? t : sentence(t);
+  };
+  const rows = [
+    ...t.tried.map((x) => `- ${say(x.saw)}`),
+    ...t.problems.filter((p) => p.kind === 'before').map((p) => `- **There before this pull request too:** ${say(p.consequence)}`),
+    ...t.problems.filter((p) => p.kind === 'unsure').map((p) => `- **Not sure:** ${say(p.consequence)} ${p.times === 'sometimes' ? 'It happened only sometimes.' : 'It could not be compared with the version before this pull request.'}`),
+    ...t.notReached.map((x) => `- **Not reached:** ${sentence(oneLine(x.what, 240))} ${say(x.why)}`),
+  ];
+  return ['**Tried in the browser:**', '', ...rows].join('\n');
 }
 
 export const allPassed = (evidence) => evidence?.status === 'passed' && Number.isInteger(evidence.total) && evidence.total > 0
@@ -127,7 +138,12 @@ export const allPassed = (evidence) => evidence?.status === 'passed' && Number.i
 
 export function browserLine(evidence) {
   if (!evidence) return '';
-  const { status } = evidence;
+  const { status, tryout } = evidence;
+  if (tryout && tryout.status !== 'stopped') {
+    const { tryout: _, untried: __, screenshots, ...pages } = evidence;
+    const quick = Number.isInteger(pages.total) && pages.total > 0 && pages.counts?.pass !== pages.total ? browserLine({ ...pages, worked: [] }).replace('**Tried in the browser:**', '**Quick look at the main pages:**') : '';
+    return [tryoutLines(tryout), quick, screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join('\n\n');
+  }
   if (status === 'fork') return '**Not tried in the browser.** This pull request comes from a fork, and nothing from a fork is run.';
   const counts = evidence.counts ?? {};
   if ((status === 'passed' || status === 'failed') && Number.isInteger(evidence.total) && evidence.total > 0) {

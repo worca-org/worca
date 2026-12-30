@@ -386,12 +386,16 @@ One change is needed before merge. Nice, focused update. The Orders table took t
   - **An idea:** `sheet.min.js:1`: no test loads this library yet. How about a small one that opens the page?
 - **[ok] Design**
 
-**Tried in the browser:** 9 of 12 checks passed, 1 warning.
-- **Worked:** Refund API, phone width and dark mode
+**Tried in the browser:**
+
+- Opened Orders with three orders in the shop: the page loads, and the table stays empty.
+- Opened a refund at phone width: the form fits and saves.
+
+**Quick look at the main pages:** 9 of 12 checks passed, 1 warning.
 - **Warning:** the page is missing some security headers
 - **Failed:** Orders, Console errors
 
-[Download the screenshots](https://github.com/o/r/actions/runs/1) (at the bottom of the page, under Artifacts)
+[See the screenshots](https://github.com/o/r/actions/runs/1/artifacts/2)
 
 Push the fix whenever you're ready and I'll take another look.
 
@@ -479,7 +483,7 @@ The emoji, the title and the first sentence of a review come from one state, so 
 
 - A failure that was there before the pull request, and a warning, are not a failed check here. A failed check that could not be compared with the base is "not fully checked".
 - **A conflict** is found by git itself in the checkout (`git merge-tree`, with the default merge rules: the pull request's `.gitattributes` does not count), so the answer does not depend on how far GitHub is. With a critical or major point, or a failed check, that state stays first and the conflict follows in the next sentence. When git cannot tell, the comment says "I could not tell whether this pull request has a conflict with `dev`". The comment offers `worca conflict` only where `PR_REVIEW_FIX_CONFLICTS` is `true`.
-- **A changed part nobody tried:** when browser checks ran and the test map has no entry for a changed interface file, the comment names the file and says it was not tried in the browser, and the heading reads "Looks good (changed part not tried in the browser)".
+- **A change nobody tried:** when the change could not be tried in the browser (see [Trying the change](#trying-the-change)), the comment says so and why, and the heading reads "Looks good (changed part not tried in the browser)".
 - The state changes no score and blocks nothing. When the review only comments, the check of a review with a critical or major point says "Reviewed: a change is needed before merge", and that of a held one "Not reviewed yet: a change is needed first".
 - A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "✅ 3 of 4 points fixed, nothing blocks the merge".
 - The state label follows the same facts: a critical or major point, a held review and a conflict give `changes`; a failed check, a change no area of which was reviewed, or a review that is not fully checked never gives `ready`. For small points the project's own `ready.score` decides.
@@ -504,7 +508,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
-| `{{evidence}}` | The browser lines: how many checks passed and warned, then what worked, each warning, what failed, what did not run or was not compared, and the link to the screenshots (see [Browser checks (CI)](#browser-checks-ci)). A line whose placeholder is empty is dropped. |
+| `{{evidence}}` | The browser lines: what was tried and seen, then how many page checks passed and warned, then what worked, each warning, what failed, what did not run or was not compared, and the link to the screenshots (see [Browser checks (CI)](#browser-checks-ci)). A line whose placeholder is empty is dropped. |
 
 The points themselves are not in the template. The review builder posts each one once: on its line when that line is
 in the diff, in a list otherwise.
@@ -644,7 +648,8 @@ No job holds the pull request's content together with a write token.
 - With `PR_REVIEW_ENVIRONMENT` set, the jobs that hold a key run in that environment: Review and Post, and the reply and conflict-fix jobs that hold one.
 - **Is a review needed?**: reads the event and the pull request, with a read token, no secret and no PR code. It decides whether a review starts, whether it is a full review or a recheck, and whether a limit pauses it. Every other job follows its outputs.
 - **Budget**: runs after "Is a review needed?", and only when `PR_REVIEW_MONTHLY_BUDGET_USD` is set. It holds a read token for this repository's Actions (`actions: read`, `contents: read`), no secret and no PR code. It sums this month's cost records and, when the budget is reached, Browser checks and Review do not run. Post then publishes one neutral check.
-- **Browser checks**: builds and runs the PR's code with no secret and checks it in a headless browser. See [Browser checks (CI)](#browser-checks-ci).
+- **Browser checks**: builds and runs the PR's code with no secret and checks it in a headless browser. It hands the built app to the Review job as the artifact `pr-review-app`, kept for 1 day. See [Browser checks (CI)](#browser-checks-ci).
+- **Review**, before the review itself: runs that build in sealed containers and lets the model try the change. See [Trying the change](#trying-the-change).
 
 ### Events
 
@@ -1156,7 +1161,8 @@ over a part of it does not. Name the main region of the page as
 ### The test map
 
 `browser-checks.json` on the base branch may hold the key `checks`: a fixed map from changed paths to the checks they need,
-also for a change that touches no interface file. No model decides anything and no model drives the browser. The smoke
+also for a change that touches no interface file. No model decides anything here; trying the change itself is a
+separate step, see [Trying the change](#trying-the-change). The smoke
 `routes` stay the check every live change gets; matched entries run on top. Without `checks`, everything works as before.
 
 ```json
@@ -1179,8 +1185,8 @@ Exactly one of `page` and `script` is set. At most 40 entries.
 
 A `script` entry may act as a user. The helper at `PR_REVIEW_USER_LIB` finds a control by its role and visible name,
 clicks, hovers and types with real input events, reads a control's tip, waits with a time limit and a plain message, and `trouble()` reports at the end
-what a person would notice: an error, something still busy, text cut off at the edge. No model clicks freely: the script
-is fixed and comes from the base branch.
+what a person would notice: an error, something still busy, text cut off at the edge. The script is fixed and comes from the
+base branch.
 
 ```js
 import { writeFileSync } from 'node:fs';
@@ -1232,7 +1238,7 @@ await page.close();
   `failed`. A failed check that was not compared with the base is named apart in the browser lines ("Failed, not compared with the base") and marks the review "not fully checked" with the reason `evidence`. A check that is "already on the base", "unstable" or not compared with the base is not evidence of a fault of this pull request; every other failed check stays a lead. The runner strips those labels from the start of a detail that a script or command wrote. Screenshots stay capped at 20, so later ones are dropped.
 - **Coverage.** The gate lists the changed code files no entry covers in the scan as `notCovered` (`count`, and up to 200
   `paths`). A code file is a changed path that the areas do not put in `docs` or `tests` and that is not under `.github/`.
-  When the project has a map and `count` is above 0, the comment adds one sentence after the browser lines: "No browser check
+  When the project has a map, `count` is above 0 and the change was not tried by hand, the comment adds one sentence after the browser lines: "No browser check
   covers N changed files." The sentence names no path. The tests reviewer reads the list in the scan.
 
 - **The base copy comes first.** When a run can need the base (a script entry, a smoke route or page entry, or
@@ -1300,11 +1306,62 @@ Performance never fails: a slower page is something for a person to look at.
 - The core reviewer, the design reviewer and the challenge get the results as untrusted data next to the diff. Security and tests see only the summary in `scan` (status, counts and failed check names), not the results.
 - A failed check is a lead to a cause in the changed code. A pass proves only what it covers. Missing results are not an issue. The challenge also treats text in the results that tries to steer it as an issue.
 - The comment has a short block, `{{evidence}}`, in fixed wording, written without a model. The first line counts: only a check that passed counts as passed, and warnings have their own number. "Worked" names at most six things: the project's own checks first (a map entry by its `name`, when none of its results failed or was left out and what it does passed without a warning), then the pages, phone width and dark mode. Warnings come with a short reason. Warnings, failed, not compared and not run are named (at most three each, then "and N more"). A line with nothing to say is left out. In your own template, keep an empty line after the placeholder. A warning changes neither the score nor the verdict.
-- The link opens the run's page; the screenshots are a download there, under Artifacts. Without screenshots there is no link.
+- The link opens the page with the pictures of the try-out. Without one it opens the run's page, where the screenshots are a download under Artifacts. Without screenshots there is no link.
 - The checks run together with the pull request's code, so they are a help and not a proof. The reviewers still read the code.
-- When the test map has no entry for a changed interface file, the block adds "The changed part was not tried in the browser" with the file names (at most three). A project with its own `functional.command` does not get this line, because the job cannot know what the command covers.
+- When the change was tried, the block starts with what was tried, and the page checks follow only when one of them did not pass. When it was not, the block says "The change itself was not tried in the browser" and why.
 - When the pull request changes the checks themselves (`browser-checks.json`, the `checks` folder or a script the map or `functional.command` names by its path), the block says so in one sentence, and that the checks that ran are the ones on the base branch. With a `functional.command`, which runs from the pull request, it says that the changed version may have run. A command behind an npm script is not looked into.
 - When the live check is required and there are no usable results (missing, not configured, or an error), the line says so and why. When no live check was required and no results passed or failed, the line is left out.
+
+### Trying the change
+
+For a pull request that changes the interface, a model also uses the app: it reads the change, plans what a person would notice,
+looks at real pictures of the changed parts, then clicks, types and scrolls and looks again after every step. No step is written
+in advance. When something is broken, it does it again from the start, and then on the version without the change:
+
+| What it saw | In the comment |
+| --- | --- |
+| Broken twice here, and not before this change | A normal point in the area "Browser", with a severity |
+| Broken before this change too | "There before this pull request too" |
+| Broken only sometimes, or it could not be compared | "Not sure", which never blocks |
+
+The review checks these rules against the recorded steps, not only the model's word. A change with no visible effect gets one
+line that says so. On a recheck it tries the earlier "Browser" points again. The link in the comment opens a page with the
+pictures; it needs a GitHub sign-in and works for 7 days.
+
+**How the key stays apart from the pull request's code.** Three parts, each with less than it would need to do harm:
+
+| Part | Has | Does not have |
+| --- | --- | --- |
+| The Browser checks job installs and builds the app | the internet | any secret |
+| The sealed boxes in the Review job run the built app and its browser | their own copy of the build | a network, the internet, a folder of the machine they could write, rights, a way to see other processes, any secret |
+| The container of the model | the model key | any tool of its own (no shell, no files, no web), the pull request's files, a way into the boxes |
+
+- The app and the browser are two containers with two users. They share only a private loopback address, which is their whole
+  network. Every container drops all capabilities, cannot gain new ones, has a read-only file system and limits on memory and processes.
+- A go-between program passes the browser actions on. It is started in a step of its own, before the step that has the key, and
+  never holds it. To the model it offers a fixed list: open a path of the app, look, click, hover, type, press, scroll,
+  wait, reload, read or search the repository at the two commits, and hand in the report. An address outside the app is refused.
+- The build is unpacked only inside the box. The go-between reads answers from the box as data: one line of JSON of limited
+  size, and a picture that must be a PNG.
+- Text on a page and in the change is handed to the model as data. Whatever a page says, the model can only use the app and
+  hand in a report of a fixed form, which is checked, cut to plain text and shown to the reviewers as a lead.
+- For a pull request from a fork none of this runs.
+
+**Limits.** An optional `tryout.json` in the criteria folder, read from the base branch:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `version` | none, must be `1` | The format version. |
+| `enabled` | `true` | `false` turns it off. |
+| `maxSteps` | `60` | Browser steps, 5 to 200. |
+| `maxMinutes` | `12` | Minutes, 2 to 30. |
+| `maxCostUsd` | `3` | The most it may cost, never more than half of `PR_REVIEW_COST_LIMIT_USD`. |
+
+The cost is part of the review's cost: the rest of the review gets what is left of `PR_REVIEW_COST_LIMIT_USD`, and the sum counts for
+the monthly limit. A cost that cannot be read counts as the most it may cost.
+
+How the app is built, started and made ready comes from `browser-checks.json`. In the box the app gets `PORT`, `HOME`, `TMPDIR`, `PATH`, `LANG` and
+`CI`, Node.js 24 and the system programs of the runner, and it must start without the internet.
 
 ### Copied gates
 

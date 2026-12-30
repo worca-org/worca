@@ -21,6 +21,7 @@ const PREPARE_MS = 60000;
 const WARNINGS_LEAVE_MS = 5000;
 const FLAGS = ['checkout', 'base-ref', 'head', 'out'];
 const USER_FLAGS = ['app-user', 'checks-user'];
+const OPTIONAL_FLAGS = ['bundle'];
 const USER_NAME = /^[a-z_][a-z0-9_-]{0,31}$/;
 const FORBIDDEN_GROUPS = ['sudo', 'admin', 'wheel', 'docker'];
 
@@ -32,7 +33,7 @@ function parseArgs(argv) {
   const a = {};
   for (let i = 0; i < argv.length; i += 2) {
     const k = String(argv[i] ?? '').replace(/^--/, '');
-    if (!(FLAGS.includes(k) || USER_FLAGS.includes(k)) || argv[i + 1] === undefined) return { problem: `unknown or incomplete argument "${String(argv[i]).slice(0, 40)}"` };
+    if (!(FLAGS.includes(k) || USER_FLAGS.includes(k) || OPTIONAL_FLAGS.includes(k)) || argv[i + 1] === undefined) return { problem: `unknown or incomplete argument "${String(argv[i]).slice(0, 40)}"` };
     a[k] = argv[i + 1];
   }
   for (const k of FLAGS) if (!a[k]) return { problem: `--${k} is required` };
@@ -202,7 +203,7 @@ export async function main(argv, deps = {}) {
     console.error(`pr-review browser checks: ${parsed.problem}`);
     return 2;
   }
-  const { 'base-ref': baseRef, head, out, 'app-user': appUser, 'checks-user': checksUser } = parsed.args;
+  const { 'base-ref': baseRef, head, out, bundle, 'app-user': appUser, 'checks-user': checksUser } = parsed.args;
   const checkout = resolve(parsed.args.checkout);
   const users = Boolean(appUser);
   const criteriaDir = DEFAULT_CRITERIA_DIR;
@@ -312,6 +313,19 @@ export async function main(argv, deps = {}) {
     child.on('error', () => finish({ code: 1, timedOut: false }));
     timer = setTimeout(() => { stopGroup(child); finish({ code: 1, timedOut: true }); }, timeoutMs);
   });
+
+  // Why: the build is made here, where no key is, and only run later. The project's files are read as the user that owns them.
+  const packBuild = async (side, dir, role) => {
+    if (!bundle) return;
+    mkdirSync(bundle, { recursive: true });
+    const file = join(bundle, `${side}.tar`);
+    const fd = openSync(file, 'w');
+    const args = ['-C', dir, '--exclude=./.git', '-cf', '-', '.'];
+    const child = users ? d.spawn('sudo', ['-n', '-u', userOf(role), 'tar', ...args], { stdio: ['ignore', fd, 'ignore'] }) : d.spawn('tar', args, { stdio: ['ignore', fd, 'ignore'] });
+    const code = await new Promise((r) => { child.on('exit', r); child.on('error', () => r(1)); });
+    closeSync(fd);
+    if (code !== 0) { rmSync(file, { force: true }); console.log(`pr-review browser checks: the ${side} build could not be packed`); }
+  };
 
   function stopGroup(child) {
     try { d.kill(-child.pid, 'SIGKILL', child.user); } catch {}
@@ -438,6 +452,7 @@ export async function main(argv, deps = {}) {
       const s = await runCommand(config.setup, projectDir, env({ PORT: '0' }), join(out, 'setup.log'), config.timeouts.setupMs);
       if (s.code !== 0) { await write('error', 'setup-failed'); return 0; }
     }
+    await packBuild('head', projectDir, 'app');
 
     // Why: a page the script could not get ready is still named by the check that finds it covered.
     const prepareApp = async (url, logName) => {
@@ -515,8 +530,9 @@ export async function main(argv, deps = {}) {
       if (users) await d.handOver(checksUser, [dir]);
       return { dir };
     };
-    const ensureBaseApp = () => {
-      baseAppTry ??= (async () => {
+    let baseBuildTry = null;
+    const ensureBaseBuild = () => {
+      baseBuildTry ??= (async () => {
         let tree;
         try { tree = await startTree(); } catch { tree = { error: 'the base could not be built' }; }
         if (tree.error) return tree;
@@ -526,6 +542,14 @@ export async function main(argv, deps = {}) {
           if (st.code !== 0) return { error: 'the base could not be built' };
           if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         }
+        return tree;
+      })();
+      return baseBuildTry;
+    };
+    const ensureBaseApp = () => {
+      baseAppTry ??= (async () => {
+        const tree = await ensureBaseBuild();
+        if (tree.error) return tree;
         const started = await startApp(config, tree.dir, 'base-app.log', 'checks');
         if (!started.base) return { error: 'the base could not be built' };
         await prepareApp(started.base, 'base-prepare.log');
@@ -756,6 +780,11 @@ export async function main(argv, deps = {}) {
     }
     // Why: the base is asked last, so a slow one never takes time from the checks of the head.
     for (const [u, at, n] of warned) checks.splice(at, n, ...await compareWarnings(u, checks.slice(at, at + n)));
+    if (bundle) {
+      const built = await ensureBaseBuild();
+      if (built.error) console.log(`pr-review browser checks: no base build to hand over: ${built.error}`);
+      else await packBuild('base', built.dir, 'checks');
+    }
     verdict = timedOut ? { status: 'error', reason: 'timeout' } : { status: null, reason: null };
     await write(verdict.status, verdict.reason);
     return 0;

@@ -13,13 +13,21 @@ const prop = (n, key) => (n.properties ?? []).find((p) => p.name === key)?.value
 const on = (v) => v === true || v === 'true' || v === 'mixed';
 const list = (names) => names.slice(0, 10).map((n) => `"${n}"`).join(', ');
 
-const KEYS = {
+export const KEYS = {
   Enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
   Tab: { key: 'Tab', code: 'Tab', vk: 9 },
   Space: { key: ' ', code: 'Space', vk: 32, text: ' ' },
   Escape: { key: 'Escape', code: 'Escape', vk: 27 },
   ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 },
   ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 },
+  ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 },
+  ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
+  PageUp: { key: 'PageUp', code: 'PageUp', vk: 33 },
+  PageDown: { key: 'PageDown', code: 'PageDown', vk: 34 },
+  Home: { key: 'Home', code: 'Home', vk: 36 },
+  End: { key: 'End', code: 'End', vk: 35 },
+  Backspace: { key: 'Backspace', code: 'Backspace', vk: 8 },
+  Delete: { key: 'Delete', code: 'Delete', vk: 46 },
 };
 
 function pageIsVisible() {
@@ -124,12 +132,45 @@ function pageCut() {
   return out;
 }
 
+const SHOWN_ROLES = new Set(['alert', 'button', 'checkbox', 'combobox', 'dialog', 'heading', 'link', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'searchbox', 'slider', 'spinbutton', 'switch', 'tab', 'textbox', 'treeitem']);
+const MAX_CONTROLS = 90;
+
+function pagePlace() {
+  const r = this.getBoundingClientRect();
+  const x = Math.round((Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2);
+  const y = Math.round((Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2);
+  const shown = this.checkVisibility({ visibilityProperty: true }) && r.width > 0 && r.height > 0;
+  return { x, y, shown, inWindow: shown && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight };
+}
+
+function pageScrollers() {
+  const out = [];
+  for (const el of [document.documentElement, ...document.body.querySelectorAll('*')]) {
+    if (out.length >= 20) break;
+    const root = el === document.documentElement;
+    const css = getComputedStyle(el);
+    const down = el.scrollHeight > el.clientHeight + 1 && (root || ['auto', 'scroll'].includes(css.overflowY));
+    const across = el.scrollWidth > el.clientWidth + 1 && (root || ['auto', 'scroll'].includes(css.overflowX));
+    if ((!down && !across) || !el.checkVisibility({ visibilityProperty: true })) continue;
+    const r = root ? { left: 0, top: 0, width: innerWidth, height: innerHeight } : el.getBoundingClientRect();
+    if (r.width < 20 || r.height < 20) continue;
+    out.push({
+      what: root ? 'the page' : (el.getAttribute('aria-label') || `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${el.classList.length ? `.${el.classList[0]}` : ''}`).slice(0, 80),
+      x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), width: Math.round(r.width), height: Math.round(r.height),
+      ...(down ? { down: Math.round(el.scrollTop), downMax: el.scrollHeight - el.clientHeight } : {}),
+      ...(across ? { across: Math.round(el.scrollLeft), acrossMax: el.scrollWidth - el.clientWidth } : {}),
+    });
+  }
+  return out;
+}
+
 export async function openAsUser({ chrome, width = 1280, height = 800, touch = false, timeout = 15000 } = {}) {
   if (!chrome) throw new Error('no Chrome was given (CHROME_BIN is empty)');
   const dir = mkdtempSync(join(tmpdir(), 'pr-review-user-'));
   let proc = null;
   let session = null;
   let sessionId = null;
+  let noted = [];
   let closed = false;
   const close = async () => {
     if (closed) return;
@@ -147,6 +188,11 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     for (const domain of ['Page', 'Runtime', 'DOM', 'Accessibility']) await send(`${domain}.enable`);
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch });
     if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    session.on('Page.javascriptDialogOpening', ({ type, message }) => {
+      noted.push(`a browser dialog (${type}) was accepted: "${squash(message).slice(0, 200)}"`);
+      send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+    });
+    session.on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => noted.push(`error on the page: ${squash(d?.exception?.description || d?.text).slice(0, 200)}`));
   } catch (e) {
     await close();
     throw e;
@@ -295,17 +341,53 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
 
   const click = async (role, name, { within } = {}) => {
     const { what, point } = await pointAt(role, name, within);
-    if (touch) {
-      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    } else {
-      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
-      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
-      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
-    }
+    await pressAt(point);
     last = what;
     acted = true;
     await sleep(80);
+  };
+
+  const pressAt = async (point) => {
+    if (touch) {
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      return;
+    }
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+  };
+
+  const view = async (v) => {
+    ({ width, height, touch } = { width, height, touch, ...v });
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: touch });
+    await send('Emulation.setEmulatedMedia', { features: [
+      { name: 'prefers-color-scheme', value: v.dark ? 'dark' : 'light' },
+      { name: 'prefers-reduced-motion', value: v.lessMotion ? 'reduce' : 'no-preference' },
+    ] });
+  };
+
+  const shot = async (region) => {
+    const { data } = await send('Page.captureScreenshot', { format: 'png', ...(region ? { clip: { ...region, scale: Math.max(1, Math.min(4, 1000 / region.width)) } } : {}) });
+    return data;
+  };
+
+  const controls = async () => {
+    const { nodes } = await send('Accessibility.getFullAXTree');
+    const out = [];
+    let more = 0;
+    for (const n of nodes) {
+      if (n.ignored || !n.backendDOMNodeId || !SHOWN_ROLES.has(n.role?.value)) continue;
+      let at;
+      try { at = await call(n, pagePlace); } catch (e) { if (isGone(e)) continue; throw e; }
+      if (!at.shown) continue;
+      if (out.length >= MAX_CONTROLS) { more += 1; continue; }
+      const s = stateOf(n);
+      const flags = ['focused', 'pressed', 'checked', 'disabled', 'expanded'].filter((k) => s[k]);
+      out.push({ role: s.role, name: s.name.slice(0, 120), ...(at.inWindow ? { x: at.x, y: at.y } : { outside: true }), ...(flags.length ? { state: flags.join(', ') } : {}), ...(s.value ? { value: s.value.slice(0, 120) } : {}) });
+    }
+    return { controls: out, more };
   };
 
   const key = async (k, modifiers = 0) => {
@@ -428,6 +510,15 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     see,
     gone,
     trouble,
+    view,
+    shot,
+    controls,
+    scrollers: () => evalPage(pageScrollers),
+    where: () => evalPage(() => ({ path: `${location.pathname}${location.search}${location.hash}`, title: document.title })),
+    clickAt: async (x, y) => { await pressAt({ x, y }); await sleep(80); },
+    hoverAt: async (x, y) => { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' }); await sleep(80); },
+    wheel: async (x, y, down, across = 0) => { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: across, deltaY: down }); await sleep(250); },
+    takeNotes: () => { const got = noted.slice(0, 10); noted = []; return got; },
     close,
   };
 }

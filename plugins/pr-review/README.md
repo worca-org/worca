@@ -47,6 +47,10 @@ What it reads, runs and writes:
   processes before the result is written, and need a runner with password-less `sudo`, such as GitHub's own Ubuntu runners.
   The checks run together with the pull request's code, so they are a help and not a proof: the reviewers still read the code. The
   screenshots are a download on the run's page, under Artifacts.
+- **Trying the change.** For a change to the interface, a model opens the app, looks at the changed parts, clicks, types and scrolls, and
+  says what it saw. It plans this from the change; you write no steps. The app runs in sealed containers with no network and no
+  secret, and the model has only browser actions. Set its limits or turn it off in `tryout.json`. See
+  [Trying the change](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#trying-the-change).
 
 ## Install
 
@@ -241,6 +245,7 @@ Without a file the plugin's own default applies. Every file below is optional.
 - `labels.json`: state labels. Example: `{ "version": 1, "sets": [ { "id": "all", "others": true, "from": "opened", "labels": { "waiting": "needs-review", "changes": "needs-changes", "ready": "merge-ready", "done": "reviewed" } } ] }`. Without it, no label is set.
 - `notify.json`: who a review tags when somebody has to act. Example: `{ "version": 1, "author": true, "maintainers": ["maintainer_one", "maintainer_two"], "maintainersFor": ["approval", "held", "bot-author"] }`. Without it, or when one of the maintainers is the author, nobody is tagged; a review still says what is needed. See [Who acts next](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#who-acts-next).
 - `browser-checks.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. The optional `prepare` names a script that takes the app past its first-run windows. Without the file, no browser job runs. See [Browser checks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#browser-checks-ci).
+- `tryout.json`: the limits for [trying the change](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#trying-the-change). Example: `{ "version": 1, "maxSteps": 60, "maxMinutes": 12, "maxCostUsd": 3 }`. Without it, these values hold.
 - `fix.json`: the tests the conflict fix runs. Example: `{ "version": 1, "setup": "npm ci", "test": "npm test", "timeoutMs": 1800000 }`. Without it, the conflict fix does nothing.
 
 `gate.json` and `voice.json` are written as starters. They hold the plugin's own defaults, so they change nothing. Edit them as
@@ -295,6 +300,8 @@ shows it on each step as "inherit (Deep thinking)".
   about 7.5 minutes: 2.5 for the review step and 3 for the browser checks. A recheck costs less than a full review, because a specialist
   joins only when the changed files call for it. With `recheck.mode` set to `full`, every reviewer that a full review needs
   joins again.
+- Trying a change in the browser came to 0.40 to 0.90 US dollars and 1 to 2 minutes more in our trials. It counts inside
+  `PR_REVIEW_COST_LIMIT_USD`.
 - A diff over 512,000 bytes goes on in further files, which the core reviewer reads in full: up to
   about 330,000 tokens more. A very large pull request can go over a low cost limit; the review then stops and posts
   nothing. Above 5,000 changed lines (`skip.maxChangedLines`) a pull request is skipped.
@@ -322,7 +329,7 @@ shows it on each step as "inherit (Deep thinking)".
 Each job holds only what it needs. The "Is a review needed?" job reads the event and the pull request and decides whether a review starts, and
 whether it is a full review or a recheck. The Budget job, only when a monthly budget is set, adds up this month's costs. The
 Browser checks job, only with an `browser-checks.json` file, builds the pull request's code with no secret and checks it in a browser. The
-Review job has the model key and the code, and writes the result. The Post job has the write token, no model key and no code: it posts the
+Review job has the model key and the code, tries the built app in sealed containers, and writes the result. The Post job has the write token, no model key and no code: it posts the
 review and the check, answers the earlier points, and sets the state labels. The reply files answer a person's reply in a
 thread. The fix file pushes the conflict fix, in its own Push job. See
 [Jobs](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#jobs).

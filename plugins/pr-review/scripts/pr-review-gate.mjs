@@ -5,7 +5,7 @@ import { scanCheckout, conflictOf, linksOut, linkIssues, requireConfined, requir
 import { numberDiff, parseNameStatus } from '../gate/diff.mjs';
 import { EARLIER_LINE, readEarlierFile, applyRecheck, renderEarlierMd, parseLoc, unreadFrom } from '../gate/earlier.mjs';
 import { codeNow } from './pr-review-reply-gate.mjs';
-import { changesChecks, forkEvidence, FORK_LINE, notFullyCheckedOf, readEvidence, triedOf } from '../gate/evidence.mjs';
+import { changesChecks, forkEvidence, FORK_LINE, notFullyCheckedOf, readEvidence, readTryout, renderTryoutMd, triedOf } from '../gate/evidence.mjs';
 import { decideJoin } from '../gate/join.mjs';
 import { isCovered, renderEvidenceMd } from '../ci/evidence/format.mjs';
 
@@ -155,8 +155,8 @@ function skipFiles(outputs, reason, base, head) {
   writeFileSync(outputs.skipped.path, `# Review skipped\n\n${reason}\n\nBase: ${base || '(none)'}\nHead: ${head || '(none)'}\n`, 'utf8');
 }
 
-function writeEvidence(outputs, evidence, summary) {
-  if (outputs.evidence) writeFileSync(outputs.evidence.path, renderEvidenceMd(evidence, summary), 'utf8');
+function writeEvidence(outputs, evidence, summary, tryout = null) {
+  if (outputs.evidence) writeFileSync(outputs.evidence.path, `${renderEvidenceMd(evidence, summary)}${renderTryoutMd(tryout)}`, 'utf8');
 }
 
 function skipped(reason) {
@@ -290,7 +290,8 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const { evidence, summary: ev } = isForkTask(taskText) ? forkEvidence() : readEvidence({
     dir: evidenceDir, head, required: scan.liveCheck.required, criteriaDir: params.criteriaDir, log,
   });
-  writeEvidence(outputs, evidence, ev);
+  const tryout = isForkTask(taskText) ? null : readTryout({ dir: evidenceDir, head, log });
+  writeEvidence(outputs, evidence, ev, tryout);
   if (outputs.earlier) {
     writeFileSync(outputs.earlier.path, recheck
       ? renderEarlierMd(recheck.earlier, { files: recheck.files, codeAt: (loc) => codeNow(ctx.cwd, parseLoc(loc)) })
@@ -304,7 +305,8 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     ...triedOf(evidence, scanned.map), checksChanged: changesChecks(paths, params.criteriaDir, [...(scanned.map ?? []), { script: scanned.prepare }], scanned.command), ownCommand: Boolean(scanned.command),
     coveredChecks: (evidence?.checks ?? []).filter(isCovered).map((c) => c.name),
     ...(untried.length && !scanned.command ? { untried: { count: untried.length, paths: untried.slice(0, 20) } } : {}),
-    screenshots: Boolean(evidence?.screenshots?.length || evidence?.checks?.some((c) => c.screenshot)),
+    ...(tryout ? { tryout } : {}),
+    screenshots: Boolean(tryout?.pictures || evidence?.screenshots?.length || evidence?.checks?.some((c) => c.screenshot)),
   };
   writeFileSync(outputs.scan.path, `${JSON.stringify({ version: 1, base, head, criteria: { sources, warnings }, ...scan, evidence: evidenceScan, ...checked }, null, 2)}\n`, 'utf8');
 

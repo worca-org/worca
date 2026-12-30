@@ -10,6 +10,7 @@ import { scoreReview, validateScoreConfig, lensesOf, SEVERITIES } from '../assem
 import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
 import { validateVoice, allPassed, browserLine, isUntried, quote, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { stateOf } from '../assemble/state.mjs';
+import { browserIssues, judgeInBrowser } from '../assemble/tryout.mjs';
 import { isSerious, partsNotRead, raisedIn, reviewsIn, setAsideOf, setAsideLine } from '../assemble/set-aside.mjs';
 import { readJudged, decidePoints, splitNew, keepRaised, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
@@ -134,6 +135,7 @@ const beforeSentence = (scan) => {
   return `An earlier review could not read all of the diff, and this one did not read that part either: ${named}.`;
 };
 const coverageSentence = (scan) => {
+  if (['done', 'not-needed'].includes(scan.evidence?.tryout?.status)) return '';
   const n = (scan.notCovered?.count ?? 0) - (isUntried(scan.evidence) ? scan.evidence.untried.count : 0);
   return Number.isInteger(n) && n > 0 ? `No browser check covers ${n} changed file${n === 1 ? '' : 's'}.` : '';
 };
@@ -169,7 +171,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     scan.diffCut = { cut: [], binary: [], ...scan.diffCut, count: (scan.diffCut?.count ?? 0) + notRead.length, left: [...(scan.diffCut?.left ?? []), ...notRead].slice(0, 200) };
     scan.unread = unreadFrom([...(scan.unread?.paths ?? []), ...notRead], scan.unread?.more ?? 0);
   }
-  const merged = mergeIssues(challenge, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
+  const merged = mergeIssues(held.length ? challenge : { ...challenge, issues: [...challenge.issues, ...browserIssues(scan.evidence?.tryout, earlier)] }, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
   const dropped = merged.dropped;
   let issues = merged.issues;
   let decided = [];
@@ -180,7 +182,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     dropped.push(...split.dropped);
     const read = readJudged({ dir: ctx.pipelineDir, cycle: cycleOf({ inputs, outputs }) });
     judgeWarning = read.warning;
-    decided = keepRaised(decidePoints(earlier, read.judged), split.again);
+    decided = keepRaised(judgeInBrowser(decidePoints(earlier, read.judged), scan.evidence?.tryout), split.again);
     const capped = capNew(split.fresh, decided.filter((p) => p.status === 'open' || p.status === 'partly').length);
     issues = capped.fresh;
     dropped.push(...capped.dropped);
@@ -224,7 +226,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const opening = [state.sentence, ...praise].filter(Boolean).join(' ');
   const notChecked = notCheckedText(scan, checked.reasons, setAside);
   const keepsNotChecked = String((recheckTemplate ?? template).value).match(/\{\{\s*notChecked\s*\}\}/) !== null;
-  const browser = brief && (allPassed(scan.evidence) || (scan.evidence?.status === 'passed' && !scan.evidence.total)) ? '' : browserLine(scan.evidence);
+  const browser = brief && !scan.evidence?.tryout && (allPassed(scan.evidence) || (scan.evidence?.status === 'passed' && !scan.evidence.total)) ? '' : browserLine(scan.evidence);
   const values = {
     status: state.mark,
     title: state.title, score: s.score, band: state.band,
