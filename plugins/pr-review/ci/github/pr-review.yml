@@ -316,6 +316,14 @@ jobs:
           git -C pr update-ref refs/heads/pr-review-head "$HEAD_SHA"
           git -C pr symbolic-ref HEAD refs/heads/pr-review-head
 
+      # Why: Worca also reads project files such as CLAUDE.md from this folder. With a fork's commit it gets only the git data:
+      # the run makes its own copy from there, where a symbolic link is a plain text file that leads nowhere.
+      - name: Keep only the git data of a fork
+        if: needs.decide.outputs.fork == 'true'
+        run: |
+          git -C pr config core.symlinks false
+          find pr -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
