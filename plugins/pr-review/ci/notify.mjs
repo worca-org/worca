@@ -39,7 +39,7 @@ export function workOf({ severe = 0, failedBrowser = false, failedChecks = [], c
   return work;
 }
 
-export function planOf({ config, author, bot, work, state, conflictOnly, approval, before: known = [] }) {
+export function planOf({ config, author, bot, work, unnamed = [], state, conflictOnly, approval, before: known = [] }) {
   const before = known ?? [];
   const active = [...(approval.missing || approval.unknown ? ['approval'] : []), ...(bot && work.length ? ['bot-author'] : [])];
   const asked = active.filter((r) => before.includes(r) && !(r === 'approval' && approval.ended));
@@ -63,8 +63,9 @@ export function planOf({ config, author, bot, work, state, conflictOnly, approva
     return { ...out, left: 'work', sentence: `${start} ${tagged.length === 1 ? 'have' : 'has'} to take over: please ${todo}.` };
   }
   const tag = config.author && isLogin(author);
-  if (!tag && state !== 'ready') return out;
-  return { ...out, left: 'work', sentence: tag ? `@${author}, please ${todo}.` : `${capital(`please ${todo}`)}.`, lead: tag && conflictOnly ? `@${author}, ` : '' };
+  const open = tag || state === 'ready' ? todo : andList(unnamed);
+  if (!open) return out;
+  return { ...out, left: 'work', sentence: tag ? `@${author}, please ${open}.` : `${capital(`please ${open}`)}.`, lead: tag && conflictOnly ? `@${author}, ` : '' };
 }
 
 const has = (list, v) => list.some((x) => same(x, v));
@@ -163,6 +164,7 @@ async function reviewMode({ values, env, fetch, warn, say, keep }) {
   const plan = planOf({
     config, author: pr.user?.login ?? '', bot: isBotUser(pr.user), state,
     work: workOf({ severe, failedBrowser, failedChecks, conflict, base: baseRef, bot: isBotUser(pr.user) }), conflictOnly: conflict && !severe && !failedBrowser && !failedChecks.length,
+    unnamed: workOf({ failedChecks, conflict: conflict && !String(result.verdict.summary ?? '').includes('fix the conflict and push.'), base: baseRef }),
     approval,
     before: reviews ? askedBefore(values.asked, own) : values.asked ? storedReasons(values.asked) : null,
   });
