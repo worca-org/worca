@@ -12,7 +12,7 @@ export function createStream(ctx) {
     setWorktrees, refreshWorktrees, setContexts, newThread, proposalHolds, revealWaiting, composerCards, relayoutCards,
     describedGraphShowing, applyCommandFrame, repaintProgressCards, refreshRow, updateThinking, renderTranscript, rowOf,
     hasSelectionInside, renderAnswerFor, updateAddons, applyPin, mcpOffOf, scheduleMcpRefresh, applyThreadScope, applyServerScope,
-    activeEngine, applyThreadPick, applyEnginePick, queueOf, drainQueue, pauseQueue, renderQueue } = ctx;
+    activeEngine, applyThreadPick, applyEnginePick, queueOf, drainQueue, pauseQueue, renderQueue, noteReplyEnded } = ctx;
   let resyncing = false;
   let resyncAgain = false;
   let elapsedTimer = null;
@@ -115,6 +115,7 @@ export function createStream(ctx) {
     }
     if (frame.type === 'ask-done' || frame.type === 'ask-error') {
       stopElapsed(); updateSendStop(); announce('answer finished');
+      noteReplyEnded();
       if (!st.open) setUnread(true, st.threadId);
       if (frame.type === 'ask-done' && Array.isArray(frame.contexts)) setContexts(frame.contexts);
       refreshWorktrees();
@@ -303,6 +304,7 @@ export function createStream(ctx) {
     if (st.open && describedGraphShowing()) void composerCards().describeGraphs();
     applyPin();
     st.moments?.refresh();
+    st.topLine?.refresh();
     updateAddons();
     if (st.rowEls) for (const id of st.rowEls.keys()) st.seenRows.add(id);
     revealWaiting();

@@ -14,6 +14,7 @@ import { platformName } from '../chat-origin.mjs';
 import { isSilentRunReply } from '../../../src/shared/run-replies.mjs';
 import { closedProposal } from '../../../src/shared/old-shaper-card.mjs';
 import { icon, ICONS as ICON_NAMES } from '../icons.mjs';
+import { copyButton, copyFromButton } from '../copy-button.mjs';
 import { ASK_COMPOSER_CARD_TYPES } from '../ask-composer-cards.mjs';
 import { cardKit, scriptApprovalCardView } from '../workflows/card-views.mjs';
 import { fmtTokens, ctxLevel, fmtCtx, ctxTitle, fmtUsd } from '../ask-meter.mjs';
@@ -599,7 +600,15 @@ export function createTranscript(ctx) {
         const chatCtx = (firstRow.blocks || []).find((b) => b && b.kind === 'chat-context');
         if (chatCtx) wrap.appendChild(buildChatContext(chatCtx));
         const bubbleText = quote ? rest : (firstRow.text || '');
-        if (bubbleText || (!quote && !chatCtx)) wrap.appendChild(make('div', 'ask-user-bubble', bubbleText));
+        if (bubbleText || (!quote && !chatCtx)) {
+          const bubble = make('div', 'ask-user-bubble', bubbleText);
+          if (bubbleText.trim()) {
+            const copy = copyButton(doc, { name: 'Copy message', cls: 'msg-copy' });
+            copy.addEventListener('click', () => { void copyFromButton(copy, bubbleText); });
+            bubble.appendChild(copy);
+          }
+          wrap.appendChild(bubble);
+        }
         const atts = (firstRow.blocks || []).filter((b) => b && b.kind === 'attachment');
         if (atts.length) {
           const pills = make('div', 'extras-pills ask-user-pills');
