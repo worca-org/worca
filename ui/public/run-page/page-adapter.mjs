@@ -119,6 +119,11 @@ export function createRunPages({ drawer, tabsOf, liveState, liveCtx, isOver, set
     drawer.append(screen.querySelector('.rd-sec[data-sec="workflow"]'), r.logLines[r.logLines.length - 1], r.logDrawer);
   }
 
+  function refillLiveDrawer(screen, r) {
+    const sec = screen.querySelector('.rd-sec[data-sec="workflow"]');
+    if (sec && !sec.hidden && sec.__drawer && sec.__drawer.isOpen()) paintLiveDrawer(sec, r);
+  }
+
   function openTarget(page, { screen, owned, host = null, r = null, target, toLogs }) {
     if (!page.mayOpen(tabsOn(screen), owned)) return;
     const sec = owned ? page.drawerSec(screen, host) : null;
@@ -180,5 +185,5 @@ export function createRunPages({ drawer, tabsOf, liveState, liveCtx, isOver, set
     cell.btn.focus({ preventScroll: true });
   }
 
-  return { mountLiveDrawer, refreshLiveDrawer, appendLiveLine, openStepLog, openSessionLog, openSavedCard, openDetailsTab, focusLogExecution };
+  return { mountLiveDrawer, refreshLiveDrawer, refillLiveDrawer, appendLiveLine, openStepLog, openSessionLog, openSavedCard, openDetailsTab, focusLogExecution };
 }

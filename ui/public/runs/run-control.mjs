@@ -69,7 +69,7 @@ export function createRunControl({ host: el, deps }) {
   const {
     runs, onLog, endParkedCopy, pokeAskRuns, renderRunningView, updateNavCounts, MAX_LOG_LINES, confirmModal, baseMovedConfirm, teamCapAsk,
     engineRefusalRetry, state, upsertRun, settleFinishedParkedCopy, alertRun, landOnResumedRun, runsGroupItems, historyCache, chatLiveRun,
-    chatRunControls, runBulkAction, openReportModal,
+    chatRunControls, runBulkAction, openReportModal, historyRunUrl,
   } = deps;
 
   async function stopRun(runId, btn, { pipelineId = '' } = {}) {
@@ -265,7 +265,8 @@ export function createRunControl({ host: el, deps }) {
         branchFeature: r.branchFeature,
         local: true,
       });
-      await seedResumedLog(data.runId, prevLines, null);
+      const saved = r.logsLazy ? (historyCache.historyAll || []).find((p) => p && p.id === pipelineId) : null;
+      await seedResumedLog(data.runId, saved ? null : prevLines, saved ? historyRunUrl(pipelineId, saved, '/log') : null);
       deps.alerts.onResolved(alertRun(r));
       runs.delete(runId);
       showResumePending(pipelineId, false);

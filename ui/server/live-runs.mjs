@@ -11,6 +11,7 @@ import { readRunLabels } from '../../src/core/run-labels-store.mjs';
 import { projectKey } from '../../src/core/store.mjs';
 import { setTicketPipeline, recordOutcome, dependentsOfRun } from '../../src/core/scheduler.mjs';
 import { ENDED_SET } from '../../src/shared/run-status.mjs';
+import { bufferWith } from '../../src/core/run-replay.mjs';
 import { capabilitiesOf } from '../../src/shared/workflow-capabilities.mjs';
 
 export function createLiveRuns(ctx) {
@@ -40,7 +41,7 @@ function emitDiffCommentsChanged(runId) {
 function bufferEvent(entry, event) {
   entry.seq = (entry.seq || 0) + 1;
   const tagged = { ...event, runId: entry.id, seq: entry.seq };
-  entry.events.push(tagged);
+  entry.events = bufferWith(entry.events, tagged);
   if (entry.events.length > ctx.MAX_BUFFER) entry.events.splice(0, entry.events.length - ctx.MAX_BUFFER);
   return tagged;
 }

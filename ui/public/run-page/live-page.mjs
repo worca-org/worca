@@ -43,7 +43,7 @@ export function createLivePage({ host: el, deps }) {
     repaintLimitNotices, rememberOpenRun, pickResumeModel, resumeRunOnEngine, onLog, pauseRun, resumeRunFromCard, openStopModal, openReportModal,
     destroyGraphMounts, loadNightDecisions, rdArchiveRecord, leaveLiveRun, watchPageTitle, forgetNoRunChats, paintRdAwayPill, focusRunsRow,
     closeStopModal, historyKeyForRun, ensureRdTabs, paintNightDecisions, paintRdGlance, paintRdQuestions, paintRdBanners, paintRdHeader, router,
-    submitAnswer,
+    submitAnswer, ensureRunLogs,
   } = deps;
 
   function rdOpenRun() {
@@ -369,6 +369,7 @@ export function createLivePage({ host: el, deps }) {
   function paintRunDetail(r, m) {
     const screen = runDetailState.screen;
     if (!screen || !r) return;
+    ensureRunLogs(r);
     ensureRdTabs(screen, r);
     paintRdHeader(screen, r, m);
     paintRdBanners(screen, r, m);

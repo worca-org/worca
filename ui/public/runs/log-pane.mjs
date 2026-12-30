@@ -4,6 +4,7 @@ import { cycleSeparatorBefore, isThinkingRec, logLineClass, logLineTime, newCycl
 import { applyLogView, paintLogMsg, readLogView, syncLogViewSeg, writeLogView } from '../log-view.mjs';
 import { helperLabelOf } from '../../../src/shared/run-card.mjs';
 import { flagOn } from '../flags.mjs';
+import { mergeLogBatch } from '../log-batch.mjs';
 import { isGraphRun } from './step-model.mjs';
 
 export function copyLogToClipboard(btn, recs) {
@@ -62,7 +63,7 @@ export function appendLog({ source, level, text }) {
 }
 
 export function createLogPane({ deps }) {
-  const { localStorage, maxLogLines, rdOpenRun, paintRdGraph, rdAppendLogFrame, bindMarkdown, bindMarkdownReady } = deps;
+  const { localStorage, maxLogLines, rdOpenRun, paintRdGraph, rdAppendLogFrame, rdRefillLog, bindMarkdown, bindMarkdownReady } = deps;
 
   let logViewPref = readLogView(localStorage);
   const logView = () => (flagOn('commandSummaries') ? logViewPref : 'raw');
@@ -219,10 +220,10 @@ export function createLogPane({ deps }) {
     }, LIVE_LINE_MS);
   }
 
-  function onLog(r, msg) {
+  function logRecOf(msg) {
     const text = msg.text;
-    if (text === undefined || text === null) return;
-    const rec = {
+    if (text === undefined || text === null) return null;
+    return {
       ts: msg.ts != null ? msg.ts : Date.now(), source: msg.source, level: msg.level, text, sub: !!msg.sub,
       ...(msg.nodeId != null ? { nodeId: msg.nodeId } : {}),
       ...(msg.executionId != null ? { executionId: msg.executionId } : {}),
@@ -234,12 +235,38 @@ export function createLogPane({ deps }) {
       ...(typeof msg.desc === 'string' && msg.desc ? { desc: msg.desc } : {}),
       ...(typeof msg.session === 'string' && msg.session ? { session: msg.session } : {}),
     };
+  }
+
+  function onLog(r, msg) {
+    const rec = logRecOf(msg);
+    if (!rec) return;
+    if (r.logsLazy) rec.seq = r.lastSeq || 0;
     r.logLines.push(rec);
     if (r.logLines.length > maxLogLines) r.logLines.shift();
     noteLiveLine(r, rec);
     noteRunActivity(r, rec);
 
     if (rdOpenRun() === r) rdAppendLogFrame(r);
+  }
+
+  function onLogFrame(r, msg) {
+    if (!r.logsLazy) { onLog(r, msg); return; }
+    const rec = logRecOf(msg);
+    if (rec) noteRunActivity(r, rec);
+  }
+
+  function onLogBatch(r, msg) {
+    if (!r.logsLazy || !Array.isArray(msg.lines)) return;
+    const batch = [];
+    for (const line of msg.lines) {
+      const rec = line && typeof line.seq === 'number' ? logRecOf(line) : null;
+      if (rec) batch.push({ ...rec, seq: line.seq });
+    }
+    r.logsLazy = false;
+    r.logsAsked = false;
+    r.logLines = mergeLogBatch(r.logLines, batch, maxLogLines);
+    for (const rec of batch) noteLiveLine(r, rec);
+    if (rdOpenRun() === r) rdRefillLog(r);
   }
 
   function buildLogFilterBar() {
@@ -253,7 +280,7 @@ export function createLogPane({ deps }) {
   function focusLogExecution(ctx, executionId, nodeId) { deps.runPages.focusLogExecution(ctx, executionId, nodeId); }
 
   return {
-    logView, setLogView, cloneLogViewSeg, trimLogDom, appendLogRec, schedulePinToBottom, onLog, buildLogFilterBar,
+    logView, setLogView, cloneLogViewSeg, trimLogDom, appendLogRec, schedulePinToBottom, onLog, onLogFrame, onLogBatch, buildLogFilterBar,
     paintLogFilters, applyRunLogFilter, focusLogExecution,
   };
 }

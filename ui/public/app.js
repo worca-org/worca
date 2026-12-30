@@ -1351,13 +1351,14 @@ const logPane = createLogPane({
   deps: {
     localStorage, maxLogLines: MAX_LOG_LINES,
     rdOpenRun: (...a) => rdOpenRun(...a), paintRdGraph: (...a) => paintRdGraph(...a), rdAppendLogFrame: (...a) => rdAppendLogFrame(...a),
+    rdRefillLog: (...a) => rdRefillLog(...a),
     bindMarkdown, bindMarkdownReady,
     get runDetailState() { return livePage.runDetailState; }, get liveLog() { return liveLog; }, get runPages() { return runPages; },
   },
 });
 const {
-  logView, setLogView, cloneLogViewSeg, trimLogDom, appendLogRec, schedulePinToBottom, onLog, buildLogFilterBar, paintLogFilters, applyRunLogFilter,
-  focusLogExecution,
+  logView, setLogView, cloneLogViewSeg, trimLogDom, appendLogRec, schedulePinToBottom, onLog, onLogFrame, onLogBatch, buildLogFilterBar, paintLogFilters,
+  applyRunLogFilter, focusLogExecution,
 } = logPane;
 
 const historyCache = createHistoryCache({
@@ -1504,7 +1505,7 @@ const runControl = createRunControl({
   host: el,
   deps: {
     runs, onLog, endParkedCopy, pokeAskRuns, updateNavCounts, MAX_LOG_LINES, confirmModal, baseMovedConfirm, teamCapAsk, engineRefusalRetry, state,
-    upsertRun, settleFinishedParkedCopy, runsGroupItems, historyCache, chatLiveRun, chatRunControls, runBulkAction, openReportModal,
+    upsertRun, settleFinishedParkedCopy, runsGroupItems, historyCache, chatLiveRun, chatRunControls, runBulkAction, openReportModal, historyRunUrl,
     renderRunningView: (...a) => renderRunningView(...a), alertRun: (...a) => alertRun(...a), landOnResumedRun: (...a) => landOnResumedRun(...a),
     get alerts() { return alerts; },
   },
@@ -1641,7 +1642,7 @@ const liveTabRow = createLiveTabRow({
   },
 });
 const {
-  rdCtx, ensureRdTabs, liveLog, rdRepaintLog, renderAgentsTab, sessionsTab, rdPaintTabBadges, rdUpdateSections, rdAppendLogFrame, runPages,
+  rdCtx, ensureRdTabs, liveLog, rdRepaintLog, renderAgentsTab, sessionsTab, rdPaintTabBadges, rdUpdateSections, rdAppendLogFrame, rdRefillLog, runPages,
   openStepLog, openSessionLog,
 } = liveTabRow;
 
@@ -1661,7 +1662,7 @@ const livePage = createLivePage({
     repaintLimitNotices, rememberOpenRun, pickResumeModel, resumeRunOnEngine, onLog, pauseRun, resumeRunFromCard, openStopModal, openReportModal,
     destroyGraphMounts, loadNightDecisions, rdArchiveRecord, leaveLiveRun, watchPageTitle, forgetNoRunChats, paintRdAwayPill, focusRunsRow,
     closeStopModal, historyKeyForRun, ensureRdTabs, paintNightDecisions, paintRdGlance, paintRdQuestions, paintRdBanners, paintRdHeader, router,
-    submitAnswer, get toolPanel() { return toolPanel; },
+    submitAnswer, ensureRunLogs, get toolPanel() { return toolPanel; },
   },
 });
 const {
@@ -2430,10 +2431,10 @@ const FRAME_FAMILIES = [
   ['action-', (msg) => { for (const c of actionControllers) c.onFrame(msg); }],
 ];
 
-const ATTACH_ONLY = new Set(['subagent', 'stepskills', 'stepgraphify', 'question-resolved', 'night-decision']);
+const ATTACH_ONLY = new Set(['subagent', 'stepskills', 'stepgraphify', 'question-resolved', 'night-decision', 'log-batch']);
 
 const RUN_FRAMES = {
-  log: (r, msg) => onLog(r, msg),
+  log: (r, msg) => onLogFrame(r, msg),
   question: (r, msg) => onQuestion(r, msg),
   'question-resolved': (r, msg) => onQuestionResolved(r, msg),
   'night-decision': (r, msg) => onNightDecision(r, msg),
@@ -2464,9 +2465,18 @@ function handleServerMessage(msg) {
   const heldRuns = runs.has(msg.runId) ? runs.size : -1;
   const r = upsertRun({ runId: msg.runId });
   if (alreadyApplied(r, msg)) return;
+  if (msg.type === 'log-batch') { onLogBatch(r, msg); return; }
 
   if (Object.hasOwn(RUN_FRAMES, msg.type)) RUN_FRAMES[msg.type](r, msg);
   afterRunFrame(msg, heldRuns);
+}
+
+function ensureRunLogs(r) {
+  if (!r.logsLazy || r.logsAsked) return;
+  const ws = state.ws;
+  if (!ws || ws.readyState !== 1) return;
+  r.logsAsked = true;
+  try { ws.send(JSON.stringify({ type: 'logs', runId: r.runId })); } catch { r.logsAsked = false; }
 }
 
 function onRunCreated(msg) {
@@ -2579,8 +2589,10 @@ function onHello(msg, { historyAsked = false } = {}) {
       r0.status === 'paused' || (question != null);
     if (nonTerminal && ws && state.wsReady && !state.helloSubscribed.has(r0.runId)) {
       state.helloSubscribed.add(r0.runId);
+      const lazy = (rr.kind || 'run') === 'run' && (rr.logsLazy || !rr.logLines.length);
+      if (lazy) { rr.logsLazy = true; rr.logsAsked = false; }
       try {
-        ws.send(JSON.stringify({ type: 'subscribe', runId: r0.runId }));
+        ws.send(JSON.stringify({ type: 'subscribe', runId: r0.runId, ...(lazy ? { logs: false } : {}) }));
       } catch {}
     }
   }
