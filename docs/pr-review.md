@@ -802,7 +802,7 @@ is tagged comes from `.worca/pr-review/notify.json` on the base branch:
 ```
 
 - `author`: `true` tags the author of the pull request. Without it: `false`.
-- `maintainers`: up to 10 GitHub logins, without `@`, teams or bots.
+- `maintainers`: up to 10 GitHub logins, without `@`, teams or bots. A pull request by one of them tags nobody.
 - `maintainersFor`: the reasons the maintainers are tagged for. Without it: all three.
 
 | Who | When |
@@ -811,10 +811,11 @@ is tagged comes from `.worca/pr-review/notify.json` on the base branch:
 | Maintainers, `approval` | Only the approval is missing for `ready` (see [State labels](#state-labels)); checks that still run do not matter. So a changed file is under `ready.approval.paths` of `labels.json`, and nobody with the approval role has approved this commit. Only maintainers whose approval counts are tagged. The sentence names up to three of the files. |
 | Maintainers, `bot-author` | The author would be tagged but is a bot. |
 | Maintainers, `held` | New commits came after the recheck limit, so the review is paused until somebody sets the label again. This is a comment of its own, because no review is posted. An author who can set the label is tagged instead, when `author` is `true`. |
-| Nobody | There is nothing to change, or only small ideas, and no approval is missing. |
+| Nobody | The author is one of the `maintainers`, whatever the reason; upper and lower case do not matter. Or there is nothing to change, or only small ideas, and no approval is missing. |
 
 - A review tags the author or the maintainers, never both. While the author has work, the maintainers are not tagged.
-- The author is never tagged as a maintainer, and nobody is tagged for an approval they already gave to this commit.
+- When a maintainer is the author, the review still says what is needed, for example "This needs an approval from a maintainer, …". GitHub tells the author about a review anyway. A pause then posts no comment.
+- Nobody is tagged for an approval they already gave to this commit.
 - Maintainers are tagged once for a reason while it goes on, also over rechecks. They are tagged again when the reason ended, for example by an approval, and came back. A hidden mark in the last review and the stored result remember this. When GitHub could not be read at that moment, they may not be tagged a second time; the review still names what is needed.
 - When more than the approval is missing, for example the score is too low, part of the change was not checked or another reviewer asked for changes, nobody is tagged for the approval. The review then says "This also needs an approval from a maintainer, …". The maintainers are tagged when it is their turn.
 - Without a tag, a review still has the sentence for a missing approval, for an author that is a bot, and for a conflict or a failed check that the rest of the review does not name.

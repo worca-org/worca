@@ -47,7 +47,7 @@ export function planOf({ config, author, bot, work, state, conflictOnly, approva
   if (!work.length && approval.unknown) return { sentence: 'I could not tell whether this pull request needs an approval from a maintainer.', lead: '', left: 'unknown', asked: known && active.filter((r) => before.includes(r)) };
   const turn = reason === 'approval' ? approval.alone : true;
   const tagged = known && reason && turn && config.maintainersFor.includes(reason) && !asked.includes(reason)
-    ? config.maintainers.filter((m) => !same(m, author) && !has(approval.here, m) && (reason !== 'approval' || has(approval.able, m))) : [];
+    ? config.maintainers.filter((m) => !has(approval.here, m) && (reason !== 'approval' || has(approval.able, m))) : [];
   if (tagged.length) asked.push(reason);
   const out = { sentence: '', lead: '', left: null, asked: known && asked };
   if (reason === 'approval') {
@@ -85,6 +85,8 @@ function markOf(review) {
 export function askedBefore(stored, own) {
   return markOf(own.at(-1)) ?? (stored ? storedReasons(stored) : own.map(markOf).filter(Boolean).at(-1) ?? []);
 }
+
+const configFor = (config, author) => (has(config.maintainers, author) ? NOBODY : config);
 
 async function readNotify({ api, repo, baseRef, warn }) {
   const file = await api.fileAt({ repo, path: notifyPathOf(DEFAULT_CRITERIA_DIR), ref: baseRef });
@@ -141,7 +143,7 @@ async function reviewMode({ values, env, fetch, warn, say, keep }) {
     warn(`${what} could not be read (${one(e?.message ?? e)})`);
     return null;
   });
-  const config = await read('notify.json', readNotify({ api, repo, baseRef, warn })) ?? NOBODY;
+  const config = configFor(await read('notify.json', readNotify({ api, repo, baseRef, warn })) ?? NOBODY, pr.user?.login);
   const labels = await read('labels.json', readConfig(api, repo, baseRef, DEFAULT_CRITERIA_DIR).then((r) => { if (r.kind === 'bad') throw new Error(r.error); return r; }));
   const ready = labels?.config?.ready ?? {};
   const reviews = await read('the reviews', api.reviews({ repo, number }));
@@ -171,12 +173,13 @@ async function reviewMode({ values, env, fetch, warn, say, keep }) {
 async function pauseMode({ values, env, fetch, warn, say }) {
   const { repo, api, roleOf } = toolsOf({ fetch, env });
   const { number, head, 'base-ref': baseRef } = values;
-  const config = await readNotify({ api, repo, baseRef, warn });
+  const notify = await readNotify({ api, repo, baseRef, warn });
   const pr = await api.pullRequest({ repo, number });
   if (pr.head?.sha !== head || pr.state !== 'open') return say('PR review: nobody is tagged: the pull request moved on or is closed');
   const author = pr.user?.login ?? '';
+  const config = configFor(notify, author);
   const own = !isBotUser(pr.user) && isLogin(author) && CAN_LABEL.includes(await roleOf(author));
-  const people = own ? (config.author ? [author] : []) : config.maintainersFor.includes('held') ? config.maintainers.filter((m) => !same(m, author)) : [];
+  const people = own ? (config.author ? [author] : []) : config.maintainersFor.includes('held') ? config.maintainers : [];
   if (!people.length) return say('PR review: the pause tags nobody');
   const last = ownReviews(await api.reviews({ repo, number }), env.PR_REVIEW_LOGIN).at(-1);
   const mark = askedMark(['held']);
