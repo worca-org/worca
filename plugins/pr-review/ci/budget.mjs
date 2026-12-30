@@ -306,7 +306,7 @@ async function entryState({ api, repo, entry, runId, runAttempt, capUsd, nowMs, 
     if (run.conclusion === 'skipped' && run.run_attempt === 1) continue;
     const repoId = run.repository?.id;
     const headId = run.head_repository?.id;
-    if (repoId != null && headId != null && repoId !== headId) continue;
+    if (entry.file !== 'pr-review.yml' && repoId != null && headId != null && repoId !== headId) continue;
     const entries = known.get(`${entry.file}\n${run.id}`) ?? [];
     const covered = run.status === 'completed' && run.id !== runId
       && Array.from({ length: run.run_attempt ?? 1 }, (_, i) => i + 1).every((n) => entries.some((a) => a.attempt === n));

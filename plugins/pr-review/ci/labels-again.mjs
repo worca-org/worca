@@ -2,7 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createApi } from './budget.mjs';
-import { setState, takeOffReady, toolsOf } from './labels.mjs';
+import { isFork } from './forks.mjs';
+import { reviewedHead, setState, takeOffReady, toolsOf } from './labels.mjs';
 import { openPulls } from './reply-decide.mjs';
 import { StateSearchError, findState, newerReview, settingsOf } from './review-decide.mjs';
 
@@ -12,6 +13,10 @@ export async function workOut({ tools, env, fetch, now, sleep, say, pr, claim = 
   const { repo, api } = tools;
   const artifacts = createApi({ fetch, base: env.GITHUB_API_URL || 'https://api.github.com', token: env.GH_TOKEN, now });
   const settings = settingsOf(env);
+  if (isFork(pr, repo) && reviewedHead(await api.reviews({ repo, number: pr.number })) !== pr.head?.sha) {
+    say(`PR review labels: #${pr.number} is a fork without a review of this head, nothing changed`);
+    return dry ? null : 0;
+  }
   const state = await findState({ api: artifacts, repo, number: pr.number, nowMs: now() });
   if (!state?.label || state.head !== pr.head?.sha || state.base !== pr.base?.ref) {
     say(`PR review labels: #${pr.number} has no stored result for this head and this base branch, nothing changed`);

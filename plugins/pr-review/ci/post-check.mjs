@@ -233,6 +233,9 @@ export async function main(argv, { spawn = spawnSync } = {}) {
           process.stderr.write(`::error::PR review: the step outputs file could not be written (${cleanReason(e.message)}), so the next steps do not know the review was posted\n`);
         }
       }
+      if (outputsFile && json.skipped === 'superseded') {
+        try { appendFileSync(outputsFile, 'superseded=true\n'); } catch {}
+      }
       post = { exit, json, reason, mismatch: exit === 2 && /Unknown option '--/.test(err) };
       verdictField = readVerdictField(dirname(posted));
     }

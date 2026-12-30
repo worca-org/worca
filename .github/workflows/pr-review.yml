@@ -263,6 +263,7 @@ jobs:
       deployment: false
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       result-id: ${{ steps.result.outputs.artifact-id }}
       stop: ${{ steps.fresh.outputs.stop }}
@@ -382,8 +383,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ needs.decide.outputs.number }}
         run: |
-          newest="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/pull/$NUMBER/head" --jq .object.sha)" || newest=""
-          if [ "$newest" != "$HEAD_SHA" ]; then
+          newest="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.head.sha + " " + .base.ref')" || newest=""
+          if [ "$newest" != "$HEAD_SHA $BASE_REF" ]; then
             if [ -n "$newest" ]; then echo "stop=moved" >> "$GITHUB_OUTPUT"; else echo "stop=unread" >> "$GITHUB_OUTPUT"; fi
             mkdir -p "$RUNNER_TEMP/worca/cost"
             echo '{"version":1,"costUsd":0}' > "$RUNNER_TEMP/worca/cost/cost.json"
@@ -630,6 +631,12 @@ jobs:
             ' || code=$?
           if [ "$code" = 3 ]; then echo "published=true" >> "$GITHUB_OUTPUT"; fi
           exit "$code"
+
+      - name: Say why the review of a fork was not posted
+        if: ${{ always() && steps.post.outputs.superseded == 'true' && needs.decide.outputs.fork-review == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
+        run: node "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/forks.mjs" --reason newer --number "$NUMBER" --head "$HEAD_SHA"
 
       - name: Download the earlier points
         if: ${{ always() && steps.post.outputs.posted == 'true' && (needs.decide.outputs.fork != 'true' || needs.decide.outputs.fork-review == 'true') && (needs.decide.outputs.mode == 'recheck' || needs.decide.outputs.judge == 'true') }}
