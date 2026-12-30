@@ -86,7 +86,7 @@ const ROOM = 2500;
 function readWho(file) {
   try {
     const w = JSON.parse(readFileSync(file, 'utf8'));
-    return typeof w?.sentence === 'string' && Array.isArray(w.asked) ? w : null;
+    return typeof w?.sentence === 'string' && (w.asked === null || Array.isArray(w.asked)) ? w : null;
   } catch { return null; }
 }
 
@@ -97,17 +97,19 @@ export function withWho(summary, who, max = MAX_SUMMARY) {
     text = text.replace(/^(#+ )✅ ([^\n]*)/, (_, hash, title) => `${hash}${LEFT[who.left][0]} ${title.replace(/, nothing blocks the merge$/, '')}, ${LEFT[who.left][1]}`)
       .replace(/^Nothing blocks the merge/m, 'The code review found nothing that blocks the merge');
   }
+  if (who.left === 'work') text = text.replace(/^Nothing is left to change before merge\./m, 'The code review found nothing left to change.');
   if (who.lead && CONFLICT_RE.test(text)) text = text.replace(CONFLICT_RE, (_, rest) => `${who.lead}please ${rest}`);
   else if (who.sentence) {
     const lines = text.split('\n');
     const at = lines.findIndex((l) => l === CLOSING_MARK || l.endsWith(` ${CLOSING_MARK}`));
-    if (text.length + lines.length + ROOM > max) lines.splice(1, 0, '', who.sentence);
+    const heading = lines.slice(0, 5).findIndex((l) => /^#+ /.test(l));
+    if (text.length + lines.length + ROOM > max) lines.splice(heading + 1, 0, '', who.sentence, '');
     else if (at >= 0) lines.splice(at, 0, who.sentence, '');
     const signature = at < 0 ? SIGNATURE_RE.exec(text) : null;
     text = at >= 0 || lines.includes(who.sentence) ? lines.join('\n')
       : signature ? `${text.slice(0, signature.index)}\n\n${who.sentence}${signature[0]}` : `${text}\n\n${who.sentence}`;
   }
-  return who.asked.length ? `<!-- worca:asked ${who.asked.join(' ')} -->\n${text}` : text;
+  return who.asked ? `<!-- worca:asked ${who.asked.join(' ') || 'none'} -->\n${text}` : text;
 }
 
 function postedCopyOf(dir, { commentOnly, note, next, runUrl, fixes, who }) {
@@ -117,7 +119,7 @@ function postedCopyOf(dir, { commentOnly, note, next, runUrl, fixes, who }) {
     const obj = JSON.parse(readFileSync(file, 'utf8'));
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
     const own = obj.ownText === true;
-    if (!own && !commentOnly && note === undefined && !who?.sentence && !who?.asked.length) return null;
+    if (!own && !commentOnly && note === undefined && !who) return null;
     const out = { ...obj };
     if (commentOnly) out.verdict = 'comment';
     const tail = note === undefined ? '' : [note && obj.verdict === 'request_changes' && !commentOnly ? DISMISS_LINE : '', note].filter(Boolean).join('\n');
