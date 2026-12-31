@@ -487,7 +487,7 @@ jobs:
         continue-on-error: true
         run: |
           # Why: a finished review must not be lost to the job's time limit, so a late second look is left out.
-          if [ $(( $(date +%s) - $(cat "$RUNNER_TEMP/pr-review-tryout-began") )) -gt 4200 ]; then echo "PR review: no time left to look at the points"; exit 0; fi
+          if [ $(( $(date +%s) - $(cat "$RUNNER_TEMP/pr-review-tryout-began") )) -gt 3800 ]; then echo "PR review: no time left to look at the points"; exit 0; fi
           rm -rf "$RUNNER_TEMP/worca/points.json"
           docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
             "$PR_REVIEW_IMAGE" node /plugin/ci/tryout/confirm.mjs collect --log /work/run.log --out /work/points.json

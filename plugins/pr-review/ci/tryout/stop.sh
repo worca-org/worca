@@ -8,7 +8,7 @@ for _ in $(seq 60); do
 done
 # Why: the program above removes its boxes itself; this covers one that was ended before it could.
 docker ps -aq --filter name=pr-review-box- | xargs -r docker rm -f > /dev/null 2>&1 || true
-tail -n 5 "$out/serve.log" || true
+tail -n 40 "$out/serve.log" || true
 mkdir -p "$RUNNER_TEMP/worca" "$RUNNER_TEMP/pr-review-pictures"
 if [ -f "$out/browser-pictures.html" ]; then cp "$out/browser-pictures.html" "$RUNNER_TEMP/pr-review-pictures/browser-pictures.html"; fi
 # Why: the review could write to this folder, so a link left there must not be followed.

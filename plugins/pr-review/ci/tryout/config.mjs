@@ -76,6 +76,9 @@ export function appsOf(config, app, { cwd, base, read = readBaseFile }) {
   return ways;
 }
 
+// Why: starting the app does not count as looking at it. It has its own time, enough for two slow starts.
+export const START_MS = 400000;
+
 // Why: a change without a screen of its own needs one step confirmed, so it gets room for that and not for more.
 export const SHORT = { maxSteps: 25, maxMinutes: 6 };
 export const shortLimits = (l) => ({ ...l, maxSteps: Math.min(l.maxSteps, SHORT.maxSteps), maxMinutes: Math.min(l.maxMinutes, SHORT.maxMinutes) });

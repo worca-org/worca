@@ -1462,7 +1462,7 @@ Worca's file, `.worca/pr-review/apps/sample-data.mjs`, fills the app as a small 
 A story is a text file with the plan, the change as a diff, the review and the cost. "Free delivery above 50" and the chat "Voucher codes" are recordings of real work with a model; the others are written in the same form. To add one, put a file beside them, name its words in the first line and list it under `files`. In a chat, "start a run" with these words starts the story, known questions get their answer, and other questions get a short one that says it is a sample. Designs, schedules and some other cards still come from Worca's own mock engine.
 
 The app is started once, everything is made through its own API with the same stand-in and no waiting, and it is stopped again. Nothing in the app can set a time in the past, so the times are changed in the database afterwards, and most of the older runs are copies of two real ones, each with a title, a change and a commit of its own. A part that cannot be made is left out, the log names it, and the app starts all the same.
-It adds about 15 seconds to a start, measured on a laptop, and stops adding data after 35.
+It adds about 15 seconds to a start, measured on a laptop, and stops adding data after 35. With `before` the app may take 60 seconds more than `timeouts.readyMs` to answer. The job log shows what `before` wrote last, such as `sample data: 35 runs, 24 chats in 14.3 s; not made: a design`.
 
 `with sign in` has the same data, shared between the two people. `empty` starts without any data, with `--mock`. The browser checks start the app as before and do not use any of this.
 
@@ -1506,7 +1506,7 @@ A critical point and a point in the area Security are never taken out this way. 
 | `version` | none, must be `1` | The format version. |
 | `enabled` | `true` | `false` turns it off. |
 | `maxSteps` | `80` | Browser steps, 5 to 200. The second look, at the points from the code, gets 60% more on top. |
-| `maxMinutes` | `16` | Minutes, 2 to 20. The second look gets 60% more on top. |
+| `maxMinutes` | `16` | Minutes, 2 to 20. The second look gets 60% more on top. Starting the app does not count, up to 400 seconds in each look. |
 | `before`, `about` | none | Sample data for the app and what it is, see above. |
 | `apps` | none | More ways to start the app, see above. |
 | `maxCostUsd` | `5` | The most both looks may cost together, never more than half of `PR_REVIEW_COST_LIMIT_USD`. |

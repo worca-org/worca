@@ -13,7 +13,7 @@ import { DEFAULT_CRITERIA_DIR } from '../labels-config.mjs';
 import { readEarlierFile } from '../../gate/earlier.mjs';
 import { TAKEN } from './ask.mjs';
 import { dockerBoxes } from './box.mjs';
-import { appsOf, costFor, firstCost, loadTryout, pointsCost, pointsLimits, shortLimits } from './config.mjs';
+import { START_MS, appsOf, costFor, firstCost, loadTryout, pointsCost, pointsLimits, shortLimits } from './config.mjs';
 import { KINDS, LENS, MAX, POINT_ID, RESULTS, SIZES, TRYOUT_VERSION, answerErrors, answerProofErrors, excuseErrors, planErrors, proofErrors, reportErrors, resultErrors, resultProofErrors, seenTwice } from './format.mjs';
 import { picturesPage } from './pictures.mjs';
 import { ROUNDS, compare, hardlyUsable, inWords } from './speed.mjs';
@@ -170,15 +170,17 @@ export function makeTools({ boxes, apps, limits: most, git, revs, now = Date.now
   let reported = false;
   let asked = false;
   const begin = () => { begun ??= now(); };
-  const spent = () => (begun === null ? 0 : now() - begun);
+  let starting = 0;
+  const spent = () => (begun === null ? 0 : now() - begun - Math.min(starting, START_MS));
   const over = () => used >= limits.maxSteps || spent() >= limits.maxMinutes * 60000;
   const left = () => `${Math.max(0, limits.maxSteps - used)} steps and ${Math.max(0, Math.ceil((limits.maxMinutes * 60000 - spent()) / 60000))} minutes left.`;
   const sideOf = (a) => (a.side === 'base' ? 'base' : 'head');
 
-  const box = (side) => {
+  const box = async (side) => {
     const name = way[side];
+    const from = now();
     sides[`${side} ${name}`] ??= boxes.start(side, apps[name]).catch((e) => { if (side === 'base') baseGone = true; else headGone = true; const why = `the app of the ${side === 'base' ? 'base' : 'pull request'}${name === 'usual' ? '' : ` ${name}`} could not be started: ${flat(e.message, 700)}`; say(why); throw new Error(why); });
-    return sides[`${side} ${name}`];
+    try { return await sides[`${side} ${name}`]; } finally { starting += now() - from; }
   };
 
   const go = () => {
@@ -200,8 +202,8 @@ export function makeTools({ boxes, apps, limits: most, git, revs, now = Date.now
     const fill = args.fill ? Array.from({ length: within(args.fill.times, 1, 60) }, (_, i) => (args.fill.steps ?? []).map((s) => doing(s, DOABLE, i + 1))).flat(2) : [];
     if (fill.length > MAX_FILL) throw new Error(`"fill" may do at most ${MAX_FILL} actions in all`);
     way.base = way.head;
-    const until0 = now() + MEASURE_MS;
     const send = { head: await box('head'), base: await box('base') };
+    const until0 = now() + MEASURE_MS;
     const all = async (side, calls) => { for (const [a, x] of calls) await send[side](a, x); };
     const run = async (side) => {
       try {
@@ -444,7 +446,7 @@ export async function main(argv, deps = {}) {
   const firstReport = points ? read('tryout.json', {}) : null;
   const total = costFor(limits, Number(a['cost-limit']));
   const costUsd = points ? pointsCost(total) : firstCost(total);
-  const boxes = (deps.boxes ?? dockerBoxes)({ bundleDir: resolve(a.bundle), chrome });
+  const boxes = (deps.boxes ?? dockerBoxes)({ bundleDir: resolve(a.bundle), chrome, say });
   let finish;
   const finished = new Promise((r) => { finish = r; });
   const tools = makeTools({
@@ -463,7 +465,7 @@ export async function main(argv, deps = {}) {
   const server = await listen(a.socket, answerer(tools, toolsFor(points, Object.keys(apps))));
   for (const s of ['SIGTERM', 'SIGINT']) process.once(s, finish);
   writeFileSync(join(out, 'task.md'), task);
-  writeFileSync(join(out, 'go.json'), JSON.stringify({ costUsd, reserveUsd: points ? 0 : pointsCost(total), seconds: limits.maxMinutes * 60 + 120 }));
+  writeFileSync(join(out, 'go.json'), JSON.stringify({ costUsd, reserveUsd: points ? 0 : pointsCost(total), seconds: limits.maxMinutes * 60 + 120 + START_MS / 1000 }));
   say('ready');
   await (deps.until ?? finished);
   server.close();
