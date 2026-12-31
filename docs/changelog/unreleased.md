@@ -3,6 +3,12 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Worca can call you by your name
+
+Without a sign-in, Settings › General › Appearance has a **Your name** field, and the first setup asks for it too (filled
+from your git name). Your name shows in the account corner, the Chat home title and the away screen. It stays on this
+machine. With a sign-in, each person can type their own name, and a sign-in that carries a profile name shows it after the update.
+
 ## A new memory: two short lists, and Hindsight
 
 **The first start of this version deletes Worca's old memory for good. There is no copy.**

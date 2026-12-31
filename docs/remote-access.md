@@ -184,6 +184,7 @@ each run. This is attribution, not permissions: everyone keeps the same rights.
   sidebar rows show an initials circle and "by …" ("by you" for your own runs); both run detail
   headers show a person chip with the full name. History gets a *Started by* filter. Scheduled
   runs keep the name of whoever scheduled them.
+- With a sign-in, each person types their own name in Settings › Appearance; it is stored under their email and seen only by them. The name saved before sign-in was turned on is shown to nobody while sign-in is on, and comes back when sign-in is off.
 - People are shown only when each viewer signs in as themselves (Cloudflare Access or
   `WORCA_IDENTITY_HEADER`). A local install, or a self-hosted worca with only
   `WORCA_IDENTITY_NAME`, records the name but shows none of it: there is only one person.
@@ -284,7 +285,7 @@ Differences from Access:
   every other instance under the same domain shares the issuer, and a suffix entry would accept
   their pages' `Origin`.
 - **More about the person.** Besides the email, the token carries the user id, display name and
-  team ids (`sub`, `name`, `teams`). Runs, Ask threads and billing stay keyed by the email, as with
+  team ids (`sub`, `name`, `teams`). The `name` is shown only to that person, in the corner, the Chat home title and the away screen. Runs, Ask threads and billing stay keyed by the email, as with
   Access; the sign-in log line also names the user id.
 - **WebSockets end with the token.** A socket closes (code 4001) when the token it opened with
   expires; the UI reconnects at once through the gate, which checks the session again. Access

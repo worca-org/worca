@@ -72,6 +72,8 @@
 .setup-card :is(.sg-found-group,.sg-look-group){display:flex;flex-direction:column;gap:8px;min-width:0;}
 .setup-card .sg-found-panel{display:flex;flex-direction:column;min-width:0;border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--panel);}
 .setup-card .sg-found-row{display:grid;grid-template-columns:210px minmax(0,1fr);align-items:center;gap:12px;padding:12px 14px;min-width:0;}
+.setup-card .sg-name-field{min-width:0;}
+.setup-card .sg-name-field .input{width:100%;max-width:240px;}
 .setup-card .sg-found-row + .sg-found-row{border-top:1px solid var(--line-2);}
 .setup-card .sg-found-head{display:flex;flex-direction:column;gap:2px;min-width:0;}
 .setup-card .sg-found-name-row{display:flex;align-items:center;gap:6px;min-width:0;}

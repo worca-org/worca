@@ -18,6 +18,7 @@ import { createAskCards, loadAskHistory } from './ask-cards.mjs';
 import { createRunCards } from './run-cards.mjs';
 import { createSmartNamingCard } from './smart-naming-card.mjs';
 import { createTagsCard } from './tags-card.mjs';
+import { setSavedName } from '../display-name.mjs';
 import { createAwayCard } from './away-card.mjs';
 import { createSettingsCards, setHintMsg } from './cards.mjs';
 import { fetchTitleModelCatalog, MODEL_GONE_TEXT, MODEL_LIST_GONE } from '../models/model-lists.mjs';
@@ -158,6 +159,8 @@ export function createSettingsView({ host: el, deps }) {
   }
 
   function applySharedSettings(data) {
+    setSavedName(data.displayName);
+    deps.paintDisplayName(data.displayName);
     paintTheme(data.theme);
     paintScreensaver(data.screensaver);
     deps.levelCtl.confirm(data.uiLevel);

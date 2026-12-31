@@ -5,6 +5,7 @@ import { suggestModelHandle, runsOn, effortsOn } from '../shared/connections.mjs
 export { suggestModelHandle };
 import { readFileSync, existsSync, statSync, chmodSync, readdirSync } from 'node:fs';
 import { readJsonFileSync } from './json-file.mjs';
+import { cleanIdentityText } from './identity.mjs';
 import { jsonFileProblem, readJsonToChange } from './json-store.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
 import { join, resolve, dirname } from 'node:path';
@@ -1414,6 +1415,60 @@ export function theme() {
   if (isThemeMode(v)) return v;
   console.warn(`[worca] invalid theme ${JSON.stringify(v)}; using the default (${DEFAULT_THEME})`);
   return DEFAULT_THEME;
+}
+
+export const DISPLAY_NAME_MAX = 40;
+
+const graphemeCount = (s) => (typeof Intl.Segmenter === 'function'
+  ? [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s)].length
+  : Array.from(s).length);
+
+export function cleanDisplayName(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'string') throw new Error('displayName must be text');
+  const s = value.trim();
+  if (!s) return '';
+  if (graphemeCount(s) > DISPLAY_NAME_MAX) throw new Error(`displayName must be 1 to ${DISPLAY_NAME_MAX} characters`);
+  if (cleanIdentityText(s) === null) throw new Error('displayName can’t hold <, > or control characters');
+  return s;
+}
+
+export function displayName() {
+  const v = readSettings().displayName;
+  if (typeof v !== 'string') return '';
+  try { return cleanDisplayName(v); } catch { return ''; }
+}
+
+export async function setDisplayName(input) {
+  const name = cleanDisplayName(input);
+  const settings = settingsToChange();
+  if (name === '') delete settings.displayName;
+  else settings.displayName = name;
+  await persistSettings(settings);
+  return { displayName: settings.displayName || '' };
+}
+
+function displayNamesMap(settings) {
+  const m = settings.displayNames;
+  return Object.assign(Object.create(null), m && typeof m === 'object' && !Array.isArray(m) ? m : {});
+}
+
+export function displayNameFor(person) {
+  const v = displayNamesMap(readSettings())[pinsPersonKey(person)];
+  if (typeof v !== 'string') return '';
+  try { return cleanDisplayName(v); } catch { return ''; }
+}
+
+export async function setDisplayNameFor(person, input) {
+  const name = cleanDisplayName(input);
+  const settings = settingsToChange();
+  const map = displayNamesMap(settings);
+  if (name === '') delete map[pinsPersonKey(person)];
+  else map[pinsPersonKey(person)] = name;
+  if (Object.keys(map).length) settings.displayNames = map;
+  else delete settings.displayNames;
+  await persistSettings(settings);
+  return { displayName: displayNameFor(person) };
 }
 
 export function assertThemeInput(input) {
@@ -3048,6 +3103,7 @@ export const USER_SETTINGS = Object.freeze([
   own('hideBuiltinModels', DEFAULT_HIDE_BUILTIN_MODELS, hideBuiltinModels, setHideBuiltinModels),
   own('hideBuiltinEngines', {}, hideBuiltinEngines, setHideBuiltinEngines),
   own('theme', DEFAULT_THEME, theme, setTheme),
+  own('displayName', '', displayName, setDisplayName),
   own('screensaver', DEFAULT_SCREENSAVER, screensaverSettings, setScreensaver),
   own('uiLevel', null, uiLevel, setUiLevel),
   own('flags', {}, storedFlags, writeStoredFlags),

@@ -9,7 +9,7 @@
   -webkit-mask:url(/assets/worca-logo.svg) center/contain no-repeat;mask:url(/assets/worca-logo.svg) center/contain no-repeat;}
 .ss-logo.is-squash-x{animation:ss-squash-x .35s ease-out;}
 .ss-logo.is-squash-y{animation:ss-squash-y .35s ease-out;}
-.ss-head{margin:16px 0 8px;font-size:var(--fs-section);font-weight:500;line-height:var(--lh-title);}
+.ss-head{overflow-wrap:anywhere;margin:16px 0 8px;font-size:var(--fs-section);font-weight:500;line-height:var(--lh-title);}
 .ss-caret{display:inline-block;width:6px;height:1em;margin-left:4px;vertical-align:-2px;background:var(--ink-2);animation:ss-blink 1s steps(1) infinite;}
 .ss-items{display:flex;flex-wrap:wrap;gap:8px 16px;margin:0;padding:0;list-style:none;color:var(--ink-2);font-size:var(--fs-body);}
 .ss-items li{display:flex;align-items:center;gap:8px;}

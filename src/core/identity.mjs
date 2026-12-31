@@ -6,6 +6,8 @@ const clean = (v) => {
   return VALUE_RE.test(s) ? s : null;
 };
 
+export const cleanIdentityText = clean;
+
 export function resolveIdentity(req, env = process.env) {
   const verified = clean(req?.worcaUser?.email);
   if (verified) return { name: verified, source: 'access' };
@@ -20,6 +22,13 @@ export function resolveIdentity(req, env = process.env) {
   const operator = clean(env.WORCA_IDENTITY_NAME);
   if (operator) return { name: operator, source: 'operator' };
   return { name: 'local', source: 'local' };
+}
+
+export function profileNameOf(req) {
+  const user = req?.worcaUser;
+  if (user?.provider !== 'issuer' || !clean(user.email)) return null;
+  const name = clean(user.name);
+  return name && !name.includes('@') ? name : null;
 }
 
 export function startedByOf(req, env = process.env) {

@@ -6,7 +6,7 @@ import {
   assertUiLevelInput, assertAutoWorkflowModelInput, assertPrDescriptionModelInput, assertAgentGenModelInput,
   assertNamingModelInput, assertCommandSummaryModelInput, assertSecondOpinionModelInput, assertWorkspaceScanInput, setNightModeToggle,
   assertNightModeToggleInput, setPersonNightModeToggle, actionsSettings, setActionsSettings, assertActionsInput, assertSyncSettingsInput,
-  assertNetworkWaitInput, assertRunLimitsInput, setRunLimits, setKeepAwake, assertKeepAwakeInput, assertChatLinksInPanelInput, assertRunEngineInput,
+  assertNetworkWaitInput, assertRunLimitsInput, setRunLimits, setKeepAwake, setDisplayName, setDisplayNameFor, cleanDisplayName, assertKeepAwakeInput, assertChatLinksInPanelInput, assertRunEngineInput,
   setRunEngineSetting, assertExecEnvInput, EXEC_ENV_SETTING_KEYS, assertExecEnvSettingInput, assertStepModelsInput, assertModelRolesInput,
   assertUtilityModelsInput, assertRequirementsInterviewInput, assertAskEngineInput, assertAskModelsInput, USER_SETTINGS,
 } from '../../src/core/settings.mjs';
@@ -106,6 +106,7 @@ const SETTINGS_PATCH_ROWS = Object.freeze([
   patchRow('hideBuiltinModels', { assert: assertHideBuiltinModelsInput }),
   patchRow('hideBuiltinEngines', { assert: assertHideBuiltinEnginesInput }),
   patchRow('theme', { assert: assertThemeInput }),
+  patchRow('displayName', { field: true, assert: (value) => { cleanDisplayName(value); }, set: (value, { viewer }) => (viewer ? setDisplayNameFor(viewer, value) : setDisplayName(value)) }),
   patchRow('screensaver', { assert: assertScreensaverInput }),
   patchRow('uiLevel', { assert: assertUiLevelInput }),
   patchRow('flags', { assert: (value) => { checkFlags(value); }, set: (value) => setFlags(value), field: true, emits: null }),
@@ -168,7 +169,7 @@ const SETTINGS_PATCH_ROWS = Object.freeze([
   }),
 ]);
 
-async function applySettingsPatch(body, { person = null } = {}) {
+async function applySettingsPatch(body, { person = null, viewer = null } = {}) {
   const has = (key) => Object.hasOwn(body, key);
   const clearsRoot = ![...SETTINGS_POST_KEYS, ...RETIRED_SETTINGS_KEYS].some(has);
   const sent = SETTINGS_PATCH_ROWS.filter((row) => (has(row.key) || (clearsRoot && row.key === 'root')) && (!row.when || row.when()))
@@ -183,7 +184,7 @@ async function applySettingsPatch(body, { person = null } = {}) {
   const afterWrites = new Set();
   try {
     for (const { row, value } of sent) {
-      const write = () => row.set(value, { models, person });
+      const write = () => row.set(value, { models, person, viewer });
       await (row.field ? asSettingsField(row.key, write) : write());
       if (row.after) afterWrites.add(row.after);
     }

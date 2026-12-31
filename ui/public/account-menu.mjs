@@ -95,20 +95,32 @@ export function renderSpendCard(budget, { doc = globalThis.document, fmt = DEFAU
   return card;
 }
 
-export function personInitials(name) {
-  const base = String(name || '').trim().split('@')[0];
+const graphemes = (s) => (typeof Intl.Segmenter === 'function'
+  ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s), (x) => x.segment)
+  : Array.from(s));
+
+export function personInitials(name, { cutAt = true } = {}) {
+  const trimmed = String(name || '').trim();
+  const base = cutAt ? trimmed.split('@')[0] : trimmed;
   const parts = base.split(/[\s._-]+/).filter(Boolean);
-  const ini = parts.slice(0, 2).map((w) => w[0]).join('').toUpperCase();
-  return /^[A-Z0-9]{1,2}$/.test(ini) ? ini : (ini ? ini.replace(/[^A-Z0-9]/g, '').slice(0, 2) || '?' : '?');
+  const letters = parts.slice(0, 2).map((w) => graphemes(w).find((g) => /^[\p{L}\p{N}]/u.test(g))).filter(Boolean);
+  if (letters.length) return letters.join('').toUpperCase();
+  return graphemes(trimmed)[0] || '?';
 }
 
 const VIA = Object.freeze({ access: 'via Cloudflare Access', header: 'via your sign-in proxy' });
 
-export function describeAccount(who) {
+export function describeAccount(who, cornerName = '') {
   const raw = who && typeof who.name === 'string' ? who.name.trim() : '';
   const name = raw && raw !== 'local' ? raw : '';
   const short = name.split('@')[0] || name;
-  if (name && who.shared === true) return { kind: 'shared', name, short, initials: personInitials(name), via: VIA[who.source] || '' };
+  if (cornerName && (who?.source === 'local' || who?.source === 'operator')) {
+    return { kind: 'named', name: cornerName, short: cornerName, initials: personInitials(cornerName, { cutAt: false }), via: '' };
+  }
+  if (name && who.shared === true) {
+    if (cornerName) return { kind: 'shared', name, short: cornerName, initials: personInitials(cornerName, { cutAt: false }), via: VIA[who.source] || '' };
+    return { kind: 'shared', name, short, initials: personInitials(name), via: VIA[who.source] || '' };
+  }
   if (name && who.shared === false && who.source === 'operator') return { kind: 'operator', name, short, initials: personInitials(name), via: '' };
   return { kind: 'local', name: '', short: 'Profile', initials: 'P', via: '' };
 }
@@ -124,11 +136,12 @@ export function accountLabel(acct, { away = false, budget = null, usageParts = [
   const usage = (usageParts || []).filter(Boolean).join('; ');
   const extra = [away ? 'away' : '', limitPhrase(budget), usage].filter(Boolean).join(' · ');
   const tail = extra ? ` · ${extra}` : '';
-  const who = acct.kind === 'local' ? 'Profile' : acct.name;
+  const signedIn = acct.kind === 'shared' && acct.short !== acct.name.split('@')[0] && acct.short !== acct.name ? `${acct.short} (${acct.name})` : '';
+  const who = acct.kind === 'local' ? 'Profile' : signedIn || acct.name;
   const what = usage ? MENU_WHAT_USAGE : MENU_WHAT;
   return {
     label: `${who}${tail}: ${what}`,
-    title: acct.kind === 'local' ? `Profile: ${what}${tail}` : `${acct.name}${tail}`,
+    title: acct.kind === 'local' ? `Profile: ${what}${tail}` : `${signedIn || acct.name}${tail}`,
   };
 }
 
