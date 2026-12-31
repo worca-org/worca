@@ -16,8 +16,6 @@ const say = (line) => process.stdout.write(`${typeof line === 'string' ? line : 
 const read = (path) => { try { return readFileSync(path, 'utf8'); } catch { return ''; } };
 const json = (text, otherwise) => { try { return JSON.parse(text); } catch { return otherwise; } };
 
-if (argv[0] === '--version') { say('2.1.333 (Claude Code)'); process.exit(0); }
-if (argv[0] === '--help') { say('--mcp-config --plugin-dir --agents --forward-subagent-text --effort --thinking-display'); process.exit(0); }
 if (argv[0] === 'auth') { say({ loggedIn: true, authMethod: 'sample' }); process.exit(0); }
 
 const setup = json(read(join(HERE, 'setup.json')), {});
@@ -315,6 +313,11 @@ async function named(task) {
 
 async function short() {
   start();
+  if (/^The user wrote:/.test(prompt)) {
+    const story = storyOf(prompt.split('\nThe assistant replied:')[0]);
+    await text(story && !/The run starts now|has ended/.test(prompt) ? `Start a run for ${story.words[0]}` : 'NONE');
+    return end(0.01);
+  }
   const title = FEATURE.exec(prompt)?.[1];
   const round = Number(/^This is round (\d+) of/m.exec(prompt)?.[1] ?? 0);
   if (title && /<thread>/.test(prompt)) {

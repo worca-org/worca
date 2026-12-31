@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -32,16 +32,15 @@ const readChats = () => {
   return chats;
 };
 
-const priced = (title, [name, price]) => ({ title, like: 'Butter costs 3.1', swaps: [['Butter costs 3.1', title], ['3.1 ', `${price} `], ['3.1,', `${price},`], ['price of butter', `price of ${name.toLowerCase()}`]] });
 const sold = (one, many, price, stock) => ({ title: `Sell ${many}`, like: 'Sell pears', swaps: [['pears', many], ['pear', one], ['Pear', `${one[0].toUpperCase()}${one.slice(1)}`], ['0.65', price], ['stock: 80', `stock: ${stock}`], ['80 in stock', `${stock} in stock`]] });
 const asked = (title, like = 'Which delivery day?') => ({ title, like, swaps: [['Which delivery day?', title]] });
 const COPIES = [
-  sold('plum', 'plums', '0.35', 140), priced('Butter costs 3.25', ['Butter', 3.25]), asked('Should the shop close on holidays?'), sold('egg', 'eggs', '0.45', 200),
-  asked('Can a customer change an order?'), sold('cucumber', 'cucumbers', '1.1', 25), sold('carrot', 'carrots', '0.2', 300), priced('Butter costs 3.05', ['Butter', 3.05]),
+  sold('plum', 'plums', '0.35', 140), sold('honey', 'jars of honey', '5.9', 14), asked('Should the shop close on holidays?'), sold('egg', 'eggs', '0.45', 200),
+  asked('Can a customer change an order?'), sold('cucumber', 'cucumbers', '1.1', 25), sold('carrot', 'carrots', '0.2', 300), sold('nut', 'nuts', '3.2', 60),
   asked('How long do we keep an address?'), sold('tomato', 'tomatoes', '0.55', 90), sold('lemon', 'lemons', '0.6', 45), asked('Who answers the mails at the weekend?'),
-  sold('potato', 'potatoes', '0.25', 400), asked(LONG_TITLE), priced('Butter costs 2.99', ['Butter', 2.99]), sold('onion', 'onions', '0.3', 220),
+  sold('potato', 'potatoes', '0.25', 400), asked(LONG_TITLE), sold('cherry', 'cherries', '4.5', 20), sold('onion', 'onions', '0.3', 220),
   asked(`Rename ${LONG_WORD}`), sold('grape', 'grapes', '2.8', 30), asked('Say thank you after an order 🎉'), sold('melon', 'melons', '3.4', 12), asked(RIGHT_TO_LEFT),
-  sold('leek', 'leeks', '1.05', 35), asked('Allow <b>bold</b> text in notes'), sold('pepper', 'peppers', '1.3', 50), priced('Butter costs 2.85', ['Butter', 2.85]), asked('What does the shop need to open?'),
+  sold('leek', 'leeks', '1.05', 35), asked('Allow <b>bold</b> text in notes'), sold('pepper', 'peppers', '1.3', 50), sold('oat', 'oats', '1.4', 70), asked('What does the shop need to open?'),
 ];
 const DESIGN_ANSWERS = [`I start with three parts: a welcome, what the shop does well, and the prices.
 
@@ -170,10 +169,8 @@ const FIRST_RUNS = [
   { title: 'Free delivery above 50', tags: TAGS[0], days: 0.4, merge: true },
   { title: 'Find a product by name', tags: TAGS[4], days: 0.7, merge: true },
   { title: 'Keep the cart', tags: TAGS[3], days: 0.15, merge: true },
-  { title: 'Show prices with two decimals', by: PAT, days: 0.9 },
   { title: 'Give every note a colour', project: 'sample-notes', by: PAT, tags: TAGS[1], days: 0.8 },
   { title: 'Sell pears', days: 1.1 },
-  { title: 'Butter costs 3.1', by: PAT, days: 1.3 },
   { title: 'Which delivery day?', days: 1.6 },
 ];
 
@@ -195,7 +192,7 @@ async function makeRuns(workflowId) {
     await ask('POST', '/api/stop', { runId }, PAT);
     made.runs.push({ title: 'Test with 10000 orders', id: (await ended(runId)).id, days: 0.3 });
   });
-  await Promise.all([failing, paused, stopped, ...FIRST_RUNS.map((r) => part(`run "${r.title}"`, async () => {
+  await Promise.all([failing, paused, stopped, atMost(4, FIRST_RUNS, (r) => part(`run "${r.title}"`, async () => {
     const { runId } = await startRun(r.project ?? 'sample-shop', r.title, { workflowId: 'wf_lean_build', tags: r.tags ?? [] }, r.by);
     const { id } = await ended(runId);
     made.runs.push({ ...r, id });
@@ -285,7 +282,7 @@ async function makeFeature() {
 const inShop = (args, more = {}) => execFileSync('git', ['-C', made.projects['sample-shop'].path, ...args], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], ...more }).trim();
 const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'run';
 
-// Why: a run takes the app about three seconds of work, so the long list is made of copies of what the app wrote for three real ones, each with a title, a commit and a change of its own.
+// Why: a run takes the app about three seconds of work, so the long list is made of copies of what the app wrote for two real ones, each with a title, a commit and a change of its own.
 function copyRuns(db, columns) {
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => t.name).filter((t) => t === 'pipelines' || columns(t).includes('pipeline_id'));
   for (const [i, { title, like, swaps }] of COPIES.entries()) {
@@ -391,9 +388,15 @@ const dirs = [];
 let chats = [];
 await part('the projects', () => {
   cpSync(join(process.env.BEFORE_FILES, '.worca/pr-review/sample'), SAMPLE, { recursive: true });
-  chmodSync(join(SAMPLE, 'claude.mjs'), 0o755);
   mkdirSync(join(SAMPLE, 'bin'));
-  symlinkSync('../claude.mjs', join(SAMPLE, 'bin', 'claude'));
+  // Why: the app asks for the version and the options before every run, and a shell answers that much sooner than node.
+  writeFileSync(join(SAMPLE, 'bin', 'claude'), `#!/bin/sh
+case "$1" in
+  --version) echo '2.1.333 (Claude Code)' ;;
+  --help) echo '--mcp-config --plugin-dir --agents --forward-subagent-text --effort --thinking-display' ;;
+  *) exec node '${join(SAMPLE, 'claude.mjs')}' "$@" ;;
+esac
+`, { mode: 0o755 });
   chats = readChats();
   dirs.push(makeProject('sample-shop', [420, 402, 390, 371, 214, 96, 33], { 'spring-prices': 'main~1', 'old-page': 'main~3' }), makeProject('sample-notes', [130, 44], {}));
 });
@@ -412,11 +415,14 @@ async function fill() {
   for (const path of dirs) await part('a project', () => ask('POST', '/api/projects', { name: basename(path), path }));
   for (const p of (await ask('GET', '/api/projects')).projects) made.projects[p.name] = p;
   await part('the number of runs at once', () => ask('POST', '/api/settings', { runLimits: { maxConcurrentRuns: 8 } }));
+  const suggestions = (on) => part('the suggestions in chats', () => ask('POST', '/api/settings', { chat: { suggestions: on } }));
+  await suggestions(false);
   const workflowId = await part('a workflow', async () => (await ask('POST', '/api/workflows', WORKFLOW)).workflow.id);
   await Promise.all([
     workflowId && makeRuns(workflowId), makeChats(chats), part('a design', makeDesign), part('a feature in Shaper', makeFeature),
     workflowId && part('a schedule', () => startRun('sample-shop', 'Check the prices every working day', { workflowId, repeat: { rule: { freq: 'weekly', weekdays: ['mo', 'tu', 'we', 'th', 'fr'], time: '07:30', tz: 'Europe/Berlin' } } })),
   ]);
+  await suggestions(true);
 }
 await part('the data', () => Promise.race([fill(), sleep(LONGEST, { ref: false }).then(() => { throw new Error('it took too long, so the rest is left out'); })]));
 app.kill();
