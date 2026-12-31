@@ -5,7 +5,7 @@
 # model key and never runs the pull request's code. Test runs the repository's own tests on that bundle with no key and no
 # write token. Push is the only job that writes: it pushes the tested commit to the pull request's own branch.
 # Answer posts the one comment for every refusal and failure. Nothing here merges the pull request.
-# The workflow does nothing until PR_REVIEW_FIX_CONFLICTS, PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF are set.
+# The workflow does nothing until PR_REVIEW_FIX_CONFLICTS and PR_REVIEW_IMAGE are set.
 name: 'PR review: fix conflicts'
 run-name: 'Fix conflicts of PR #${{ github.event.issue.number }}'
 
@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Why: a run that ends well wakes PR review and can replace a waiting recheck, so a sentence must not start this job.
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && (startsWith(github.event.comment.body, '/worca fix conflicts') || contains(fromJSON('["worca conflict", "worca conflict ", "worca conflict  ", "worca conflict\n", "worca conflict\r\n", "/worca conflict", "/worca conflict ", "/worca conflict  ", "/worca conflict\n", "/worca conflict\r\n", " worca conflict", " worca conflict ", " worca conflict  ", " worca conflict\n", " worca conflict\r\n", " /worca conflict", " /worca conflict ", " /worca conflict  ", " /worca conflict\n", " /worca conflict\r\n"]'), github.event.comment.body)) && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && (startsWith(github.event.comment.body, '/worca fix conflicts') || contains(fromJSON('["worca conflict", "worca conflict ", "worca conflict  ", "worca conflict\n", "worca conflict\r\n", "/worca conflict", "/worca conflict ", "/worca conflict  ", "/worca conflict\n", "/worca conflict\r\n", " worca conflict", " worca conflict ", " worca conflict  ", " worca conflict\n", " worca conflict\r\n", " /worca conflict", " /worca conflict ", " /worca conflict  ", " /worca conflict\n", " /worca conflict\r\n"]'), github.event.comment.body)) && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' }}
     permissions:
       actions: read
       contents: read
@@ -44,7 +44,7 @@ jobs:
       pr-url: ${{ steps.decide.outputs.pr-url }}
     env:
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
       PR_REVIEW_MONTHLY_BUDGET_USD: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD }}
       PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD || '5' }}
     steps:
@@ -54,8 +54,8 @@ jobs:
           if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
             echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
           fi
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; bad=1
           fi
           if ! printf '%s' "$PR_REVIEW_COST_LIMIT_USD" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
             echo "PR review: PR_REVIEW_COST_LIMIT_USD must be a number"; bad=1
@@ -66,7 +66,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -131,7 +131,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: [decide]
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.decide.outputs.go == 'true' && needs.decide.outputs.attempt == github.run_attempt }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && needs.decide.outputs.go == 'true' && needs.decide.outputs.attempt == github.run_attempt }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
@@ -151,7 +151,7 @@ jobs:
       BASE_REF: ${{ needs.decide.outputs.base-ref }}
       HEAD_REF: ${{ needs.decide.outputs.head-ref }}
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
       PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
       PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD || '5' }}
     steps:
@@ -161,8 +161,8 @@ jobs:
           if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
             echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
           fi
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; bad=1
           fi
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
@@ -184,15 +184,18 @@ jobs:
           persist-credentials: false
 
       - name: Check out the plugin CI scripts
+        id: plugin
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
           path: pr-review-plugin
           sparse-checkout: plugins/pr-review
           persist-credentials: false
 
       - name: Install the plugin
+        env:
+          PR_REVIEW_PLUGIN_REF: ${{ steps.plugin.outputs.commit }}
         run: |
           mkdir -p "$RUNNER_TEMP/worca/repo" "$RUNNER_TEMP/worca/merge"
           touch "$RUNNER_TEMP/worca/output" "$RUNNER_TEMP/worca/event.json"
@@ -329,7 +332,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [decide, resolve]
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.resolve.outputs.status == 'yes' && needs.resolve.outputs.bundle-id != '' }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && needs.resolve.outputs.status == 'yes' && needs.resolve.outputs.bundle-id != '' }}
     permissions:
       contents: read
     outputs:
@@ -339,7 +342,7 @@ jobs:
       BASE_SHA: ${{ needs.resolve.outputs.base }}
       COMMIT: ${{ needs.resolve.outputs.commit }}
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
       PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
     steps:
       - name: Check the pins and settings
@@ -348,8 +351,8 @@ jobs:
           if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
             echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
           fi
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; bad=1
           fi
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
@@ -368,7 +371,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
           path: pr-review-plugin
           sparse-checkout: plugins/pr-review
           persist-credentials: false
@@ -415,7 +418,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [decide, resolve, test]
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.test.outputs.result == 'passed' }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && needs.test.outputs.result == 'passed' }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
@@ -437,7 +440,7 @@ jobs:
       BASE_SHA: ${{ needs.resolve.outputs.base }}
       COMMIT: ${{ needs.resolve.outputs.commit }}
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
       PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
     steps:
       - name: Check the pins and settings
@@ -446,8 +449,8 @@ jobs:
           if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
             echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
           fi
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; bad=1
           fi
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
@@ -493,7 +496,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
           path: pr-review-plugin
           sparse-checkout: plugins/pr-review
           persist-credentials: false
@@ -623,7 +626,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [decide, resolve, test, push]
-    if: ${{ always() && github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && (needs.decide.outputs.go == 'true' || (vars.PR_REVIEW_FIX_CONFLICTS == 'true' && (needs.decide.outputs.asker == 'person' || needs.decide.result != 'success'))) && needs.push.outputs.answered != 'true' }}
+    if: ${{ always() && github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_IMAGE != '' && (needs.decide.outputs.go == 'true' || (vars.PR_REVIEW_FIX_CONFLICTS == 'true' && (needs.decide.outputs.asker == 'person' || needs.decide.result != 'success'))) && needs.push.outputs.answered != 'true' }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
@@ -632,7 +635,7 @@ jobs:
       pull-requests: write
     env:
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
       PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
     steps:
       - name: Check the pins and settings
@@ -641,8 +644,8 @@ jobs:
           if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
             echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
           fi
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; bad=1
           fi
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
@@ -695,7 +698,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
           path: pr-review-plugin
           sparse-checkout: plugins/pr-review
           persist-credentials: false

@@ -6,7 +6,7 @@
 # "Note the approval" checks that the person is a core maintainer who may approve, notes the approval in the bot's own answer
 # and works the state label out again. It submits no GitHub review and merges nothing.
 # No pull request code is checked out; the scripts come from the pinned plugin ref. The comment is read from the event file.
-# The workflow does nothing until PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF are set.
+# The workflow does nothing until PR_REVIEW_IMAGE is set.
 name: 'PR review: commands'
 run-name: 'Comment on PR #${{ github.event.issue.number }}'
 
@@ -25,7 +25,7 @@ jobs:
     name: Can the command run?
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && github.event.issue.pull_request && github.event.comment.user.type != 'Bot' && (contains(github.event.comment.body, 'worca review') || contains(github.event.comment.body, 'worca approve')) }}
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && github.event.issue.pull_request && github.event.comment.user.type != 'Bot' && (contains(github.event.comment.body, 'worca review') || contains(github.event.comment.body, 'worca approve')) }}
     permissions:
       actions: read
       contents: read
@@ -35,19 +35,19 @@ jobs:
       go: ${{ steps.decide.outputs.go }}
       reason: ${{ steps.decide.outputs.reason }}
     env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
       - name: Check the pin
         run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
           fi
 
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -90,7 +90,7 @@ jobs:
       issues: write
       pull-requests: read
     env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
       # Why: a reaction needs the permission for issues, which the reviewer app does not have.
       - name: Show that the comment was seen
@@ -132,15 +132,15 @@ jobs:
 
       - name: Check the pin
         run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
           fi
 
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -177,7 +177,7 @@ jobs:
       pull-requests: write
       statuses: read
     env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
       - name: Check the reviewer app settings
         id: app
@@ -208,15 +208,15 @@ jobs:
 
       - name: Check the pin
         run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
           fi
 
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false

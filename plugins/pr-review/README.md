@@ -65,8 +65,8 @@ What it reads, runs and writes:
    (`pr-review-reply-signal.yml`) on every base branch you want answers on, and where an approval sets the state label
    at once. A pull request that is already open gets both only after its next push, or after you close and reopen it.
 5. Set the settings in the repository settings under Secrets and variables, Actions. The required ones are
-   `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and `PR_REVIEW_ANTHROPIC_API_KEY`. The section Settings below says where each value
-   comes from. You should see the three names in the lists of variables and secrets. The place we recommend for the two keys is
+   `PR_REVIEW_IMAGE` and `PR_REVIEW_ANTHROPIC_API_KEY`. The section Settings below says where each value
+   comes from. You should see both names in the lists of variables and secrets. The place we recommend for the two keys is
    an environment: see Keep the keys in an environment (recommended).
 6. Create the trigger label. The plugin never creates a label: `gh label create worca-review`. For state labels (see Project
    rules, `labels.json`), create each one the same way:
@@ -106,12 +106,12 @@ Not configurable, because they keep you safe: nothing from a fork is ever run; o
 
 ## Settings
 
-Repository variables and secrets, set in the repository settings. Only the three marked yes are required; every other setting is optional.
+Repository variables and secrets, set in the repository settings. Only the two marked yes are required; every other setting is optional.
 
 | Name | Kind | Required | Default | Meaning | Example |
 | --- | --- | --- | --- | --- | --- |
 | `PR_REVIEW_IMAGE` | variable | yes | not set | The Worca image, pinned by digest. | ghcr.io/worca-org/worca:VERSION, then its digest |
-| `PR_REVIEW_PLUGIN_REF` | variable | yes | not set | The commit of the plugin, a full SHA. | 40 hex characters |
+| `PR_REVIEW_PLUGIN_REF` | variable | no | `dev` | Which plugin runs: `dev`, the newest one, or a full commit SHA to stay on one. | `dev` |
 | `PR_REVIEW_PLUGIN_REPO` | variable | no | `worca-org/worca` | The repository that holds the plugin, as owner/name. | `worca-org/worca` |
 | `PR_REVIEW_WORKFLOW` | variable | no | `wfp_pr-review_default` | The workflow a review runs. If you change it, change `PR_REVIEW_RECHECK_WORKFLOW` too, or every recheck is a full review. | `wfp_pr-review_default` |
 | `PR_REVIEW_LABEL` | variable | no | `worca-review` | The trigger label. | `worca-review` |
@@ -134,14 +134,12 @@ Repository variables and secrets, set in the repository settings. Only the three
 
 To get the digest of the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the
 release you want) and use the digest it prints. Write the image as its name, an at sign, then `sha256:` and 64 hex
-characters. To get the commit SHA of the plugin for the same release, run
-`gh api repos/worca-org/worca/commits/worca-app-vVERSION --jq .sha`. Move
-`PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's
-options.
+characters. The plugin comes from `dev`, as every official plugin does, so there is nothing to set for it. When it needs a newer Worca, set a newer image.
+To stay on one plugin, set `PR_REVIEW_PLUGIN_REF` to a full commit SHA.
 
-Until a release holds this plugin, run it from `dev`: a maintainer of `worca-org/worca` starts the workflow "Container image
-from dev" (Actions, Run workflow, branch `dev`). It builds the current `dev` commit when its CI is green and prints both values
-in the run summary; set them by hand. The tag `dev` moves with every build, so always use the printed digest.
+Until a release fits this plugin, use an image from `dev`: a maintainer of `worca-org/worca` starts the workflow "Container image
+from dev" (Actions, Run workflow, branch `dev`). It builds the current `dev` commit when its CI is green and prints its value
+in the run summary; set it by hand. The tag `dev` moves with every build, so always use the printed digest.
 
 ## More than one model key (optional)
 
@@ -213,7 +211,7 @@ the environment named by the variable `PR_REVIEW_ENVIRONMENT`. Without that vari
    you use an app. You should see their names.
 4. Under Environment variables add `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and `PR_REVIEW_PLUGIN_REPO` (also when it is the
    default `worca-org/worca`) and, when you use them, `PR_REVIEW_EGRESS_ALLOW` and `PR_REVIEW_APP_ID`, with the same values
-   as in the repository. The repository keeps them too: the jobs read them before the environment.
+   as in the repository. Write `dev` for `PR_REVIEW_PLUGIN_REF` when you did not set it. The repository keeps them too: the jobs read them before the environment.
 5. In Settings, Secrets and variables, Actions, Variables: set `PR_REVIEW_ENVIRONMENT` to the environment's name.
 6. Delete these keys from the repository's own secrets.
 7. Run the setup check. You should see `set` for the environment, its branch rule, each key and each variable, and no `error`.
@@ -226,7 +224,7 @@ What it needs:
 - Private repositories need GitHub Pro, Team or Enterprise; public ones work on any plan.
 - Only an admin can edit an environment's secrets and variables. Write access is enough for the repository's own.
 
-When you update the plugin, change `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` in both places together.
+When you change `PR_REVIEW_IMAGE` or `PR_REVIEW_PLUGIN_REF`, change it in both places.
 
 ## Project rules
 
@@ -290,7 +288,7 @@ shows it on each step as "inherit (Deep thinking)".
   Deep thinking itself. Your pick wins.
 - On GitHub Actions: the run uses Worca's default for the role. To use another model, put it in a copy of the plugin: set
   `"modelRole"` in `agents/<agent>.meta.json` to `everyday` or `quick`, or a `model` in a step's `config` in `workflows/*.json`.
-  Then point `PR_REVIEW_PLUGIN_REPO` and `PR_REVIEW_PLUGIN_REF` at the copy.
+  Then point `PR_REVIEW_PLUGIN_REPO` at the copy, and `PR_REVIEW_PLUGIN_REF` at its commit.
 - The role needs a Worca image that knows `modelRole`. An older one runs the steps on Everyday tasks.
 
 ## Costs
@@ -314,8 +312,7 @@ shows it on each step as "inherit (Deep thinking)".
 
 - Turn off: remove the variable `PR_REVIEW_IMAGE`. Every job skips, apart from the small reply signal, which
   only passes an event on. For one pull request, remove the label; with `PR_REVIEW_START` set to `all` that does not stop its rechecks.
-- Update: change `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together, and take the workflow files from the same commit. Bring your own copy to the same commit:
-  `worca plugin remove pr-review`, then `worca plugin install pr-review --ref SHA`. Run `worca plugin files pr-review` to see whether the workflow files changed. A file you changed is shown as `different` and
+- Update: the reviews take the newest plugin by themselves. Your workflow files stay as they are until you take new ones: update the plugin in Worca, then run `worca plugin files pr-review` to see whether the workflow files changed. A file you changed is shown as `different` and
   kept unless you pass `--replace`.
 - Turn off the conflict fix: switching `PR_REVIEW_FIX_CONFLICTS` off stops new fixes; to stop one that is running, cancel its run in the Actions tab.
 - Uninstall: `worca plugin remove pr-review` (`worca plugin purge pr-review` also deletes its data). It does not remove the files
@@ -345,7 +342,7 @@ Each line is a message or a check title you can see, what causes it and what to 
 - "Not reviewed: pull requests from forks are not reviewed": the pull request comes from a fork, and `PR_REVIEW_FORKS` is not `true`.
 - "Not reviewed: the review did not start": on a pull request from a fork, the check says who has to ask, or that there are newer commits. Look at the newest commit and ask again.
 - "Review stopped: the cost limit or an error paused it": the run was paused before it finished. Raise `PR_REVIEW_COST_LIMIT_USD` or read the log, then add the label again.
-- "Not posted: the Worca image and the plugin do not match": move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` to one release.
+- "Not posted: the Worca image and the plugin do not match": set `PR_REVIEW_IMAGE` to a newer image.
 - "The review result did not validate": the review left a result that could not be used, so nothing was posted. Add the label again.
 - "No review needed: only documentation changed", "No review needed: only files the project leaves out changed", "No review needed: nothing changed against the base branch" or "No review: the change is too large": the skip rules in `gate.json` decided it. Nothing to do, or change `skip` there.
 - "No review: the run wrote none": read the run's log, then add the label again.
@@ -380,7 +377,7 @@ Each line is a message or a check title you can see, what causes it and what to 
 - A missing key file, or "operation not permitted" on a Mac, when you set the key from a file: set the secret in the browser instead.
 - "PR_REVIEW_COST_LIMIT_USD must be a number": set a number such as `5`, or remove the variable.
 - "PR_REVIEW_IMAGE must be pinned by digest": use the image name, then its digest, as in Settings.
-- "PR_REVIEW_PLUGIN_REF must be a full commit SHA": use the 40-character commit SHA, not a branch or a tag.
+- "PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA": use `dev` or the 40-character commit SHA, not another branch or a tag, or remove the variable.
 - Nothing happens when the label is added: the workflow files are not on the default branch, `PR_REVIEW_IMAGE` is not set,
   the label does not exist, or the repository or organization blocks `pull_request_target` for the workflow files (see
   Permissions). Run the setup check.

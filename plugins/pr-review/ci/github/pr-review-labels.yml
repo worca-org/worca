@@ -25,24 +25,24 @@ jobs:
       group: pr-review-labels-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: false
     timeout-minutes: 10
-    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && (github.event.pull_request.head.repo.full_name == github.repository || vars.PR_REVIEW_FORKS == 'true') && (github.event.action != 'labeled' || github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) && (github.event.action != 'edited' || github.event.changes.base.ref.from != '') }}
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && (github.event.pull_request.head.repo.full_name == github.repository || vars.PR_REVIEW_FORKS == 'true') && (github.event.action != 'labeled' || github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) && (github.event.action != 'edited' || github.event.changes.base.ref.from != '') }}
     permissions:
       contents: read
       pull-requests: write
     env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
       - name: Check the pin
         run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
           fi
 
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -68,7 +68,7 @@ jobs:
       group: pr-review-labels-again-${{ github.event.pull_request.head.repo.full_name || github.event.workflow_run.head_repository.full_name }}-${{ github.event.pull_request.head.ref || github.event.workflow_run.head_branch }}
       cancel-in-progress: false
     timeout-minutes: 10
-    if: ${{ !cancelled() && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.action == 'edited' && github.event.changes.base.ref.from != '' && (github.event.pull_request.head.repo.full_name == github.repository || vars.PR_REVIEW_FORKS == 'true')) || (github.event_name == 'workflow_run' && (github.event.workflow_run.head_repository.full_name == github.repository || vars.PR_REVIEW_FORKS == 'true') && (github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.conclusion == 'success')))) }}
+    if: ${{ !cancelled() && vars.PR_REVIEW_IMAGE != '' && ((github.event_name == 'pull_request_target' && github.event.action == 'edited' && github.event.changes.base.ref.from != '' && (github.event.pull_request.head.repo.full_name == github.repository || vars.PR_REVIEW_FORKS == 'true')) || (github.event_name == 'workflow_run' && (github.event.workflow_run.head_repository.full_name == github.repository || vars.PR_REVIEW_FORKS == 'true') && (github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.conclusion == 'success')))) }}
     permissions:
       contents: read
       pull-requests: write
@@ -76,19 +76,19 @@ jobs:
       statuses: read
       actions: read
     env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
       - name: Check the pin
         run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
+          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
+            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
           fi
 
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false

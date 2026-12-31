@@ -657,7 +657,7 @@ A later recheck takes its earlier points from it.
 ## Reviewing in CI (GitHub Actions)
 
 The workflow `.github/workflows/pr-review.yml` reviews pull requests headless with Worca and reports
-in a check named `PR review`. The job is off until the repository sets `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`; then the label starts a review.
+in a check named `PR review`. The job is off until the repository sets `PR_REVIEW_IMAGE`; then the label starts a review.
 
 Three short comments on a pull request start something: see [Commands in a comment](#commands-in-a-comment).
 
@@ -709,7 +709,7 @@ Repository variables (the secrets are listed after them):
 | Name | Default | Meaning |
 | --- | --- | --- |
 | `PR_REVIEW_IMAGE` | none, required | The Worca image, pinned by digest. |
-| `PR_REVIEW_PLUGIN_REF` | none, required | The commit of the plugin, a full SHA. |
+| `PR_REVIEW_PLUGIN_REF` | `dev` | Which plugin runs: `dev`, the newest one, or a full commit SHA to stay on one. |
 | `PR_REVIEW_PLUGIN_REPO` | `worca-org/worca` | The repository that holds the plugin, as `owner/name`. It is used for the script checkouts and for `worca plugin install --repo`. |
 | `PR_REVIEW_WORKFLOW` | `wfp_pr-review_default` | The workflow to run. |
 | `PR_REVIEW_LABEL` | `worca-review` | The trigger label. |
@@ -726,7 +726,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 | `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
-Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options. Take the workflow files from the same commit as the plugin, and move the pin when they are on the default branch. Until then, with an older plugin, everything works as before and the new [commands in a comment](#commands-in-a-comment) do nothing. Keep `PR_REVIEW_FIX_CONFLICTS` off until the pin is moved: with it on, `worca conflict` starts a short run that fixes nothing. Turn `PR_REVIEW_FORKS` on after the pin is moved too: an older plugin reviews no fork.
+The plugin comes from `dev`, so a merged change to it is live at once, and a revert takes it back. The image stays as it is set: when a plugin change needs a newer Worca, set the newer image before that change is merged. A review that is under way during such a merge can mix the two versions; add the label again if it fails. In a protected environment set `PR_REVIEW_PLUGIN_REF` to `dev` too, so that the jobs that hold a key do not follow the repository's own variable.
 
 Repository secrets:
 
@@ -737,10 +737,10 @@ Repository secrets:
 | `PR_REVIEW_APP_PRIVATE_KEY` | The reviewer app's private key, the whole `.pem` text. Only the token step of the Post job gets it. |
 
 To pin the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the release you
-want) and use the digest it prints. Pin the plugin by its full commit SHA.
+want) and use the digest it prints.
 
 The plugin must be on the default branch of the plugin repository before the job can install it, because the install
-reads the plugin list there; `PR_REVIEW_PLUGIN_REF` then picks the commit.
+reads the plugin list there. Each job that installs it takes the same commit as the scripts it checked out.
 
 In CI the workflow must come from an installed plugin. A project's own workflow is named with `PR_REVIEW_WORKFLOW`
 and shipped in a plugin of its own.
@@ -970,7 +970,7 @@ The workflow `.github/workflows/pr-review-fix.yml` fixes the merge conflicts of 
 own branch, or posts one comment that says why it did not. It never merges the pull request, and no other Worca install runs.
 
 **Turn it on.** Set the repository variable `PR_REVIEW_FIX_CONFLICTS` to `true`, next to the review's own settings:
-`PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and the model key secret. Without all of them nothing starts. Switching `PR_REVIEW_FIX_CONFLICTS` off stops new fixes; to stop one that is running, cancel its run in the Actions tab.
+`PR_REVIEW_IMAGE` and the model key secret. Without them nothing starts. Switching `PR_REVIEW_FIX_CONFLICTS` off stops new fixes; to stop one that is running, cancel its run in the Actions tab.
 
 **Who may ask.** A person with write, maintain or admin access, in a new comment that has not been edited and is the command, as
 [Commands in a comment](#commands-in-a-comment) says. Bots, edited comments and other comments get no answer. The permission is read first: without it nothing is counted and nothing is posted. Pull requests from forks are refused.
