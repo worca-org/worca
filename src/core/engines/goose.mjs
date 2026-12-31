@@ -11,7 +11,7 @@ import { composeSpawnEnv, cleanRunEnv, carryRunScratch } from './spawn.mjs';
 import { runEngineTurn, readMcpConfig, foldSystemPrompt, turnCapOf } from './turn.mjs';
 import { classifyEngineError } from '../recoverable-error.mjs';
 import { scopeLauncherEnv } from '../mcp/launch.mjs';
-import { expandMcpRefs } from './codex.mjs';
+import { expandMcpRefs, mcpWrappers, shWord } from './mcp-wrappers.mjs';
 import { ARGV_INLINE_LIMIT } from './claude-argv.mjs';
 import { homedir } from 'node:os';
 import { makeChatDescriptor, providerEnvPrefixes, providerListRates } from './chat-descriptor.mjs';
@@ -55,27 +55,9 @@ const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export const gooseMcpProblems = (servers) => mcpProblems(servers, { remote: 'refuse', nameRe: MCP_NAME_RE });
 
-export const shWord = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+export { shWord };
 
-export function gooseMcpWrappers(servers) {
-  const scripts = {};
-  const env = {};
-  let i = 0;
-  for (const [name, srv] of Object.entries(servers && typeof servers === 'object' ? servers : {})) {
-    if (!MCP_NAME_RE.test(name) || !srv || typeof srv.command !== 'string') continue;
-    i += 1;
-    const lines = ['#!/bin/sh', `# worca: MCP server ${name} for goose (engines/goose.mjs)`];
-    for (const [k, v] of Object.entries(srv.env && typeof srv.env === 'object' ? srv.env : {})) {
-      if (!ENV_NAME_RE.test(k) || typeof v !== 'string') continue;
-      const carrier = `WORCAMCP${i}_${k}`;
-      env[carrier] = v;
-      lines.push(`${k}="$${carrier}"; export ${k}; unset ${carrier}`);
-    }
-    lines.push(`exec ${[srv.command, ...(Array.isArray(srv.args) ? srv.args : [])].map(shWord).join(' ')}`);
-    scripts[name] = `${lines.join('\n')}\n`;
-  }
-  return { scripts, env };
-}
+export const gooseMcpWrappers = (servers) => mcpWrappers(servers, 'goose');
 
 export function gooseMcpDirect(servers) {
   const extensions = [];

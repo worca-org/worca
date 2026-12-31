@@ -6,7 +6,7 @@ import { getEngine } from '../src/core/engines/index.mjs';
 import { fakeCodex } from './helpers/fake-codex.mjs';
 import { fakeCopilot } from './helpers/fake-copilot.mjs';
 import { fakeCursor } from './helpers/fake-cursor.mjs';
-import { fakeGemini, fakeQwen } from './helpers/fake-gemini-family.mjs';
+import { fakeQwen } from './helpers/fake-gemini-family.mjs';
 import { fakeGoose } from './helpers/fake-goose.mjs';
 import { fakeOpencode } from './helpers/fake-opencode.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -73,7 +73,7 @@ test('a chat on every engine starts with no shell, file or web tool and only Wor
       assert.deepEqual({ open, servers: [...new Set(servers)], token: env.ASK_COMMAND_TOKEN, secret: env.WORCA_TEST_SECRET_X ?? null, resumed: args.includes(resumed) },
         { open: [], servers: ['worca'], token: 'tok-1', secret: null, resumed: !!resume });
     } }))),
-    ...[['cursor', fakeCursor], ['gemini', fakeGemini]].map(([name, fake]) => ({ name: `${name} refuses`, run: async () => {
+    ...[['cursor', fakeCursor]].map(([name, fake]) => ({ name: `${name} refuses`, run: async () => {
       const f = fake(tmpDir('chat-lockdown-bin-'), 'ok');
       await assert.rejects(chat(name, f));
       assert.equal(f.record(), null, 'no process started');

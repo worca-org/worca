@@ -10,7 +10,7 @@ const ready = async () => ({});
 
 export function makeChatDescriptor({
   engine, lockdown, bin = null, askSupport = ready, selfTest = null, preflight = ready, listRates = null, resumeNotFound = never,
-  setupLabel, noLockdownMessage, shellTrippedMessage, titles = true, suggestionModel = CHAT_MODEL, prompt = {},
+  setupLabel, noLockdownMessage, shellTrippedMessage, titles = true, suggestionModel = CHAT_MODEL, freshSession = false, prompt = {},
   notReadyFlag, metaTools = [], modelProblem = null, modelProblemShort = null, ownFolder = false, turnImages = false, threadServerAlias = false, signIn = () => [],
 }) {
   const label = engineLabel(engine);
@@ -30,6 +30,7 @@ export function makeChatDescriptor({
     shellTrippedMessage: shellTrippedMessage || `${label} tried to run a shell command although it was given none; worca stopped the turn.`,
     images: chat.images === true, pdfs: chat.pdfs === true, turnImages: turnImages === true,
     titles: titles === true,
+    freshSession: freshSession === true,
     metaTools: Object.freeze([...metaTools]),
     modelProblem: typeof modelProblem === 'function' ? modelProblem : () => null,
     modelProblemShort: typeof modelProblemShort === 'function' ? modelProblemShort : () => null,

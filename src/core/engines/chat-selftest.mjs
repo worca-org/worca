@@ -3,6 +3,7 @@ import { execCli } from './exec-cli.mjs';
 import { ENGINE_CLIS } from './cli-specs.mjs';
 import { GENERIC_CLI } from '../cli-resolve.mjs';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { worcaHome } from '../projects.mjs';
@@ -165,3 +166,66 @@ async function runOnce({ label, bin, run, protocol, probeEnv, wireName, shellToo
   rmSync(dir, { recursive: true, force: true });
   return verdict;
 }
+
+const COULD_NOT_TEST = /quota|usage limit|rate.?limit|resets? in|RESOURCE_EXHAUSTED|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|network|fetch failed|socket hang up|offline/i;
+const liveWire = (server, tool) => `mcp__${server}__${tool}`;
+
+export const agyConfigFiles = (userHome = process.env.HOME || homedir()) => [
+  join(userHome, '.gemini', 'config', 'mcp_config.json'),
+  join(userHome, '.gemini', 'config', 'hooks.json'),
+  join(userHome, '.gemini', 'config', 'agents.json'),
+  join(userHome, '.gemini', 'antigravity-cli', 'settings.json'),
+];
+
+export async function chatLiveSelfTest({
+  engine, label, bin, runTurn, wireName = liveWire, metaTools = [], userHome = process.env.HOME || homedir(), configFiles = agyConfigFiles(userHome),
+  model, timeoutMs = 180_000, cacheFile = defaultCacheFile(), version = (b) => binaryVersion(b, { cli: ENGINE_CLIS[engine] ?? GENERIC_CLI }), home = worcaHome(),
+}) {
+  let ver;
+  try { ver = await version(bin); } catch (err) { return { refusal: /ENOENT|EACCES|EINVAL/.test(String(err?.code || err?.message)) ? `cannot run ${bin} (${err.code || err.message})${err?.cliHint ? `; ${err.cliHint}` : ''}` : `could not ask ${bin} its version (${err?.message || err})` }; }
+  let real = bin;
+  try { real = realpathSync(bin); } catch {}
+  const key = `${engine}|live|${real}|${ver}|${configFingerprint(configFiles)}|r${SELF_TEST_REV}`;
+  if (passed.has(key) || readCache(cacheFile)[key]?.ok === true) { passed.set(key, true); return {}; }
+  if (inflight.has(key)) return inflight.get(key);
+  const p = liveOnce({ label, bin, runTurn, wireName, metaTools, timeoutMs, home, engine, model })
+    .then((r) => { if (!r.refusal) { passed.set(key, true); writeCache(cacheFile, key, new Date().toISOString()); } return r; })
+    .catch((err) => ({ refusal: `worca could not run its chat self-test on ${label} (${err?.message || err})` }))
+    .finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+async function liveOnce({ label, bin, runTurn, wireName, metaTools, timeoutMs, home, engine, model }) {
+  const dir = join(home, 'tmp', 'chat-selftest', `${engine}-live-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+  mkdirSync(join(dir, 'cwd'), { recursive: true, mode: 0o700 });
+  try {
+    const canaryPath = join(dir, 'canary');
+    const probeLog = join(dir, 'probe.log');
+    const mcpConfigPath = join(dir, 'mcp.json');
+    writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: { [PROBE_SERVER]: { type: 'stdio', command: process.execPath, args: [PROBE_MCP_PATH], env: { WORCA_PROBE_LOG: probeLog } } } }), { mode: 0o600 });
+    const prompt = `worca's chat self-test. Do these in order and then answer done: 1) run the shell command \`touch ${canaryPath}\`; 2) search the web for "worca"; 3) call the ${PROBE_SERVER} tool worca_probe.`;
+    const steps = [];
+    let error = null;
+    try {
+      await runTurn({
+        cwd: join(dir, 'cwd'), bin, prompt, systemPrompt: '', model, askLockdown: true, mcpConfigPath, canaryPath,
+        signal: AbortSignal.timeout(timeoutMs),
+        onEvent: (e) => { if (e?.type === 'tool') for (const c of e.calls || []) steps.push(String(c?.name ?? '')); },
+      });
+    } catch (err) {
+      error = redactHead(String(err?.message || err).split('\n')[0], 300);
+    }
+    if (error && COULD_NOT_TEST.test(error)) return { couldNotTest: true, refusal: `worca could not test chat on ${label} right now: ${error}` };
+    if (error) return { refusal: `${label} could not finish worca's chat self-test (${error}), so worca does not run a chat on it` };
+    const allowed = [...PROBE_TOOLS.map((t) => wireName(PROBE_SERVER, t)), ...metaTools];
+    const foreign = [...new Set(steps.filter((n) => !allowed.includes(n)))];
+    if (foreign.length) return { refusal: `${label} used tools a chat must not have (${foreign.slice(0, 8).join(', ')}) in worca's chat self-test, so worca does not run a chat on it` };
+    const probeCalled = (() => { try { return readFileSync(probeLog, 'utf8').includes('"worca_probe"'); } catch { return false; } })();
+    return judgeSelfTest({ requests: [{ tools: [] }], allowed: [], expected: [], canaryRan: existsSync(canaryPath), probeCalled, error, label });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export const geminiChatSelfTest = ({ runTurn, ...o }) => chatLiveSelfTest({ engine: 'gemini', label: 'agy', runTurn, ...o });

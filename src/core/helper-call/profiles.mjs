@@ -6,8 +6,17 @@ import { REQ_ATTACH_LIMITS } from '../requirements/attachments.mjs';
 
 export const PROFILES = Object.freeze(['none', 'repo', 'file']);
 
+const ENGINE_FLAGS = Object.freeze({
+  cursor: Object.freeze({ textJobs: false }),
+  gemini: Object.freeze({ textJobs: false }),
+});
+
+export function textJobsOff(engine) {
+  return ENGINE_FLAGS[engine]?.textJobs === false;
+}
+
 export function requirementsEngines(deps = { lockdown: (e) => !!chatDescriptor(e)?.lockdown() }) {
-  return ['claude', ...ASK_ENGINES.filter((e) => e !== 'claude' && e !== 'cursor' && deps.lockdown(e))];
+  return ['claude', ...ASK_ENGINES.filter((e) => e !== 'claude' && !textJobsOff(e) && deps.lockdown(e))];
 }
 
 export function capabilities(engine) {

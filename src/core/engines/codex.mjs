@@ -20,6 +20,7 @@ import { codexEndpointSpawn, codexModelEfforts, findCodexEndpointEntry, hasCodex
 import { makeChatDescriptor, openaiListRates } from './chat-descriptor.mjs';
 import { chatEnginesTaking } from '../../shared/engine-switch.mjs';
 import { scopeLauncherEnv } from '../mcp/launch.mjs';
+import { expandMcpRefs } from './mcp-wrappers.mjs';
 
 export const codexDefaultBin = () => process.env.WORCA_CODEX_BIN || 'codex';
 
@@ -330,27 +331,9 @@ export function codexInvestigatorRole({ agents, subagentSystemPrompt, inheritMod
     toml: `${lines.join('\n')}\n`, model };
 }
 const MCP_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const ENV_REF_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
 export const codexMcpProblems = (servers) => mcpProblems(servers, { remote: 'refuse', nameRe: MCP_NAME_RE });
 
-const MCP_SECRET_REF = /^MCPSECRET_/;
-
-export function expandMcpRefs(servers, from = {}) {
-  const fill = (v, { argv = false } = {}) => (typeof v === 'string'
-    ? v.replace(ENV_REF_RE, (ref, n, dflt) => (argv && MCP_SECRET_REF.test(n) ? ref : typeof from[n] === 'string' ? from[n] : (dflt ?? '')))
-    : v);
-  const out = {};
-  for (const [name, srv] of Object.entries(servers && typeof servers === 'object' ? servers : {})) {
-    if (!srv || typeof srv !== 'object') { out[name] = srv; continue; }
-    const next = { ...srv };
-    if (typeof srv.command === 'string') next.command = fill(srv.command, { argv: true });
-    if (Array.isArray(srv.args)) next.args = srv.args.map((a) => fill(a, { argv: true }));
-    if (srv.env && typeof srv.env === 'object') next.env = Object.fromEntries(Object.entries(srv.env).map(([k, v]) => [k, fill(v)]));
-    out[name] = next;
-  }
-  return out;
-}
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function codexMcpOverrides(servers, { passEnv = [], disabledTools = {} } = {}) {
