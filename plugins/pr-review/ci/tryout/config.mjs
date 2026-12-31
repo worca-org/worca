@@ -9,8 +9,11 @@ const PATH_RE = /^\/[A-Za-z0-9/#?=&._-]{0,200}$/;
 const ABOUT_MAX = 900;
 const FILE_RE = /^[A-Za-z0-9_.][A-Za-z0-9._/-]{0,199}\.mjs$/;
 
+const PLAIN_FILE_RE = /^[A-Za-z0-9_.][A-Za-z0-9._/-]{0,199}$/;
+
 const isAbout = (x) => typeof x === 'string' && x.trim() !== '' && x.length <= ABOUT_MAX;
 const isFile = (x) => FILE_RE.test(x) && !x.split('/').includes('..');
+const isPlainFile = (x) => typeof x === 'string' && PLAIN_FILE_RE.test(x) && !x.split('/').includes('..');
 
 function appError(a, i, all) {
   const at = `"apps" ${i + 1}`;
@@ -28,7 +31,7 @@ function appError(a, i, all) {
 
 export function validateTryout(obj) {
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, error: 'it must be a JSON object' };
-  for (const k of Object.keys(obj)) if (!['version', 'about', 'before', 'apps'].includes(k) && !(k in DEFAULTS)) return { ok: false, error: `unknown key "${k.slice(0, 40)}"` };
+  for (const k of Object.keys(obj)) if (!['version', 'about', 'start', 'before', 'files', 'apps'].includes(k) && !(k in DEFAULTS)) return { ok: false, error: `unknown key "${k.slice(0, 40)}"` };
   if (obj.version !== 1) return { ok: false, error: '"version" must be 1' };
   if (obj.enabled !== undefined && typeof obj.enabled !== 'boolean') return { ok: false, error: '"enabled" must be true or false' };
   for (const [k, [min, max]] of Object.entries(LIMITS)) {
@@ -37,6 +40,8 @@ export function validateTryout(obj) {
   }
   if (obj.about !== undefined && !isAbout(obj.about)) return { ok: false, error: `"about" must say in at most ${ABOUT_MAX} characters what is in the app and how to use it` };
   if (obj.before !== undefined && !isFile(obj.before)) return { ok: false, error: '"before" must be an .mjs file inside the repository' };
+  if (obj.start !== undefined && (typeof obj.start !== 'string' || !obj.start.trim())) return { ok: false, error: '"start" must be a command' };
+  if (obj.files !== undefined && !(obj.before && Array.isArray(obj.files) && obj.files.length <= 40 && obj.files.every(isPlainFile))) return { ok: false, error: '"files" must list at most 40 files inside the repository that "before" uses' };
   const apps = obj.apps ?? [];
   if (!Array.isArray(apps) || apps.length > 5) return { ok: false, error: '"apps" must be a list of at most 5' };
   const bad = apps.map(appError).find(Boolean);
@@ -59,7 +64,8 @@ export function loadTryout({ cwd, base, criteriaDir, read = readBaseFile }) {
 // Why: the files come from the base branch, so a pull request cannot change the sign-in or the data it is tried with.
 export function appsOf(config, app, { cwd, base, read = readBaseFile }) {
   const before = config.before ? read({ cwd, base, path: config.before }) : null;
-  const usual = { ...app, ...(before ? { before } : {}) };
+  const files = before ? Object.fromEntries((config.files ?? []).map((path) => [path, read({ cwd, base, path })]).filter(([, text]) => typeof text === 'string')) : {};
+  const usual = { ...app, ...(config.start ? { start: config.start } : {}), ...(before ? { before } : {}), ...(Object.keys(files).length ? { files } : {}) };
   const ways = { usual: { ...usual, ...(config.about ? { about: config.about } : {}) } };
   for (const a of config.apps) {
     const beside = a.beside ? read({ cwd, base, path: a.beside }) : undefined;

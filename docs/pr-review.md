@@ -1432,27 +1432,39 @@ a signed-in person, the project can describe it in `tryout.json`, and the model 
 At most five. Settings and files are read from the base branch, so a pull request cannot change the sign-in or the data it is tried with. No real account
 and no secret takes part. Worca has two: `with sign in`, with two made-up people, and `empty`, for the first start.
 
-**Something to work with.** A fresh app is empty, and many parts show only with data in them. Two optional keys at the top of `tryout.json` help:
+**Something to work with.** A fresh app is empty, and many parts show only with data in them. Four optional keys at the top of `tryout.json` help:
 
 | Key | Meaning |
 | --- | --- |
 | `before` | One `.mjs` file without imports from the project. It runs with `node` in the app's folder, inside the app's own sealed box, before every start: on both versions, in the usual start and in each of `apps` without `fresh`. It has the app's environment and no network. When it fails, the app still starts, and the app's log says so. |
+| `files` | At most 40 more files of the repository that `before` uses, such as sample projects. They come from the base branch, like `before` itself, and lie under the folder named in `BEFORE_FILES`. |
+| `start` | The command that starts the app for trying it out, when it differs from the one in `browser-checks.json`. The browser checks keep theirs. |
 | `about` | What is in the app when it starts and how to use it, in at most 900 characters. The model reads this, so name the places and entries it should open. |
 
-Worca's file, `.worca/pr-review/apps/sample-data.mjs`, fills the app as if it had been in use for over a year. Everything in it is made up:
+Worca's file, `.worca/pr-review/apps/sample-data.mjs`, fills the app as a small team would leave it after a year. Everything in it is made up:
 
-- **Projects:** two small git repositories, `sample-shop` and `sample-notes`.
-- **Runs:** finished, stopped, paused by an error, waiting for an answer, running, and queued behind another one. The finished ones have a branch, a diff, a cost and a time, and the list is long enough to scroll.
-- **Chats:** from today back to last year. One is long, one has a picture, code and a table, one a run card, one a question. There is a group, a pinned and an archived chat, and titles that are long, right to left, or hold emoji or `<b>`.
+- **Projects:** `sample-shop`, a small shop with a server, a page, tests, seven commits by two people and some branches, and `sample-notes`.
+- **Runs:** each one is real work on these projects, with a plan, the steps and their output, a commit, a review and a cost. Some are merged. One found a mistake in its review and went a second round, one ends with failing tests, one lost its connection and is paused, one was stopped, one waits for an answer, one is still running and one is queued behind another.
+- **Chats:** questions about the code of these projects with answers that fit it, from today back to last year. One is long, one has a picture, code and a table, one started the run that waits. There is a group, a pinned and an archived chat, and titles that are long, right to left, or hold emoji or `<b>`.
 - **The rest:** a design with two versions, a workflow, a schedule, a feature in Requirements, tags and a notice.
 
-It starts the app once with `--mock`, makes everything through the app's own API, and stops it again. Nothing in the app can set a time in the past, so times, costs and
-the titles of a few runs are changed in the database afterwards, and most of the finished runs are copies of two real ones. A part that cannot be made is left out, the log names it, and the app starts all the same.
-It adds about 7 seconds to a start, measured on a laptop, and stops adding data after 35.
+**New work behaves like work.** No model may run in the box, because that would need a key and a network. So Worca starts a stand-in in place of Claude Code, `.worca/pr-review/sample/claude.mjs`, which comes first on the `PATH`. Worca itself does not know the difference: the same engine, steps, worktrees, costs and cards as with a model. The stand-in plays a story from `.worca/pr-review/sample/stories`: it reads and edits the real files, runs the real tests, and takes about a minute. The words of the task choose the story:
 
-`with sign in` has the same data, shared between the two people. `empty` starts without any data. The browser checks start the app as before and do not use this file.
+| Words in the task | What happens |
+| --- | --- |
+| voucher | One question, then a review that finds a wrong cent, a second round, clean |
+| stock, two decimals, note a colour | A clean run |
+| new prices | The tests fail after the change, the next round repairs them |
+| mail for orders | The connection is lost once, and the run waits for a decision |
+| 10000 orders | With the workflow "Quick fix", tests with live output for over an hour |
+| anything else | A short run that writes the task into `docs/tasks.md` |
 
-In the app a run can be started from the chat and from New run, shows its card, waits for an answer and finishes. A message with `MOCK_SLOW` gets an answer that takes about 20 seconds, so it can end while the reader is scrolled up.
+A story is a text file with the plan, the change as a diff, the review and the cost. "Free delivery above 50" and the chat "Voucher codes" are recordings of real work with a model; the others are written in the same form. To add one, put a file beside them, name its words in the first line and list it under `files`. In a chat, "start a run" with these words starts the story, known questions get their answer, and other questions get a short one that says it is a sample. Designs, schedules and some other cards still come from Worca's own mock engine.
+
+The app is started once, everything is made through its own API with the same stand-in and no waiting, and it is stopped again. Nothing in the app can set a time in the past, so the times are changed in the database afterwards, and most of the older runs are copies of three real ones, each with a title, a change and a commit of its own. A part that cannot be made is left out, the log names it, and the app starts all the same.
+It adds about 15 seconds to a start, measured on a laptop, and stops adding data after 35.
+
+`with sign in` has the same data, shared between the two people. `empty` starts without any data, with `--mock`. The browser checks start the app as before and do not use any of this.
 
 **Points from the code.** The reviewers read the code after that. Then the model goes back to the browser with the points they
 raised, brings the app into the state each one describes, and answers:

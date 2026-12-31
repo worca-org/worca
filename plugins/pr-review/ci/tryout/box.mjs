@@ -4,6 +4,7 @@ import { createReadStream, existsSync, mkdirSync, mkdtempSync, realpathSync, rmS
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 const MAX_ANSWER = 16 * 1024 * 1024;
 const APP_UID = 64001;
@@ -27,8 +28,10 @@ export function sealArgs({ uid, network, memory, nodeDir, exists = existsSync })
 
 const plainEnv = (extra) => Object.entries({ PATH: '/opt/node/bin:/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', CI: 'true', HOME: '/home/box', TMPDIR: '/tmp', ...extra }).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
 const appDir = (uid) => ['--tmpfs', `/app:rw,exec,nosuid,nodev,size=4g,uid=${uid},gid=${uid},mode=0700`];
+const LAY_DOWN = `node -e 'const fs=require("fs"),path=require("path");for(const [name,text] of Object.entries(JSON.parse(require("zlib").gunzipSync(Buffer.from(process.env.BEFORE_PACK,"base64"))))){const at=path.join("/tmp/before",name);fs.mkdirSync(path.dirname(at),{recursive:true});fs.writeFileSync(at,text)}'\nunset BEFORE_PACK\nexport BEFORE_FILES=/tmp/before\n`;
+export const packOf = (files) => gzipSync(JSON.stringify(files)).toString('base64');
 const FIRST = 'printf %s "$BEFORE_START" | node --input-type=module - || echo "the before file ended with an error" >&2\nunset BEFORE_START\n';
-export const startOf = (config) => `${config.before ? FIRST : ''}${config.start}`;
+export const startOf = (config) => `${config.files ? LAY_DOWN : ''}${config.before ? FIRST : ''}${config.start}`;
 const unpackThen = (cmd) => `tar -x -C /app -f - && cd /app && { ${cmd}\n} < /dev/null`;
 
 export function talkTo(child, { maxAnswer = MAX_ANSWER } = {}) {
@@ -124,7 +127,7 @@ export function dockerBoxes({ bundleDir, chrome, spawn = nodeSpawn, node = proce
       const entry = config.beside ? `http://127.0.0.1:${BESIDE_PORT}/` : url;
       const name = `${tag}-${side}${config.name ? `-${config.name.replaceAll(' ', '-')}` : ''}`;
       const app = `${name}-app`;
-      const server = container(app, [...sealArgs({ uid: APP_UID, network: 'none', memory: '6g', nodeDir }), ...appDir(APP_UID), ...plainEnv({ PORT: String(PORT), ...(config.beside ? { BESIDE_PORT: String(BESIDE_PORT) } : {}), ...(config.before ? { BEFORE_START: config.before } : {}) })], ['/bin/sh', '-c', unpackThen(startOf(config))], { tar });
+      const server = container(app, [...sealArgs({ uid: APP_UID, network: 'none', memory: '6g', nodeDir }), ...appDir(APP_UID), ...plainEnv({ PORT: String(PORT), ...(config.beside ? { BESIDE_PORT: String(BESIDE_PORT) } : {}), ...(config.before ? { BEFORE_START: config.before } : {}), ...(config.files ? { BEFORE_PACK: packOf(config.files) } : {}) })], ['/bin/sh', '-c', unpackThen(startOf(config))], { tar });
       const died = server.ended.then((code) => { throw new Error(`it ended with ${code}: ${server.said}`); });
       died.catch(() => {});
       await Promise.race([running(app), died]);

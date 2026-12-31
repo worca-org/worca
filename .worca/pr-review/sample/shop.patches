@@ -1,0 +1,578 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mira Example <mira@example.test>
+Date: Thu, 1 Jan 2026 10:00:00 +0000
+Subject: Products and prices
+
+---
+ .gitignore     |  2 ++
+ README.md      | 12 ++++++++++++
+ docs/prices.md |  5 +++++
+ package.json   | 10 ++++++++++
+ src/money.mjs  |  1 +
+ src/prices.mjs |  7 +++++++
+ 6 files changed, 37 insertions(+)
+ create mode 100644 .gitignore
+ create mode 100644 README.md
+ create mode 100644 docs/prices.md
+ create mode 100644 package.json
+ create mode 100644 src/money.mjs
+ create mode 100644 src/prices.mjs
+
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..dd950c9
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,2 @@
++data/
++node_modules/
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..9d54cc0
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,12 @@
++# Sample shop
++
++A small shop for bread, milk and fruit. One Node server, no packages.
++
++```
++npm start    # http://localhost:4100
++npm test
++```
++
++- `src/prices.mjs` is the only place with prices.
++
++How prices are rounded stands in `docs/prices.md`.
+diff --git a/docs/prices.md b/docs/prices.md
+new file mode 100644
+index 0000000..61514f1
+--- /dev/null
++++ b/docs/prices.md
+@@ -0,0 +1,5 @@
++# Prices
++
++- Prices are in euros, with the tax.
++- A sum is rounded once, at the end, to whole cents. Half a cent goes up.
++- A discount comes off the items, never off the delivery.
+diff --git a/package.json b/package.json
+new file mode 100644
+index 0000000..8a49015
+--- /dev/null
++++ b/package.json
+@@ -0,0 +1,10 @@
++{
++  "name": "sample-shop",
++  "version": "1.0.0",
++  "private": true,
++  "type": "module",
++  "scripts": {
++    "start": "node src/server.mjs",
++    "test": "node --test"
++  }
++}
+diff --git a/src/money.mjs b/src/money.mjs
+new file mode 100644
+index 0000000..b93ea04
+--- /dev/null
++++ b/src/money.mjs
+@@ -0,0 +1 @@
++export const cents = (n) => Math.round(n * 100) / 100;
+diff --git a/src/prices.mjs b/src/prices.mjs
+new file mode 100644
+index 0000000..5bda1a0
+--- /dev/null
++++ b/src/prices.mjs
+@@ -0,0 +1,7 @@
++export const PRODUCTS = [
++  { id: 'apple', name: 'Apple', price: 0.5, stock: 120 },
++  { id: 'bread', name: 'Bread', price: 2.2, stock: 18 },
++  { id: 'milk', name: 'Milk', price: 1.2, stock: 40 },
++];
++
++export const productOf = (id) => PRODUCTS.find((p) => p.id === id) ?? null;
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mira Example <mira@example.test>
+Date: Thu, 1 Jan 2026 11:00:00 +0000
+Subject: Add up a cart
+
+---
+ README.md          |  1 +
+ src/cart.mjs       | 18 ++++++++++++++++++
+ test/cart.test.mjs | 15 +++++++++++++++
+ 3 files changed, 34 insertions(+)
+ create mode 100644 src/cart.mjs
+ create mode 100644 test/cart.test.mjs
+
+diff --git a/README.md b/README.md
+index 9d54cc0..c3b6aa7 100644
+--- a/README.md
++++ b/README.md
+@@ -7,6 +7,7 @@ npm start    # http://localhost:4100
+ npm test
+ ```
+ 
++- `src/cart.mjs` adds up a cart: items, discount, delivery.
+ - `src/prices.mjs` is the only place with prices.
+ 
+ How prices are rounded stands in `docs/prices.md`.
+diff --git a/src/cart.mjs b/src/cart.mjs
+new file mode 100644
+index 0000000..4fc3690
+--- /dev/null
++++ b/src/cart.mjs
+@@ -0,0 +1,18 @@
++import { cents } from './money.mjs';
++import { productOf } from './prices.mjs';
++
++export const DELIVERY = 3.9;
++
++export function itemsTotal(lines) {
++  return lines.reduce((sum, { id, count }) => {
++    const product = productOf(id);
++    if (!product) throw new Error(`there is no product "${id}"`);
++    return sum + product.price * count;
++  }, 0);
++}
++
++export function total(lines) {
++  if (!lines.length) return { items: 0, delivery: 0, sum: 0 };
++  const items = itemsTotal(lines);
++  return { items: cents(items), delivery: DELIVERY, sum: cents(items + DELIVERY) };
++}
+diff --git a/test/cart.test.mjs b/test/cart.test.mjs
+new file mode 100644
+index 0000000..da0763c
+--- /dev/null
++++ b/test/cart.test.mjs
+@@ -0,0 +1,15 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { total } from '../src/cart.mjs';
++
++test('adds up the items and the delivery', () => {
++  assert.deepEqual(total([{ id: 'bread', count: 2 }, { id: 'milk', count: 1 }]), { items: 5.6, delivery: 3.9, sum: 9.5 });
++});
++
++test('an empty cart costs nothing', () => {
++  assert.deepEqual(total([]), { items: 0, delivery: 0, sum: 0 });
++});
++
++test('refuses a product the shop does not have', () => {
++  assert.throws(() => total([{ id: 'gold', count: 1 }]), /there is no product "gold"/);
++});
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pat Sample <pat@example.test>
+Date: Thu, 1 Jan 2026 12:00:00 +0000
+Subject: Keep the orders in a file
+
+---
+ README.md            |  1 +
+ package.json         |  2 +-
+ src/orders.mjs       | 21 +++++++++++++++++++++
+ test/orders.test.mjs | 23 +++++++++++++++++++++++
+ 4 files changed, 46 insertions(+), 1 deletion(-)
+ create mode 100644 src/orders.mjs
+ create mode 100644 test/orders.test.mjs
+
+diff --git a/README.md b/README.md
+index c3b6aa7..e41de70 100644
+--- a/README.md
++++ b/README.md
+@@ -9,5 +9,6 @@ npm test
+ 
+ - `src/cart.mjs` adds up a cart: items, discount, delivery.
+ - `src/prices.mjs` is the only place with prices.
++- `src/orders.mjs` keeps the orders in `data/orders.json`.
+ 
+ How prices are rounded stands in `docs/prices.md`.
+diff --git a/package.json b/package.json
+index 8a49015..5408c7f 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "sample-shop",
+-  "version": "1.0.0",
++  "version": "1.1.0",
+   "private": true,
+   "type": "module",
+   "scripts": {
+diff --git a/src/orders.mjs b/src/orders.mjs
+new file mode 100644
+index 0000000..4ec114d
+--- /dev/null
++++ b/src/orders.mjs
+@@ -0,0 +1,21 @@
++import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
++import { dirname } from 'node:path';
++import { total } from './cart.mjs';
++
++export function openOrders(file) {
++  const all = () => {
++    try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return []; }
++  };
++  return {
++    all,
++    add({ name, address, lines }) {
++      if (!name?.trim() || !address?.trim()) throw new Error('a name and an address are needed');
++      if (!lines?.length) throw new Error('the cart is empty');
++      const orders = all();
++      const order = { number: orders.length + 1, name: name.trim(), address: address.trim(), lines, ...total(lines) };
++      mkdirSync(dirname(file), { recursive: true });
++      writeFileSync(file, JSON.stringify([...orders, order], null, 2));
++      return order;
++    },
++  };
++}
+diff --git a/test/orders.test.mjs b/test/orders.test.mjs
+new file mode 100644
+index 0000000..78c7b0f
+--- /dev/null
++++ b/test/orders.test.mjs
+@@ -0,0 +1,23 @@
++import assert from 'node:assert/strict';
++import { mkdtempSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { test } from 'node:test';
++import { openOrders } from '../src/orders.mjs';
++
++const fresh = () => openOrders(join(mkdtempSync(join(tmpdir(), 'orders-')), 'orders.json'));
++const order = { name: 'Kim', address: 'Mill Lane 4', lines: [{ id: 'bread', count: 1 }] };
++
++test('gives every order the next number', () => {
++  const orders = fresh();
++  orders.add(order);
++  assert.equal(orders.add(order).number, 2);
++});
++
++test('keeps what was paid', () => {
++  assert.equal(fresh().add(order).sum, 6.1);
++});
++
++test('refuses an order without an address', () => {
++  assert.throws(() => fresh().add({ ...order, address: ' ' }), /a name and an address/);
++});
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mira Example <mira@example.test>
+Date: Thu, 1 Jan 2026 13:00:00 +0000
+Subject: A page to order from
+
+---
+ README.md            |  2 ++
+ package.json         |  2 +-
+ public/app.js        | 33 +++++++++++++++++++++++++++++++++
+ public/index.html    | 23 +++++++++++++++++++++++
+ public/style.css     |  6 ++++++
+ src/server.mjs       | 40 ++++++++++++++++++++++++++++++++++++++++
+ test/server.test.mjs | 22 ++++++++++++++++++++++
+ 7 files changed, 127 insertions(+), 1 deletion(-)
+ create mode 100644 public/app.js
+ create mode 100644 public/index.html
+ create mode 100644 public/style.css
+ create mode 100644 src/server.mjs
+ create mode 100644 test/server.test.mjs
+
+diff --git a/README.md b/README.md
+index e41de70..b752911 100644
+--- a/README.md
++++ b/README.md
+@@ -7,8 +7,10 @@ npm start    # http://localhost:4100
+ npm test
+ ```
+ 
++- `src/server.mjs` answers the pages and the API.
+ - `src/cart.mjs` adds up a cart: items, discount, delivery.
+ - `src/prices.mjs` is the only place with prices.
+ - `src/orders.mjs` keeps the orders in `data/orders.json`.
++- `public/` is the page itself, without a build step.
+ 
+ How prices are rounded stands in `docs/prices.md`.
+diff --git a/package.json b/package.json
+index 5408c7f..00ac365 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "sample-shop",
+-  "version": "1.1.0",
++  "version": "1.2.0",
+   "private": true,
+   "type": "module",
+   "scripts": {
+diff --git a/public/app.js b/public/app.js
+new file mode 100644
+index 0000000..33b85a5
+--- /dev/null
++++ b/public/app.js
+@@ -0,0 +1,33 @@
++const byId = (id) => document.getElementById(id);
++const post = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());
++const products = await fetch('/api/products').then((r) => r.json());
++const cart = new Map();
++
++const lines = () => [...cart].map(([id, count]) => ({ id, count }));
++const row = (text, button, press) => {
++  const li = document.createElement('li');
++  const b = document.createElement('button');
++  b.textContent = button;
++  b.addEventListener('click', press);
++  li.append(text, b);
++  return li;
++};
++
++async function show() {
++  byId('cart').replaceChildren(...lines().map(({ id, count }) => {
++    const { name } = products.find((p) => p.id === id);
++    return row(`${count} × ${name}`, 'Remove', () => { cart.delete(id); show(); });
++  }));
++  const { items, delivery, sum } = await post('/api/total', { lines: lines() });
++  byId('sum').textContent = cart.size ? `Items ${items} €, delivery ${delivery} €, together ${sum} €` : 'Nothing in it yet.';
++}
++
++byId('products').replaceChildren(...products.map((p) => row(`${p.name}, ${p.price} €`, 'Add', () => { cart.set(p.id, (cart.get(p.id) ?? 0) + 1); show(); })));
++byId('order').addEventListener('submit', async (e) => {
++  e.preventDefault();
++  const { name, address } = Object.fromEntries(new FormData(e.target));
++  const order = await post('/api/orders', { name, address, lines: lines() });
++  byId('answer').textContent = order.error ? `That did not work: ${order.error}` : `Thank you. Your order has the number ${order.number}.`;
++  if (!order.error) { cart.clear(); show(); }
++});
++show();
+diff --git a/public/index.html b/public/index.html
+new file mode 100644
+index 0000000..5fc75a7
+--- /dev/null
++++ b/public/index.html
+@@ -0,0 +1,23 @@
++<!doctype html>
++<html lang="en">
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width">
++<title>Sample shop</title>
++<link rel="stylesheet" href="/style.css">
++<main>
++  <h1>Sample shop</h1>
++  <ul id="products"></ul>
++  <section aria-label="Cart">
++    <h2>Cart</h2>
++    <ul id="cart"></ul>
++    <p id="sum"></p>
++    <form id="order">
++      <input name="name" placeholder="Name" required>
++      <input name="address" placeholder="Address" required>
++      <button>Order</button>
++    </form>
++    <p id="answer" role="status"></p>
++  </section>
++</main>
++<script type="module" src="/app.js"></script>
++</html>
+diff --git a/public/style.css b/public/style.css
+new file mode 100644
+index 0000000..b803217
+--- /dev/null
++++ b/public/style.css
+@@ -0,0 +1,6 @@
++body { font: 16px/1.5 system-ui, sans-serif; margin: 0; color: #222; background: #faf9f7; }
++main { max-width: 640px; margin: 40px auto; padding: 0 16px; }
++ul { list-style: none; padding: 0; }
++li { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #e5e2dc; }
++button { font: inherit; padding: 4px 12px; border: 1px solid #2f6b3a; border-radius: 4px; background: #fff; color: #2f6b3a; cursor: pointer; }
++input { font: inherit; padding: 4px 8px; }
+diff --git a/src/server.mjs b/src/server.mjs
+new file mode 100644
+index 0000000..52ade6c
+--- /dev/null
++++ b/src/server.mjs
+@@ -0,0 +1,40 @@
++import { readFileSync } from 'node:fs';
++import { createServer } from 'node:http';
++import { join } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import { total } from './cart.mjs';
++import { openOrders } from './orders.mjs';
++import { PRODUCTS } from './prices.mjs';
++
++const PAGES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
++const publicDir = join(import.meta.dirname, '..', 'public');
++
++async function bodyOf(req) {
++  let text = '';
++  for await (const part of req) text += part;
++  return JSON.parse(text);
++}
++
++export function shop({ orders = openOrders(join(import.meta.dirname, '..', 'data', 'orders.json')) } = {}) {
++  return createServer(async (req, res) => {
++    const send = (code, body) => {
++      res.writeHead(code, { 'content-type': 'application/json' });
++      res.end(JSON.stringify(body));
++    };
++    try {
++      if (PAGES[req.url]) {
++        const [name, type] = PAGES[req.url];
++        res.writeHead(200, { 'content-type': `${type}; charset=utf-8` });
++        res.end(readFileSync(join(publicDir, name)));
++      } else if (req.url === '/api/products') send(200, PRODUCTS);
++      else if (req.url === '/api/total' && req.method === 'POST') send(200, total((await bodyOf(req)).lines));
++      else if (req.url === '/api/orders' && req.method === 'POST') send(201, orders.add(await bodyOf(req)));
++      else send(404, { error: 'not found' });
++    } catch (e) { send(400, { error: e.message }); }
++  });
++}
++
++if (import.meta.url === pathToFileURL(process.argv[1]).href) {
++  const port = Number(process.env.PORT) || 4100;
++  shop().listen(port, () => console.log(`http://localhost:${port}`));
++}
+diff --git a/test/server.test.mjs b/test/server.test.mjs
+new file mode 100644
+index 0000000..068c911
+--- /dev/null
++++ b/test/server.test.mjs
+@@ -0,0 +1,22 @@
++import assert from 'node:assert/strict';
++import { once } from 'node:events';
++import { test } from 'node:test';
++import { shop } from '../src/server.mjs';
++
++async function open(t) {
++  const server = shop().listen(0);
++  t.after(() => server.close());
++  await once(server, 'listening');
++  return `http://localhost:${server.address().port}`;
++}
++
++test('lists the products', async (t) => {
++  const products = await (await fetch(`${await open(t)}/api/products`)).json();
++  assert.ok(products.some((p) => p.id === 'bread'));
++});
++
++test('answers a wrong cart with the reason', async (t) => {
++  const res = await fetch(`${await open(t)}/api/total`, { method: 'POST', body: JSON.stringify({ lines: [{ id: 'gold', count: 1 }] }) });
++  assert.equal(res.status, 400);
++  assert.match((await res.json()).error, /gold/);
++});
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pat Sample <pat@example.test>
+Date: Thu, 1 Jan 2026 14:00:00 +0000
+Subject: Round half a cent up, also for 1.005
+
+---
+ src/money.mjs | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/money.mjs b/src/money.mjs
+index b93ea04..2dbb757 100644
+--- a/src/money.mjs
++++ b/src/money.mjs
+@@ -1 +1,3 @@
+-export const cents = (n) => Math.round(n * 100) / 100;
++export const cents = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
++
++export const euros = (n) => `${cents(n).toFixed(2)} €`;
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mira Example <mira@example.test>
+Date: Thu, 1 Jan 2026 15:00:00 +0000
+Subject: Sell butter and cheese
+
+---
+ package.json   | 2 +-
+ src/prices.mjs | 2 ++
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/package.json b/package.json
+index 00ac365..d146c47 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "sample-shop",
+-  "version": "1.2.0",
++  "version": "1.3.0",
+   "private": true,
+   "type": "module",
+   "scripts": {
+diff --git a/src/prices.mjs b/src/prices.mjs
+index 5bda1a0..af5ce4e 100644
+--- a/src/prices.mjs
++++ b/src/prices.mjs
+@@ -1,6 +1,8 @@
+ export const PRODUCTS = [
+   { id: 'apple', name: 'Apple', price: 0.5, stock: 120 },
+   { id: 'bread', name: 'Bread', price: 2.2, stock: 18 },
++  { id: 'butter', name: 'Butter', price: 2.95, stock: 9 },
++  { id: 'cheese', name: 'Cheese', price: 4.2, stock: 6 },
+   { id: 'milk', name: 'Milk', price: 1.2, stock: 40 },
+ ];
+ 
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pat Sample <pat@example.test>
+Date: Thu, 1 Jan 2026 16:00:00 +0000
+Subject: Bread costs 2.40
+
+---
+ package.json         | 2 +-
+ src/prices.mjs       | 2 +-
+ test/cart.test.mjs   | 2 +-
+ test/orders.test.mjs | 2 +-
+ 4 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/package.json b/package.json
+index d146c47..7ef4ff7 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "sample-shop",
+-  "version": "1.3.0",
++  "version": "1.4.0",
+   "private": true,
+   "type": "module",
+   "scripts": {
+diff --git a/src/prices.mjs b/src/prices.mjs
+index af5ce4e..67aa54c 100644
+--- a/src/prices.mjs
++++ b/src/prices.mjs
+@@ -1,6 +1,6 @@
+ export const PRODUCTS = [
+   { id: 'apple', name: 'Apple', price: 0.5, stock: 120 },
+-  { id: 'bread', name: 'Bread', price: 2.2, stock: 18 },
++  { id: 'bread', name: 'Bread', price: 2.4, stock: 18 },
+   { id: 'butter', name: 'Butter', price: 2.95, stock: 9 },
+   { id: 'cheese', name: 'Cheese', price: 4.2, stock: 6 },
+   { id: 'milk', name: 'Milk', price: 1.2, stock: 40 },
+diff --git a/test/cart.test.mjs b/test/cart.test.mjs
+index da0763c..2421d37 100644
+--- a/test/cart.test.mjs
++++ b/test/cart.test.mjs
+@@ -3,7 +3,7 @@ import { test } from 'node:test';
+ import { total } from '../src/cart.mjs';
+ 
+ test('adds up the items and the delivery', () => {
+-  assert.deepEqual(total([{ id: 'bread', count: 2 }, { id: 'milk', count: 1 }]), { items: 5.6, delivery: 3.9, sum: 9.5 });
++  assert.deepEqual(total([{ id: 'bread', count: 2 }, { id: 'milk', count: 1 }]), { items: 6, delivery: 3.9, sum: 9.9 });
+ });
+ 
+ test('an empty cart costs nothing', () => {
+diff --git a/test/orders.test.mjs b/test/orders.test.mjs
+index 78c7b0f..9b380de 100644
+--- a/test/orders.test.mjs
++++ b/test/orders.test.mjs
+@@ -15,7 +15,7 @@ test('gives every order the next number', () => {
+ });
+ 
+ test('keeps what was paid', () => {
+-  assert.equal(fresh().add(order).sum, 6.1);
++  assert.equal(fresh().add(order).sum, 6.3);
+ });
+ 
+ test('refuses an order without an address', () => {

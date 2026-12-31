@@ -1,12 +1,32 @@
 {
   "version": 1,
   "before": ".worca/pr-review/apps/sample-data.mjs",
-  "about": "An app in use for over a year, all made up. Projects sample-shop and sample-notes. Runs (#runs): 38, finished, stopped, paused by an error, waiting for an answer, running, queued; finished ones have a diff and a cost. Chats (#chat): over 20, from today back to last year: \"How do the discounts work?\" has a picture, code and a table, \"Everything about the cart\" is long, \"Start the discount code\" has a run card, \"Which branch for the new prices?\" a question; also a group, an archived one, long, emoji and right-to-left titles. \"Start page of the shop\" is a design with two versions. Also Schedules, one feature in Requirements (switched on here, off in a new Worca), the workflow \"Quick fix\", tags, a notice. Answers cost nothing: \"start a run\" brings a run card, MOCK_CHOICE a question, MOCK_SLOW a 20 second answer. Name MOCK_ words only in the steps to see a problem.",
+  "files": [
+    ".worca/pr-review/sample/chats.md",
+    ".worca/pr-review/sample/claude.mjs",
+    ".worca/pr-review/sample/notes.patches",
+    ".worca/pr-review/sample/shop.patches",
+    ".worca/pr-review/sample/stories/answer.md",
+    ".worca/pr-review/sample/stories/colour.md",
+    ".worca/pr-review/sample/stories/decimals.md",
+    ".worca/pr-review/sample/stories/free-delivery.md",
+    ".worca/pr-review/sample/stories/keep-cart.md",
+    ".worca/pr-review/sample/stories/mail.md",
+    ".worca/pr-review/sample/stories/many-orders.md",
+    ".worca/pr-review/sample/stories/new-prices.md",
+    ".worca/pr-review/sample/stories/price.md",
+    ".worca/pr-review/sample/stories/product.md",
+    ".worca/pr-review/sample/stories/search.md",
+    ".worca/pr-review/sample/stories/stock.md",
+    ".worca/pr-review/sample/stories/voucher.md"
+  ],
+  "start": "PATH=\"$HOME/sample/bin:$PATH\" node src/cli/worca-cc.mjs ui start --port $PORT",
+  "about": "A shop team's Worca, in use for over a year, all made up. #chat: pinned \"Voucher codes\" (its run waits for your answer), \"How does the cart add up?\" (picture, code, table), \"Everything about the cart\" (long), a group, an archived one, odd titles. #runs: about 40, merged, done with diff and review, paused (resume it), stopped, running, queued. Also a design, Schedules, a feature in Requirements. New work goes through real steps in about a minute and changes real files. Its words choose the story, in sample-shop: \"Start a run for the voucher\" asks, then the review finds a bug; \"...for the stock\" is clean; \"...for the new prices\" fails its tests first; \"...for the mail for orders\" loses the connection; \"...for 10000 orders\" keeps running with live output. Other words give a short plain run. In a chat, ask where a voucher would go; MOCK_CHOICE brings a question.",
   "apps": [
     {
       "name": "with sign in",
       "about": "Worca as a team uses it, behind a sign-in, with the same data. Open /sign-in and continue as Mira Example or Pat Sample, or sign out there. Without a sign-in every page is refused. Mira has most chats and the design, Pat a few chats and a third of the runs. For a change to signing in, to who sees what, or to anything a signed-in person has.",
-      "start": "WORCA_ALLOWED_HOSTS=worca.test WORCA_IDENTITY_ISSUER=http://localhost:$BESIDE_PORT WORCA_MOCK_SLOW_MS=2500 node src/cli/worca-cc.mjs ui start --port $PORT --mock",
+      "start": "PATH=\"$HOME/sample/bin:$PATH\" WORCA_ALLOWED_HOSTS=worca.test WORCA_IDENTITY_ISSUER=http://localhost:$BESIDE_PORT node src/cli/worca-cc.mjs ui start --port $PORT",
       "beside": ".worca/pr-review/apps/sign-in.mjs",
       "readyPath": "/sign-in"
     },

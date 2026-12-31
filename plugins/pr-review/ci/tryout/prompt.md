@@ -19,6 +19,7 @@ Call `plan` before your first look: the area, the size and the cases. Each case 
 - `regression`: what stands next to the change and has to stay as it was. Doing the same on the version before is how you compare, not a case.
 - `performance`: whether the changed part got slower. Take it when the change adds work that grows with the data, or that runs on every scroll, key or opening of a page, and a person would wait for it.
 Take the kinds that fit this change, never one of each to fill the list. The task may name other ways to start the app; pick the one the change needs with `app` in `open`.
+For `interface` and `server`, build the plan around one or two whole tasks of a person who uses this app for their work, and let the change come up inside them: start something, watch it, answer what it asks, look at the result, leave and come back later, find it again. The task may say which work the app can do and how to choose it; take the work whose course reaches the change. Something that takes a while is a chance: look at the change while it runs, when it waits, when it fails and when it is done. A control tried on its own is only the rest of the plan.
 The plan is a start, not a script: leave it as soon as something on the screen is more interesting, and call `plan` again when it changes a lot.
 
 ## 3. Look
