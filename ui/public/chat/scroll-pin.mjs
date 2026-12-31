@@ -56,6 +56,7 @@ export function createScrollPin(ctx) {
   }
 
   function measureCards() {
+    if (!st.open || el.transcript.clientHeight === 0) return;
     if (!st.cardEls || !st.model) { cards = []; return; }
     const t = el.transcript;
     const base = t.getBoundingClientRect().top - t.scrollTop;
@@ -81,10 +82,12 @@ export function createScrollPin(ctx) {
     paintJump();
   }
 
-  function resetPlace() {
-    newBelow = false;
-    known.clear();
-    seeding = true;
+  function resetPlace({ keep = false } = {}) {
+    if (!keep) {
+      newBelow = false;
+      known.clear();
+      seeding = true;
+    }
     cards = [];
     painted = null;
     paintJump();

@@ -1630,9 +1630,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const back = st.leftAt;
       st.leftAt = null;
       const samePlace = back && back.host === 'page' && st.host === 'page';
-      if (samePlace && back.threadId === shownId && !back.pinned) { st.pinned = false; st.restoreTop = back.top; }
+      const samePlaceBack = !!(samePlace && back.threadId === shownId && !back.pinned);
+      if (samePlaceBack) { st.pinned = false; st.restoreTop = back.top; }
       else { st.pinned = true; st.restoreTop = null; }
-      scrollPin.resetPlace();
+      scrollPin.resetPlace({ keep: samePlaceBack });
       st.topLine?.reset();
       st.topLine?.refresh({ instant: true });
       st.messageTime?.reset();
