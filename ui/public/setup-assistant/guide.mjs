@@ -153,16 +153,20 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   const stepAfter = () => (S.step === 'welcome' && skipsNetwork() ? 'harness' : nextStep());
   const stepBefore = () => (S.step === 'harness' && skipsNetwork() ? 'welcome' : GUIDE_STEPS[Math.max(idx() - 1, 0)].id);
   function goTo(id, { row = null } = {}) { if (row || stepId(id) !== S.step) S.openProvider = row; S.step = stepId(id); if (S.step === 'network') S.networkSeen = true; clearError(); S.cpChecked = ''; paint(); }
-  const navLocked = () => S.applying || S.netJob || S.cpWriting || !!S.retryLogin || (S.step === 'apply' && (!S.done || S.readyWait));
+  function moveTo(id, opts) {
+    if (S.step === 'welcome' && S.yourName.shown && stepId(id) !== 'welcome') { void leaveWelcome(() => goTo(id, opts)); return; }
+    goTo(id, opts);
+  }
+  const navLocked = () => S.applying || S.netJob || S.cpWriting || S.nameWriting || !!S.retryLogin || (S.step === 'apply' && (!S.done || S.readyWait));
   function navTo(id) {
     if (closed || navLocked()) return;
     if (S.step === 'ready' || (S.step === 'apply' && S.done?.ok)) { void backToGuide(id); return; }
-    goTo(id);
+    moveTo(id);
   }
   function focusStep(id) {
     if (closed || onScreen() || navLocked()) return;
     if (stepId(id) === 'models' && S.answers) { S.answers.access.copilot = true; S.cpAsked = true; }
-    goTo(id, { row: stepId(id) === 'models' ? 'copilot' : null });
+    moveTo(id, { row: stepId(id) === 'models' ? 'copilot' : null });
   }
 
   function paint() { paintHead(); paintBody(); paintFoot(); keepFocus(); }
@@ -260,7 +264,9 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
       setStatus(S.error || RETRY_PASSWORD, !!S.error);
       return;
     }
-    foot.append(btn(entry === 'first' ? 'Skip all' : 'Cancel', 'btn sg-later', () => { if (entry === 'first' && S.step === 'welcome') void leaveWelcome(cancel); else void cancel(); }));
+    const later = btn(entry === 'first' ? 'Skip all' : 'Cancel', 'btn sg-later', () => { if (entry === 'first' && S.step === 'welcome') void leaveWelcome(cancel); else void cancel(); });
+    later.disabled = S.nameWriting;
+    foot.append(later);
     const gate = S.answers ? nextGate(S.step, S.answers, gateCtx()) : { ok: false, reason: '' };
     const second = S.answers ? secondFor(gate) : null;
     if (second) {
@@ -272,7 +278,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     const label = S.step === 'welcome' ? 'Start' : S.step === 'review' ? (gate.finish ? 'Finish' : 'Apply') : 'Continue';
     const onPrimary = () => (S.step === 'welcome' ? leaveWelcome(() => goTo(stepAfter())) : S.step === 'network' ? nextFromNetwork() : S.step !== 'review' ? goTo(stepAfter()) : gate.finish ? finishNothing() : startApply(null));
     const primary = btn(label, 'btn btn-primary sg-primary', onPrimary);
-    primary.disabled = !S.answers || !gate.ok || S.testing;
+    primary.disabled = !S.answers || !gate.ok || S.testing || S.nameWriting;
     end.append(primary); foot.append(end);
     setStatus(S.error || gate.reason, !!S.error);
   }
@@ -340,7 +346,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   const savedAhead = () => ({ network: S.netSaved, models: cpSavedLine(), roles: S.picturesSaved ? 'Pictures saved.' : '' });
   const ctx = {
     doc, win, entry, S, fetchJson,
-    edit, set, goTo: (id) => { if (!closed && !navLocked()) goTo(id); }, repaint: () => paint(), savedAhead, tabOpts,
+    edit, set, goTo: (id) => { if (!closed && !navLocked()) moveTo(id); }, repaint: () => paint(), savedAhead, tabOpts,
     flows: {
       testProxy, autoDetect, recheck, findOpenaiModels, savePictures, testPictures,
       share: () => shareDraft(), retryRoleTest, back: (id) => (closed || navLocked() ? undefined : backToGuide(id)), openSettings: () => openSettings(), finish: () => finishGuide(),
@@ -427,10 +433,11 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   }
   async function leaveWelcome(proceed) {
     if (S.cpWriting || S.nameWriting) return;
-    S.nameWriting = true;
+    const lock = (on) => { S.nameWriting = on; paintHead(); paintFoot(); };
+    lock(true);
     const saved = await saveYourName();
-    S.nameWriting = false;
     if (closed) return;
+    lock(false);
     if (!saved.ok) {
       const input = nameInput();
       if (input) fieldError(input, saved.message);
