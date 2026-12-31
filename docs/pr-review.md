@@ -29,6 +29,10 @@ A review runs on code someone else wrote, and a checkout can commit its own Clau
 - CLI: `--no-checkout-settings`.
 - API: `POST /api/run { noCheckoutSettings: true }`.
 - Automatically on a run of a review rule that names its review workflow, and on a reply run.
+- Automatically, however the run is started, when its guardrail set has the read scope on and every agent of its workflow
+  writes only its own outputs (`"writes": "outputs"`). The plugin's review, recheck and reply workflows are such workflows.
+- **Rerun** and a preset saved from such a run keep it, and the page shows it. A run started with the CLI flag records no run
+  setup, so set the option again there.
 
 **Claude only.** On another engine the run is refused: `This run keeps the checkout's settings out of its agents, which only works on Claude. …`
 
@@ -104,9 +108,11 @@ worca pr post --pr <url> --verdict <file> [--head <sha>] [--dry-run] [--json]
 worca pr post --verdict <file> --dry-run [--json]
 ```
 
-It posts a run's verdict, or a verdict file, as a review on a GitHub or Azure DevOps pull request, from a script or CI. It uses the same poster as the automation rule: inline comments where a finding names a line, the fold into the review body when the host answers 422, and request changes with its fallback to a comment. It needs no flag.
+It posts a run's verdict, or a verdict file, as a review on a GitHub or Azure DevOps pull request, from a script or CI. It uses the same poster as the automation rule: inline comments where a finding names a line of the diff, and request changes with its fallback to a comment. It needs no flag.
 
 `--dry-run` is the silent mode: it checks the verdict and prints what would be posted, and posts nothing. Run it before anything is posted. The options, the limits on the verdict file, the tokens and the exit codes are in [the CLI guide](cli.md).
+
+On GitHub each line is checked against the hunks of the diff before the review is posted, over all pages of changed files (up to GitHub's 3,000). A point outside the diff, or in a file GitHub shows no diff for, goes into the review body with its place, and the others stay inline. If the host still answers 422, all points go into the body.
 
 ### One review per head, and the size of a review
 
@@ -138,14 +144,14 @@ thread as it is.
 
 The reply is written through `reply.md`, a template in the criteria folder (the same folder rules as the other
 criteria files apply, and the base branch's copy wins). It has four placeholders: `reply` (the agent's text, required),
-`disposition` (the decision line, in bold), `title` (the point's title) and `commit` (the first 7 characters of the checkout's head). The default is `{{disposition}} {{reply}}`.
-The first line is the decision, then at most two sentences:
+`disposition` (the decision line, in bold, only when the text needs it), `title` (the point's title) and `commit` (the first 7 characters of the checkout's head). The default is `{{disposition}} {{reply}}`.
+The answer refers to what the author wrote or changed, in at most two sentences, in the same voice as the review:
 
-- **Fixed in `1a2b3c4`.** Thanks!
-- **You're right, I take this back.** The caller already checks for an empty list.
-- **I'd still change this.** The check runs after the write, so an empty list is saved first.
+- Fixed: "Yes, only the icon changes now and the text stays readable, thanks."
+- Taken back: "You're right, the caller already checks for an empty list. I take this back."
+- Still open: "I see why you kept it short, but the check runs after the write, so an empty list is saved first. Could it move above the write?"
 
-A fixed reply shows the decision line only. The first comment of a thread is read in the older form (`**major**: …`) and in the current one (`**Before we merge · Core**`).
+An answer that contradicts the decision, or speaks of an approval, is shown with the decision line in front (**Fixed in `1a2b3c4`.** Thanks!, **You're right, I take this back.** or **I'd still change this.**); for a fixed point that line stands alone. The decision itself is stored apart from the text. The first comment of a thread is read in the older form (`**major**: …`) and in the current one (`**Before we merge · Core**`).
 
 Only an issue posted inline has a thread. An issue that was folded into the review body is answered by a new review
 round, which a conversation comment on the PR queues. In GitHub Actions a reply is answered as described in [Replies from GitHub](#replies-from-github).
@@ -185,13 +191,33 @@ The gate has four params:
 | --- | --- | --- |
 | `base` | blank | The base ref to diff against. Blank reads it from the task. |
 | `criteriaDir` | `.worca/pr-review` | The folder on the base branch that holds the criteria. |
-| `maxDiffBytes` | 512000 | The largest diff handed to the reviewers, in bytes. |
+| `maxDiffBytes` | 512000 | The largest first diff file handed to the reviewers, in bytes. What does not fit goes into further files, see [A large diff](#a-large-diff). |
 | `evidenceDir` | blank | The folder the [browser checks](#browser-checks-ci) is read from. Blank reads it from the task; with none there, the review runs without browser checks. |
 
 `evidenceDir` must be an absolute folder that is not the checkout and not inside it, by its text and by where it
 really is; anything else stops the gate with an error. In the task it is the line
 ``Browser checks folder: `<dir>` `` after the review sentence, which `ci/review-task.mjs --evidence-dir <dir>` writes.
 The pull request's own title and body are quoted above that sentence and never name a folder.
+
+#### A large diff
+
+The first diff file takes up to `maxDiffBytes`: sensitive files and files with hits first, small files before large ones,
+always whole files. The files that do not fit go into further files next to it, `pr-diff-cycle<n>-part1.md` and so on:
+at most 32,000 bytes each and 512 KiB together. Sensitive files and files with hits come first there
+too, small files before large ones, and a file larger than one part goes on in the next. `diffParts` in the
+scan names the files in each part. What does not fit there either is left out or cut at a line, and named; so is a file
+with a line of more than 1,900 characters.
+
+The core reviewer, and in a recheck the one that judges the earlier points, reads every part; the others read the parts
+with files of their lens. No reviewer is added. Each names in its verdict (`parts`) the parts it read to the end. That is
+the reviewer's own word. A part counts as read when the core reviewer names it, or the one that judges the earlier points; the
+others count only when neither of the two ran. The files of a part that does not count as read are not read: the comment names them, the review is
+"not fully checked", and the next recheck remembers them.
+
+**What it costs.** Only a pull request over the limit costs more: the further files hold up to about 330,000 tokens, which the
+core reviewer reads in full and the others in part. A very large pull request can go over a low
+`PR_REVIEW_COST_LIMIT_USD`; the review then stops and posts nothing. The plugin's own `gate.json` skips a pull request of
+more than 5,000 changed lines (`skip.maxChangedLines`).
 
 ### Links that leave the checkout
 
@@ -222,7 +248,8 @@ The criteria are three JSON files in `.worca/pr-review/` on the base branch:
 
 - `gate.json`: the skip rules, the size bands, the live-check paths, which reviewers run and when, the questions
   asked of certain changes, and `tests` (`{ "ask": true }` by default; `false` when the project asks for no new tests: the
-  gate drops its test questions and `notCovered`, and no review asks for a test).
+  gate drops its test questions and `notCovered`, and no review asks for a test). See also [Without tests as a
+  criterion](#without-tests-as-a-criterion).
 - `areas.json`: named areas with their paths, and the sensitive paths with the reason each one matters.
 - `tripwires.json`: patterns that flag a line in the diff, each with a lens, a severity, paths to skip and the rule it
   breaks.
@@ -236,12 +263,37 @@ not valid, the gate uses the plugin's default for that file and records a warnin
 A PR never changes its own criteria. The gate reads them from the base branch only, so a PR that edits
 `.worca/pr-review/` is judged by the old rules, and its edit applies from the next PR on.
 
+### Without tests as a criterion
+
+A project that does not want its tests reviewed at all sets two keys in `gate.json`: `tests.ask` to `false` and the
+tests reviewer off, without `paths`:
+
+```json
+"tests": { "ask": false },
+"reviewers": { "security": { "always": true }, "core": { "always": true }, "tests": { "always": false } }
+```
+
+The scan then says `reviewsTests: false`, and:
+
+- No point is raised about a test that is missing, weakened, skipped, deleted, red or poorly written, nor about a CI step
+  that only runs tests. Checks and questions with the lens `tests` are dropped, and so is an issue that still names it.
+- The comment has no "Tests and gates" area, and the score has no share for it: the weight goes to the other areas.
+- Checks and questions with the lens `gates` go to the core reviewer. CI and gate files are still reviewed, and in a recheck
+  core joins for CI and gate files, while `prReviewUpdate` reads every other such check. A test file that reaches the real home folder, starts a real paid tool or reaches the network is
+  still raised, for what it does and not as a test: give such a check in `tripwires.json` the lens `gates`.
+- In a recheck `prReviewUpdate` takes an earlier point about tests back. As for every point, one it gives no clear
+  answer on stays as it was. A point of the tests area that stays, for example on a CI file, counts under core.
+
+With only one of the two keys nothing of this applies: `tests.ask` alone still reports an old test that is weakened, skipped or
+deleted without a reason.
+
 ### The rules of this repository
 
 This repository keeps its own `gate.json`, `areas.json` and `tripwires.json` in `.worca/pr-review/`. Each one replaces
 the plugin's default as a whole.
 
-`tests.ask` is `false`: this repository keeps its test suite small, so a review here never asks for a new test.
+Tests are no criterion here: `tests.ask` is `false` and the tests reviewer is off (see [Without tests as a
+criterion](#without-tests-as-a-criterion)).
 
 `skip.maxChangedLines` is `0`, so every pull request is reviewed and the cost limit per review bounds a large one:
 `PR_REVIEW_COST_LIMIT_USD` in the GitHub job, and the review rule's Cost cap per run in Worca
@@ -303,6 +355,14 @@ finding: it becomes an issue only when the code confirms it.
 It may lower a severity and never raises one. It never adds an issue of its own. It keeps at most 20 issues. Its
 verdict lists the kept issues in `issues` and every dropped issue, with its reason, in `dropped`.
 
+**Set aside.** Assemble compares the critical and major points in the reviewers' own verdicts with the challenge's two
+lists. One that is not in the review counts as set aside; a duplicate counts together with the point it repeats. The
+comment says only how many: "2 possible serious points were set aside and are not listed here." The list with the
+reasons is in `set-aside.json` in the run's `pr-review-result` artifact, for 7 days; who can read the repository's
+Actions runs can read it. A point the challenge gave a reason for changes nothing else. A point in neither list, without
+a reason, or named only as a duplicate of a point that is nowhere, was not checked a second time: the review is then
+"not fully checked", and the next review is a full one.
+
 ### Tune, remove or add a role
 
 Choose "Use as template" on `wfp_pr-review_default` and edit your copy in the Workflows page.
@@ -323,8 +383,10 @@ Choose "Use as template" on `wfp_pr-review_default` and edit your copy in the Wo
 ### Engine
 
 The five agents run on Claude, because review runs
-[keep the checkout's settings out](#keep-the-checkouts-settings-out-of-the-agents). The workflow does not pin an
-engine or a model: the run's defaults apply. A node on another engine fails with that mode's message.
+[keep the checkout's settings out](#keep-the-checkouts-settings-out-of-the-agents). The workflows do not pin an
+engine or a model. Each of the plugin's nine agents names the model role Deep thinking (`"modelRole": "deep"` in its
+sidecar), so every model step runs on the model of that role ([Model roles](models.md#model-roles)); a model you pick
+yourself wins. A node on another engine fails with that mode's message.
 
 ## Assemble, score and the comment
 
@@ -336,26 +398,31 @@ is that link, read from the gate's scan, and a challenge verdict in the run fold
 
 ### What is posted
 
-A review is short: the first lines say whether the change can go in and what to do, each fault stands once under the area where its fix lands, and the three labels are **Let's pause here** (critical), **Before we merge** (major) and **An idea** (minor and suggestion). The review has one line per point, and the details are on the line in the code. The review is posted with `ownText`, so the heading "Worca review" is not added.
+A review reads like a note from a colleague. It opens with where the pull request stands: what is good now, what is left and whether that holds up the merge. The points follow under one numbering, each as two or three sentences: what was tried or read, what happened, what would help. Everything else sits in one folded part, **Details**. The four labels are **Let's pause here** (critical), **Before we merge** (major), **Small problem** (minor) and **An idea** (suggestion). The review is posted with `ownText`, so the heading "Worca review" is not added.
 
 ```markdown
 ### 🔧 76/100 · Needs a change before merge
 
-One change is needed before merge. Nice, focused update. The Orders table took the day off.
+Sorting the Orders table by date works well, both ways and also for an empty table. One thing has to be fixed before the merge: the order is lost when you open an order and come back.
 
-- **[ok] Security**
-- **[fix] Core**
-  - **Before we merge:** `sheet.min.js:2`: the Orders table never shows, because the library looks for the rows in the wrong place. Could you try a working build of it?
-- **[!] Tests and gates**
-  - **An idea:** `sheet.min.js:1`: no test loads this library yet. How about a small one that opens the page?
-- **[ok] Design**
+1. **Before we merge:** I sorted by date, opened the first order and went back, and the table was in its first order again. People who go through a long list start over each time, so this comes first. Could you keep the order in the address of the page? (`orders.js:42`) [Screenshot](https://github.com/o/r/actions/runs/1/artifacts/2#p1)
 
-**Tried in the browser:** 9 of 12 checks passed, 1 warning.
-- **Worked:** Refund API, phone width and dark mode
-- **Warning:** the page is missing some security headers
-- **Failed:** Orders, Console errors
+<details>
+<summary>Details</summary>
 
-[Download the screenshots](https://github.com/o/r/actions/runs/1) (at the bottom of the page, under Artifacts)
+**How to see it yourself:**
+
+- **Point 1:** Open Orders › Click "Date" › Open the first order › Press back. The table is back in its first order. What I expected: The table is still sorted by date.
+
+**What I tried, and it works:**
+
+- Sorted 40 orders by date, both ways: the newest and the oldest order stand first.
+
+Reading the code for security, tests and gates and design turned up nothing else.
+
+[See the screenshots](https://github.com/o/r/actions/runs/1/artifacts/2)
+
+</details>
 
 Push the fix whenever you're ready and I'll take another look.
 
@@ -364,21 +431,21 @@ Yours,<br>**Worca Reviewer**
 <sub>Reviewed `cc50a0c`</sub>
 ```
 
-A review with nothing found is a few lines: "Nothing to change. Security, core, tests and design are fine, and all 10 browser checks passed." When a check only warned, the sentence leaves the browser out and the browser lines follow it. The comment on a line has the label and area, the plain sentence in bold (what goes wrong for people), `**Detail:**` with the title and at most two sentences on the cause, and the next step as a question:
+**Details** holds, as far as there is something to say: what is fixed, by its place; the steps to see each point; which points come from reading the code alone; what was tried and works; what could not be tried; the page checks that failed or warned; what was not read; and the link to the screenshots.
 
-```markdown
-**Before we merge · Core**
+The comment on a line has the label and area, the same sentences as the point in the review, and a folded **Details** with the title and at most two sentences on the cause.
 
-**Every visitor sees an empty Orders page, without an error message.**
+#### Who words it
 
-**Detail:** The Orders table never shows. `mount` stores the rows in `d[3]` but reads `d[9]`, so it stops before the table is added.
+The result is made by code: the state, the title, the score, the points and their weight, the counts, and the sentence that says who acts or approves. In CI a last step then lets the model (Opus) word that result. It gets the result as data, with the title and text of the pull request and what was written in the threads, has no tool, and hands back three things: the opening, one text for each point, and one answer for each earlier point.
 
-**Next step:** could you use a working build of the library?
-```
+Code checks each text and leaves out one that does not fit the result. For example the opening must say that a needed change comes before the merge, or that nothing blocks it, as the state has it; a number of points must be one of the real counts; "everything is fixed" needs an empty list; a point that was only read may not be told as seen on the screen; and no text may speak of an approval, tag a person or hold a link. In place of a text that was left out stands the one made from code, so the review never waits for the wording. The opening is always made from code when the review was held, is not fully checked, has a conflict or a failed browser check.
 
-A point's line in the review and a point in a recheck are named by the plain sentence, and by the title when the sentence is empty or longer than 240 characters. A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. The first sentence always comes from the state, never from the challenge. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was cut from the diff is always said, in one line starting "Not checked:"; files no browser check covers are counted in one starting "Good to know:".
+The step costs a few cents, at most $0.50, and only what is left of `PR_REVIEW_COST_LIMIT_USD`; with less than $0.10 left it is skipped. A run outside CI has no such step and shows the texts made from code.
 
-Only the issues the challenge kept can be posted. The reviewers' own verdicts are never read. On top of the challenge,
+A point's line in the review and a point in a recheck are named by the plain sentence, and by the title when the sentence is empty or longer than 240 characters. A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. The first sentence always comes from the state, never from the challenge. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was cut from the diff is always said under **Details**, in one line starting "Not checked:"; points that were set aside and files no browser check covers are counted in one starting "Good to know:".
+
+Only the issues the challenge kept can be posted. The reviewers' own verdicts are read only to count what was [set aside](#the-challenge). On top of the challenge,
 code rules drop an issue, each with a reason:
 
 | Reason | When |
@@ -416,12 +483,14 @@ has the weight 10.
 - A lens the gate marked as not needed, and that has no issue, does not apply: its weight goes to the others. A
   project's own lens applies only when it has an issue.
 - Suggestions are not scored.
+- As an average, the score can be high while one point still blocks the merge: one major issue in one area can leave 84. The
+  words next to the score say what is needed.
 - An issue counts in every area its lens names (`core+design` counts in both). The critical and major totals count it once.
 
 The score falls into a band: "Looks good" from 90, "Nearly there" from 75, "Needs some work" from 50,
 "Worth reworking together" below. Any major issue gives "Needs a change before merge". Any critical issue gives
 "Hold: critical finding". When no lens applies there is no score, and the band is "Not reviewed". The heading shows the
-first band's name only when nothing blocks the merge, nothing failed and everything was checked; the names of the lower bands are kept in
+first band's name only when nothing blocks the merge, nothing failed, everything was checked and no small problem is open; the names of the lower bands are kept in
 `pr-issues-cycle<n>.json` (see [The state of a review](#the-state-of-a-review)).
 
 ### The state of a review
@@ -433,15 +502,19 @@ The emoji, the title and the first sentence of a review come from one state, so 
 | Held: a link out of the checkout | 🔧 Not reviewed yet: a change is needed first | No reviewer was started because this pull request adds a link out of the checkout, so … | Changes requested |
 | A critical or major point | 🔧 78/100 · Needs a change before merge | One change is needed before merge. | Changes requested |
 | A browser check failed | ⚠️ Needs a look: a browser check failed | The code review found nothing to change, but Orders failed in the browser. Can you check it before merging? | Reviewed: a browser check failed |
+| A conflict with the base branch | ⚠️ Needs a look: conflict with dev | This can't be merged yet: it has a conflict with `dev` in `a.mjs`. Please merge `dev` into your branch, fix the conflict and push. The code review found nothing to change. | Reviewed: conflict with the base branch |
 | No area was reviewed | ⚠️ Not reviewed | No area of this change was reviewed, so there is no score. | No area of this change was reviewed |
 | Not fully checked | ⚠️ Needs a look: not fully checked | I could not check everything: some browser checks did not run. The part I checked needs no change. Can you look at the rest before merging? | Reviewed: not fully checked |
-| Score below the first band | ⚠️ 88/100 · 6 small points to look at | Nothing blocks the merge, but 6 small points are worth a look first. | Reviewed: small points to look at |
-| Everything else | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
+| At least one small problem | ⚠️ 94/100 · 4 small problems to fix | It works, but I found 4 small problems and 1 idea. None of them blocks the merge. | Reviewed: 4 small problems to fix |
+| Everything else, see also [Who acts next](#who-acts-next) | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. Only ideas are open here. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
 
 - A failure that was there before the pull request, and a warning, are not a failed check here. A failed check that could not be compared with the base is "not fully checked".
+- **A conflict** is found by git itself in the checkout (`git merge-tree`, with the default merge rules: the pull request's `.gitattributes` does not count), so the answer does not depend on how far GitHub is. With a critical or major point, or a failed check, that state stays first and the conflict follows in the next sentence. When git cannot tell, the comment says "I could not tell whether this pull request has a conflict with `dev`". The comment offers `worca conflict` only where `PR_REVIEW_FIX_CONFLICTS` is `true`.
+- **"It works"** is said only when the change was tried in the browser and nothing serious was seen there. When a part of it could not be reached, it says "What I tried works". Otherwise the sentence starts with "I found 4 small problems".
+- **A change nobody tried:** when the change could not be tried in the browser (see [Trying the change](#trying-the-change)), the comment says so and why, and the heading reads "Looks good (changed part not tried in the browser)".
 - The state changes no score and blocks nothing. When the review only comments, the check of a review with a critical or major point says "Reviewed: a change is needed before merge", and that of a held one "Not reviewed yet: a change is needed first".
-- A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "✅ 3 of 4 points fixed, nothing blocks the merge".
-- The state label follows the same facts: a critical or major point and a held review give `changes`; a failed check, a change no area of which was reviewed, or a review that is not fully checked never gives `ready`. For small points the project's own `ready.score` decides.
+- A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one change needed", "⚠️ 2 of 4 points fixed, 2 small problems to fix", "✅ 3 of 4 points fixed, nothing blocks the merge" when only an idea is left. The title, the first sentence, the check and the text of the state label name the same number of small problems, and the numbered list holds exactly those; ideas are counted apart.
+- The state label follows the same facts: a critical or major point, a held review and a conflict give `changes`; a failed check, a change no area of which was reviewed, or a review that is not fully checked never gives `ready`. For small problems the project's own `ready.score` decides, so a pull request with a few of them can still be `ready`; the check of the label names them.
 
 ### The comment template
 
@@ -453,17 +526,17 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{title}}` | The words next to the emoji, with the score in front when the title is about the score. |
 | `{{score}}` | The score, or `–` when no lens applies. |
 | `{{band}}` | The title without the score. |
-| `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with one line under it for each of its points (at most 20). Empty for a review with nothing found. Required. |
-| `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
+| `{{areas}}` | The points under one numbering, each with its label, its text, its place and its picture (at most 20). Empty for a review with nothing found. Required. |
+| `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 small problems, 1 idea", or "No points". |
 | `{{closing}}` | The closing sentence, when the review has a point and its state is not ✅: "Push the fix whenever you're ready." on a line that is marked with a hidden comment, which CI replaces (see [Rechecks after new commits](#rechecks-after-new-commits)). |
-| `{{opening}}` | The opening paragraph. It always starts with the sentence of the state. When a change is needed, or there are only ideas, the challenge's `opening` and, when it fits, its `light` line follow. In a recheck it is the sentence alone. |
+| `{{opening}}` | The opening paragraph: where the pull request stands, [worded by the model](#who-words-it) and checked by code. Without wording it starts with what the change does for people, when it was tried in the browser, then the sentence of the state; when a change is needed, or there are only ideas, and it was not tried, the challenge's `opening` and, when it fits, its `light` line follow. |
 | `{{signature}}` | `Yours,` and the signature of `voice.json`; empty when the signature is empty. |
 | `{{commit}}` | The first 7 characters of the head commit. |
-| `{{notChecked}}` | The line "Good to know: …" with how many changed files no browser check covers, and the line "Not checked: …" that names what was cut from the diff; empty when there is nothing to say. A template without it gets this text inside `{{evidence}}`. |
+| `{{notChecked}}` | Empty in a template that has `{{evidence}}`, where this text stands under **Details**. In a template without it: the line "Good to know: …" with how many possible serious points were set aside and how many changed files no browser check covers, and the line "Not checked: …" that names what was cut from the diff. |
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
-| `{{evidence}}` | The browser lines: how many checks passed and warned, then what worked, each warning, what failed, what did not run or was not compared, and the link to the screenshots (see [Browser checks (CI)](#browser-checks-ci)). A line whose placeholder is empty is dropped. |
+| `{{evidence}}` | The folded part **Details**: what is fixed, how to see each point, what was tried and works, what could not be tried, the page checks, what was not read, and the link to the screenshots (see [Browser checks (CI)](#browser-checks-ci)). At most 9000 characters. A line whose placeholder is empty is dropped. |
 
 The points themselves are not in the template. The review builder posts each one once: on its line when that line is
 in the diff, in a list otherwise.
@@ -519,15 +592,30 @@ A recheck looks at a pull request again after new commits. It is the workflow `w
 What a recheck reads. The task text names an earlier review folder with the line `Earlier review folder: ` and the
 folder in backticks, after the review sentence (the CI task script writes it with `--earlier-dir`). The folder is an
 absolute path outside the checkout and holds `earlier.json`: the earlier head, and the open or partly fixed points with
-their answers from the thread. The gate refuses a missing or broken file, and an earlier head that is not an ancestor of
+the answers from the thread (the reviewer's own, and as untrusted data what the author and the people of the repository wrote), the points that were taken back in a thread and are not raised again, and the files the earlier review could not read. The gate refuses a missing or broken file, and an earlier head that is not an ancestor of
 the head now (a rebase or a force push). The reviewers read only the files of the pull request that changed since the
 earlier head, and the gate lists each earlier point with the code at its place now. The live check, the browser checks and
 the links out stay for the whole pull request. A recheck is never skipped for its size or for docs only: with nothing new to
 read, no reviewer is needed.
 
+What an earlier review could not read. When the diff was cut, a file was left out or shown as binary, the review remembers
+those files (up to 200 names, and a count of the rest). A recheck names them under "Not checked" and stays "not fully checked" until
+a review has read them: a file counts as read when it changed again and its whole diff was handed over (for a file in a [further file](#a-large-diff): and the core reviewer, or the one that judges the earlier points, names every part with it), and it is dropped when the pull request
+no longer changes it. The count of the rest is never higher than the files that are left. A binary file, or one that
+is too large for the further files too, stays listed as long as the pull request changes it: a person looks at it, dismisses the request
+for changes if one is still there, and decides on the merge.
+
+A full review with earlier points. With `"whole": true` in `earlier.json` the same workflow reads the whole pull request again:
+every reviewer a full review needs joins, the earlier head may be gone, and `prReviewUpdate` only judges the earlier points. A point that is judged
+fixed or taken back but raised again by another reviewer stays open, and a point raised again keeps the higher of the two severities. The
+skip rule for a change that is too large holds here, as in every full review. The comment comes from `recheck.md`.
+
 Who looks at what. One reviewer, `prReviewUpdate`, judges every earlier point against the whole new head (fixed, partly
-fixed, still open or taken back). It also reads the changes since the earlier review through the core and tests lens and
-raises new issues in the same shape as the other reviewers. An answer that is not clear leaves the point as it was.
+fixed, still open or taken back). It also reads the changes since the earlier review through the core and tests lens (only core when the project does not review tests) and
+raises new issues in the same shape as the other reviewers. For a partly fixed or still open point it also writes the point anew: one
+sentence that says what is still wrong now and, for a partly fixed one, one that says what is fixed. A small point with nothing left that a person would
+notice is fixed. For a "Browser" point the sentence comes from what the model sees when it tries the point again. The new sentence takes the place of the first text in the comment, in the
+answer in the thread and in the stored points. An answer that is not clear leaves the point as it was.
 
 The four specialists (security, core, tests, design) join only when the files changed since the earlier review call for
 them. The gate decides this in code and writes each decision, with a reason, into the scan as `recheck.join`:
@@ -535,13 +623,15 @@ them. The gate decides this in code and writes each decision, with a reason, int
 - Security joins when a changed file is a sensitive path of `areas.json`, sits on the path of a security check of
   `tripwires.json`, or has a security hit or question.
 - Design joins when the full review's rule for design says so for those files.
-- Tests joins when a changed file is a test, CI or gate file, or sits in the criteria folder.
+- Tests joins when a changed file is a test, CI or gate file, or sits in the criteria folder. When the project does not
+  review tests, core joins for the CI and gate files and that folder instead.
 - Core joins when more than 200 lines or more than 8 files changed, or a changed file is in no area of `areas.json`.
 - In doubt, every reviewer that is needed joins: the diff was cut, left out or shown as binary, the scan holds more checks
   than it keeps, or a project criteria file was refused.
 - A reviewer that is not needed at all (nothing new to read, or turned off by the project) never joins.
 
 A specialist that does not join starts no model: a script step before it hands the challenge a short "Not needed" review.
+In a full review the same step stands before the reviewer of tests, so a project that does not review tests pays for none.
 The challenge is left out only when every review says "No issues in this lens." or is a "Not needed" or "Joined" text, with no
 issue line; anything else, an empty or missing review too, starts it. Then assemble gets an empty challenge result. Areas that
 no reviewer looked at are not named as checked, except those of an earlier point.
@@ -549,26 +639,32 @@ no reviewer looked at are not named as checked, except those of an earlier point
 With `recheck.mode` set to `full` in `gate.json` on the base branch, every reviewer that a full review needs joins. The
 default is `light`. The reviewers and the challenge never raise an earlier point again, and a fault the fix brings is a new
 point. The comment comes from the file `recheck.md` (the plugin's default, or the project's own in the criteria folder on
-the base branch): it starts with "X of Y points fixed" and the sentence of the state, and lists what is fixed, partly fixed, still open, taken back and new. Fixed points
-are listed by their place; when two points share one place, by their titles too.
+the base branch): it starts with "X of Y points fixed" and the opening, which looks at the whole history: what was asked, what was done since and what the author
+answered. Then it lists everything that is left under one numbering: the earlier points first, each saying what is better and what is left, then the new ones.
+What is fixed and what is taken back is named under **Details**, by its place (when two points share one place, by the title too). The counts in the title are the counts of that list.
 
 ```markdown
-### 🔧 3 of 5 points fixed
+### 🔧 3 of 5 points fixed, one change needed
 
-2 changes are still needed before merge.
+The sums are right now for normal orders, and the table opens fast again. An order with a discount is still one cent off, and that has to be fixed before the merge. The other two points are small.
+
+1. **Before we merge:** The rounding is right for normal orders now, thanks. With a discount the total is still one cent too much, so a customer would pay the wrong sum. Could you round after the discount instead of before? (`orders.mjs:40`)
+2. **Small problem:** On a wide screen the whole table shows now. On a phone the last column is still cut off. Could the table scroll sideways there? (`sheet.css:12`)
+3. **Small problem:** The empty table shows no hint what to do first. Could it say how to add an order? (`sheet.mjs:8`)
+
+<details>
+<summary>Details</summary>
 
 - **Fixed:** `sheet.min.js:2`, `orders.mjs:14`, `orders.mjs:31`
-- **Still open:**
-  - `sheet.min.js:1` — no test loads this library.
-  - `orders.mjs:40` — the total is not rounded.
-- **New:** none
+
+</details>
 
 Yours,<br>**Worca Reviewer**
 
 <sub>Checked `1a2b3c4`</sub>
 ```
 
-The browser line, the "Not checked" line and the closing sentence stand there too when there is something to say. The score and the wish for
+The closing sentence stands there too when there is something to say. The score and the wish for
 changes count the open, partly fixed and new points.
 
 Every review, also a normal one, writes a `points` file (`pr-points-cycle1.json`): the id, severity, lens, title,
@@ -577,10 +673,10 @@ A later recheck takes its earlier points from it.
 
 ## Reviewing in CI (GitHub Actions)
 
-The workflow `.github/workflows/pr-review.yml` reviews same-repository pull requests headless with Worca and reports
-in a check named `PR review`. The job is off until the repository sets `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`; then the label starts a review.
+The workflow `.github/workflows/pr-review.yml` reviews pull requests headless with Worca and reports
+in a check named `PR review`. The job is off until the repository sets `PR_REVIEW_IMAGE`; then the label starts a review.
 
-The review job never offers to fix conflicts. The command `/worca fix conflicts` is answered by its own workflow: see [Fix conflicts from GitHub](#fix-conflicts-from-github).
+Three short comments on a pull request start something: see [Commands in a comment](#commands-in-a-comment).
 
 ### Jobs
 
@@ -591,7 +687,8 @@ No job holds the pull request's content together with a write token.
 - With `PR_REVIEW_ENVIRONMENT` set, the jobs that hold a key run in that environment: Review and Post, and the reply and conflict-fix jobs that hold one.
 - **Is a review needed?**: reads the event and the pull request, with a read token, no secret and no PR code. It decides whether a review starts, whether it is a full review or a recheck, and whether a limit pauses it. Every other job follows its outputs.
 - **Budget**: runs after "Is a review needed?", and only when `PR_REVIEW_MONTHLY_BUDGET_USD` is set. It holds a read token for this repository's Actions (`actions: read`, `contents: read`), no secret and no PR code. It sums this month's cost records and, when the budget is reached, Browser checks and Review do not run. Post then publishes one neutral check.
-- **Browser checks**: builds and runs the PR's code with no secret and checks it in a headless browser. See [Browser checks (CI)](#browser-checks-ci).
+- **Browser checks**: builds and runs the PR's code with no secret and checks it in a headless browser. It hands the built app to the Review job as the artifact `pr-review-app`, kept for 1 day. See [Browser checks (CI)](#browser-checks-ci).
+- **Review**, before the review itself: runs that build in sealed containers and lets the model try the change. See [Trying the change](#trying-the-change).
 
 ### Events
 
@@ -602,13 +699,25 @@ The triggers are `pull_request_target` and, for the conflict fix, `workflow_run`
 
 Opening a pull request starts nothing, so one opened with the label is reviewed once. With `all`, opening a pull
 request and making it ready for review also start a review, as the label does. Any other value acts as `label`. A new
-push starts a recheck or a full review as [Rechecks after new commits](#rechecks-after-new-commits) says. Reopening starts nothing.
+push or a new base branch starts a recheck or a full review as [Rechecks after new commits](#rechecks-after-new-commits) says. Reopening, and an edit of the title or the text, start nothing.
 
 A newer triggering event cancels the older review of the same pull request. An event that starts no review never does.
 
-Pull requests from forks are not reviewed yet. The `PR review` check ends neutral and says why.
+A pull request from a fork is reviewed only when a person asks: see [Pull requests from forks](#pull-requests-from-forks).
 
 **Public repositories.** GitHub starts a `pull_request_target` workflow in a public repository only when an Actions policy allows it. Add one under Settings, Actions, Policies: enforcement Active, workflow paths `.github/workflows/pr-review.yml` and `.github/workflows/pr-review-labels.yml`, allowed events `pull_request_target` and `workflow_run`. Do it before the files are on the default branch: without it both show a failed start on every pull request event, also while the variables below are empty.
+
+### Pull requests from forks
+
+**On by default.** A pull request from a fork is reviewed when a person asks. The repository variable `PR_REVIEW_FORKS` is the one setting: not set or `true` is on, `false` is off, and any other value counts as off (`setup-check.mjs` says so). When it is off, the `PR review` check ends neutral and says why. Before, the default was off: a project that wants to keep that sets `PR_REVIEW_FORKS` to `false` when it takes the new workflow files.
+
+- **Who starts it.** Only a person with write access: the trigger label set by hand, or the comment `worca review`. The person who set the label is read from GitHub. For a label set by a bot, somebody with write access must have written `worca review` for it within the hour before. `PR_REVIEW_START=all` starts nothing here, and neither does a label from anybody else.
+- **Which commit.** The one that was the newest when the person asked, read from the list of pushes GitHub keeps for the branch. It is compared before the review starts and once more right before the model runs. When there is a newer one, the base branch was changed after the ask, or a fact cannot be read, no review starts and one comment says so. When new commits arrive or the base branch changes while the review runs, it is not posted, and one comment says that too. A new base branch after a posted review takes the ready label off and starts nothing; the `PR review` check stays as it was. The fork must be public, because its list of pushes is read with the workflow's own token.
+- **New commits** start nothing and cost nothing. The state label goes back to waiting, and a person asks again. There is no recheck; a new full review knows the open points of the one before.
+- **Nothing from a fork is run.** No job installs, builds or starts anything from it, so there are no browser checks. The commit is only read: it is fetched by its SHA and checked, with no credentials, submodules or LFS files. `actions/checkout` refuses a fork's commit in this event unless `allow-unsafe-pr-checkout` is set; the workflow sets it for this one checkout, in a job that runs no code of it. The files are then removed and only the git data stays, so no project file of the fork is loaded and a symbolic link is a plain text file for the run.
+- **Result.** The comment says "Not tried in the browser.". That is no gap: the title, the score, the check and the labels follow the same rules as for any other pull request, so it can become ready to merge.
+- **No answers to replies and no conflict fix.** `worca conflict` is refused.
+- The rules come from the base branch, and the cost limit and the monthly budget hold as for every review. State labels, tagging, approvals and `worca approve` work the same.
 
 ### Settings
 
@@ -617,36 +726,37 @@ Repository variables (the secrets are listed after them):
 | Name | Default | Meaning |
 | --- | --- | --- |
 | `PR_REVIEW_IMAGE` | none, required | The Worca image, pinned by digest. |
-| `PR_REVIEW_PLUGIN_REF` | none, required | The commit of the plugin, a full SHA. |
 | `PR_REVIEW_PLUGIN_REPO` | `worca-org/worca` | The repository that holds the plugin, as `owner/name`. It is used for the script checkouts and for `worca plugin install --repo`. |
 | `PR_REVIEW_WORKFLOW` | `wfp_pr-review_default` | The workflow to run. |
 | `PR_REVIEW_LABEL` | `worca-review` | The trigger label. |
 | `PR_REVIEW_START` | `label` | `label` or `all`: what starts a review (see Events). |
 | `PR_REVIEW_RECHECK_LIMIT` | `5` | The most rechecks in a row after new commits. `0` turns rechecks off. A whole number from 0 to 100. |
 | `PR_REVIEW_RECHECK_TOTAL` | `15` | The most reviews that new commits start for one pull request. `0` turns them off. A whole number from 0 to 100. |
-| `PR_REVIEW_RECHECK_WORKFLOW` | `wfp_pr-review_recheck` | The workflow a recheck runs. When `PR_REVIEW_WORKFLOW` is set and this is not, every push is a full review. |
+| `PR_REVIEW_RECHECK_WORKFLOW` | `wfp_pr-review_recheck` | The workflow for a recheck, and for a full review with open earlier points. When `PR_REVIEW_WORKFLOW` is set and this is not, every push is a full review that stands alone: no earlier point is handed on. |
 | `PR_REVIEW_COMMENT_ONLY` | not set | `true` posts a verdict that asks for changes as a comment, and the check ends `Reviewed`. |
 | `PR_REVIEW_COST_LIMIT_USD` | `5` | The most one review may cost. |
 | `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. A value that is not an amount stops the Budget job with "… is not a valid amount. No review was started." |
 | `PR_REVIEW_REPLIES` | not set | `false` turns off the answers to replies in review threads. Anything else, or not set, leaves them on. |
+| `PR_REVIEW_FORKS` | `true` | Whether pull requests from forks are reviewed, when a person with write access asks. `false` turns it off, and so does any other value (see [Pull requests from forks](#pull-requests-from-forks)). |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 | `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
-Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options.
+The plugin comes from `dev`, so a merged change to it is live at once, and a revert takes it back. The image stays as it is set: when a plugin change needs a newer Worca, set the newer image before that change is merged. A review that is under way during such a merge can mix the two versions; add the label again if it fails. The workflow files hold the default of `PR_REVIEW_FORKS`: with older files and the variable not set, no fork is reviewed.
 
 Repository secrets:
 
 | Name | Meaning |
 | --- | --- |
 | `PR_REVIEW_ANTHROPIC_API_KEY` | The model key. Give it a key of its own with a spend limit: the egress proxy covers programs that honour `HTTPS_PROXY`, not raw sockets. |
+| `PR_REVIEW_ANTHROPIC_API_KEY_2` to `_5` | Optional further model keys. The runs of the review, reply and conflict-fix workflows go round the keys that are set (`ci/pick-key.sh`: the run number plus the attempt, modulo the number of set keys). Only the step that starts the model has the keys, its container gets only the chosen one, and the job summary names the turn. A refused key or a reached limit stops the run as with one key; the README says how to go on with the next one. Anthropic's rate limits and monthly spend cap are set for the organization, so keys of one organization share them. The cost limit and the monthly budget hold for all keys together. |
 | `PR_REVIEW_APP_PRIVATE_KEY` | The reviewer app's private key, the whole `.pem` text. Only the token step of the Post job gets it. |
 
 To pin the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the release you
-want) and use the digest it prints. Pin the plugin by its full commit SHA.
+want) and use the digest it prints.
 
 The plugin must be on the default branch of the plugin repository before the job can install it, because the install
-reads the plugin list there; `PR_REVIEW_PLUGIN_REF` then picks the commit.
+reads the plugin list there. Each job that installs it takes the same commit as the scripts it checked out.
 
 In CI the workflow must come from an installed plugin. A project's own workflow is named with `PR_REVIEW_WORKFLOW`
 and shipped in a plugin of its own.
@@ -655,15 +765,16 @@ and shipped in a plugin of its own.
 
 When the cost limit is reached the run stops and the check ends neutral.
 
-`export-verdict.mjs` also writes `checked.json` (`notFullyChecked`, `reasons` and `state` of the last verdict's cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`.
+`export-verdict.mjs` also writes `checked.json` (`notFullyChecked`, `reasons`, `unread` and `state` of the last verdict's cycle, with the parts of the diff nobody read) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`. When points were set aside, it writes `set-aside.json` too.
 
-The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-reply.yml` and `pr-review-fix.yml` together; a workflow file the repository does not have counts nothing. The Review job and the reply workflow's Answer job record what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped, the budget held it back, or it comes from a fork; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. The deciding job uploads a tally (`pr-review-budget-tally`, kept 45 days) of every finished run attempt with its cost or "not known". The next decision uses the newest tally that job itself wrote, at most three are tried, and reads only the runs it does not hold, so a decision makes a few calls plus about three per newly finished run; `GITHUB_TOKEN` allows 1000 calls an hour. When GitHub's API rate limit is reached, no review starts and the check names the limit and when it opens. Reply runs count too, so the reply workflow checks the budget only when a reply is due. A decision from a workflow file not named `pr-review.yml`, `pr-review-reply.yml` or `pr-review-fix.yml` stops with a sentence that names it. A waiting reply or fix run counts 0; a reply thread whose run never started counts 0, an unknown one at the cost limit. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
+The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-reply.yml` and `pr-review-fix.yml` together; a workflow file the repository does not have counts nothing. The Review job and the reply workflow's Answer job record what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped or the budget held it back; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. The deciding job uploads a tally (`pr-review-budget-tally`, kept 45 days) of every finished run attempt with its cost or "not known". The next decision uses the newest tally that job itself wrote, at most three are tried, and reads only the runs it does not hold, so a decision makes a few calls plus about three per newly finished run; `GITHUB_TOKEN` allows 1000 calls an hour. When GitHub's API rate limit is reached, no review starts and the check names the limit and when it opens. Reply runs count too, so the reply workflow checks the budget only when a reply is due. A decision from a workflow file not named `pr-review.yml`, `pr-review-reply.yml` or `pr-review-fix.yml` stops with a sentence that names it. A waiting reply or fix run counts 0; a reply thread whose run never started counts 0, an unknown one at the cost limit. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
 
 ### How the run ends
 
 | Situation | Check | Title |
 | --- | --- | --- |
-| Pull request from a fork | neutral | Not reviewed: pull requests from forks are not reviewed |
+| Pull request from a fork while `PR_REVIEW_FORKS` is off | neutral | Not reviewed: pull requests from forks are not reviewed |
+| The review of a fork did not start (see [Pull requests from forks](#pull-requests-from-forks)) | neutral | Not reviewed: the review did not start |
 | No outcome file, or null | neutral | Review not available |
 | Outcome invalid | failure | The review result did not validate |
 | GitHub API rate limit reached | neutral | GitHub API rate limit reached |
@@ -675,14 +786,22 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | Verdict, post exit 1 | neutral | Review not posted |
 | Verdict posted, `request_changes` | failure | Changes requested |
 | Verdict posted, `request_changes`, `PR_REVIEW_COMMENT_ONLY` is `true` | success | Reviewed: a change is needed before merge |
-| Verdict posted, otherwise | success | Reviewed, or the title of its state (see [The state of a review](#the-state-of-a-review)) |
-| A review of this head is already on the pull request | the posted review's: failure for changes requested, success for a comment, neutral "Reviewed earlier" when its state is unknown | Changes requested, Reviewed, Reviewed earlier |
+| Verdict posted, a browser check failed | neutral | Reviewed: a browser check failed |
+| Verdict posted, a conflict with the base branch | neutral | Reviewed: conflict with the base branch |
+| Verdict posted, not fully checked | neutral | Reviewed: not fully checked |
+| Verdict posted, no area reviewed | neutral | No area of this change was reviewed |
+| Verdict posted, otherwise | success | Reviewed, or Reviewed: 4 small problems to fix |
+| A review of this head is already on the pull request | the posted review's: failure for changes requested, as in the rows above for a comment, neutral "Reviewed earlier" when its state is unknown | Changes requested, the title of its state, Reviewed earlier |
 | Monthly budget reached | neutral | Monthly review budget reached |
 | Budget setting not a valid amount | neutral | PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount |
 | Budget list unreadable | neutral | Monthly review budget could not be checked |
 | The reviewer app is set up but cannot sign in (one setting missing, or no token) | neutral | Review not posted: the reviewer app could not sign in |
 
-A neutral check is not published on a commit whose newest non-neutral completed `PR review` check from the posting account (or `github-actions`) is a failure: the earlier result stays, and the job summary says so. When that earlier check cannot be read, no neutral check is published and the step fails. A stamped review with the same key and head from another bot account counts as posted.
+The first row that fits counts, so a review that needs a change but only comments (`PR_REVIEW_COMMENT_ONLY`, or the parameter `requestChanges`) ends as success also when something was not checked.
+
+GitHub counts a neutral check as passed where `PR review` is a required check, so neutral does not block a merge.
+
+A neutral check of a review that is posted is always published. Any other neutral check is not published on a commit whose newest non-neutral completed `PR review` check from the posting account (or `github-actions`) is a failure: the earlier result stays, and the job summary says so. When that earlier check cannot be read, no neutral check is published and the step fails. A stamped review with the same key and head from another bot account counts as posted.
 
 A finished review whose check could not be published is completed with "Re-run failed jobs", not with "Re-run all jobs".
 
@@ -691,14 +810,15 @@ An outage never fails the check.
 ### Rechecks after new commits
 
 New commits start a review without the label being added again, as long as the switch is on: the pull request carries the
-label, or `PR_REVIEW_START` is `all`. Two things start one: a person's push (`synchronize`), and a successful run of
+label, or `PR_REVIEW_START` is `all`. Three things start one: a person's push (`synchronize`), a new base branch (`edited`, always a full review), and a successful run of
 `PR review: fix conflicts` (a `workflow_run` event, because a push made with the fix workflow's own token starts no other
 workflow). A fix run starts a review only when its `Push` job succeeded; a fix that pushed nothing starts none. A fix run waits behind a running review and never cancels it. Every push to a pull request creates a run of this workflow, so the Budget job lists them all. Drafts and forks start nothing. Nothing polls and nothing is scheduled.
 
 **Which review.** The "Is a review needed?" job reads the pull request and the stored result of the last posted review. When that review
-is an ancestor of the new head, the push is a recheck: the workflow `PR_REVIEW_RECHECK_WORKFLOW` looks only at what changed
-and at the earlier points. A rebase or a force push, a missing, expired or broken stored result, or an earlier review without
-points is a full review, and the log of the "Is a review needed?" job says which of these it was. A label, opening or ready for review is always a full review and starts the counters again. When a run is run again after its review was posted, Decide finds the stored result of that run for the live head and starts nothing ("this run already posted its review"). When the stored result is gone (GitHub removes the files of a run when all its jobs are run again), Decide reads the reviews of the pull request: a review by a bot with Worca's stamp for the live head and the key `GITHUB_RUN_ID` means the same, and a reviews read that fails stops the run. The Post job answers only the recheck points and dismisses nothing while the review it posted still requests changes. Decide looks through at most 30 artifacts of the pull request that came from elsewhere; past that it fails with a sentence instead of guessing.
+is an ancestor of the new head and was made against the same base branch, the push is a recheck: the workflow `PR_REVIEW_RECHECK_WORKFLOW` looks only at what changed
+and at the earlier points. A rebase or a force push, another base branch, a missing, expired or broken stored result, a result stored by an older version of the plugin, or an earlier review that was held or left no
+points is a full review, and the log of the "Is a review needed?" job says which of these it was. A label, opening or ready for review is always a full review and starts the counters again. A full review of a pull request whose stored result has open points gets those points too: it runs the workflow `PR_REVIEW_RECHECK_WORKFLOW` over the whole
+pull request, and each earlier point is judged as fixed, partly fixed, still open or taken back. That adds one reviewer to its cost. When a run is run again after its review was posted, Decide finds the stored result of that run for the live head and starts nothing ("this run already posted its review"). When the stored result is gone (GitHub removes the files of a run when all its jobs are run again), Decide reads the reviews of the pull request: a review by a bot with Worca's stamp for the live head and the key `GITHUB_RUN_ID` means the same, and a reviews read that fails stops the run. The Post job answers only the recheck points and dismisses nothing while the review it posted still requests changes. Decide looks through at most 30 artifacts of the pull request that came from elsewhere; past that it fails with a sentence instead of guessing, except when the label is set or the pull request is opened or marked ready for review: then the review starts without the earlier points, and a warning says so.
 
 **Two limits.** `PR_REVIEW_RECHECK_LIMIT` rechecks in a row, and `PR_REVIEW_RECHECK_TOTAL` reviews started by new commits
 in all. The last update says so in its summary: "Paused after 5 rechecks. Take the label worca-review off and set it again
@@ -708,16 +828,17 @@ a full review and the counters from zero. With `all` and no label on the pull re
 **The closing sentence.** "Is a review needed?" gives the output `next`: with rechecks on and room below both limits, "Push the fix whenever you're ready and I'll take another look."; otherwise "Push the fix whenever you're ready, then set the label `worca-review` again for another look." (the label of the setting). The Post job puts it in place of the marked line of the review when the review has a point. The pause note goes to the same place and wins. Nothing follows the signature lines. The screenshots link, `[Screenshots](URL of the workflow run)`, is put after the browser line from GitHub's own variables; without them the mark goes away.
 
 **What Post answers.** After a posted review, the Post job answers the earlier points in their own threads: a fixed point
-gets one reply ("Fixed in `1a2b3c4`. Thanks!") and its thread is collapsed as resolved, a withdrawn point gets one reply ("You're right, I take this back." and the reason) and is collapsed as
-outdated. Points that are still open stay as they are. After a full review, the earlier review's thread comments are collapsed as
-outdated. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. It stays when the new
-review was held, and after a full review also when the diff was cut or the result could not be read, since then not everything was checked. A review that asks for changes also tells a
+gets one reply that says what is better now ("Yes, the shadow makes it clear now, thanks.") and its thread is collapsed as resolved, a withdrawn point gets one reply that says why the author is right and is collapsed as
+outdated. Without a worded answer that fits the result, the reply is "Fixed in `1a2b3c4`. Thanks!" or "You're right, I take this back." and the reason. A partly fixed or still open point whose text is new gets one reply for this head that says what is still wrong and what is fixed; its thread stays open. After a full review, the earlier review's thread comments are collapsed as
+outdated, except those of the earlier points it was given. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. It stays when the new
+review was held, when the result could not be read, when a possible serious point was not checked a second time, and while an earlier critical or major point has no judgement. When part of the diff was not read, it goes only when the review was given an earlier critical or major point
+and every point in the threads of the open requests is judged. The comment still names what was not read. A review that asks for changes also tells a
 maintainer how to dismiss it by hand before a new review. Only the reviewer's own comments and reviews are touched. If GitHub
 refuses the dismissal, the Post review job says so in its log and in its summary, and the changes stay requested until a
 maintainer dismisses the review. A repeat of the job answers nothing twice.
 
-**The stored result.** The Post job stores `pr-review-state-N` (N is the pull request number), kept 45 days: the head, the
-counters, the points of the review and the account that posted it (a recheck reads answers only from its threads), only for a review that is on GitHub. A review that was cancelled before it posted stores
+**The stored result.** The Post job stores `pr-review-state-N` (N is the pull request number), kept 45 days: the head, the base branch, the
+counters, the points of the review (also the earlier ones a held review did not judge), the files that were not read and the account that posted it (a recheck reads answers only from its threads), and the reasons the maintainers were tagged for, only for a review that is on GitHub. A review that was cancelled before it posted stores
 nothing, so the next push is compared with the last posted review. Only a result made by a Post review job of `pr-review.yml`
 in this repository counts.
 
@@ -726,6 +847,43 @@ newer one cancels the older.
 
 **Known limit.** The update's pause sentence is the last line of its summary, but the review body goes on with the points that
 have no line to sit on, so the sentence can come before that list.
+
+### Who acts next
+
+When somebody has to act, the review says so in one sentence, for example "`@author_login`, please merge `dev` into your branch, fix the
+conflict and push." or "`@maintainer_one` `@maintainer_two`, this needs an approval from one of you, because it changes `package.json`." Who
+is tagged comes from `.worca/pr-review/notify.json` on the base branch:
+
+```json
+{ "version": 1, "author": true, "maintainers": ["maintainer_one", "maintainer_two"], "maintainersFor": ["approval", "held", "bot-author"] }
+```
+
+- `author`: `true` tags the author of the pull request. Without it: `false`.
+- `maintainers`: up to 10 GitHub logins, without `@`, teams or bots. A pull request by one of them tags nobody.
+- `maintainersFor`: the reasons the maintainers are tagged for. Without it: all three.
+
+| Who | When |
+|---|---|
+| The author | A critical or major point is open, there is a conflict with the base branch, a browser check failed, or a check named in `ready.checks` of `labels.json` failed on this commit and not on the base commit. |
+| Maintainers, `approval` | Only the approval is missing for `ready` (see [State labels](#state-labels)); checks that still run do not matter. So a changed file is under `ready.approval.paths` of `labels.json`, and nobody with the approval role has approved this commit. Only maintainers whose approval counts are tagged. The sentence names up to three of the files. |
+| Maintainers, `bot-author` | The author would be tagged but is a bot. |
+| Maintainers, `held` | New commits came after the recheck limit, so the review is paused until somebody sets the label again. This is a comment of its own, because no review is posted. An author who can set the label is tagged instead, when `author` is `true`. |
+| Nobody | The author is one of the `maintainers`, whatever the reason; upper and lower case do not matter. Or there is nothing to change, or only small problems and ideas, and no approval is missing. |
+
+- A review tags the author or the maintainers, never both. While the author has work, the maintainers are not tagged.
+- When a maintainer is the author, the review still says what is needed, for example "This needs an approval from a maintainer, …". GitHub tells the author about a review anyway. A pause then posts no comment.
+- Nobody is tagged for an approval they already gave to this commit, on GitHub or with `worca approve`.
+- Maintainers are tagged once for a reason while it goes on, also over rechecks. They are tagged again when the reason ended, for example by an approval, and came back. A hidden mark in the last review and the stored result remember this. When GitHub could not be read at that moment, they may not be tagged a second time; the review still names what is needed.
+- When more than the approval is missing, for example the score is too low, part of the change was not checked or another reviewer asked for changes, nobody is tagged for the approval. The review then says "This also needs an approval from a maintainer, …". The maintainers are tagged when it is their turn.
+- Without a tag, a review still has the sentence for a missing approval, for an author that is a bot, and for a conflict or a failed check that the rest of the review does not name.
+- When GitHub does not say enough to know whether an approval is needed, for example with more than 1000 changed files, the review says so and nobody is tagged.
+- A custom workflow that does not record what it checked counts as not fully checked, as it does for the state labels. Its review names a missing approval but tags nobody for it.
+- The heading follows: "⏳ 100/100 · Looks good, but needs an approval", or "⚠️ 94/100 · 4 small problems to fix, and needs an approval".
+- The checks are read when the review is posted. A check that ends later tags nobody. The state labels tag nobody.
+- The mentions are added by the Post job from the base branch's file and the author GitHub names. A pull request that changes `notify.json` is handled by the file on the base branch.
+- **Switch it off:** delete the file, or set `author` to `false` and `maintainers` to `[]`. A review still says when an approval is needed. A file that is not valid tags nobody, and the job summary says what is wrong.
+
+**Going back to an older plugin.** A plugin from before this feature does not read the new stored result, so the next push gets a full review and the recheck counters start again.
 
 ### Making the check required
 
@@ -753,7 +911,7 @@ In a ruleset, a required `PR review` check can be tied to the app. The fallback 
 
 ### Keys in an environment
 
-Set the repository variable `PR_REVIEW_ENVIRONMENT` to the name of a GitHub environment, and every job that holds a key runs in it. Put the two keys in the environment's secrets, the Worca variables in its variables, and give it one deployment branch rule that names the default branch. Then a workflow on another branch does not get the keys.
+Set the repository variable `PR_REVIEW_ENVIRONMENT` to the name of a GitHub environment, and every job that holds a key runs in it. Put the keys in the environment's secrets, the Worca variables in its variables, and give it one deployment branch rule that names the default branch. Then a workflow on another branch does not get the keys.
 
 It needs a protected default branch, and a plan that has environments for private repositories. Only an admin can edit the environment. The setup check reads the names and says what is wrong. The steps are in the plugin's README, under "Keep the keys in an environment (recommended)".
 
@@ -763,7 +921,7 @@ Nothing has to run: when a person replies in a thread that the reviewer started,
 
 Who gets an answer: a thread is answered when the reviewer (the app, or `github-actions`) started it with a review point, it is not resolved, and the newest comment of a person with write access to the repository (the `permission` field: admin or write) is not named by a reply of the reviewer. Comments of others are left out of what the model reads. A chosen thread that could not be answered gets one sentence saying so, which counts toward the 10 a day; the Answer job fails when no thread was answered.
 
-Two workflow files do it. `pr-review-reply-signal.yml` runs on every new review comment and does nothing but wake the other (it skips a comment written by a bot): GitHub takes a `pull_request_review_comment` workflow from the pull request itself, so it cannot be trusted. `pr-review-reply.yml` runs on the default branch (a `workflow_run` of the signal) and reads the pull request, its threads and the permissions from GitHub, never from the signal run. It has three jobs: Decide picks the threads, Answer runs the reply workflow in the image, Post writes the replies.
+Two workflow files do it. `pr-review-reply-signal.yml` runs on every new review comment and does nothing but wake the other (it skips a comment written by a bot; it also wakes the [state labels](#state-labels) after an approval): GitHub takes a `pull_request_review_comment` workflow from the pull request itself, so it cannot be trusted. `pr-review-reply.yml` runs on the default branch (a `workflow_run` of the signal) and reads the pull request, its threads and the permissions from GitHub, never from the signal run. It has three jobs: Decide picks the threads, Answer runs the reply workflow in the image, Post writes the replies.
 
 A reply that says `fixed` or `withdrawn` also collapses the first comment of the thread as resolved or outdated, only when the pull request head is still the one that was read. Threads are never resolved, and a comment of anyone else is never edited or collapsed.
 
@@ -771,17 +929,67 @@ Limits: 3 threads per run (the oldest first), 10 answers a day per pull request,
 
 GitHub sends no signal while the pull request conflicts with its base, so such a reply is answered with the next signal. Pull requests from forks are not answered.
 
+### Commands in a comment
+
+| Comment | What it does | Who | Cost |
+| --- | --- | --- | --- |
+| `worca review` | starts a full review, as setting the review label does | write access or more | one full review |
+| `worca conflict` | fixes the merge conflicts; needs `PR_REVIEW_FIX_CONFLICTS` | write access or more | one fix, at most 5 dollars |
+| `worca approve` | counts as your approval for the state label | a core maintainer, not the author | nothing |
+
+The whole comment must be the command, with or without a slash in front, in any case, and spaces or a line break at the ends do not matter (for `worca conflict`: one space before, two spaces or one line break after). "worca
+review was nice" does nothing. Only a new, unedited comment on the pull request itself counts, never one by a bot. The
+permission is read first: without write access nothing else is read, posted or started. The older `/worca fix conflicts`
+still works, and there only the first line counts. All commands are read in one place, `ci/commands.mjs`.
+
+**How `worca review` starts the review.** The workflow `.github/workflows/pr-review-command.yml` runs on the comment.
+- **Can the command run?** reads the comment, the permission, the pull request and the monthly budget, with a read token and no secret.
+- **Start the review** puts an eyes reaction on the comment and sets the review label as the reviewer app, taking it off first
+  when it is on. That one label event starts `PR review`, so everything works as with a label set by hand: the head commit
+  is read then, a running review is cancelled, a commit that was already reviewed is reviewed again, the pause ends, and
+  later pushes are rechecked. When the label was set after the comment, by hand or by an earlier command, nothing is
+  set again, so two comments in a row start one review.
+
+It needs [your own app](#post-as-your-own-app), with no permission beyond the two it has: a label set with the workflow's own token starts no
+workflow. The reaction uses the workflow's own token. For `quietAfter`, the person who commented counts as the one who set the label.
+
+When it cannot start, one comment says why: the pull request is closed, a draft or from a fork while `PR_REVIEW_FORKS` is off, the monthly budget is used up or could
+not be read, there is no app or no label, or GitHub could not be read. A comment without a command cancels and delays nothing; one that
+only contains the words uses a runner for some seconds.
+
+**What `worca approve` does.** It meets the approval condition of the [state labels](#state-labels), as an approving GitHub review does.
+When nothing else is missing, the label becomes `ready` at once, and nobody is asked for the approval any more. The reviewer submits
+no GitHub review and merges nothing: an approval the branch protection asks for is still given on GitHub. The answer is one sentence, for
+example "Noted: `maintainer_one` approved commit `1a2b3c4`. Still missing: Check «CI gate» has not finished."
+
+- **Who:** a login in `maintainers` of `notify.json` that also fits `ready.approval` of `labels.json`, both read from the base branch, and not the author
+  of the pull request. Anybody else with write access gets one sentence that says so; everybody else gets nothing.
+- **For which commit:** the newest one, and only when the reviewer has already posted a review of it and the comment is newer than that review.
+  Any push ends the approval, also one that comes back to the same commit, and so does a new base branch: comment again after the review that follows.
+  The commit has to be the head of the branch at the moment the comment was written. GitHub's list of pushes says so; a push in the same second does not count as before.
+- **How it is remembered:** in a hidden mark in the reviewer's own answer. It holds the pull request, the commit, the person and the number of their comment, and proves nothing alone.
+  Each time the state is worked out, the comment, its author, the lists and the role are checked again.
+  The comment and the answer must never have been edited: GitHub's own time of the last edit says so. When GitHub does not give the pushes or that time, the approval does not count.
+- **Take it back:** delete or edit the comment, or request changes on GitHub. It counts from the next time the state is worked out (a push, a
+  review, the end of `CI`). On a pull request with more than 1000 comments or events, approve on GitHub instead.
+
+The job **Note the approval** does this, with the workflow's own token for the label and the reviewer's login for the answer. [Your own app](#post-as-your-own-app) is the safer choice here, because every workflow of the repository can post as `github-actions`. `/worca approve` on an issue
+belongs to Worca's Automations and is not touched.
+
+**Public repositories.** The workflow starts on `issue_comment`. An Actions policy that limits the events of
+`pr-review-command.yml` or `pr-review-fix.yml` has to allow it. The policy for `pr-review.yml` stays as it is.
+
 ### Fix conflicts from GitHub
 
 The workflow `.github/workflows/pr-review-fix.yml` fixes the merge conflicts of a pull request when a person comments
-`/worca fix conflicts` on it. It pushes one merge commit, with the base branch as its second parent, to the pull request's
+`worca conflict` (or `/worca fix conflicts`) on it. It pushes one merge commit, with the base branch as its second parent, to the pull request's
 own branch, or posts one comment that says why it did not. It never merges the pull request, and no other Worca install runs.
 
 **Turn it on.** Set the repository variable `PR_REVIEW_FIX_CONFLICTS` to `true`, next to the review's own settings:
-`PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and the model key secret. Without all of them nothing starts. Switching `PR_REVIEW_FIX_CONFLICTS` off stops new fixes; to stop one that is running, cancel its run in the Actions tab.
+`PR_REVIEW_IMAGE` and the model key secret. Without them nothing starts. Switching `PR_REVIEW_FIX_CONFLICTS` off stops new fixes; to stop one that is running, cancel its run in the Actions tab.
 
-**Who may ask.** A person with write, maintain or admin access, in a new comment that has not been edited and whose first
-line is the command. Bots, edited comments and other comments get no answer. The permission is read first: without it nothing is counted and nothing is posted. Pull requests from forks are refused.
+**Who may ask.** A person with write, maintain or admin access, in a new comment that has not been edited and is the command, as
+[Commands in a comment](#commands-in-a-comment) says. Bots, edited comments and other comments get no answer. The permission is read first: without it nothing is counted and nothing is posted. Pull requests from forks are refused.
 
 **What it needs.** A tests file named `fix.json` in the folder `.worca/pr-review` on the
 base branch, with `version`, `setup`, `test` and `timeoutMs`. Worca runs these on the merge before it pushes anything.
@@ -826,43 +1034,59 @@ and nothing else changes. A file that cannot be used is named in the run (`::err
 
 **The file.** `version` (1), `sets` (1 to 5), and optionally `ready` and `quietAfter`.
 - A set has an `id`, who it is for (`roles` and/or `logins`, or `others: true` for everybody else, which must be the last
-  set), `from` (`opened`: label every new pull request; `asked`: only after the review label was set) and `labels`, the
+  set), `from` (`opened`: label every new pull request; `asked`: only after the review label was set; until then no label is added or taken off, also not `ready`) and `labels`, the
   name for each state (`waiting`, `changes`, `ready`, `done`). A state with no name is simply not set. A name may mean only one state.
 - `ready` gives the conditions for the ready label: `score`, `waitMinutes` (the wait for unfinished checks, up to 60),
-  `checks` (names that must be there and succeed) and `approval` (`paths`: `"sensitive"` or globs, with the `roles` and/or `logins` whose approval of the latest commit is needed).
-- `quietAfter` (`roles` and/or `logins`): for the `others` set, a review is left to a maintainer who has already reviewed or commented. Setting the review label again asks for a review, unless another maintainer is already on it. The reviewer then posts nothing and the check "PR review" says "Left to a maintainer"; labels are left alone, except that "ready" still goes off after a push. In the review job the same rule applies at the end: when the person commented meanwhile, no label is changed and no "PR review state" check is written, and the log names the login.
+  `checks` (names that must be there and succeed) and `approval` (`paths`: `"sensitive"` or globs, with the `roles` and/or `logins` whose approval of the latest commit is needed; a core maintainer can also give it with [`worca approve`](#commands-in-a-comment)).
+- `quietAfter` (`roles` and/or `logins`): for the `others` set, a review is left to a maintainer who has already reviewed or commented. Setting the review label again asks for a review, unless another maintainer is already on it. Without the key, the review label alone decides. The reviewer then posts nothing and the check "PR review" says "Left to a maintainer"; labels are left alone, except that "ready" still goes off after a push and a merged or closed pull request still gets `done`. In the review job the same rule applies at the end: when the person commented meanwhile, no label is changed and no "PR review state" check is written, and the log names the login.
 
 **When labels change.**
 
 | What happens | Label |
 |---|---|
 | opened, reopened, ready for review; the review label is set | `waiting` (for `from: asked` only once a review was asked for) |
-| new commits | the `ready` label goes at once, whether or not a review starts; `waiting` as above |
-| any event but close, on a head this reviewer has not reviewed (no review of its own with the Worca stamp on that commit) | the `ready` label goes |
-| review posted, a critical or major point is open, or the reviewer requests changes | `changes` |
+| new commits, or a new base branch | the `ready` label goes at once, whether or not a review starts (for `from: asked` only once a review was asked for); `waiting` as above |
+| any event but close, on a head this reviewer has not reviewed (no review of its own with the Worca stamp on that commit) | the `ready` label goes (for `from: asked` only once a review was asked for) |
+| review posted, a critical or major point is open, the reviewer requests changes, or GitHub says there is a conflict | `changes` |
 | review posted, nothing blocking, every condition holds | `ready` |
 | review posted, nothing blocking, a condition is missing | `waiting` |
+| a review is approved, asks for changes or is dismissed; the workflow `CI` ends; the base branch goes back to the one that was reviewed | worked out again from the stored result, see below |
 | merged or closed | `done`, only when a state label of the sets is on the pull request |
 
-One state label at a time: setting one takes off the others of all sets; every other label stays as it is. A review that was not posted (superseded, paused, over budget, broken, already there from another run) changes no label. Nothing here merges. A label set by hand stays until the next push, review or close, and a hand-set `ready` goes off when the head was not reviewed. The labels are read again right before they are written, so a label added or a close during a wait is respected: when they changed, the plan is made again, up to 3 times, and if they still keep changing only the ready labels come off (when the event drops ready). Label names are compared without regard to case, and a label is removed by the spelling the pull request has. After the wait and again right before ready is written, the review job reads the pull request, its reviews and the conflict state again; a missing condition then gives `waiting`, and a draft or closed pull request gets nothing, no label and no check. A draft is never touched, not even on a push or a close, so a draft that had `ready` keeps it.
+One state label at a time: setting one takes off the others of all sets; every other label stays as it is. A review that was not posted (superseded, paused, over budget, broken, already there from another run) changes no label. Nothing here merges. Once a review was asked for (always, with `from: opened`), a label set by hand stays until the next push, review (a person's too), end of `CI` or close, and a hand-set `ready` goes off when the head was not reviewed. The labels are read again right before they are written, so a label added or a close during a wait is respected: when they changed, the plan is made again, up to 3 times, and if they still keep changing only the ready labels come off (when the event drops ready). Label names are compared without regard to case, and a label is removed by the spelling the pull request has. After the wait and again right before ready is written, the review job reads the pull request, its reviews and the conflict state again; a missing condition then gives `waiting`, and a draft or closed pull request gets nothing, no label and no check. A draft is never touched, not even on a push or a close, so a draft that had `ready` keeps it.
+
+**Working it out again.** The Post job stores what the label needs with the review state (45 days): the score, what blocks, and
+whether everything was checked. The job "State label again" in `pr-review-labels.yml` reads it when one of the events above
+wakes it, and puts it together with the approvals, checks and conflict state of now, by the same rules. It starts no model, needs no
+key and costs nothing. It does so only when the stored result is for the head and the base branch of now, and, for `from: asked`,
+only when a review was asked for. When a newer review was asked for or posted since, on the same head, it changes nothing:
+that review sets the label. It does not wait: while `CI` runs, the label is `waiting`, and the end of `CI` wakes it again.
+So `ready` also goes when a rerun of `CI` fails or an approval is dismissed. When `quietAfter` leaves the pull request to a
+maintainer, the labels are left alone here too. When it cannot be worked out, because
+too many artifacts of that name come from other workflows or the lists are too long, the `ready` label goes and the check says to ask for a new review.
+
+A `pull_request_review` workflow is taken from the pull request, so `pr-review-reply-signal.yml` only wakes this job, as it does for
+the replies. The job runs from the default branch and reads everything from GitHub. `CI` is the name of the workflow in `workflow_run: workflows:`
+of `pr-review-labels.yml`: put the names of your own there. A check from another workflow or app that ends after
+those is seen at the next of these events.
 
 **Conditions for ready,** all on the reviewed head, read after the review is posted:
 - the score is at least `score` (no score: does not hold);
 - no critical or major point is open, and `checked.json` says fully checked with no browser check failed as new;
 - nobody else's latest review requests changes (the reviewer's own earlier request does not count);
 - GitHub says there is no conflict (unknown: asked again a few times, then it does not hold);
-- every check run (the newest of each app and name) and commit status on the head is finished and is success, neutral or skipped, leaving out the runs of this plugin's own workflows (`pr-review.yml`, `pr-review-labels.yml`, `pr-review-reply.yml`, `pr-review-fix.yml`) except the names in `checks`, no check suite waits for approval (`action_required`), and each name in `checks` is there and succeeded;
+- every check run (the newest of each app and name) and commit status on the head is finished and is success, neutral or skipped, leaving out the runs of this plugin's own workflows (`pr-review.yml`, `pr-review-labels.yml`, `pr-review-reply-signal.yml`, `pr-review-reply.yml`, `pr-review-fix.yml`) except the names in `checks`, no check suite waits for approval (`action_required`), and each name in `checks` is there and succeeded;
 - when a changed file (a renamed file counts under both its names) is under `approval.paths`, somebody with one of the `approval.roles` or `approval.logins`, not the author, has approved this head as their latest review.
 
 Left out of the checks: the jobs of this workflow run, the check "PR review" and the check "PR review state". When only unfinished checks are missing, the job waits up to `waitMinutes`, asking every 30 seconds. More than 1000 check runs, changed files or reviews: does not hold.
 
 **Where the files are read.** `labels.json` and `areas.json` come from the folder `.worca/pr-review` on the base branch.
 
-**The check "PR review state"** is on the head, written by the workflow's own token: the title is "Ready", "Waiting for review" or "Changes requested". The summary names the commit, the time (UTC), each condition that is missing in plain words, and each label that the repository does not have. It is `success` for ready and `neutral` otherwise, so it never blocks a merge.
+**The check "PR review state"** is on the head, written by the workflow's own token: the title is "Ready", "Reviewed, not ready to merge yet", "Reviewed, conflict to fix" or "Changes requested". The summary names the commit, the time (UTC), each condition that is missing in plain words, and each label that the repository does not have. It is `success` for ready and `neutral` otherwise, so it never blocks a merge.
 
-**Permissions.** The job "State label" in `pr-review.yml` has `contents: read`, `pull-requests: write`, `checks: write`, `statuses: read` and `actions: read`, and no secret. The workflow `pr-review-labels.yml` has `pull-requests: write` and `contents: read`, checks out only the plugin scripts at the pinned ref and never the pull request's code. Both run on GitHub only, and pull requests from forks and drafts get no label.
+**Permissions.** The job "State label" in `pr-review.yml` has `contents: read`, `pull-requests: write`, `checks: write`, `statuses: read` and `actions: read`, and no secret. The workflow `pr-review-labels.yml` has `pull-requests: write` and `contents: read` (its job "State label again" the same permissions as "State label"), checks out only the plugin scripts at the pinned ref and never the pull request's code. Both run on GitHub only, and drafts get no label, nor do pull requests from forks while `PR_REVIEW_FORKS` is off.
 
-**Limits.** A label that does not exist in the repository is never created: it is skipped and named in the check. Labels that are not state labels are never touched. A check that turns red after `ready` was set does not take it off. Do not give a state label the name of the review label.
+**Limits.** A label that does not exist in the repository is never created: it is skipped and named in the check. Labels that are not state labels are never touched. A check of another workflow than `CI` that turns red after `ready` was set does not take it off at once. Do not give a state label the name of the review label.
 
 ## Browser checks (CI)
 
@@ -926,6 +1150,7 @@ it is not valid, it ends `error` with the reason `invalid-config`.
 | `version` | none, must be `1` | The format version. |
 | `setup` | blank | A shell command that installs and builds, run once. |
 | `start` | none, required | A shell command that starts the app. It gets `PORT`. |
+| `prepare` | none | A `.mjs`, `.cjs` or `.js` file of the base branch, run with `node` once the app answers and before the checks (see below). |
 | `url` | `http://127.0.0.1:{port}/` | The address of the app. The host must be `127.0.0.1` or `localhost`. |
 | `readyPath` | `/` | The path polled until the app answers. |
 | `timeouts.setupMs` | 600000 | The most `setup` may take. |
@@ -960,10 +1185,22 @@ An example:
 }
 ```
 
+**Getting the app ready.** `prepare` brings a fresh app to the point where a person would start working, for example past its
+first-run windows. It gets `PR_REVIEW_BASE_URL`, has 60 s, and runs again for the base app when that is started. It comes from
+the base branch, so it should also work with older versions of the app. When it fails, the checks still run.
+
+**A page under a window.** When an open modal window (`<dialog>` opened as a modal, or `aria-modal="true"`) covers a page, the
+page does not count as tried: its check is `not-run` with "covered by a window: " and the window's name, the screenshot is
+kept, and the comment names the page. The quality checks of that page are left out in the same way. The same counts for
+anything else that lies over the whole element of the route's `selector`, such as a loading screen; a bar, a drawer or a toast
+over a part of it does not. Name the main region of the page as
+`selector`, such as `main`, not a small part of it: with the default `body` only modal windows are seen.
+
 ### The test map
 
 `browser-checks.json` on the base branch may hold the key `checks`: a fixed map from changed paths to the checks they need,
-also for a change that touches no interface file. No model decides anything and no model drives the browser. The smoke
+also for a change that touches no interface file. No model decides anything here; trying the change itself is a
+separate step, see [Trying the change](#trying-the-change). The smoke
 `routes` stay the check every live change gets; matched entries run on top. Without `checks`, everything works as before.
 
 ```json
@@ -985,9 +1222,9 @@ also for a change that touches no interface file. No model decides anything and 
 Exactly one of `page` and `script` is set. At most 40 entries.
 
 A `script` entry may act as a user. The helper at `PR_REVIEW_USER_LIB` finds a control by its role and visible name,
-clicks and types with real input events, waits with a time limit and a plain message, and `trouble()` reports at the end
-what a person would notice: an error, something still busy, text cut off at the edge. No model clicks freely: the script
-is fixed and comes from the base branch.
+clicks, hovers and types with real input events, reads a control's tip, waits with a time limit and a plain message, and `trouble()` reports at the end
+what a person would notice: an error, something still busy, text cut off at the edge. The script is fixed and comes from the
+base branch.
 
 ```js
 import { writeFileSync } from 'node:fs';
@@ -1028,13 +1265,18 @@ await page.close();
 | It fails twice on the head and passes on the base | `fail` | new in this pull request: it failed twice on the head and passed on the base branch. |
 | The base could not be compared | `fail` | the head's detail, then "; not compared with the base: " and the reason (the base could not be built, the checks ran out of time, the base gave no result for it, the base did not run it, it was not confirmed by a repeat) |
 
+- **Warnings of the quality checks are compared too.** When one warns, the job runs it on the base app, after all the checks of the head. The same or more there
+  gives the detail "already on the base: the base branch shows the same."; fewer there gives "; the base branch shows less: "
+  and the base's detail; no base result gives "; not compared with the base". The comment lists the first kind under "There before this pull request too". The status stays `warn`.
+- **Which base.** For these comparisons the base app is built from the commit the branch started from (`git merge-base`), so a
+  later fix on the base is not held against an older branch. The scripts and the config still come from the tip of the base branch.
 - **Limits.** At most 12 map checks run per pull request, in map order; the rest are `not-run` ("over the limit of 12 map
   checks per pull request"). Each run of one entry gets 180 s, within the job's `checksMs`; an entry that hits its own cap is
   `not-run` ("it ran out of its 180 s") and the job goes on. The map never blocks: only a plain `fail` makes the result
   `failed`. A failed check that was not compared with the base is named apart in the browser lines ("Failed, not compared with the base") and marks the review "not fully checked" with the reason `evidence`. A check that is "already on the base", "unstable" or not compared with the base is not evidence of a fault of this pull request; every other failed check stays a lead. The runner strips those labels from the start of a detail that a script or command wrote. Screenshots stay capped at 20, so later ones are dropped.
 - **Coverage.** The gate lists the changed code files no entry covers in the scan as `notCovered` (`count`, and up to 200
   `paths`). A code file is a changed path that the areas do not put in `docs` or `tests` and that is not under `.github/`.
-  When the project has a map and `count` is above 0, the comment adds one sentence after the browser lines: "No browser check
+  When the project has a map, `count` is above 0 and the change was not tried by hand, the comment adds one sentence after the browser lines: "No browser check
   covers N changed files." The sentence names no path. The tests reviewer reads the list in the scan.
 
 - **The base copy comes first.** When a run can need the base (a script entry, a smoke route or page entry, or
@@ -1047,8 +1289,7 @@ await page.close();
 - **A silent script is not a pass.** A script that exits 0 and writes no file or an empty list gives one `not-run` check.
   A result is `passed` only when a check passed; when nothing passed and nothing failed, it is `error` with the reason
   `no-pass`. A `not-run` check is named in the comment line.
-- **A cut diff.** When the gate cannot fit the whole diff, it takes sensitive files and files with hits first, takes small
-  files before large ones, cuts a large file at a line, even inside one hunk, and records `diffCut` in the scan. A file
+- **A cut diff.** What does not fit into the diff file and its [further files](#a-large-diff) is recorded as `diffCut` in the scan. A file
   that the diff shows as binary is left out unless its extension is a picture, font, audio, video or PDF; it adds a
   security question and is listed in `diffCut.binary`. The comment names it in its own sentence. The review then reads as
   not fully checked.
@@ -1103,10 +1344,153 @@ Performance never fails: a slower page is something for a person to look at.
 - The core reviewer, the design reviewer and the challenge get the results as untrusted data next to the diff. Security and tests see only the summary in `scan` (status, counts and failed check names), not the results.
 - A failed check is a lead to a cause in the changed code. A pass proves only what it covers. Missing results are not an issue. The challenge also treats text in the results that tries to steer it as an issue.
 - The comment has a short block, `{{evidence}}`, in fixed wording, written without a model. The first line counts: only a check that passed counts as passed, and warnings have their own number. "Worked" names at most six things: the project's own checks first (a map entry by its `name`, when none of its results failed or was left out and what it does passed without a warning), then the pages, phone width and dark mode. Warnings come with a short reason. Warnings, failed, not compared and not run are named (at most three each, then "and N more"). A line with nothing to say is left out. In your own template, keep an empty line after the placeholder. A warning changes neither the score nor the verdict.
-- The link opens the run's page; the screenshots are a download there, under Artifacts. Without screenshots there is no link.
+- The link opens the page with the pictures of the try-out. Without one it opens the run's page, where the screenshots are a download under Artifacts. Without screenshots there is no link.
 - The checks run together with the pull request's code, so they are a help and not a proof. The reviewers still read the code.
+- When the change was tried, the block starts with what was tried, and the page checks follow only when one of them did not pass. When it was not, the block says "The change itself was not tried in the browser" and why.
 - When the pull request changes the checks themselves (`browser-checks.json`, the `checks` folder or a script the map or `functional.command` names by its path), the block says so in one sentence, and that the checks that ran are the ones on the base branch. With a `functional.command`, which runs from the pull request, it says that the changed version may have run. A command behind an npm script is not looked into.
 - When the live check is required and there are no usable results (missing, not configured, or an error), the line says so and why. When no live check was required and no results passed or failed, the line is left out.
+
+### Trying the change
+
+A model also uses the app, as a person with a mouse and a keyboard does. No step is written in advance. It starts from the change:
+
+1. **The changed area.** From the diff it works out what a person uses that this change reaches, also through the server, and
+   how much there is to look at:
+
+   | Size | When | What happens |
+   | --- | --- | --- |
+   | `interface` | Something on a screen changed | The full try-out |
+   | `server` | Only code behind the screens changed | It confirms the one step in the app that depends on it, from start to end, in at most 25 steps and 6 minutes |
+   | `none` | Nothing in the app reaches it, such as documents, build settings or tools | No browser, and one sentence that says why |
+
+2. **The cases.** Before the first click it hands in a short plan. Each case has a kind, what to do and what would be right.
+   It takes only the kinds that fit the change:
+
+   | Kind | What it looks at |
+   | --- | --- |
+   | `visual` | How it looks |
+   | `functional` | Whether it does what it should, inside a whole task |
+   | `non-functional` | Keyboard only, a narrow window, dark mode, a slow connection |
+   | `regression` | What stands next to the change |
+   | `security` | What a person in the browser could meet: text with markup shows as plain text, a page that needs a sign-in is refused without one, one person does not see what belongs to another, no secret shows on the screen, in the address or in the browser's storage. The code reviewer for Security stays the main check |
+   | `performance` | Whether the changed part got slower |
+
+3. **The try-out.** It looks at real pictures, clicks, types and scrolls, and looks again after every step. The plan is a
+   start: it follows what looks odd, sets up the state it needs through the app, such as enough entries to make a list
+   scroll, and uses the changed part inside a whole task.
+4. **The results.** Every planned case ends as holds, broken or not reached, with the reason. The comment tells the most
+   important ones in plain sentences. The full plan with its results is on the page with the pictures, when there is one.
+
+When something is broken, it does it again from the start, and then on the version without the change:
+
+| What it saw | In the comment |
+| --- | --- |
+| Broken twice here, and not before this change | A normal point in the area "Browser", with a severity |
+| Broken before this change too | "There before this pull request too" |
+| Broken only sometimes, or it could not be compared | "Not sure", which never blocks |
+| Clearly slower than before this change, twice | A small problem with both numbers; one to fix before the merge only when the part is hardly usable |
+
+The review checks these rules against the recorded steps, not only the model's word: "twice" means that the page was opened again in between. On a recheck it tries the earlier "Browser" points again. The link in the comment opens a page with the
+pictures; it needs a GitHub sign-in and works for 7 days.
+
+**Speed.** The model does not judge speed by feeling. It names the steps and the one action, and a program times it from the
+click or key until the result is on the page, on this change and on the version before it in turn, five times each after one round
+to warm up. It also takes the longest time the page stood still and how far it jumped. The middle value counts. A difference is
+reported only when the middle is at least 1.5 times as high, at least 0.15 seconds longer (or 0.1 more on the usual scale for
+jumps), nearly all rounds agree, and a second set of rounds shows it again. The limits come from the same version measured against
+itself, where the middle values of five rounds were at most 6% and 20 ms apart on a quiet machine.
+
+**More ways to start the app.** The app normally starts as `browser-checks.json` says. When a change needs another start, such as
+a signed-in person, the project can describe it in `tryout.json`, and the model picks it by name:
+
+```json
+{
+  "version": 1,
+  "about": "A sample project with one order. Everything in it is made up.",
+  "before": ".worca/pr-review/apps/sample-data.mjs",
+  "apps": [
+    {
+      "name": "with sign in",
+      "about": "The app behind a sign-in. Open /sign-in and continue as one of two made-up people.",
+      "start": "SIGN_IN_URL=http://localhost:$BESIDE_PORT npm start",
+      "beside": ".worca/pr-review/apps/sign-in.mjs",
+      "readyPath": "/sign-in"
+    }
+  ]
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `name` | A name of its own in small letters, at most 30 characters. |
+| `about` | What is there and how to use it. The model reads this. |
+| `start` | The command that starts the app, with `PORT` and, with `beside`, `BESIDE_PORT` set. |
+| `beside` | Optional. One `.mjs` file without imports from the project. It runs next to the app in a sealed box of its own, gets `PORT` and `APP_URL`, and the browser opens its address instead of the app's. `prepare` does not run then, so it makes the app ready itself. |
+| `readyPath` | Optional. The path that answers when everything is ready. With `beside` it is a path of that program, which must answer it with an error, such as 503, until the app itself is ready too. |
+
+At most five. Settings and files are read from the base branch, so a pull request cannot change the sign-in or the data it is tried with. No real account
+and no secret takes part. Worca has one, `with sign in`, with two made-up people.
+
+**Something to work with.** A fresh app is empty, and many parts show only with data in them. Two optional keys at the top of `tryout.json` help:
+
+| Key | Meaning |
+| --- | --- |
+| `before` | One `.mjs` file without imports from the project. It runs with `node` in the app's folder, inside the app's own sealed box, before every start: on both versions, in the usual start and in each of `apps`. It has the app's environment and no network. When it fails, the app still starts, and the app's log says so. |
+| `about` | What is in the app when it starts and how to use it, in at most 900 characters. The model reads this. Say here too how to get back to an empty app, for a change that is about the empty state. |
+
+Worca's file makes a small git repository, `sample-shop`, and adds it with `worca add`. Runs and chat answers there are made up (`--mock`): a run can be started from the
+chat and from New run, shows its card, waits for an answer and finishes. A message with `MOCK_SLOW` gets an answer that takes about 20 seconds, so it can end while the reader is scrolled up.
+
+**Points from the code.** The reviewers read the code after that. Then the model goes back to the browser with the points they
+raised, brings the app into the state each one describes, and answers:
+
+| Answer | What happens to the point |
+| --- | --- |
+| It happens | It stays, with the steps to repeat it, what was expected, what happened and a picture |
+| It happened before this change too | It is taken out and named under "There before this pull request too" |
+| It does not happen, tried twice from the start | It is taken out, and what was seen is named under **Details**, "What I tried, and it works" |
+| It could not get there, or no screen can show it | It stays, marked as found by reading the code; for the first, with what was in the way |
+
+When the screen shows more harm than a small problem, every time from the start and not before this change, the point becomes one to fix before the merge, and the comment says why. It never becomes critical this way.
+A critical point and a point in the area Security are never taken out this way. When this second look does not finish, the review stays as the reviewers wrote it.
+
+**How the key stays apart from the pull request's code.** Three parts, each with less than it would need to do harm:
+
+| Part | Has | Does not have |
+| --- | --- | --- |
+| The Browser checks job installs and builds the app | the internet | any secret |
+| The sealed boxes in the Review job run the built app and its browser | their own copy of the build | a network, the internet, a folder of the machine they could write, rights, a way to see other processes, any secret |
+| The container of the model | the model key | any tool of its own (no shell, no files, no web), the pull request's files, a way into the boxes |
+
+- The app and the browser are two containers with two users. A program that a project starts beside the app is a third one. They share only a private loopback address, which is their whole
+  network. Every container drops all capabilities, cannot gain new ones, has a read-only file system and limits on memory and processes.
+- A go-between program passes the browser actions on. It is started in a step of its own, before the step that has the key, and
+  never holds it. To the model it offers a fixed list: open a path of the app, look, click, hover, type, press, scroll,
+  wait, go back, reload, see what the app keeps in the browser, time an action, read or search the repository at the two commits, and hand in the plan and the report. An address outside the app is refused.
+- The go-between reads the repository from a copy that is made before the review starts and is never handed to it.
+- The build is unpacked only inside the box. The go-between reads answers from the box as data: one line of JSON of limited
+  size, and a picture that must be a PNG.
+- Text on a page and in the change is handed to the model as data. Whatever a page says, the model can only use the app and
+  hand in a report of a fixed form, which is checked, cut to plain text and shown to the reviewers as a lead.
+- For a pull request from a fork none of this runs.
+
+**Limits.** An optional `tryout.json` in the criteria folder, read from the base branch:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `version` | none, must be `1` | The format version. |
+| `enabled` | `true` | `false` turns it off. |
+| `maxSteps` | `80` | Browser steps, 5 to 200. The second look, at the points from the code, gets 60% more on top. |
+| `maxMinutes` | `16` | Minutes, 2 to 20. The second look gets 60% more on top. |
+| `before`, `about` | none | Sample data for the app and what it is, see above. |
+| `apps` | none | More ways to start the app, see above. |
+| `maxCostUsd` | `5` | The most both looks may cost together, never more than half of `PR_REVIEW_COST_LIMIT_USD`. |
+
+The first look may use 70% of `maxCostUsd`, the second one 30%. The defaults leave room for a proper look at a change of ordinary size: measured on a change to five lists, the first look took 48 to 72 steps, 3 to 5 minutes and $1.40 to $2.70, the second 36 steps, 3 minutes and $1. When a limit cuts a look short, the comment says what was not reached. The cost is part of the review's cost: the reviewers get what is left of `PR_REVIEW_COST_LIMIT_USD`, and the sum counts for
+the monthly limit. A cost that cannot be read counts as the most it may cost.
+
+How the app is built, started and made ready comes from `browser-checks.json`. In the box the app gets `PORT`, `HOME`, `TMPDIR`, `PATH`, `LANG` and
+`CI`, Node.js 24 and the system programs of the runner, and it must start without the internet.
 
 ### Copied gates
 
@@ -1140,7 +1524,7 @@ Run every review with the **Confined** guardrail set: `--guardrails confined` on
 
 ### CI scripts
 
-The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text), `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and `post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Browser checks job runs the scripts in `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in [Reviewing in CI](#reviewing-in-ci-github-actions); the job is described in [Browser checks (CI)](#browser-checks-ci). The conflict fix is run by `fix-decide.mjs`, `fix-resolve.mjs`, `fix-bundle.mjs`, `fix-answer.mjs` and `conflict.mjs`, which share the modules in `ci/conflict/`. `labels.mjs` sets the optional state labels, as described in [State labels](#state-labels).
+The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-task.mjs` (builds the task text), `outcome.mjs` (reads the run's outcome), `export-verdict.mjs` (exports the verdict for the Post job) and `post-check.mjs` (posts the review, puts the closing sentence and the screenshots link in place, and sets the `PR review` check). Replies in review threads are answered by `reply-decide.mjs`, `reply-answer.mjs` and `reply-post.mjs`, which share the GitHub calls in `threads.mjs`. The Browser checks job runs the scripts in `ci/evidence/` (`run-evidence.mjs` with its config, checks, result format and Chrome driver). Setup is in [Reviewing in CI](#reviewing-in-ci-github-actions); the job is described in [Browser checks (CI)](#browser-checks-ci). The conflict fix is run by `fix-decide.mjs`, `fix-resolve.mjs`, `fix-bundle.mjs`, `fix-answer.mjs` and `conflict.mjs`, which share the modules in `ci/conflict/`. `labels.mjs` sets the optional state labels, as described in [State labels](#state-labels). `notify.mjs` works out [who acts next](#who-acts-next). `commands.mjs` reads the [commands in a comment](#commands-in-a-comment), `review-command.mjs` answers `worca review` and `approve-command.mjs` answers `worca approve`.
 
 The gate hands the browser results to the core, design and challenge reviewers through the hold step, as data. A failed check is a lead to find in the changed code, and a pass proves only what that check covers. The comment has one line on what was checked or failed, or that the change was not tested in a browser.
 

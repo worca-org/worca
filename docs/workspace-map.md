@@ -25,8 +25,8 @@ extracts facts and does all the matching; agents fill the gaps code leaves and c
 | synth | agent `workspaceSynthesizer` | Writes the overview, missing roles and change-coordination notes. |
 | render | script | Renders the description. |
 
-- At most 8 investigators run at a time: worca runs each scan agent with background tasks off and
-  its parallel tool calls capped at 8, so its investigators run in the foreground, in waves of up to 8.
+- At most 12 investigators run at a time: worca runs each scan agent with background tasks off and
+  its parallel tool calls capped at 12, so its investigators run in the foreground, in waves of up to 12.
 - A reported fact whose text is not on or near the cited line is moved to where the text is in
   that file, or dropped; a path never leaves the member's checkout.
 - A GraphQL schema file that the member's own operations query is a client's copy of its

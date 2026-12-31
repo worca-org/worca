@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "author": true,
+  "maintainers": ["crackbrain-ed", "SinishaDjukic", "Bulibas", "denislavprinov"],
+  "maintainersFor": ["approval", "held", "bot-author"]
+}

@@ -8,6 +8,7 @@ import { parseHeld } from './budget.mjs';
 import { parseThreadsFile } from './reply-decide.mjs';
 import { pointOf } from '../reply/thread.mjs';
 import { cleanText } from '../reply/template.mjs';
+import { WITHDRAWN_MARK } from './recheck-post.mjs';
 
 const CLASSIFIER = { fixed: 'RESOLVED', withdrawn: 'OUTDATED' };
 export const NO_ANSWER = 'This could not be answered this time. A new reply in this thread asks again.';
@@ -90,7 +91,7 @@ export async function main(argv, { fetch = globalThis.fetch, now = Date.now, env
       if (!thread || !isOwn(root, login) || !pointOf(root.body) || thread.isResolved) { say(`PR review: thread ${threadId} is no longer ours or open`); continue; }
       const answerMarker = `<!-- pr-review:answer ${answeredId} -->`;
       if (!thread.comments.slice(1).some((c) => isOwn(c, login) && c.body.includes(answerMarker))) {
-        const body = `${AUTOMATION_MARKER}\n${answerMarker}\n${a ? cleanText(a.reply).trim() : NO_ANSWER}`;
+        const body = `${AUTOMATION_MARKER}\n${answerMarker}\n${a?.disposition === 'withdrawn' ? `${WITHDRAWN_MARK(pointOf(root.body))}\n` : ''}${a ? cleanText(a.reply).trim() : NO_ANSWER}`;
         if (!(await attempt(`posting the reply in thread ${threadId}`, () => client.reply({ repo, number, rootId: root.id, body })))) continue;
       }
       const classifier = a && CLASSIFIER[a.disposition];

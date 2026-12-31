@@ -17,7 +17,7 @@ import {
   RunHarness, isPause, pauseErr, firstLine, jsonClone,
   clipMiddle, sumStepActive, normalizeClarifyAnswer, findDisabledPluginFor, answersFrom, answerSourceOf,
 } from './run-harness.mjs';
-import { resolveGraph, loadAgentFile, GRAPH_DEFAULT_WORKFLOW, writeGraphWorkflow, readWorkflow, readRunnableWorkflow, isReservedWorkflowId } from './workflows.mjs';
+import { resolveGraph, loadAgentFile, GRAPH_DEFAULT_WORKFLOW, writeGraphWorkflow, readWorkflow, readRunnableWorkflow, isReservedWorkflowId, stepMeta } from './workflows.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, capabilitiesOf } from './graph/builtin-workflows.mjs';
@@ -178,7 +178,7 @@ export class GraphOrchestrator extends RunHarness {
     const signedOut = !this._roleUnset && engineNow === 'claude' && resolved.claudeAuth === 'signed-out' && agentNodes.some((nc) => !nc.model && nc.modelSource === null);
     const noModel = noModelLines(engineNow, this.resolved.nodeCtx, {
       claudeAuth: signedOut ? 'signed-out' : 'unknown', labelOf: ((labels) => (id) => labels?.[id] || id)(await this._modelLabels()),
-      roleOf: (nc) => roleOf(`steps.${nc.authoredKey || nc.key}`, { name: nc.meta?.displayName || '' }),
+      roleOf: (nc) => roleOf(`steps.${nc.authoredKey || nc.key}`, { name: nc.meta?.displayName || '', modelRole: nc.meta?.modelRole }),
     });
     const noModelWarns = signedOut || !['claude', 'codex'].includes(engineNow);
     for (const line of noModel) {
@@ -2330,7 +2330,7 @@ export function resolvedFromManifest(manifest, registry, scripts = {}) {
       nodeCtx[mn.id] = { nodeId: mn.id, kind: mn.kind, key: null, config: { ...(mn.config || {}) } };
       continue;
     }
-    const meta = reg[mn.key] || {};
+    const meta = stepMeta(reg, mn.key) || {};
     keyCounts.set(mn.key, (keyCounts.get(mn.key) || 0) + 1);
     nodeCtx[mn.id] = {
       nodeId: mn.id, kind: 'agent', key: mn.key, authoredKey: mn.key, meta,

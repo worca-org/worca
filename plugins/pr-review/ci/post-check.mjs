@@ -1,4 +1,4 @@
-// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--note <text>] [--next <text>] [--outputs <file>] [--key <text>] [--login <name>].
+// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--note <text>] [--next <text>] [--who <file>] [--outputs <file>] [--key <text>] [--login <name>].
 // Usage: --neutral true --head <sha> --repo <owner/name> --title <text> --summary <text> [--login <name>].
 // Exit: 0 once the check is published or an earlier failed check is kept, 1 when the check-run call fails or the earlier check cannot be read, 2 on a bad argument, 3 when the check is published and the job is worth a re-run.
 import { readFileSync, statSync, mkdtempSync, writeFileSync, appendFileSync } from 'node:fs';
@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parseOutcomeText, checkFor, cleanReason } from './outcome.mjs';
-import { PUSH } from '../assemble/voice.mjs';
+import { COMMAND_TEXT } from './conflict/texts.mjs';
+import { FIX_MARK, PUSH } from '../assemble/voice.mjs';
 import { parseHeld, budgetCheck } from './budget.mjs';
 
 const MAX_OUTCOME_BYTES = 1024;
@@ -38,13 +39,14 @@ function readVerdictField(dir) {
   } catch { return undefined; }
 }
 
-function readState(dir) {
+export function readState(dir) {
   try {
     const file = join(dir, 'checked.json');
     if (statSync(file).size > MAX_VERDICT_BYTES) return undefined;
-    const s = JSON.parse(readFileSync(file, 'utf8'))?.state;
-    return typeof s === 'string' ? s : undefined;
-  } catch { return undefined; }
+    const v = JSON.parse(readFileSync(file, 'utf8'));
+    const state = typeof v?.state === 'string' ? v.state : v?.notFullyChecked === true ? 'unchecked' : undefined;
+    return { state, small: Number.isInteger(v?.small) && v.small > 0 ? v.small : 0 };
+  } catch { return {}; }
 }
 
 const MAX_NOTE = 1000;
@@ -52,7 +54,9 @@ const MAX_SUMMARY = 20000;
 const DISMISS_LINE = 'To merge before a new review, a maintainer dismisses this review: ⋯ on the review › Dismiss review.';
 
 const CLOSING_MARK = '<!-- worca:closing -->';
+const PICTURE_RE = /<!-- worca:picture:([1-9]\d?) -->/g;
 const SCREENSHOTS_RE = /(\n\n| )?<!-- worca:screenshots -->/;
+const FIX_TEXT = ` Someone with write access can also comment \`${COMMAND_TEXT}\`, and I'll try to fix it.`;
 const MAX_NEXT = 300;
 const SERVER_RE = /^https:\/\/[A-Za-z0-9.-]+(:\d+)?$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -63,8 +67,13 @@ export function runUrlOf(env) {
     ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null;
 }
 
-export function placeText(summary, { tail = '', next = '', runUrl = null } = {}) {
-  const lines = String(summary).replace(SCREENSHOTS_RE, (_, gap = '') => (runUrl ? `${gap}[Download the screenshots](${runUrl}) (at the bottom of the page, under Artifacts)` : '')).split('\n');
+export function picturesUrlOf(env) {
+  const run = runUrlOf(env);
+  return run && RUN_RE.test(env.PR_REVIEW_PICTURES ?? '') ? `${run}/artifacts/${env.PR_REVIEW_PICTURES}` : null;
+}
+
+export function placeText(summary, { tail = '', next = '', runUrl = null, picturesUrl = null, fixes = false } = {}) {
+  const lines = String(summary).replace(FIX_MARK, fixes ? FIX_TEXT : '').replace(PICTURE_RE, (_, n) => (picturesUrl ? ` [Screenshot](${picturesUrl}#p${n})` : '')).replace(SCREENSHOTS_RE, (_, gap = '') => (picturesUrl ? `${gap}[See the screenshots](${picturesUrl})` : runUrl ? `${gap}[Download the screenshots](${runUrl}) (at the bottom of the page, under Artifacts)` : '')).split('\n');
   const at = lines.findIndex((l) => l === CLOSING_MARK || l.endsWith(` ${CLOSING_MARK}`));
   if (at < 0) return lines.join('\n');
   const rest = lines[at].replace(CLOSING_MARK, '').trim();
@@ -76,26 +85,67 @@ export function placeText(summary, { tail = '', next = '', runUrl = null } = {})
   return lines.join('\n');
 }
 
-function postedCopyOf(dir, { commentOnly, note, next, runUrl }) {
+const CONFLICT_RE = /Please (merge `[^`\n]{1,90}` into your branch, fix the conflict and push\.)/;
+const LEFT = { approval: ['⏳', 'but needs an approval'], work: ['⚠️', 'but not ready to merge'], unknown: ['⚠️', 'but the approval could not be checked'] };
+const SMALL_LEFT = { approval: 'and needs an approval', work: 'and not ready to merge', unknown: 'and the approval could not be checked' };
+const SMALL_TITLE = /^(#+ ⚠️ [^\n]*\d small problems? to fix(?: \([^)\n]*\))?)$/m;
+const SIGNATURE_RE = /\n\nYours,<br>[^\n]*(?:\n\n[^\n]*)?\s*$/;
+const ROOM = 2500;
+
+function readWho(file) {
+  try {
+    const w = JSON.parse(readFileSync(file, 'utf8'));
+    return typeof w?.sentence === 'string' && (w.asked === null || Array.isArray(w.asked)) ? w : null;
+  } catch { return null; }
+}
+
+export function withWho(summary, who, max = MAX_SUMMARY) {
+  let text = summary.replace(/<!-- worca:(asked|approved)/g, '<\u200b!-- worca:$1');
+  if (!who) return text;
+  if (LEFT[who.left]) {
+    text = text.replace(/^(#+ )✅ ([^\n]*)/, (_, hash, title) => `${hash}${LEFT[who.left][0]} ${title.replace(/, nothing blocks the merge$/, '')}, ${LEFT[who.left][1]}`)
+      .replace(SMALL_TITLE, (title) => `${title}, ${SMALL_LEFT[who.left]}`)
+      .replace(/^Nothing blocks the merge/m, 'The code review found nothing that blocks the merge');
+  }
+  if (who.left === 'work') text = text.replace(/^Nothing is left to change before merge\./m, 'The code review found nothing left to change.');
+  if (who.lead && CONFLICT_RE.test(text)) text = text.replace(CONFLICT_RE, (_, rest) => `${who.lead}please ${rest}`);
+  else if (who.sentence) {
+    const lines = text.split('\n');
+    const at = lines.findIndex((l) => l === CLOSING_MARK || l.endsWith(` ${CLOSING_MARK}`));
+    const heading = lines.slice(0, 5).findIndex((l) => /^#+ /.test(l));
+    if (text.length + lines.length + ROOM > max) lines.splice(heading + 1, 0, '', who.sentence, '');
+    else if (at >= 0) lines.splice(at, 0, who.sentence, '');
+    const signature = at < 0 ? SIGNATURE_RE.exec(text) : null;
+    text = at >= 0 || lines.includes(who.sentence) ? lines.join('\n')
+      : signature ? `${text.slice(0, signature.index)}\n\n${who.sentence}${signature[0]}` : `${text}\n\n${who.sentence}`;
+  }
+  return who.asked ? `<!-- worca:asked ${who.asked.join(' ') || 'none'} -->\n${text}` : text;
+}
+
+function postedCopyOf(dir, { commentOnly, note, next, runUrl, picturesUrl, fixes, who }) {
   try {
     const file = join(dir, 'verdict.json');
     if (statSync(file).size > MAX_VERDICT_BYTES) return null;
     const obj = JSON.parse(readFileSync(file, 'utf8'));
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
     const own = obj.ownText === true;
-    if (!own && !commentOnly && note === undefined) return null;
+    if (!own && !commentOnly && note === undefined && !who) return null;
     const out = { ...obj };
     if (commentOnly) out.verdict = 'comment';
     const tail = note === undefined ? '' : [note && obj.verdict === 'request_changes' && !commentOnly ? DISMISS_LINE : '', note].filter(Boolean).join('\n');
     if (own) {
-      const summary = String(obj.summary ?? '');
-      const placed = placeText(summary, { tail, next, runUrl }).slice(0, MAX_SUMMARY);
+      const summary = withWho(String(obj.summary ?? ''), who);
+      const placed = placeText(summary, { tail, next, runUrl, picturesUrl, fixes }).slice(0, MAX_SUMMARY);
       out.summary = tail && !summary.includes(CLOSING_MARK)
         ? `${placed.slice(0, Math.max(0, MAX_SUMMARY - tail.length - 2))}\n\n${tail}` : placed;
     } else if (tail) {
       const head = String(obj.summary ?? '').slice(0, Math.max(0, MAX_SUMMARY - tail.length - 2));
       out.summary = `${head}\n\n${tail}`;
-    } else if (note === undefined && obj.verdict === 'comment') return null;
+    } else if (note === undefined && !who && obj.verdict === 'comment') return null;
+    if (!own) {
+      const n = Array.isArray(obj.issues) ? obj.issues.length : 0;
+      out.summary = withWho(String(out.summary ?? '').trim() || (n ? `${n} finding${n === 1 ? '' : 's'}.` : 'No findings.'), who).slice(0, MAX_SUMMARY);
+    }
     const path = join(mkdtempSync(join(tmpdir(), 'pr-review-post-')), 'verdict.json');
     writeFileSync(path, JSON.stringify(out));
     return path;
@@ -147,6 +197,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   const note = arg(argv, '--note');
   const next = arg(argv, '--next');
   const outputsFile = arg(argv, '--outputs');
+  const who = arg(argv, '--who') ? readWho(arg(argv, '--who')) : null;
   if (note !== undefined && (note.length > MAX_NOTE || /\0/.test(note))) {
     process.stderr.write(`post-check: --note is longer than ${MAX_NOTE} characters\n`);
     return 2;
@@ -174,7 +225,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   if (!fork) {
     outcome = readOutcome(result);
     if (outcome?.outcome === 'verdict') {
-      const posted = postedCopyOf(result, { commentOnly, note, next: next ?? '', runUrl: runUrlOf(process.env) }) || join(result, 'verdict.json');
+      const posted = postedCopyOf(result, { commentOnly, note, next: next ?? '', runUrl: runUrlOf(process.env), picturesUrl: picturesUrlOf(process.env), fixes: process.env.PR_REVIEW_FIX_CONFLICTS === 'true', who }) || join(result, 'verdict.json');
       const key = arg(argv, '--key');
       const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json',
         ...(key ? ['--key', key] : []), ...(login ? ['--as', login] : [])], { encoding: 'utf8' });
@@ -192,18 +243,21 @@ export async function main(argv, { spawn = spawnSync } = {}) {
           process.stderr.write(`::error::PR review: the step outputs file could not be written (${cleanReason(e.message)}), so the next steps do not know the review was posted\n`);
         }
       }
+      if (outputsFile && json.skipped === 'superseded') {
+        try { appendFileSync(outputsFile, 'superseded=true\n'); } catch {}
+      }
       post = { exit, json, reason, mismatch: exit === 2 && /Unknown option '--/.test(err) };
       verdictField = readVerdictField(dirname(posted));
     }
   }
 
-  const check = checkFor({ fork, outcome, post, verdictField, state: readState(result) });
+  const check = checkFor({ fork, outcome, post, verdictField, ...readState(result) });
   const code = publish(spawn, repo, head, check, { login });
   return code === 0 && (check.retry || outputsFailed) ? 3 : code;
 }
 
 function publish(spawn, repo, head, check, { login } = {}) {
-  if (check.conclusion === 'neutral') {
+  if (check.conclusion === 'neutral' && !check.review) {
     const read = spawn('gh', ['api', `repos/${repo}/commits/${head}/check-runs?check_name=PR%20review&filter=all&per_page=100`], { encoding: 'utf8' });
     const earlier = read.status === 0 ? earlierDecision(read.stdout, posterSlugs(login)) : { ok: false, error: `the check-runs read failed (exit ${read.status ?? 'none'})` };
     if (!earlier.ok) {

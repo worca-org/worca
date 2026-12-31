@@ -147,7 +147,7 @@ forced fan-out), so the same row also runs on a project.
 switch, so the run body carries `humanInLoop` (absent ⇒ true), and `--yes`/`auto` still
 forces it off. There is no decomposer on a workspace in this version; the classifier is
 told not to apply the large-task modifier, because the workspace implementer already runs
-one sub-agent per plan task (cap 8).
+one sub-agent per plan task (cap 12).
 
 **Designing a workflow for a workspace from Chat.** `propose_workflow` takes
 `workspaceId` or `projectKey` (at most one; neither ⇒ the chat's scope, refused in a No-project chat; one outside the chat's scope is refused). The chat's repo

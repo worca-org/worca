@@ -391,9 +391,14 @@ them: you only set a model elsewhere to override a role.
 
 | Role | Setting key | What it covers |
 |---|---|---|
-| Deep thinking | `deep` | Plans and reviews: the Plan, Plan review, Refine plan, Review implementation, Deck review and Bug Root Cause steps, a [Hindsight](memory.md#hindsight) scan, Away mode's decider (`nightMode.deciderModel`), the Design page's lead (`designLead`) and the Workflow-test judge (an example with no checking model of its own) |
-| Everyday tasks | `everyday` | Every other step, Chat (`askModels`; an empty one starts on Everyday's Worca default), Pinpoint (Chat's model, at its own effort), Agent generation (`agentGenModel`), the Requirements interview (`requirementsInterview`), Claude's Auto classifier (`autoWorkflowModel`), the Workspace scan (`workspaceScan`, the scan agent; it surveys every member and writes the cross-project synthesis) and Design builders (`designBuilder`) |
-| Quick jobs | `quick` | Chat's next-message suggestions, Titles (`titleModel`), PR comment triage, PR description (`prDescriptionModel`), Run overview, Run naming (`namingModel`), Automation triage, Command summaries (`commandSummaryModel`) and every other `utilityModels.<engine>.*` job, Codex's Auto classifier included (not `secondOpinion`, which has no role) |
+| Deep thinking | `deep` | Plans and reviews: the Plan, Plan review, Refine plan, Review implementation, Deck review and Bug Root Cause steps, steps whose agent names this role, a [Hindsight](memory.md#hindsight) scan, Away mode's decider (`nightMode.deciderModel`), the Design page's lead (`designLead`) and the Workflow-test judge (an example with no checking model of its own) |
+| Everyday tasks | `everyday` | Every other step whose agent names no other role, Chat (`askModels`; an empty one starts on Everyday's Worca default), Pinpoint (Chat's model, at its own effort), Agent generation (`agentGenModel`), the Requirements interview (`requirementsInterview`), Claude's Auto classifier (`autoWorkflowModel`), the Workspace scan (`workspaceScan`, the scan agent; it surveys every member and writes the cross-project synthesis) and Design builders (`designBuilder`) |
+| Quick jobs | `quick` | Steps whose agent names this role, Chat's next-message suggestions, Titles (`titleModel`), PR comment triage, PR description (`prDescriptionModel`), Run overview, Run naming (`namingModel`), Automation triage, Command summaries (`commandSummaryModel`) and every other `utilityModels.<engine>.*` job, Codex's Auto classifier included (not `secondOpinion`, which has no role) |
+
+An agent can name the role its steps follow with `"modelRole": "deep"`, `"everyday"` or `"quick"` in its sidecar
+(`<key>.meta.json`). It is only the default: every model you pick yourself still wins, in the order below. The workflow
+editor shows it as the step's model, "inherit (Deep thinking)". Without the field the table above applies; another value
+is reported when the agent is loaded and by `worca plugin validate`, and counts as not set.
 
 Each role tile on Models › Jobs lists these jobs as its **Covers:** line, from the same table the jobs resolve with
 (`src/shared/model-jobs.mjs`). An empty role runs Worca's default for it on Claude Code and Codex; when that cannot run
@@ -1202,8 +1207,9 @@ taken from Anthropic's per-model prompting guides, to be measured.
 - **Steps.** Judgement steps (Plan, Plan Review, Refine Plan, Review Implementation, the deck reviews, Architect,
   Hindsight, and a planning run's Plan) are `deep`. Producers (Implementation, Test writer, Clarify, a planning run's Split and Sweep,
   Deck Builder, the Workspace scan, …) are `standard`. Mechanical steps (Decompose, Manual Tests Checklist, Deck Export) are `light`. A
-  plugin or user agent is matched by its display name (Bug Root Cause is `deep`; Bug Report Analysis and Bug Triage
-  Report are `light`); any other step is `standard`.
+  plugin or user agent that names a `modelRole` follows it: `deep` is `deep`, `everyday` is `standard`, `quick` is
+  `light` (the PR review agents are `deep`). Without one it is matched by its display name (Bug Root Cause is `deep`;
+  Bug Report Analysis and Bug Triage Report are `light`); any other step is `standard`.
 - **Families.**
 
   | family | light | standard | deep |

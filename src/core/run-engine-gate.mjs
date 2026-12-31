@@ -54,8 +54,14 @@ function hasPermissionRules(rules) {
   return !!rules && Object.values(rules).some((a) => Array.isArray(a) && a.length);
 }
 
+function keepOutputsOnlyRunCheckoutFree(host, nodes) {
+  const agents = nodes.filter((nc) => nc && (!nc.kind || nc.kind === 'agent'));
+  if (host.guardrails?.confineReads === true && agents.length && agents.every(writesOutputsNode)) host.noCheckoutSettings = true;
+}
+
 export function decidedNodesGate(host) {
   const nodes = host._checkNodes();
+  keepOutputsOnlyRunCheckoutFree(host, nodes);
   const plan = host._harnessPlan(nodes);
   refuseUnconfinable(host, nodes, plan);
   const shellWhy = writesOutputsToolRefusal(nodes);
@@ -68,6 +74,7 @@ export function decidedNodesGate(host) {
 
 export function engineGate(host, nodes = host._checkNodes()) {
   const dflt = host.claude.engine || 'claude';
+  keepOutputsOnlyRunCheckoutFree(host, nodes);
   const plan = host._harnessPlan(nodes);
   refuseUnconfinable(host, nodes, plan);
   const shellWhy = writesOutputsToolRefusal(nodes);

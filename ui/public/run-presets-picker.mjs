@@ -47,6 +47,7 @@ export function presetHiddenItems(setup) {
     const label = presetEngineName(setup.engine);
     items.push(label === UNKNOWN_ENGINE_LABEL ? label : `${label} engine`);
   }
+  if (setup?.noCheckoutSettings) items.push('Checkout settings not loaded');
   if (setup?.mock) items.push('Mock mode');
   return items;
 }

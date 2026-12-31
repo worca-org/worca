@@ -179,7 +179,7 @@ export function buildJobs(data, draft, view) {
   const stepJobs = (Array.isArray(d.steps) ? d.steps : []).filter((s) => s && str(s.key)).map((s) => {
     const id = `models.${engine}.steps.${s.key}`;
     const name = str(s.label) || s.key;
-    return { id, name, role: roleOfSettingId(id, { name }), allowEffortOnly: true };
+    return { id, name, role: roleOfSettingId(id, { name, modelRole: s.modelRole }), allowEffortOnly: true };
   });
   const sections = [section({ key: 'steps', title: 'Steps', jobs: stepJobs, overrideLabel: 'Override a step', showingAll: !!showAll.steps })];
 

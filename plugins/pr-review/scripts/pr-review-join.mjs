@@ -14,7 +14,8 @@ export default async function ({ inputs, outputs, params }) {
   if (inputs.evidence?.path) copyFileSync(inputs.evidence.path, outputs.evidence.path);
   else writeFileSync(outputs.evidence.path, NO_EVIDENCE, 'utf8');
   const name = lens[0].toUpperCase() + lens.slice(1);
-  const entry = scan.recheck?.join?.lenses?.[lens];
+  const need = scan.reviewers?.[lens];
+  const entry = scan.recheck?.join?.lenses?.[lens] ?? (need && { joins: need.needed !== false, why: need.why });
   const why = typeof entry?.why === 'string' && entry.why ? entry.why : 'no decision was made';
   if (entry?.joins !== false) {
     writeFileSync(outputs.notNeeded.path, `# ${name} review\n\nJoined: ${why}\n`, 'utf8');

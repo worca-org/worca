@@ -1,5 +1,5 @@
-import { areaName, cleanText } from './merge.mjs';
-import { pointLine } from './voice.mjs';
+import { cleanText } from './merge.mjs';
+import { smallCount } from './voice.mjs';
 
 export const TEMPLATE_PLACEHOLDERS = ['status', 'title', 'score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head', 'evidence', 'opening', 'signature', 'commit', 'notChecked'];
 export const RECHECK_PLACEHOLDERS = [...TEMPLATE_PLACEHOLDERS, 'heading', 'points'];
@@ -35,11 +35,11 @@ export function pointsRoom(text, values) {
 }
 
 export function countPhrase(c) {
-  const ideas = c.minor + c.suggestion;
   return [
     c.critical ? `${c.critical} to pause on` : '',
     c.major ? `${c.major} before we merge` : '',
-    ideas ? `${ideas} idea${ideas === 1 ? '' : 's'}` : '',
+    c.minor ? smallCount(c.minor, 0) : '',
+    c.suggestion ? smallCount(0, c.suggestion) : '',
   ].filter(Boolean).join(', ');
 }
 
@@ -47,21 +47,3 @@ export const orderedLenses = (lenses) => {
   const own = Object.keys(lenses).filter((l) => !ORDER.includes(l)).sort();
   return [...ORDER.filter((l) => lenses[l]), ...own].filter((l) => lenses[l].applies);
 };
-
-const MAX_POINT_LINES = 20;
-
-export function renderAreas(lenses, points = [], { wording = 'simple' } = {}) {
-  const keys = orderedLenses(lenses);
-  const rank = (p) => ['critical', 'major', 'minor', 'suggestion'].indexOf(p.severity);
-  const under = (l) => points.filter((p) => String(p.lens ?? 'core').split('+')[0].trim().toLowerCase() === l).sort((a, b) => rank(a) - rank(b));
-  let room = MAX_POINT_LINES;
-  const rows = keys.flatMap((l) => {
-    const mine = under(l);
-    const mark = mine.some((p) => rank(p) <= 1) ? 'fix' : mine.length ? '!' : 'ok';
-    const shown = mine.slice(0, room);
-    room -= shown.length;
-    return [`- **[${mark}] ${areaName(l)}**`, ...shown.map((p) => `  - ${pointLine(p, { wording })}`)];
-  });
-  const hidden = keys.reduce((n, l) => n + under(l).length, 0) - (MAX_POINT_LINES - room);
-  return [...rows, ...(hidden > 0 ? [`- and ${hidden} more on the lines`] : [])].join('\n');
-}

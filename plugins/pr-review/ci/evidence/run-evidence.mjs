@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, copyFileSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -9,7 +9,7 @@ import { toolsProblem } from './host.mjs';
 import { findChrome as realFindChrome, launchChrome as realLaunchChrome, connect as realConnect } from './cdp.mjs';
 import { checkNonFunctional, checkPerformance, checkRoute } from './checks.mjs';
 import { loadEvidenceConfig, MAP_ENTRY_MS, MAP_MAX_RUN, MAP_SCRIPT_CHECKS } from './config.mjs';
-import { settleRepeat, stripOwnLabels } from './repeat.mjs';
+import { isOpenWarning, settleRepeat, settleWarnings, stripOwnLabels } from './repeat.mjs';
 import { MAX_CHECKS, MAX_SCREENSHOTS, parseEvidenceText, statusOfChecks, checkError, EVIDENCE_VERSION, EVIDENCE_MAX_BYTES } from './format.mjs';
 import { DEFAULT_CRITERIA_DIR } from '../labels-config.mjs';
 import { liveCheckOf } from '../../gate/scan-checkout.mjs';
@@ -17,8 +17,12 @@ import { liveCheckOf } from '../../gate/scan-checkout.mjs';
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
 const HEAD = /^[0-9a-f]{40}$/;
 const LOG_KEEP = 200 * 1024;
+const PREPARE_MS = 60000;
+const WARNINGS_LEAVE_MS = 5000;
+const HAND_OVER_BY_MS = 38 * 60000;
 const FLAGS = ['checkout', 'base-ref', 'head', 'out'];
 const USER_FLAGS = ['app-user', 'checks-user'];
+const OPTIONAL_FLAGS = ['bundle'];
 const USER_NAME = /^[a-z_][a-z0-9_-]{0,31}$/;
 const FORBIDDEN_GROUPS = ['sudo', 'admin', 'wheel', 'docker'];
 
@@ -30,7 +34,7 @@ function parseArgs(argv) {
   const a = {};
   for (let i = 0; i < argv.length; i += 2) {
     const k = String(argv[i] ?? '').replace(/^--/, '');
-    if (!(FLAGS.includes(k) || USER_FLAGS.includes(k)) || argv[i + 1] === undefined) return { problem: `unknown or incomplete argument "${String(argv[i]).slice(0, 40)}"` };
+    if (!(FLAGS.includes(k) || USER_FLAGS.includes(k) || OPTIONAL_FLAGS.includes(k)) || argv[i + 1] === undefined) return { problem: `unknown or incomplete argument "${String(argv[i]).slice(0, 40)}"` };
     a[k] = argv[i + 1];
   }
   for (const k of FLAGS) if (!a[k]) return { problem: `--${k} is required` };
@@ -200,17 +204,17 @@ export async function main(argv, deps = {}) {
     console.error(`pr-review browser checks: ${parsed.problem}`);
     return 2;
   }
-  const { 'base-ref': baseRef, head, out, 'app-user': appUser, 'checks-user': checksUser } = parsed.args;
+  const { 'base-ref': baseRef, head, out, bundle, 'app-user': appUser, 'checks-user': checksUser } = parsed.args;
   const checkout = resolve(parsed.args.checkout);
   const users = Boolean(appUser);
   const criteriaDir = DEFAULT_CRITERIA_DIR;
+  const startedAt = Date.now();
   mkdirSync(out, { recursive: true });
   const tmp = mkdtempSync(join(tmpdir(), 'pr-review-evidence-'));
   const home = join(out, '..', 'evidence-home');
   mkdirSync(home, { recursive: true });
 
   const groups = [];
-  let baseDir = null;
   const shots = [];
   let checks = [];
   let verdict = { status: null, reason: null };
@@ -312,6 +316,25 @@ export async function main(argv, deps = {}) {
     timer = setTimeout(() => { stopGroup(child); finish({ code: 1, timedOut: true }); }, timeoutMs);
   });
 
+  // Why: the build is made here, where no key is, and only run later. The project's files are read as the user that owns them.
+  const packBuild = async (side, dir, role) => {
+    if (!bundle) return;
+    const part = join(bundle, `${side}.part`);
+    try {
+      mkdirSync(bundle, { recursive: true });
+      const fd = openSync(part, 'w');
+      const args = ['-C', dir, '--exclude=./.git', '-cf', '-', '.'];
+      const child = users ? d.spawn('sudo', ['-n', '-u', userOf(role), 'tar', ...args], { stdio: ['ignore', fd, 'ignore'] }) : d.spawn('tar', args, { stdio: ['ignore', fd, 'ignore'] });
+      const code = await new Promise((r) => { child.on('exit', r); child.on('error', () => r(1)); });
+      closeSync(fd);
+      if (code !== 0) throw new Error('tar failed');
+      renameSync(part, join(bundle, `${side}.tar`));
+    } catch {
+      rmSync(part, { force: true });
+      console.log(`pr-review browser checks: the ${side} build could not be packed`);
+    }
+  };
+
   function stopGroup(child) {
     try { d.kill(-child.pid, 'SIGKILL', child.user); } catch {}
   }
@@ -339,6 +362,13 @@ export async function main(argv, deps = {}) {
       await sleep(Math.min(500, Math.max(0, until - Date.now())));
     }
     return { reason: exited ? 'start-failed' : 'not-ready' };
+  }
+
+  function baseScript(dir, script) {
+    try {
+      const real = realpathSync(join(dir, script));
+      return statSync(real).isFile() && real.startsWith(realpathSync(dir) + sep) ? real : null;
+    } catch { return null; }
   }
 
   function makeCopy(dir, rev) {
@@ -382,30 +412,31 @@ export async function main(argv, deps = {}) {
     const config = loaded.config;
 
     let baseTree = null;
-    let baseRecord = null;
+    const copies = [];
     const entriesById = new Map((config.checks ?? []).map((e) => [e.id, e]));
     const matched = (live.checks ?? []).map((id) => entriesById.get(id)).filter(Boolean);
+    const copyOfBase = (name, rev) => {
+      const dir = userRoot ? join(userRoot, 'checks', name) : join(tmp, name);
+      makeCopy(dir, rev);
+      const copy = { dir, record: null };
+      copies.push(copy);
+      try { copy.record = recordTree(dir, d.exec(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], dir)); } catch {}
+      return dir;
+    };
     const ensureBaseTree = () => {
       baseTree ??= (async () => {
         try {
-          const dir = userRoot ? join(userRoot, 'checks', 'base') : join(tmp, 'base');
-          makeCopy(dir, `origin/${baseRef}`);
-          baseDir = dir;
-          try { baseRecord = recordTree(dir, d.exec(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], dir)); } catch { baseRecord = null; }
-          return { dir };
+          return { dir: copyOfBase('base', `origin/${baseRef}`) };
         } catch { return { error: 'the base could not be built' }; }
       })();
       return baseTree;
     };
     const baseChanged = () => {
-      if (!baseDir) return false;
-      if (baseRecord === null) return true;
       try {
-        for (const [rel, hash] of baseRecord) if (hashPath(baseDir, rel) !== hash) return true;
-        return false;
+        return copies.some(({ dir, record }) => record === null || [...record].some(([rel, hash]) => hashPath(dir, rel) !== hash));
       } catch { return true; }
     };
-    const needsBase = matched.some((e) => e.script) || config.routes.length > 0 || matched.some((e) => e.page)
+    const needsBase = Boolean(config.prepare) || matched.some((e) => e.script) || config.routes.length > 0 || matched.some((e) => e.page)
       || (config.performance.enabled && config.performance.compareBase);
     if (users) {
       userRoot = mkdtempSync(join(tmpdir(), 'pr-review-evidence-users-'));
@@ -429,9 +460,21 @@ export async function main(argv, deps = {}) {
       const s = await runCommand(config.setup, projectDir, env({ PORT: '0' }), join(out, 'setup.log'), config.timeouts.setupMs);
       if (s.code !== 0) { await write('error', 'setup-failed'); return 0; }
     }
+    await packBuild('head', projectDir, 'app');
+
+    // Why: a page the script could not get ready is still named by the check that finds it covered.
+    const prepareApp = async (url, logName) => {
+      if (!config.prepare) return;
+      const tree = await ensureBaseTree();
+      const abs = tree.error || baseChanged() ? null : baseScript(tree.dir, config.prepare);
+      if (!abs) { console.log('pr-review browser checks: the prepare script is not on the base branch'); return; }
+      const r = await runCommand(`node "${abs}"`, tree.dir, env({ PORT: '0', PR_REVIEW_BASE_URL: url }, 'checks'), join(out, logName), PREPARE_MS, 'checks');
+      if (r.code !== 0) console.log(`pr-review browser checks: the prepare script ${r.timedOut ? 'ran out of time' : `ended with code ${r.code}`}`);
+    };
 
     const app = await startApp(config, projectDir, 'app.log');
     if (!app.base) { await write('error', app.reason); return 0; }
+    await prepareApp(app.base, 'prepare.log');
 
     if (!chromePath) { await write('error', 'browser-missing'); return 0; }
     chrome = await d.launchChrome({ chrome: chromePath, userDataDir: join(tmp, 'chrome') });
@@ -486,9 +529,20 @@ export async function main(argv, deps = {}) {
 
     let baseAppUrl = null;
     let baseAppTry = null;
-    const ensureBaseApp = () => {
-      baseAppTry ??= (async () => {
-        const tree = await ensureBaseTree();
+    // Why: a branch that is behind its base is compared with the commit it started from, so a later fix on the base is not held against it.
+    const startTree = async () => {
+      const tip = String(d.exec(['rev-parse', '--verify', `origin/${baseRef}^{commit}`], checkout)).trim();
+      const from = String(d.exec(['merge-base', `origin/${baseRef}`, 'HEAD'], checkout)).trim();
+      if (!HEAD.test(from) || from === tip) return ensureBaseTree();
+      const dir = copyOfBase('start', from);
+      if (users) await d.handOver(checksUser, [dir]);
+      return { dir };
+    };
+    let baseBuildTry = null;
+    const ensureBaseBuild = () => {
+      baseBuildTry ??= (async () => {
+        let tree;
+        try { tree = await startTree(); } catch { tree = { error: 'the base could not be built' }; }
         if (tree.error) return tree;
         if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         if (config.setup.trim()) {
@@ -496,8 +550,17 @@ export async function main(argv, deps = {}) {
           if (st.code !== 0) return { error: 'the base could not be built' };
           if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         }
+        return tree;
+      })();
+      return baseBuildTry;
+    };
+    const ensureBaseApp = () => {
+      baseAppTry ??= (async () => {
+        const tree = await ensureBaseBuild();
+        if (tree.error) return tree;
         const started = await startApp(config, tree.dir, 'base-app.log', 'checks');
         if (!started.base) return { error: 'the base could not be built' };
+        await prepareApp(started.base, 'base-prepare.log');
         if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         baseAppUrl = started.base;
         return { base: started.base };
@@ -520,6 +583,17 @@ export async function main(argv, deps = {}) {
     };
 
     const changedBase = (u) => notRun(u, BASE_CHANGED);
+
+    const compareWarnings = async (u, list) => {
+      if (u.compare !== 'warnings' || !list.some(isOpenWarning)) return list;
+      const cap = Math.min(realDeadline - Date.now(), deadline - d.now()) - WARNINGS_LEAVE_MS;
+      if (cap <= 0) return settleWarnings(list, null);
+      const got = await withinTime(async () => {
+        const b = await ensureBaseApp();
+        return b.error ? null : phase(u, 'base', b.base);
+      }, cap);
+      return settleWarnings(list, Array.isArray(got) && !baseChanged() ? got : null);
+    };
 
     const repeatUnit = async (u) => {
       const first = await phase(u, 'first', app.base);
@@ -568,12 +642,12 @@ export async function main(argv, deps = {}) {
       const over = i >= MAP_MAX_RUN ? `over the limit of ${MAP_MAX_RUN} map checks per pull request` : null;
       if (entry.page) {
         return {
-          id: `${entry.id}-route`, kind: 'functional', name: entry.name, route: entry.page.path, managed: true, entry: true, skip: over,
+          id: `${entry.id}-route`, kind: 'functional', name: entry.name, route: entry.page.path, managed: true, compare: 'warnings', entry: true, skip: over,
           run: async (url, { phase: ph, scope }) => {
             const shot = ph === 'first' ? saveShot('', scope) : undefined;
             const route = { path: entry.page.path, name: entry.name, selector: entry.page.selector };
             const head = await checkRoute(scope.session, { baseUrl: url, route, allowStatus: config.allowStatus, shotName: `${entry.id}-route`, saveShot: shot });
-            const nf = await checkNonFunctional(scope.session, { baseUrl: url, route: entry.page.path, widths: [1280, 375], shotEvery: true, saveShot: shot ? (name, buf) => shot(`${entry.id}-${name}`, buf) : undefined });
+            const nf = await checkNonFunctional(scope.session, { baseUrl: url, route: entry.page, widths: [1280, 375], shotEvery: true, saveShot: shot ? (name, buf) => shot(`${entry.id}-${name}`, buf) : undefined });
             return [{ ...head, id: `${entry.id}-route` }, ...nf.map((c) => ({ ...c, id: `${entry.id}-${c.id}`.slice(0, 60), ...(c.screenshot ? { screenshot: `${entry.id}-${c.screenshot}` } : {}) }))];
           },
         };
@@ -593,12 +667,7 @@ export async function main(argv, deps = {}) {
       const u = { id: `${entry.id}-exit`, kind: 'functional', name: entry.name };
       const tree = await ensureBaseTree();
       if (tree.error) return [notRun(u, 'the base branch could not be checked out')];
-      let abs = null;
-      try {
-        const real = realpathSync(join(tree.dir, entry.script));
-        const root = realpathSync(tree.dir);
-        if (statSync(real).isFile() && real.startsWith(root + sep)) abs = real;
-      } catch {}
+      const abs = baseScript(tree.dir, entry.script);
       if (!abs) return [notRun(u, 'the script is not on the base branch')];
       let compareUrl = baseAppUrl;
       let headUrl = url;
@@ -624,10 +693,10 @@ export async function main(argv, deps = {}) {
 
     if (config.nonfunctional.enabled) {
       config.nonfunctional.routes.forEach((p, i) => units.push({
-        id: `nf-${i + 1}`, kind: 'nonfunctional', name: `Quality ${p}`, route: p,
-        run: async () => {
+        id: `nf-${i + 1}`, kind: 'nonfunctional', name: `Quality ${p}`, route: p, managed: true, compare: 'warnings',
+        run: async (url, { phase: ph, scope }) => {
           const prefix = i === 0 ? '' : `r${i + 1}-`;
-          const list = await checkNonFunctional(session, { baseUrl: app.base, route: p, widths: config.nonfunctional.widths, saveShot: saveShot(prefix) });
+          const list = await checkNonFunctional(scope.session, { baseUrl: url, route: { path: p, selector: config.routes.find((r) => r.path === p)?.selector }, widths: config.nonfunctional.widths, saveShot: ph === 'first' ? saveShot(prefix, scope) : undefined });
           return list.map((c) => ({ ...c, id: `${prefix}${c.id}`.slice(0, 60), ...(c.screenshot ? { screenshot: `${prefix}${c.screenshot}` } : {}) }));
         },
       }));
@@ -692,6 +761,7 @@ export async function main(argv, deps = {}) {
       return kept;
     }
 
+    const warned = [];
     for (const u of units) {
       if (u.skip) {
         checks.push(notRun(u, u.skip));
@@ -702,7 +772,10 @@ export async function main(argv, deps = {}) {
         continue;
       }
       let result = null;
-      if (u.managed) result = await repeatUnit(u);
+      if (u.managed) {
+        result = await repeatUnit(u);
+        if (result && u.compare) warned.push([u, checks.length, result.length]);
+      }
       else {
         try {
           result = await withinTime(u.run);
@@ -712,6 +785,17 @@ export async function main(argv, deps = {}) {
       }
       if (result === null) checks.push(notRun(u));
       else checks.push(...result);
+    }
+    // Why: the base is asked last, so a slow one never takes time from the checks of the head.
+    for (const [u, at, n] of warned) checks.splice(at, n, ...await compareWarnings(u, checks.slice(at, at + n)));
+    if (bundle) {
+      const handOver = async () => {
+        const built = await ensureBaseBuild();
+        if (built.error) console.log(`pr-review browser checks: no base build to hand over: ${cleanText(built.error, 200)}`);
+        else await packBuild('base', built.dir, 'checks');
+      };
+      const left = HAND_OVER_BY_MS - (Date.now() - startedAt);
+      await Promise.race([handOver().catch(() => {}), sleep(Math.max(0, left))]);
     }
     verdict = timedOut ? { status: 'error', reason: 'timeout' } : { status: null, reason: null };
     await write(verdict.status, verdict.reason);
@@ -732,5 +816,5 @@ export async function main(argv, deps = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = await main(process.argv.slice(2));
+  process.exit(await main(process.argv.slice(2)));
 }

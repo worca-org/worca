@@ -4,8 +4,9 @@ import { DESIGN_ENGINE_NAMES } from './design-names.mjs';
 const row = (r) => Object.freeze({ ...r, ...(r.roleOn ? { roleOn: Object.freeze({ ...r.roleOn }) } : {}) });
 
 export const MODEL_JOBS = Object.freeze([
-  row({ id: 'steps.judgement', label: 'the Plan, Plan review, Refine plan, Review implementation, Deck review, Bug Root Cause and Hindsight steps', role: 'deep', engines: 'all', kind: 'step' }),
-  row({ id: 'steps.other', label: 'every other step', role: 'everyday', engines: 'all', kind: 'step' }),
+  row({ id: 'steps.judgement', label: 'the Plan, Plan review, Refine plan, Review implementation, Deck review, Bug Root Cause and Hindsight steps, any step whose agent asks for this role', role: 'deep', engines: 'all', kind: 'step' }),
+  row({ id: 'steps.other', label: 'every other step whose agent asks for no other role', role: 'everyday', engines: 'all', kind: 'step' }),
+  row({ id: 'steps.quick', label: 'any step whose agent asks for this role', role: 'quick', engines: 'all', kind: 'step' }),
   row({ id: 'chat', label: 'Chat', role: 'everyday', slot: 'ask', settingsKey: 'askModels', engines: 'ask', kind: 'job' }),
   row({ id: 'pinpoint', label: 'Pinpoint', role: 'everyday', slot: 'ask', borrowed: true, engines: 'claude', effort: 'low', kind: 'job' }),
   row({ id: 'chatSuggestion', label: "Chat's next-message suggestions", role: 'quick', engines: 'ask', effort: 'low', kind: 'job' }),

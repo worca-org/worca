@@ -2,7 +2,7 @@
   "key": "prReviewJoin",
   "metaVersion": 2,
   "displayName": "PR review join",
-  "description": "In a recheck, passes the diff on to one specialist reviewer when the gate says it joins. When it does not, that reviewer never starts and the challenge reads \"Not needed\" for it.",
+  "description": "Passes the diff on to one specialist reviewer when the gate says it joins. When it does not, that reviewer never starts and the challenge reads \"Not needed\" for it.",
   "runtime": "node",
   "file": "pr-review-join.mjs",
   "timeoutMs": 60000,

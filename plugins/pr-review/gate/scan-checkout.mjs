@@ -1,4 +1,5 @@
-import { realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, posix, sep } from 'node:path';
 import { parseUnifiedDiff, parseNameStatus } from './diff.mjs';
 import { loadCriteria, DEFAULTS_DIR } from './criteria.mjs';
@@ -27,7 +28,29 @@ export function scanCheckout({ cwd, base, criteriaDir, exec, readMap = loadEvide
     if (whole.notCovered) scan.notCovered = whole.notCovered;
     else delete scan.notCovered;
   }
-  return { criteria: loaded.criteria, map, command: evidence.config?.functional?.command ?? '', sources: loaded.sources, warnings, scan, paths, sections, renames, ...(only ? { wholeReviewers } : {}) };
+  return { criteria: loaded.criteria, map, command: evidence.config?.functional?.command ?? '', prepare: evidence.config?.prepare ?? '', sources: loaded.sources, warnings, scan, paths, sections, renames, ...(only ? { wholeReviewers } : {}) };
+}
+
+export function conflictOf({ base, run }) {
+  const name = String(base).replace(/^(?:refs\/remotes\/)?origin\//, '');
+  const ask = (...args) => { const got = run(['rev-parse', ...args]); return got.status === 0 ? String(got.stdout).trim() : ''; };
+  const [head, tip, objects] = [ask('--verify', 'HEAD^{commit}'), ask('--verify', `${base}^{commit}`), ask('--path-format=absolute', '--git-path', 'objects')];
+  if (!head || !tip || !objects) return { status: 'unknown', base: name };
+  // Why: an empty repository that borrows the objects keeps the pull request's .gitattributes out of the answer.
+  const dir = mkdtempSync(join(tmpdir(), 'pr-review-merge-'));
+  let r;
+  try {
+    run(['init', '-q', '--bare', '--template=', dir]);
+    mkdirSync(join(dir, 'objects', 'info'), { recursive: true });
+    writeFileSync(join(dir, 'objects', 'info', 'alternates'), `${objects}\n`);
+    r = run([`--git-dir=${dir}`, 'merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', head, tip]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const [tree, ...rest] = String(r.stdout ?? '').split('\0');
+  if (![0, 1].includes(r.status) || !/^[0-9a-f]{40,64}$/.test(tree)) return { status: 'unknown', base: name };
+  if (r.status === 0) return { status: 'none', base: name };
+  const end = rest.indexOf('');
+  const files = [...new Set(end < 0 ? rest : rest.slice(0, end))];
+  return { status: 'conflict', base: name, count: files.length, files: files.slice(0, 20) };
 }
 
 export const liveCheckOf = (args) => scanCheckout(args).scan.liveCheck;

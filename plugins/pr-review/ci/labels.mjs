@@ -1,9 +1,13 @@
 // Usage: node labels.mjs event | review --result DIR --number N --head SHA --base-ref REF --author LOGIN --event EVENT
+import { smallCount } from '../assemble/voice.mjs';
 import { appendFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { githubClient, GithubError } from './threads.mjs';
+import { commentApprovers } from './approvals.mjs';
+import { commandOf } from './commands.mjs';
+import { forksOn, isFork } from './forks.mjs';
 import { permissionOf } from './fix-decide.mjs';
 import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
 import { matchesAny } from '../gate/glob.mjs';
@@ -15,7 +19,7 @@ const BASE_REF = /^[A-Za-z0-9._/-]{1,200}$/;
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(\[bot\])?$/;
 const EVENT = /^[A-Z_]{1,32}$/;
 const MAX_RESULT_BYTES = 1024 * 1024;
-const ACTIONS = ['opened', 'reopened', 'ready_for_review', 'synchronize', 'labeled', 'closed'];
+const ACTIONS = ['opened', 'reopened', 'ready_for_review', 'synchronize', 'labeled', 'edited', 'closed'];
 const WAIT_STEP_MS = 30000;
 const MERGEABLE_TRIES = 5;
 const MERGEABLE_PAUSE_MS = 3000;
@@ -23,7 +27,7 @@ const GOOD_CONCLUSIONS = ['success', 'neutral', 'skipped'];
 const CHECK_NAME = 'PR review state';
 const OWN_CHECKS = ['PR review', CHECK_NAME];
 const SEVERE = ['critical', 'major'];
-const OWN_WORKFLOWS = ['pr-review.yml', 'pr-review-labels.yml', 'pr-review-reply.yml', 'pr-review-fix.yml'];
+const OWN_WORKFLOWS = ['pr-review.yml', 'pr-review-labels.yml', 'pr-review-reply-signal.yml', 'pr-review-reply.yml', 'pr-review-fix.yml', 'pr-review-command.yml'];
 const STAMP = /^<!-- worca:review head=[0-9a-f]{7,40}(?: key=[A-Za-z0-9._:-]{1,80})? -->$/;
 const REPLANS = 3;
 
@@ -56,15 +60,14 @@ export function stateNames(config) {
 }
 
 export function eventPlan({ action, set, askedOnce, quiet, current, config, headReviewed }) {
-  const dropReady = action === 'synchronize' || (action !== 'closed' && !headReviewed);
-  if (!set || quiet) return { state: null, dropReady };
+  if (set?.from === 'asked' && !askedOnce && action !== 'labeled') return { state: null, dropReady: false };
+  const dropReady = action === 'synchronize' || action === 'edited' || (action !== 'closed' && !headReviewed);
+  if (!set) return { state: null, dropReady };
   if (action === 'closed') {
     const names = stateNames(config).all;
     return { state: current.some((n) => names.has(lower(n))) ? 'done' : null, dropReady: false };
   }
-  if (action === 'labeled') return { state: 'waiting', dropReady };
-  const wanted = set.from === 'opened' || askedOnce;
-  return { state: wanted ? 'waiting' : null, dropReady };
+  return { state: quiet ? null : 'waiting', dropReady };
 }
 
 export function labelChange({ config, set, state, current, exists }) {
@@ -100,9 +103,11 @@ export async function quietFacts({ api, repo, number, label }) {
   const reviews = await api.reviews({ repo, number });
   const comments = await api.issueComments({ repo, number });
   const events = (await api.issueEvents({ repo, number })).items;
-  const people = [...reviews.map((r) => r.user), ...comments.map((c) => c.user)].filter((u) => !isBot(u)).map((u) => u.login);
-  const labelSetter = events.filter((e) => e.event === 'labeled' && lower(e.label) === lower(label)).at(-1)?.actor ?? null;
-  return { people, labelSetter };
+  const [before, set] = [null, null, ...events.filter((e) => e.event === 'labeled' && lower(e.label) === lower(label))].slice(-2);
+  const at = (e) => Date.parse(e?.created_at ?? 0);
+  const askers = isBot({ login: set?.actor }) ? comments.filter((c) => commandOf(c.body) === 'review' && at(c) >= at(before) && at(c) <= at(set)).map((c) => c.user.login) : [];
+  const people = [...reviews.map((r) => r.user), ...comments.filter((c) => !commandOf(c.body)).map((c) => c.user)].filter((u) => !isBot(u) && !has(askers, u.login)).map((u) => u.login);
+  return { people, labelSetter: set?.actor ?? null };
 }
 
 export function blockingOf({ event, verdict, points }) {
@@ -144,12 +149,12 @@ export function missingConditions(config, facts) {
     if (facts.score === null || facts.score === undefined) out.push({ key: 'score', text: 'The review gave no score.', waitable: false });
     else if (facts.score < ready.score) out.push({ key: 'score', text: `The score is ${facts.score}, below ${ready.score}.`, waitable: false });
   }
-  if (facts.checked.notFullyChecked) out.push({ key: 'checked', text: 'The review did not check everything (evidence).', waitable: false });
+  if (facts.checked.notFullyChecked) out.push({ key: 'checked', text: 'The review did not check everything.', waitable: false });
   else if (facts.checked.failedNew === null || facts.checked.failedNew === undefined) out.push({ key: 'checked', text: 'It is not known whether a browser check failed.', waitable: false });
   else if (facts.checked.failedNew > 0) out.push({ key: 'checked', text: 'A browser check failed as new.', waitable: false });
   if (facts.checked.state === 'unreviewed') out.push({ key: 'checked', text: 'No area of this change was reviewed.', waitable: false });
   if (facts.otherChangesRequested.length > 0) out.push({ key: 'requested', text: 'A review by another reviewer requests changes.', waitable: false });
-  if (facts.mergeable === false) out.push({ key: 'conflict', text: 'The pull request has a conflict.', waitable: false });
+  if (facts.mergeable === false) out.push({ key: 'conflict', text: `The pull request has a conflict${facts.base ? ` with ${one(facts.base)}` : ''}.`, waitable: false, certain: true });
   else if (facts.mergeable !== true) out.push({ key: 'conflict', text: 'GitHub did not say whether the pull request has a conflict.', waitable: false });
   out.push(...checkGaps(ready, facts));
   if (ready.approval) {
@@ -176,19 +181,21 @@ export async function quietOf({ config, set, author, labelSetter, people, roleOf
   return { quiet: false, by: null };
 }
 
-const TITLES = { ready: 'Ready', waiting: 'Waiting for review', changes: 'Changes requested' };
+const TITLES = { ready: 'Ready', waiting: 'Reviewed, not ready to merge yet', changes: 'Changes requested' };
+const CONFLICT_TITLE = 'Reviewed, conflict to fix';
 
-export function checkText({ state, head, nowIso, missing, skipped }) {
+export function checkText({ state, head, nowIso, missing, skipped, small = 0 }) {
   const at = `${String(nowIso).slice(0, 10)} ${String(nowIso).slice(11, 16)} UTC`;
   const lines = [`Commit ${head}, checked ${at}.`];
+  if (small) lines.push('', `The review found ${smallCount(small, 0)} to fix. ${small === 1 ? 'It does' : 'They do'} not block the merge.`);
   if (missing.length > 0) lines.push('', 'What is missing:', ...missing.map((m) => `- ${m.text}`));
   if (skipped.length > 0) lines.push('', ...skipped.map((n) => `The label «${one(n)}» does not exist in this repository, so it was not set.`));
-  return { conclusion: state === 'ready' ? 'success' : 'neutral', title: TITLES[state] ?? TITLES.waiting, summary: lines.join('\n') };
+  return { conclusion: state === 'ready' ? 'success' : 'neutral', title: state === 'changes' && missing.some((m) => m.key === 'conflict') ? CONFLICT_TITLE : TITLES[state] ?? TITLES.waiting, summary: lines.join('\n') };
 }
 
 const one = (v, max = 300) => String(v ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, max);
 
-async function readConfig(api, repo, ref, dir) {
+export async function readConfig(api, repo, ref, dir) {
   const file = await api.fileAt({ repo, path: labelsPathOf(dir), ref });
   if (!file) return { kind: 'none' };
   if (file.size > MAX_LABELS_BYTES) return { kind: 'bad', error: 'labels.json: larger than 64 KiB' };
@@ -205,7 +212,7 @@ function readResult(dir, name, { optional }) {
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-function readResultFiles(dir) {
+export function readResultFiles(dir) {
   const verdict = readResult(dir, 'verdict.json', { optional: false });
   if (verdict.bad) return verdict;
   if (!isObj(verdict.value) || ('issues' in verdict.value && !Array.isArray(verdict.value.issues))) return { bad: 'verdict.json is not a verdict' };
@@ -221,12 +228,24 @@ function readResultFiles(dir) {
   const cf = readResult(dir, 'checked.json', { optional: true });
   const c = cf.value;
   if (!cf.bad && !cf.missing && isObj(c) && typeof c.notFullyChecked === 'boolean' && (c.failedNew === null || Number.isInteger(c.failedNew) && c.failedNew >= 0)) {
-    checked = { notFullyChecked: c.notFullyChecked, reasons: Array.isArray(c.reasons) ? c.reasons.map(String) : [], failedNew: c.failedNew ?? null, ...(c.state === 'unreviewed' ? { state: 'unreviewed' } : {}) };
+    checked = { notFullyChecked: c.notFullyChecked, reasons: Array.isArray(c.reasons) ? c.reasons.map(String) : [], failedNew: c.failedNew ?? null, ...(['unreviewed', 'small'].includes(c.state) ? { state: c.state } : {}), ...(c.state === 'small' && Number.isInteger(c.small) && c.small > 0 ? { small: c.small } : {}) };
   }
   return { verdict: verdict.value, points, checked };
 }
 
-function latestReviews(reviews, { skipLogin } = {}) {
+export function labelResultOf(dir, event) {
+  const r = readResultFiles(dir);
+  if (r.bad) return r;
+  return { why: blockingOf({ event, verdict: r.verdict, points: r.points }).why, score: typeof r.verdict.score === 'number' ? r.verdict.score : null, checked: r.checked };
+}
+
+export function isLabelResult(v) {
+  return isObj(v) && Array.isArray(v.why) && v.why.length <= 3 && v.why.every((w) => typeof w === 'string' && w.length > 0 && w.length <= 200)
+    && (v.score === null || Number.isFinite(v.score)) && isObj(v.checked) && typeof v.checked.notFullyChecked === 'boolean'
+    && (v.checked.failedNew === null || Number.isInteger(v.checked.failedNew) && v.checked.failedNew >= 0);
+}
+
+export function latestReviews(reviews, { skipLogin } = {}) {
   const byLogin = new Map();
   const sorted = [...reviews].sort((a, b) => String(a.submitted_at).localeCompare(String(b.submitted_at)) || a.id - b.id);
   for (const r of sorted) {
@@ -255,13 +274,13 @@ async function sensitiveGlobs({ api, repo, ref, dir }) {
   return (globs ?? []).flatMap((s) => s.paths);
 }
 
-function toolsOf({ fetch, env }) {
+export function toolsOf({ fetch, env }) {
   const repo = env.GITHUB_REPOSITORY;
   const base = env.GITHUB_API_URL || 'https://api.github.com';
   const token = env.GH_TOKEN;
   const api = githubClient({ fetch, apiUrl: base, token });
   const roleOf = async (login) => (await permissionOf({ fetch, base, token, repo, login })).role;
-  return { repo, api, roleOf, label: env.PR_REVIEW_LABEL || 'worca-review' };
+  return { repo, api, roleOf, forks: forksOn(env), label: env.PR_REVIEW_LABEL || 'worca-review' };
 }
 
 function summaryWriter(env, say) {
@@ -285,15 +304,29 @@ async function existsMap({ api, repo, names }) {
 const sameLabels = (a, b) => a.length === b.length && a.every((n) => has(b, n));
 
 async function eventMode({ env, fetch, say }) {
-  const { repo, api, roleOf, label } = toolsOf({ fetch, env });
+  const { repo, api, roleOf, forks, label } = toolsOf({ fetch, env });
   let event;
   try { event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')); } catch { say('::error::PR review labels: the event could not be read'); return 1; }
   const pr = event?.pull_request;
   const action = event?.action;
   if (!pr || !ACTIONS.includes(action)) return say('PR review labels: nothing to do (other action)'), 0;
   if (action === 'labeled' && lower(event.label?.name) !== lower(label)) return say('PR review labels: nothing to do (other label)'), 0;
-  if (pr.head?.repo?.full_name !== repo || pr.draft) return say('PR review labels: nothing to do (a fork or a draft)'), 0;
+  if (action === 'edited' && !event.changes?.base) return say('PR review labels: nothing to do (the base branch is the same)'), 0;
+  if ((isFork(pr, repo) && !forks) || pr.draft) return say('PR review labels: nothing to do (a fork or a draft)'), 0;
+  const oldBase = action === 'edited' ? String(event.changes.base.ref?.from ?? '') : '';
+  const old = BASE_REF.test(oldBase) ? await readConfig(api, repo, oldBase, DEFAULT_CRITERIA_DIR) : { kind: 'none' };
+  const oldReady = old.kind === 'ok' ? stateNames(old.config).ready : new Set();
   const loaded = await readConfig(api, repo, String(pr.base?.ref ?? ''), DEFAULT_CRITERIA_DIR);
+  if (loaded.kind !== 'ok' && oldReady.size) {
+    const live = await api.pullRequest({ repo, number: pr.number });
+    const current = (live.labels ?? []).map((l) => l.name);
+    const author = String(live.user?.login ?? '');
+    const set = setOf(old.config, { author, role: needsRole(old.config, author) ? await roleOf(author) : '' });
+    const asked = set?.from !== 'asked' || has(current, label) || (await api.issueEvents({ repo, number: pr.number })).items.some((e) => e.event === 'labeled' && lower(e.label) === lower(label));
+    const off = asked ? current.filter((n) => oldReady.has(lower(n))) : [];
+    await writeLabels({ api, repo, number: pr.number, change: { add: null, remove: off }, dropped: [] });
+    if (off.length) summaryWriter(env, say)(`PR review labels: edited: took off ${off.map((n) => one(n)).join(', ')}`);
+  }
   if (loaded.kind === 'none') return say(`PR review labels: no ${labelsPathOf(DEFAULT_CRITERIA_DIR)}, nothing labelled`), 0;
   if (loaded.kind === 'bad') {
     summaryWriter(env, say)(`::error::PR review labels: ${loaded.error}`);
@@ -327,7 +360,7 @@ async function eventMode({ env, fetch, say }) {
     const wantedName = plan.state && set ? set.labels[plan.state] : null;
     const known = await existsMap({ api, repo, names: wantedName && !has(current, wantedName) ? [wantedName] : [] });
     const change = labelChange({ config, set: set ?? { labels: {} }, state: plan.state, current, exists: (n) => known.get(n) === true });
-    const dropped = plan.dropReady ? current.filter((n) => stateNames(config).ready.has(lower(n)) && !change.remove.includes(n) && lower(n) !== lower(change.add)) : [];
+    const dropped = plan.dropReady ? current.filter((n) => (stateNames(config).ready.has(lower(n)) || oldReady.has(lower(n))) && !change.remove.includes(n) && lower(n) !== lower(change.add)) : [];
     return { plan, change, dropped };
   };
   let basis = (now.labels ?? []).map((l) => l.name);
@@ -348,7 +381,7 @@ async function eventMode({ env, fetch, say }) {
       return 0;
     }
     if (replans >= REPLANS) {
-      const ready = plan.dropReady ? latest.filter((n) => stateNames(config).ready.has(lower(n))) : [];
+      const ready = plan.dropReady ? latest.filter((n) => stateNames(config).ready.has(lower(n)) || oldReady.has(lower(n))) : [];
       if (ready.length === 0) return say(`PR review labels: ${action}: the labels kept changing, nothing changed`), 0;
       await writeLabels({ api, repo, number: pr.number, change: { add: null, remove: ready, missing: [] }, dropped: [] });
       summaryWriter(env, say)(`PR review labels: ${action}: the labels kept changing; took off ${ready.map((n) => one(n)).join(', ')}`);
@@ -358,7 +391,40 @@ async function eventMode({ env, fetch, say }) {
   }
 }
 
-async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, env, jobIds, files, sensitive }) {
+export async function takeOffReady({ tools, env, now, say, pr, text }) {
+  const { repo, api } = tools;
+  const loaded = await readConfig(api, repo, String(pr.base?.ref ?? ''), DEFAULT_CRITERIA_DIR);
+  if (loaded.kind !== 'ok') return;
+  const { ready } = stateNames(loaded.config);
+  const latest = await api.pullRequest({ repo, number: pr.number });
+  const off = (latest.labels ?? []).map((l) => l.name).filter((n) => ready.has(lower(n)));
+  if (!off.length) return;
+  await writeLabels({ api, repo, number: pr.number, change: { add: null, remove: off }, dropped: [] });
+  const check = checkText({ state: 'waiting', head: latest.head.sha, nowIso: new Date(now()).toISOString(), missing: [{ text }], skipped: [] });
+  await api.createCheckRun({ repo, head: latest.head.sha, name: CHECK_NAME, conclusion: check.conclusion, title: check.title, summary: check.summary });
+  summaryWriter(env, say)(`PR review labels: took off ${off.map((n) => one(n)).join(', ')}: ${text}`);
+}
+
+export const canApprove = async ({ approval, roleOf, login }) => has(approval.logins, login) || (Array.isArray(approval.roles) && has(approval.roles, await roleOf(login)));
+
+export async function approvalPathsOf({ api, repo, approval, ref, dir }) {
+  if (approval?.paths === 'sensitive') return sensitiveGlobs({ api, repo, ref, dir });
+  return Array.isArray(approval?.paths) ? approval.paths : [];
+}
+
+export async function approvalStateOf({ roleOf, approval, files, paths, reviews, head, commented }) {
+  const matching = approval && paths.length > 0 ? files.items.filter((f) => matchesAny(f, paths)) : [];
+  const approvers = [];
+  if (matching.length > 0) {
+    for (const r of latestReviews(reviews)) {
+      if (r.state === 'APPROVED' && r.commit_id === head && await canApprove({ approval, roleOf, login: r.user.login })) approvers.push(r.user.login);
+    }
+    if (!approvers.length) approvers.push(...await commented());
+  }
+  return { matching, approvers };
+}
+
+async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, own, jobIds, files, sensitive, claim }) {
   const head = pr.head.sha;
   const keep = config.ready?.checks ?? [];
   const volatile = async () => {
@@ -367,19 +433,14 @@ async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, env
     const counted = countedRuns(runs.items.filter((r) => !jobIds.includes(r.id) && !OWN_CHECKS.includes(r.name)), { ownSuites, keep });
     return { runs: { over: runs.over || workflows.over, items: counted }, statuses, suites };
   };
-  const own = env.PR_REVIEW_LOGIN || 'github-actions[bot]';
   const latest = latestReviews(reviews.items, { skipLogin: own });
   const otherChangesRequested = latest.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.user.login);
   const approval = config.ready?.approval;
-  const matching = approval && sensitive.length > 0 ? files.items.filter((f) => matchesAny(f, sensitive)) : [];
-  const approvers = [];
-  if (matching.length > 0) {
-    for (const r of latestReviews(reviews.items)) {
-      if (r.state !== 'APPROVED' || r.commit_id !== head) continue;
-      if (has(approval.logins, r.user.login) || (Array.isArray(approval.roles) && has(approval.roles, await roleOf(r.user.login)))) approvers.push(r.user.login);
-    }
-  }
-  return { volatile, base: { score: typeof result.verdict.score === 'number' ? result.verdict.score : null, checked: result.checked, otherChangesRequested, files, approvers, reviewsOver: reviews.over, sensitive: matching } };
+  const commented = () => commentApprovers({
+    api, repo, pr, head, own, reviews: reviews.items, mayApprove: (login) => canApprove({ approval, roleOf, login }), claim,
+  });
+  const { matching, approvers } = await approvalStateOf({ roleOf, approval, files, paths: sensitive, reviews: reviews.items, head, commented });
+  return { volatile, base: { score: result.score, checked: result.checked, otherChangesRequested, files, approvers, reviewsOver: reviews.over, sensitive: matching } };
 }
 
 async function readMergeable({ api, repo, number, first, sleep }) {
@@ -402,16 +463,24 @@ async function reviewMode({ argv, env, fetch, now, sleep, say }) {
   const ok = values.result && /^[1-9][0-9]{0,9}$/.test(values.number ?? '') && SHA.test(values.head ?? '') && BASE_REF.test(values['base-ref'] ?? '')
     && !String(values['base-ref']).startsWith('-') && LOGIN.test(values.author ?? '') && EVENT.test(values.event ?? '');
   if (!ok) { say('PR review labels: an argument is missing or not valid'); return 2; }
-  const { repo, api, roleOf, label } = toolsOf({ fetch, env });
+  return setState({
+    tools: toolsOf({ fetch, env }), env, now, sleep, say, number, head: values.head, baseRef: values['base-ref'], author: values.author,
+    own: env.PR_REVIEW_LOGIN, waits: true, resultOf: () => labelResultOf(values.result, values.event),
+  });
+}
+
+export async function setState({ tools, env, now, sleep, say, number, head, baseRef, author, own, waits, resultOf, isOld = async () => false, claim = null, dry = false }) {
+  const { repo, api, roleOf, forks, label } = tools;
   const write = summaryWriter(env, say);
-  const loaded = await readConfig(api, repo, values['base-ref'], DEFAULT_CRITERIA_DIR);
+  const loaded = await readConfig(api, repo, baseRef, DEFAULT_CRITERIA_DIR);
   if (loaded.kind === 'none') return say(`PR review labels: no ${labelsPathOf(DEFAULT_CRITERIA_DIR)}, nothing labelled`), 0;
   if (loaded.kind === 'bad') { write(`::error::PR review labels: ${loaded.error}`); return 1; }
   const { config } = loaded;
   const pr = await api.pullRequest({ repo, number });
-  if (pr.head?.repo?.full_name !== repo || pr.draft || pr.state !== 'open') return say('PR review labels: nothing to do (a fork, a draft or not open)'), 0;
-  if (pr.head.sha !== values.head) return say('PR review labels: new commits arrived after the review, nothing changed'), 0;
-  const author = values.author;
+  if ((isFork(pr, repo) && !forks) || pr.draft || pr.state !== 'open') return say('PR review labels: nothing to do (a fork, a draft or not open)'), 0;
+  if (pr.head.sha !== head) return say('PR review labels: new commits arrived after the review, nothing changed'), 0;
+  const isMoved = (p) => p.head?.sha !== head || p.base?.ref !== baseRef;
+  if (isMoved(pr)) return say('PR review labels: the base branch changed after the review, nothing changed'), 0;
   const role = needsRole(config, author) ? await roleOf(author) : '';
   const set = setOf(config, { author, role });
   if (!set) return say('PR review labels: no set fits the author, nothing labelled'), 0;
@@ -419,65 +488,67 @@ async function reviewMode({ argv, env, fetch, now, sleep, say }) {
   if (set.from === 'asked' && !has(current, label) && !(await api.issueEvents({ repo, number })).items.some((e) => e.event === 'labeled' && lower(e.label) === lower(label))) {
     return say('PR review labels: no review was asked for, nothing labelled'), 0;
   }
-  const result = readResultFiles(values.result);
+  const result = resultOf();
   if (result.bad) { write(`::error::PR review labels: the result cannot be used (${result.bad})`); return 1; }
   const gone = (p) => p.draft || p.state !== 'open';
   const goneText = 'PR review labels: the pull request is a draft or no longer open, nothing changed';
-  const blocking = blockingOf({ event: values.event, verdict: result.verdict, points: result.points });
   let state = 'changes';
-  let missing = blocking.why.map((text) => ({ key: 'changes', text: `${text[0].toUpperCase()}${text.slice(1)}.`, waitable: false }));
+  let missing = result.why.map((text) => ({ key: 'changes', text: `${text[0].toUpperCase()}${text.slice(1)}.`, waitable: false }));
   let facts = null;
-  if (!blocking.blocking) {
+  if (result.why.length === 0) {
     const [reviews, files, jobs] = await Promise.all([
       readReviews(api, repo, number),
       config.ready?.approval ? api.pullFiles({ repo, number }) : { items: [], over: false },
       api.runJobs({ repo, runId: env.GITHUB_RUN_ID }),
     ]);
-    const approvalPaths = config.ready?.approval?.paths;
-    const sensitive = approvalPaths === 'sensitive' ? await sensitiveGlobs({ api, repo, ref: values['base-ref'], dir: DEFAULT_CRITERIA_DIR }) : Array.isArray(approvalPaths) ? approvalPaths : [];
-    facts = (p, r) => reviewFacts({ api, repo, roleOf, config, pr: p, reviews: r, result, env, jobIds: jobs.items, files, sensitive });
+    const sensitive = await approvalPathsOf({ api, repo, approval: config.ready?.approval, ref: baseRef, dir: DEFAULT_CRITERIA_DIR });
+    facts = (p, r) => reviewFacts({ api, repo, roleOf, config, pr: p, reviews: r, result, own: own || 'github-actions[bot]', jobIds: jobs.items, files, sensitive, claim });
     let seen = { pr, reviews };
     let mergeable = await readMergeable({ api, repo, number, first: pr.mergeable ?? null, sleep });
-    const deadline = now() + (config.ready?.waitMinutes ?? 0) * 60000;
+    const deadline = now() + (waits ? config.ready?.waitMinutes ?? 0 : 0) * 60000;
     for (;;) {
       const f = await facts(seen.pr, seen.reviews);
-      missing = missingConditions(config, { ...f.base, mergeable, ...(await f.volatile()) });
+      missing = missingConditions(config, { ...f.base, base: baseRef, mergeable, ...(await f.volatile()) });
       if (missing.length === 0) { state = 'ready'; break; }
       state = 'waiting';
       if (missing.some((m) => !m.waitable) || now() >= deadline) break;
       await sleep(WAIT_STEP_MS);
       const moved = await api.pullRequest({ repo, number });
-      if (moved.head?.sha !== values.head) return say('PR review labels: the head moved while waiting, nothing changed'), 0;
+      if (isMoved(moved)) return say('PR review labels: the head or the base branch moved while waiting, nothing changed'), 0;
       if (gone(moved)) return say(goneText), 0;
       mergeable = await readMergeable({ api, repo, number, first: moved.mergeable ?? null, sleep });
       seen = { pr: moved, reviews: await readReviews(api, repo, number) };
     }
   }
   const before = await api.pullRequest({ repo, number });
-  if (before.head?.sha !== values.head) return say('PR review labels: the head moved, nothing changed'), 0;
+  if (isMoved(before)) return say('PR review labels: the head or the base branch moved, nothing changed'), 0;
   if (gone(before)) return say(goneText), 0;
-  if (state === 'ready') {
+  if (state === 'ready' || (facts && missing.some((m) => m.key === 'approval'))) {
     const f = await facts(before, await readReviews(api, repo, number));
-    const last = missingConditions(config, { ...f.base, mergeable: await readMergeable({ api, repo, number, first: before.mergeable ?? null, sleep }), ...(await f.volatile()) });
-    if (last.length > 0) { state = 'waiting'; missing = last; }
+    const last = missingConditions(config, { ...f.base, base: baseRef, mergeable: await readMergeable({ api, repo, number, first: before.mergeable ?? null, sleep }), ...(await f.volatile()) });
+    state = last.length > 0 ? 'waiting' : 'ready';
+    missing = last;
   }
+  if (state === 'waiting' && missing.some((m) => m.key === 'conflict' && m.certain)) state = 'changes';
   if (set.others === true && config.quietAfter) {
     const k = await quietFacts({ api, repo, number, label });
     const q = await quietOf({ config, set, author, labelSetter: k.labelSetter, people: k.people, roleOf });
     if (q.quiet) return write(`PR review labels: ${one(q.by)} (quietAfter) reviewed or commented meanwhile, no label changed`), 0;
   }
+  if (dry) return { state, missing };
   const latest = await api.pullRequest({ repo, number });
-  if (latest.head?.sha !== values.head) return say('PR review labels: the head moved, nothing changed'), 0;
+  if (isMoved(latest)) return say('PR review labels: the head or the base branch moved, nothing changed'), 0;
   if (gone(latest)) return say(goneText), 0;
   const target = set.labels[state] ?? null;
   const fresh = (latest.labels ?? []).map((l) => l.name);
   const known = await existsMap({ api, repo, names: target && !has(fresh, target) ? [target] : [] });
   const change = labelChange({ config, set, state, current: fresh, exists: (n) => known.get(n) === true });
+  if (await isOld(latest)) return say('PR review labels: a newer review came meanwhile, nothing changed'), 0;
   await writeLabels({ api, repo, number, change, dropped: [] });
   const after = await api.pullRequest({ repo, number });
-  if ((after.head?.sha !== values.head || gone(after)) && state === 'ready' && change.add) await api.removeLabel({ repo, number, name: change.add });
-  const text = checkText({ state, head: values.head, nowIso: new Date(now()).toISOString(), missing, skipped: change.missing });
-  await api.createCheckRun({ repo, head: values.head, name: CHECK_NAME, conclusion: text.conclusion, title: text.title, summary: text.summary });
+  if (state === 'ready' && change.add && (isMoved(after) || gone(after) || await isOld(after))) await api.removeLabel({ repo, number, name: change.add });
+  const text = checkText({ state, head: head, nowIso: new Date(now()).toISOString(), missing, skipped: change.missing, small: result.checked?.small ?? 0 });
+  await api.createCheckRun({ repo, head: head, name: CHECK_NAME, conclusion: text.conclusion, title: text.title, summary: text.summary });
   write(`PR review labels: ${text.title}\n${text.summary}`);
   return 0;
 }

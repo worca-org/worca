@@ -582,10 +582,10 @@ export async function resolveStepModels(projectDir, fallbackModel, engine = 'cla
   const fallback = modelForEngine(fallbackModel || undefined, eng, { projectDir });
   const { roles } = await projectRolesFor(eng, projectDir);
   const out = {};
-  for (const { key, label } of agentSteps()) {
+  for (const { key, label, modelRole } of agentSteps()) {
     const own = cfg.steps[key] || {};
     const sel = own.model || own.effort ? own : (slots[key] || {});
-    const pick = !sel.model && !sel.effort && !fallback ? stepRolePick(eng, { key, name: label }, { roles }) : null;
+    const pick = !sel.model && !sel.effort && !fallback ? stepRolePick(eng, { key, name: label, modelRole }, { roles }) : null;
     const role = pick && pick.kind !== 'cli-decides' ? pick : null;
     const roleModel = role ? modelForEngine(role.model, eng, { projectDir }) : undefined;
     out[key] = { model: modelForEngine(sel.model || undefined, eng, { projectDir }) || fallback || roleModel || undefined, effort: sel.effort || (roleModel ? role.effort : undefined) };

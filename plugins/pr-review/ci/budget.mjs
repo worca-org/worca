@@ -224,6 +224,9 @@ async function attemptCost(api, repo, run, attempt) {
   return { cost: largest, readFailed };
 }
 
+const REVIEW_DECIDE = 'Is a review needed?';
+const fromFork = (run) => run.repository?.id != null && run.head_repository?.id != null && run.repository.id !== run.head_repository.id;
+
 async function readRun({ api, repo, entry, run, runId, runAttempt, capUsd }) {
   const { items: jobs } = await api.listAll(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`, 'jobs');
   const byNumber = new Map();
@@ -262,7 +265,8 @@ async function readRun({ api, repo, entry, run, runId, runAttempt, capUsd }) {
     if (cost === null) { spent += capUsd; unknown += 1; } else spent += cost;
     counted.set(attempt.number, cost);
   }
-  if (entry.countsWaiting && run.status !== 'completed' && notStarted && !willNotReview && run.id < runId) { spent += capUsd; inProgress += 1; }
+  const decided = !fromFork(run) || jobs.some((j) => j.name === REVIEW_DECIDE && j.conclusion === 'success');
+  if (decided && entry.countsWaiting && run.status !== 'completed' && notStarted && !willNotReview && run.id < runId) { spent += capUsd; inProgress += 1; }
   let slots = null;
   if (ended) {
     const numbers = new Set(counted.keys());
@@ -304,9 +308,7 @@ async function entryState({ api, repo, entry, runId, runAttempt, capUsd, nowMs, 
   for (const run of runs) {
     seen.add(run.id);
     if (run.conclusion === 'skipped' && run.run_attempt === 1) continue;
-    const repoId = run.repository?.id;
-    const headId = run.head_repository?.id;
-    if (repoId != null && headId != null && repoId !== headId) continue;
+    if (entry.file !== 'pr-review.yml' && fromFork(run)) continue;
     const entries = known.get(`${entry.file}\n${run.id}`) ?? [];
     const covered = run.status === 'completed' && run.id !== runId
       && Array.from({ length: run.run_attempt ?? 1 }, (_, i) => i + 1).every((n) => entries.some((a) => a.attempt === n));

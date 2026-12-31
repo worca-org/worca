@@ -22,6 +22,7 @@ export function rerunOfGuard(ctx, req, res, next) {
   if (row.is_test === 1) return res.status(409).json({ error: 'rerun-test-try', message: RERUN_TEST_TRY });
   if (!row.deleted_at && (!RERUN_ENDED.has(row.status) || ctx.isLiveRun(row.id))) return res.status(409).json({ error: 'run-not-ended', message: RERUN_NOT_ENDED });
   req.body.rerunOf = row.id;
+  if (readRunSetup(row.id)?.setup?.noCheckoutSettings === true) req.body.noCheckoutSettings = true;
   next();
 }
 

@@ -3,13 +3,19 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { checkedFrom } from '../gate/evidence.mjs';
 import { readBaseFile, DEFAULTS_DIR } from '../gate/criteria.mjs';
+import { unreadFrom } from '../gate/earlier.mjs';
 import { linkIssues } from '../gate/scan-checkout.mjs';
 import { mergeIssues, cleanText } from '../assemble/merge.mjs';
 import { scoreReview, validateScoreConfig, lensesOf, SEVERITIES } from '../assemble/score.mjs';
-import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
-import { validateVoice, allPassed, browserLine, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
+import { validateTemplate, renderComment, countPhrase, pointsRoom, RECHECK_PLACEHOLDERS } from '../assemble/template.mjs';
+import { validateVoice, allPassed, browserLine, isUntried, quote, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { stateOf } from '../assemble/state.mjs';
-import { readJudged, decidePoints, splitNew, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
+import { browserIssues, judgeInBrowser, withProof } from '../assemble/tryout.mjs';
+import { detailsOf, howToSee, quietLine, say, settlePoints, sortPoints, storyEvidence, storyPoints, tried } from '../assemble/story.mjs';
+import { checkWords, factsOf } from '../assemble/words.mjs';
+import { isSerious, partsNotRead, raisedIn, reviewsIn, setAsideOf, setAsideLine } from '../assemble/set-aside.mjs';
+import { notAboutTests, withoutTests } from '../assemble/tests-off.mjs';
+import { readJudged, decidePoints, splitNew, keepRaised, capNew, pointOfIssue, recheckHeading, closedLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
 const safeDir = (d) => { const s = String(d || ''); return s && !s.startsWith('/') && !s.startsWith('-') && !s.split('/').includes('..') && !s.includes('\\'); };
@@ -122,16 +128,28 @@ const diffSentence = (scan, reasons) => {
   const asBinary = bin.length ? `The diff shows these files as binary, so they were not read: ${bin.map(quoted).join(', ')}${moreBin > 0 ? `, and ${moreBin} more` : ''}.` : '';
   return [size, asBinary].filter(Boolean).join(' ');
 };
+const beforeSentence = (scan) => {
+  const u = scan.unreadBefore;
+  const total = u ? u.paths.length + u.more : 0;
+  if (!total) return '';
+  const shown = u.paths.slice(0, 5).map(quoted);
+  const more = total - shown.length;
+  const named = [...shown, ...(more > 0 ? [shown.length ? `and ${more} more` : `${more} file${more === 1 ? '' : 's'}`] : [])].join(', ');
+  return `An earlier review could not read all of the diff, and this one did not read that part either: ${named}.`;
+};
 const coverageSentence = (scan) => {
-  const n = scan.notCovered?.count;
+  if (['done', 'not-needed'].includes(scan.evidence?.tryout?.status)) return '';
+  const n = (scan.notCovered?.count ?? 0) - (isUntried(scan.evidence) ? scan.evidence.untried?.count ?? 0 : 0);
   return Number.isInteger(n) && n > 0 ? `No browser check covers ${n} changed file${n === 1 ? '' : 's'}.` : '';
 };
-const notCheckedText = (scan, reasons) => {
-  const [coverage, diff] = [coverageSentence(scan), diffSentence(scan, reasons)];
-  return [coverage ? `**Good to know:** ${coverage}` : '', diff ? `**Not checked:** ${diff}` : ''].filter(Boolean).join('\n\n');
+const notCheckedText = (scan, reasons, setAside) => {
+  const unknown = scan.conflict?.status === 'unknown' ? `I could not tell whether this pull request has a conflict with ${quote(scan.conflict.base)}.` : '';
+  const good = [setAsideLine(setAside.length), coverageSentence(scan)].filter(Boolean).join(' ');
+  const diff = [diffSentence(scan, reasons), beforeSentence(scan)].filter(Boolean).join(' ');
+  return [good ? `**Good to know:** ${good}` : '', diff || unknown ? `**Not checked:** ${[diff, unknown].filter(Boolean).join(' ')}` : ''].filter(Boolean).join('\n\n');
 };
 const CLOSING_MARK = '<!-- worca:closing -->';
-export default async function ({ inputs, outputs, params, ctx, log }) {
+export default async function ({ inputs, outputs, params, ctx, log, words: answer = null }) {
   let scan = null;
   let scanError = null;
   try { scan = readScan(inputs); } catch (err) { scanError = err; }
@@ -150,23 +168,42 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const voice = baseFile({ ...from, file: 'voice.json', fallback: 'voice.json', check: checkVoice });
   const recheckTemplate = rechecking ? baseFile({ ...from, file: 'recheck.md', fallback: 'recheck.md', check: checkRecheck }) : null;
 
-  const merged = mergeIssues(challenge, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
+  const reviews = held.length ? [] : reviewsIn(ctx.pipelineDir, cycleOf({ inputs, outputs }));
+  const notRead = held.length ? [] : partsNotRead(scan.diffParts, ctx.pipelineDir, cycleOf({ inputs, outputs }));
+  if (notRead.length) {
+    scan.diffCut = { cut: [], binary: [], ...scan.diffCut, count: (scan.diffCut?.count ?? 0) + notRead.length, left: [...(scan.diffCut?.left ?? []), ...notRead].slice(0, 200) };
+    scan.unread = unreadFrom([...(scan.unread?.paths ?? []), ...notRead], scan.unread?.more ?? 0);
+  }
+  const noTests = scan.reviewsTests === false && !held.length;
+  const judged = noTests ? withoutTests(challenge.issues, scan.gateSpots) : { kept: challenge.issues, dropped: [] };
+  const merged = mergeIssues({ ...challenge, issues: [...judged.kept, ...(held.length ? [] : browserIssues(scan.evidence?.tryout, earlier))], dropped: [...(Array.isArray(challenge.dropped) ? challenge.dropped : []), ...judged.dropped] }, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
   const dropped = merged.dropped;
-  let issues = merged.issues;
+  const settled = held.length ? { kept: merged.issues, dropped: [], before: [], held: [] } : settlePoints(withProof(merged.issues, scan.evidence?.tryout), scan.evidence?.tryout);
+  dropped.push(...settled.dropped);
+  let issues = settled.kept;
   let decided = [];
   let judgeWarning = null;
+  const setAside = [];
   if (rechecking) {
-    const split = splitNew(issues, earlier);
+    const again = (i) => (scan.recheck.settled ?? []).includes(i.id) && !isSerious(i);
+    dropped.push(...issues.filter(again).map((i) => ({ title: i.title, lens: i.lens, location: i.location, reason: 'settled in its thread' })));
+    const split = splitNew(issues.filter((i) => !again(i)), earlier);
     dropped.push(...split.dropped);
     const read = readJudged({ dir: ctx.pipelineDir, cycle: cycleOf({ inputs, outputs }) });
     judgeWarning = read.warning;
-    decided = decidePoints(earlier, read.judged);
+    decided = keepRaised(judgeInBrowser(decidePoints(earlier, read.judged), scan.evidence?.tryout), split.again);
     const capped = capNew(split.fresh, decided.filter((p) => p.status === 'open' || p.status === 'partly').length);
     issues = capped.fresh;
     dropped.push(...capped.dropped);
+    setAside.push(...split.fresh.filter((i) => isSerious(i) && !issues.includes(i)).map((i) => ({ severity: i.severity, title: i.title, lens: i.lens, location: i.location, answered: true, reason: 'over the limit of points' })));
     if (judgeWarning) { warnings.push(judgeWarning); log('warn', judgeWarning); }
   }
-  const all = merged.issues;
+  const all = settled.kept;
+  if (!held.length) {
+    const raised = raisedIn(reviews);
+    const aside = setAsideOf(noTests ? withoutTests(raised, scan.gateSpots).kept : raised, { kept: merged.issues, dropped: merged.dropped, openEarlier: decided.some((p) => p.status === 'open' || p.status === 'partly') });
+    setAside.push(...(noTests ? notAboutTests(aside, merged.dropped) : aside));
+  }
   if (held.length && earlier) {
     const capped = capNew(splitNew(all, earlier).fresh, earlier.length);
     issues = capped.fresh;
@@ -177,41 +214,52 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     ? scoreReview({ issues: counted, scan: { ...scan, reviewers: lookedAt(scan) }, config: config.value, areas: decided.flatMap(lensesOf) })
     : scoreReview({ issues: counted, scan, config: config.value, held: held.length > 0 });
   const checked = checkedFrom(scan);
+  if (notRead.length && !checked.reasons.includes('diff')) Object.assign(checked, { notFullyChecked: true, reasons: [...checked.reasons, 'diff'] });
+  const unanswered = setAside.filter((p) => !p.answered).length;
+  if (unanswered) Object.assign(checked, { notFullyChecked: true, reasons: [...checked.reasons, 'challenge'] });
   const { humour, wording, ideas } = voice.value;
   const shown = ideas ? issues : issues.filter((i) => i.severity === 'critical' || i.severity === 'major');
-  const leftOut = issues.length - shown.length;
-  const leftOutText = leftOutLine(leftOut);
+  const leftOutText = leftOutLine(issues.filter((i) => !shown.includes(i)));
   const counts = { critical: 0, major: 0, minor: 0, suggestion: 0 };
   for (const i of counted) if (shown.includes(i) || !issues.includes(i)) counts[i.severity] += 1;
   const allPoints = rechecking ? [...decided, ...shown.map(pointOfIssue)] : null;
   const heading = rechecking ? recheckHeading(allPoints) : '';
   const state = stateOf({
-    scored: s, config: config.value, issues: counted, shown: counted.filter((i) => shown.includes(i) || !issues.includes(i)), evidence: scan.evidence, reasons: checked.reasons, held: held.length > 0,
+    scored: s, config: config.value, issues: counted, shown: counted.filter((i) => shown.includes(i) || !issues.includes(i)), evidence: scan.evidence, reasons: checked.reasons, held: held.length > 0, conflict: scan.conflict, unanswered,
     recheck: rechecking ? { heading, fresh: shown.filter((i) => i.severity === 'critical' || i.severity === 'major').length } : null,
   });
   const open = rechecking ? allPoints.some((p) => ['new', 'open', 'partly'].includes(p.status)) : shown.length > 0;
   const clean = !rechecking && !held.length && counted.length === 0 && s.score !== null;
   const brief = clean && /\{\{\s*opening\s*\}\}/.test(String(template.value));
-  const praise = (state.key === 'changes' || (state.key === 'ready' && shown.length > 0)) && !rechecking
+  const story = held.length ? null : tried(scan.evidence);
+  const praise = !story && (state.key === 'changes' || (state.key === 'ready' && shown.length > 0)) && !rechecking
     ? [oneLine(challenge.opening, 200), lightOf({ light: challenge.light, issues: counted, tone: voice.value.tone, humour })] : [];
-  const opening = [state.sentence, ...praise].filter(Boolean).join(' ');
-  const notChecked = notCheckedText(scan, checked.reasons);
-  const keepsNotChecked = String((recheckTemplate ?? template).value).match(/\{\{\s*notChecked\s*\}\}/) !== null;
-  const browser = brief && (allPassed(scan.evidence) || (scan.evidence?.status === 'passed' && !scan.evidence.total)) ? '' : browserLine(scan.evidence);
+  const listed = sortPoints(rechecking ? [...decided.filter((p) => p.status === 'open' || p.status === 'partly'), ...shown] : shown);
+  const gone = rechecking ? decided.filter((p) => p.status === 'fixed' || p.status === 'withdrawn') : [];
+  const facts = held.length ? null : factsOf({ state, title: state.title, points: listed, closed: gone, story, evidence: scan.evidence, opening: oneLine(challenge.opening, 200), recheck: rechecking, reasons: checked.reasons, conflict: scan.conflict?.status === 'conflict', wording });
+  const words = facts && answer ? checkWords(answer, facts) : { status: '', points: new Map(), threads: new Map(), refused: [] };
+  if (words.refused.length) log('warn', `left out, because it did not fit the result: ${words.refused.join(', ')}`);
+  const opening = words.status || [story ? say(story.summary, 320) : '', state.sentence, ...praise].filter(Boolean).join(' ');
+  const notChecked = notCheckedText(scan, checked.reasons, setAside);
+  const closed = rechecking ? closedLines(allPoints) : '';
+  const keepsEvidence = /\{\{\s*evidence\s*\}\}/.test(String((recheckTemplate ?? template).value));
+  const browser = story ? storyEvidence(scan.evidence, { lenses: rechecking ? {} : s.lenses, points: counted, before: settled.before, held: settled.held }) : brief && !scan.evidence?.tryout && (allPassed(scan.evidence) || (scan.evidence?.status === 'passed' && !scan.evidence.total)) ? '' : [browserLine(scan.evidence), brief || rechecking || held.length ? '' : quietLine(s.lenses, counted)].filter(Boolean).join('\n\n');
+  const details = detailsOf([closed, howToSee(listed, { tried: Boolean(story) }), browser, notChecked]);
   const values = {
     status: state.mark,
     title: state.title, score: s.score, band: state.band,
     areas: brief ? '' : held.length ? [leftOutText, shown.length ? POINTS_MARK : ''].filter(Boolean).join('\n\n')
-      : [renderAreas(s.lenses, shown, { wording }), leftOutText, shown.length ? POINTS_MARK : ''].filter(Boolean).join('\n\n'),
+      : [storyPoints(listed, { wording, words: words.points }), leftOutText, shown.length ? POINTS_MARK : ''].filter(Boolean).join('\n\n'),
     counts: countPhrase(counts) || 'No points',
     closing: held.length ? '' : `${open && state.key !== 'ready' ? `${PUSH} ` : ''}${CLOSING_MARK}`,
     dropped: dropped.length, liveCheck: scan.liveCheck?.why ?? '', base: scan.base ?? '', head: String(scan.head ?? '').slice(0, 7),
-    evidence: keepsNotChecked || !notChecked ? browser : [browser, notChecked].filter(Boolean).join('\n\n'),
-    notChecked,
+    evidence: details,
+    notChecked: keepsEvidence ? '' : notChecked,
     opening, signature: signatureLine(voice.value), commit: String(scan.head ?? '').slice(0, 7),
   };
   const newPoints = rechecking && shown.length > 0;
-  const rechecked = rechecking ? { heading: state.title, points: [recheckLines(allPoints, { room: pointsRoom(recheckTemplate.value, { ...values, heading: state.title }) - (leftOutText ? leftOutText.length + 2 : 0), wording }), leftOutText, newPoints ? POINTS_MARK : ''].filter(Boolean).join('\n\n') } : {};
+  const used = [leftOutText, newPoints ? POINTS_MARK : ''].reduce((n, t) => n + (t ? t.length + 2 : 0), 0) + 40;
+  const rechecked = rechecking ? { heading: state.title, points: [storyPoints(listed, { wording, words: words.points, room: pointsRoom(recheckTemplate.value, { ...values, heading: state.title }) - used }), leftOutText, newPoints ? POINTS_MARK : ''].filter(Boolean).join('\n\n') } : {};
   const text = (recheckTemplate ?? template).value;
   const rendered = renderComment(text, { ...rechecked, ...values }).trim();
   const verdict = verdictWord(params.requestChanges, counted);
@@ -230,11 +278,17 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     ...(rechecking ? ['', '## Earlier points', '', ...decided.map((p) => `- ${p.id} ${p.status}: ${cleanText(p.why)}`)] : []),
     '', `Dropped: ${dropped.length}`,
     ...dropped.map((d) => `- ${d.title || '(no title)'} (${d.lens || 'no lens'}, ${d.location || 'no location'}): ${d.reason}`), '',
+    `Set aside: ${setAside.length}`,
+    ...setAside.map((p) => `- ${p.severity}: ${p.title} (${p.lens || 'no lens'}, ${p.location || 'no location'}): ${p.reason}`), '',
   ].join('\n'), 'utf8');
-  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, state: state.key, verdict, ...checked, lenses: s.lenses, issues, dropped, criteria }, null, 2)}\n`, 'utf8');
+  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, state: state.key, ...(state.key === 'small' && state.problems ? { small: state.problems } : {}), verdict, ...checked, lenses: s.lenses, issues, dropped, setAside, unread: scan.unread, criteria }, null, 2)}\n`, 'utf8');
+
+  writeFileSync(join(ctx.pipelineDir, `pr-assembled-cycle${cycleOf({ inputs, outputs }) ?? 0}.json`), `${JSON.stringify({ cwd: ctx.cwd, inputs, outputs, params })}\n`, 'utf8');
+
+  if (facts) writeFileSync(join(ctx.pipelineDir, `pr-facts-cycle${cycleOf({ inputs, outputs }) ?? 0}.json`), `${JSON.stringify(facts)}\n`, 'utf8');
 
   if (outputs.points) {
-    const list = rechecking ? allPoints
+    const list = rechecking ? allPoints.map(({ done, ...p }) => p)
       : held.length && earlier ? [...earlier.map((p) => ({ ...p, why: HELD_WHY })), ...shown.map(pointOfIssue)]
         : shown.map(pointOfIssue);
     writeFileSync(outputs.points.path, `${JSON.stringify({ version: 1, from: scan.recheck?.from ?? null, head: scan.head, points: list }, null, 2)}\n`, 'utf8');
@@ -245,10 +299,11 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     summary: rechecking
       ? `${shown.length} new, ${tally('open')} open, ${tally('partly')} partly fixed, ${tally('fixed')} fixed; score ${s.score ?? '–'} (${state.band}); ${verdict}`
       : `${shown.length} points; score ${s.score ?? '–'} (${state.band}); ${verdict}`,
+    ...(answer ? { threads: Object.fromEntries(words.threads) } : {}),
     verdict: {
       summary: rendered,
       ownText: true,
-      issues: shown.map((i) => ({ severity: i.severity, title: i.title, detail: i.detail, location: i.location, comment: lineComment(i, { wording }) })),
+      issues: shown.map((i) => ({ severity: i.severity, title: i.title, detail: i.detail, location: i.location, comment: lineComment(i, { wording, text: words.points.get(i.id) }) })),
       verdict,
       ...checked,
       ...(s.score === null ? {} : { score: s.score }),

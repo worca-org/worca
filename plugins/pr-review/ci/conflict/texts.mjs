@@ -1,13 +1,13 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { commandOf } from '../commands.mjs';
 
 export const RESOLVE_LIMITS = Object.freeze({ attemptsPerPr: 2, perDay: 10, capUsd: 5, lineChars: 300, files: 50, staleMs: 10 * 60_000, pausedMs: 60 * 60_000, unreadMs: 60 * 60_000, gitMs: 120_000, fetchMs: 10 * 60_000 });
-export const COMMAND_TEXT = '/worca fix conflicts';
+export const COMMAND_TEXT = 'worca conflict';
 export const WRITE_ROLES = Object.freeze(['admin', 'write']);
 
 export const WORCA_IDENTITY = Object.freeze({ name: 'Worca', email: 'worca@localhost' });
-const FIX_COMMAND_RE = /^\/worca[ \t]+fix[ \t]+conflicts[ \t]*$/i;
-export const isFixCommand = (body) => FIX_COMMAND_RE.test(String(body ?? '').split(/\r?\n/)[0]);
+export const isFixCommand = (body) => commandOf(body) === 'conflict';
 export const isFreshComment = (comment) => !comment?.updated_at || comment.updated_at === comment.created_at;
 const EXIT = { yes: 0, refused: 3, unknown: 1 };
 export const exitOf = (status) => EXIT[status] ?? 1;

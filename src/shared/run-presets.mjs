@@ -2,7 +2,7 @@ import { overPick } from './graph/role-slots.mjs';
 
 export const PRESET_SETUP_KEYS = Object.freeze([
   'workflowId', 'engine', 'guardrailsId', 'mcpOptOut', 'mock', 'nightMode', 'humanInLoop',
-  'sourceBranch', 'sourceBranchByKey', 'sameAsSource', 'syncBeforeStart', 'tags', 'overlay', 'pr',
+  'sourceBranch', 'sourceBranchByKey', 'sameAsSource', 'syncBeforeStart', 'tags', 'overlay', 'pr', 'noCheckoutSettings',
 ]);
 export const PRESET_LIMITS = Object.freeze({ nameMax: 80, setupBytes: 32 * 1024 });
 export const PRESET_SCOPES = Object.freeze(['global', 'project', 'workspace']);
@@ -50,7 +50,7 @@ export function bodyFollowingPreset(request, preset, { keep = [] } = {}) {
   const keepBranches = !preset.scope || preset.scope.kind === 'global';
   const task = {};
   for (const [k, v] of Object.entries(request || {})) {
-    if (PRESET_SETUP_KEYS.includes(k) && !keep.includes(k) && !(keepBranches && BRANCH_KEYS.includes(k))) continue;
+    if (PRESET_SETUP_KEYS.includes(k) && !keep.includes(k) && !(k === 'noCheckoutSettings' && v === true) && !(keepBranches && BRANCH_KEYS.includes(k))) continue;
     task[k] = v;
   }
   return presetRunBody(preset, task);

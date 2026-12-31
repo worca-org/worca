@@ -28,6 +28,7 @@ const COMMENT_FIELDS = `databaseId id body createdAt isMinimized authorAssociati
 const REVIEW_FIELDS = ' pullRequestReview { databaseId }';
 const threadsQuery = (fields) => `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:${THREAD_PAGE},after:$after){pageInfo{hasNextPage endCursor}nodes{id isResolved path line originalLine comments(first:${COMMENT_PAGE}){pageInfo{hasNextPage endCursor}nodes{${fields}}}}}}}}`;
 const moreQuery = (fields) => `query($id:ID!,$after:String){node(id:$id){... on PullRequestReviewThread{comments(first:${COMMENT_PAGE},after:$after){pageInfo{hasNextPage endCursor}nodes{${fields}}}}}}`;
+const EDITS = `query($ids:[ID!]!){nodes(ids:$ids){... on IssueComment{databaseId lastEditedAt}}}`;
 const MINIMIZE = 'mutation($id:ID!,$classifier:ReportedContentClassifiers!){minimizeComment(input:{subjectId:$id,classifier:$classifier}){minimizedComment{isMinimized}}}';
 
 function commentWithRestLogin(c, withReview) {
@@ -153,16 +154,33 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
       let url = `${prefix}/repos/${repo}/issues/${number}/comments?per_page=100`;
       const items = [];
       for (let page = 0; ; page++) {
-        if (page >= MAX_ISSUE_PAGES) throw new GithubError(`more than ${MAX_ISSUE_PAGES} pages ${what}`, { what });
+        if (page >= MAX_ISSUE_PAGES) throw new GithubError(`more than ${MAX_ISSUE_PAGES} pages ${what}`, { what, over: true });
         const res = await send(url, { method: 'GET' }, what);
         const json = await jsonOf(res, what);
         if (!Array.isArray(json)) throw new GithubError(`the answer to ${what} was not a list`, { what });
-        items.push(...json.map((c) => ({ id: c.id, body: String(c.body ?? ''), user: { login: c.user?.login ?? 'ghost', type: c.user?.type ?? 'User' }, created_at: c.created_at })));
+        items.push(...json.map((c) => ({ id: c.id, node: c.node_id ?? null, body: String(c.body ?? ''), user: { login: c.user?.login ?? 'ghost', type: c.user?.type ?? 'User' }, created_at: c.created_at, updated_at: c.updated_at })));
         const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers?.get?.('link') ?? '')?.[1];
         if (!next) return items;
         if (new URL(next).origin !== root.origin) throw new GithubError(`a next page of ${what} left the API`, { what });
         url = next;
       }
+    },
+    async uneditedComments(comments) {
+      const what = 'reading when a comment was edited';
+      const nodes = comments.map((c) => c.node).filter(Boolean);
+      const found = [];
+      for (let i = 0; i < nodes.length; i += PAGE_SIZE) {
+        const list = (await graphql(EDITS, { ids: nodes.slice(i, i + PAGE_SIZE) }, what))?.nodes;
+        if (!Array.isArray(list)) throw new GithubError(`the answer to ${what} was not a list`, { what });
+        found.push(...list);
+      }
+      return found.filter((n) => n?.lastEditedAt === null).map((n) => n.databaseId);
+    },
+    async pushes({ repo, branch }) {
+      const what = 'reading the pushes of the branch';
+      const list = await rest('GET', `/repos/${repo}/activity?ref=${encodeURIComponent(`refs/heads/${branch}`)}&per_page=${PAGE_SIZE}`, what);
+      if (!Array.isArray(list)) throw new GithubError(`the answer to ${what} was not a list`, { what });
+      return list.map((a) => ({ before: String(a.before ?? ''), after: String(a.after ?? ''), at: Date.parse(a.timestamp ?? '') }));
     },
     async reviews({ repo, number }) {
       const what = 'reading the pull request reviews';
@@ -217,7 +235,7 @@ export function githubClient({ fetch, apiUrl = 'https://api.github.com', graphql
       const r = await listPaged(`/repos/${repo}/issues/${number}/events`, 'reading the label events');
       return {
         over: r.over,
-        items: r.items.map((e) => ({ event: String(e.event ?? ''), label: e.label?.name ?? null, actor: e.actor?.login ?? null, created_at: e.created_at ?? null })),
+        items: r.items.map((e) => ({ event: String(e.event ?? ''), label: e.label?.name ?? null, actor: e.actor?.login ?? null, created_at: e.created_at ?? null, dismissed: e.dismissed_review ? { id: e.dismissed_review.review_id, state: e.dismissed_review.state } : null })),
       };
     },
     async runJobs({ repo, runId }) {

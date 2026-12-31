@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "before": ".worca/pr-review/apps/sample-project.mjs",
+  "about": "The project \"sample-shop\" with a few files and one commit. Runs and answers are made up, start at once and cost nothing. A chat needs the project picked first. There, \"start a run\" brings a run card, MOCK_CHOICE in a message a question that waits for an answer, and MOCK_SLOW an answer that takes about 20 seconds, so you can scroll up before it ends. In the report, name the MOCK_ words only in the steps to see a problem. For the empty app, remove the project on the Projects page.",
+  "apps": [
+    {
+      "name": "with sign in",
+      "about": "Worca as a team uses it, behind a sign-in. Open /sign-in and continue as Mira Example or Pat Sample, or sign out there. Without a sign-in every page is refused. For a change to signing in, to who sees what, or to anything a signed-in person has. It has the same project.",
+      "start": "WORCA_ALLOWED_HOSTS=worca.test WORCA_IDENTITY_ISSUER=http://localhost:$BESIDE_PORT WORCA_MOCK_SLOW_MS=2500 node src/cli/worca-cc.mjs ui start --port $PORT --mock",
+      "beside": ".worca/pr-review/apps/sign-in.mjs",
+      "readyPath": "/sign-in"
+    }
+  ]
+}

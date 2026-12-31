@@ -172,11 +172,12 @@ function render(part, mode) {
   return { body, comments, dropped, entries: entries.slice(0, shown) };
 }
 
-export function buildReview(reviews = [], { files = null, maxInline = 30, verdictFields = false } = {}) {
+export function buildReview(reviews = [], { files = null, ranges = null, maxInline = 30, verdictFields = false } = {}) {
   const last = [...reviews].filter((r) => r && Array.isArray(r.issues)).sort((a, b) => (a.cycle || 0) - (b.cycle || 0)).pop();
   const issues = last ? last.issues : [];
   const sorted = issues.map((i, n) => ({ i, n })).sort((a, b) => rankOf(a.i) - rankOf(b.i) || a.n - b.n).map((x) => x.i);
   const inFiles = files ? new Set(files) : null;
+  const inDiff = (path, line) => (!inFiles || inFiles.has(path)) && (!ranges || (ranges.get(path) || []).some(([from, to]) => line >= from && line <= to));
   const ownText = last?.ownText === true;
   const entries = []; let inline = 0;
   for (const i of sorted) {
@@ -185,11 +186,11 @@ export function buildReview(reviews = [], { files = null, maxInline = 30, verdic
     const text = own ? cutText(i.comment, POINT_LIMIT) : cutText(`**${sev}**: ${String(i.title || i.description || i.summary || '').trim()}${i.detail || i.description ? `\n\n${String(i.detail || i.description).trim()}` : ''}`, POINT_LIMIT);
     const join = (t) => (ownText ? t.replace(/\n\n(?=<!--)/g, ' ') : t).replace(/\n\n/g, ' — ');
     const m = /^([^\s:]+\.[A-Za-z0-9]+|[^\s:]+):(\d+)/.exec(String(i.location || i.file || '').trim().replace(/^`|`$/g, ''));
-    if (m && inline < maxInline && (!inFiles || inFiles.has(m[1]))) {
+    if (m && inline < maxInline && inDiff(m[1], Number(m[2]))) {
       inline++;
       const comment = { path: m[1], line: Number(m[2]), side: 'RIGHT', body: text };
       entries.push({ inline: comment, line: `- \`${m[1]}:${m[2]}\` ${join(text)}` });
-    } else entries.push({ inline: null, line: `- ${join(text)}${i.location ? ` (\`${i.location}\`)` : ''}` });
+    } else entries.push({ inline: null, line: `- ${join(text)}${i.location || i.file ? ` (\`${i.location || i.file}\`)` : ''}` });
   }
   const summary = last && typeof last.summary === 'string' && last.summary.trim() ? cutText(last.summary.trim(), SUMMARY_LIMIT) : null;
   const fallback = summary || (issues.length ? `${issues.length} finding${issues.length === 1 ? '' : 's'}.` : 'No findings.');
@@ -276,7 +277,7 @@ export async function postReview({ host, repo, number, commitId = null, projectD
     } catch {}
   }
   const files = host ? await host.prFiles?.({ projectDir, repo, number }) : null;
-  let review = buildReview(reviews, { files: files?.ok ? files.files : null, verdictFields });
+  let review = buildReview(reviews, { files: files?.ok ? files.files : null, ranges: files?.ok ? files.ranges ?? null : null, verdictFields });
   if (!post || !host) return { ok: true, posted: false, review, changesRequested: review.event === 'REQUEST_CHANGES' };
   const guard = await reviewGuard({ host, repo, number, head: pinned, key, projectDir });
   const already = { ok: true, posted: false, alreadyPosted: true, review, changesRequested: review.event === 'REQUEST_CHANGES', head: guard.head, postedEvent: guard.postedEvent ?? null };
@@ -323,7 +324,7 @@ export function threadActivity(rule, repo, number, threadId, atMs, { via = 'poll
   });
 }
 
-export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log }) {
+export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log, tryPost, postFailed }) {
   async function prCommentRules(repo, number, ruleIds = null) {
     const ev0 = { kind: 'pr', event: 'pr.opened', repo, number: Number(number), subject: `pr:${repo}#${Number(number)}` };
     return (await rulesFor(ev0)).filter((x) => x.rule.options?.comments && x.rule.action === 'review' && (!ruleIds || ruleIds.has(x.rule.id)));
@@ -424,9 +425,9 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
     }
     const threadId = threadIdOf(event);
     const at = { projectDir: rule.projectDir, repo: event.repo, number: event.number, threadId };
-    const r = await H(event.repo).replyInThread({ ...at, body: `${AUTOMATION_MARKER}\n${reply.body}` });
-    if (!r?.ok) { log(`automations: reply on ${event.url}: ${r?.error || 'failed'}`); return event; }
-    upd(event.id, { posted: true });
+    const r = await tryPost(() => H(event.repo).replyInThread({ ...at, body: `${AUTOMATION_MARKER}\n${reply.body}` }));
+    if (!r.ok) return postFailed(event, rule, 'reply', r);
+    upd(event.id, { posted: true, reason: null });
     let note = '';
     if (reply.disposition !== 'kept') {
       const st = await H(event.repo).setThreadState({ ...at, state: reply.disposition });
@@ -446,8 +447,8 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
     const reviews = (await deps.reviews?.(pipelineId)) || [];
     if (!reviews.length) return fail(event, rule, 'run-failed', 'the run wrote no review');
     const host = { ...H(event.repo), ownLogins: (repo) => ownOf(repo) };
-    const out = await postReview({ host, repo: event.repo, number: event.number, commitId: event.headSha,
-      projectDir: rule.projectDir, reviews, verdictFields: reviewRuleNamesWorkflow(rule) && Boolean(rule.workflowId), key: event.id });
+    const out = await tryPost(() => postReview({ host, repo: event.repo, number: event.number, commitId: event.headSha,
+      projectDir: rule.projectDir, reviews, verdictFields: reviewRuleNamesWorkflow(rule) && Boolean(rule.workflowId), key: event.id }));
     if (out.skipped) {
       const next = upd(event.id, { status: 'skipped', reason: out.skipped });
       notify('skipped', next, rule, `No review posted on PR #${event.number}: ${out.skipped === 'closed' ? 'it is closed' : 'a newer push replaced the head'}.`);
@@ -460,6 +461,7 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
       changed();
       return next;
     }
+    if (out.unread && event.commentAttempts > 0) return postFailed(event, rule, 'review', out);
     if (out.unread) {
       log(`automations: review on ${event.url}: ${out.error}`);
       const n = (unreadCount.get(event.id) || 0) + 1;
@@ -468,7 +470,7 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
       return upd(event.id, { reason: 'pr-unread' });
     }
     unreadCount.delete(event.id);
-    if (!out.ok) { log(`automations: review on ${event.url}: ${out.error}`); return event; }
+    if (!out.ok) return postFailed(event, rule, 'review', out);
     if (out.vote?.ok === false) log(`automations: review on ${event.url}: the request for changes was not recorded: ${out.vote.error}`);
     const next = upd(event.id, { status: 'done', posted: true, reason: null });
     notify('done', next, rule, out.changesRequested ? `Review posted on PR #${event.number}, changes requested.` : `Review posted on PR #${event.number}.`);

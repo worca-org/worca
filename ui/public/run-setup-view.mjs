@@ -39,6 +39,7 @@ export function runSetupModel(setup, state) {
   if (Array.isArray(s.mcpOptOut) && s.mcpOptOut.length) add('MCP servers off', s.mcpOptOut.join(', '), 'advanced');
   const tool = st.tools && typeof st.tools === 'object' && st.tools.tool;
   if (tool) add('Code graph', String(tool), 'advanced');
+  if (s.noCheckoutSettings === true) add('Checkout settings', 'Not loaded', 'advanced', true);
   if (s.mock === true || st.mock === true) add('Mock run', 'Yes: no model calls');
 
   const graph = st.stepper && st.stepper.graph;

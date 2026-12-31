@@ -52,8 +52,8 @@ export function resolveRolePick(engine, role, { roles = modelRolesSetting(), own
   return { kind: 'worca-default', ...dflt };
 }
 
-export function stepRolePick(engine, { key, name = '' } = {}, deps = {}) {
-  return resolveRolePick(engine, roleOf(`steps.${key}`, { name }), deps);
+export function stepRolePick(engine, { key, name = '', modelRole = null } = {}, deps = {}) {
+  return resolveRolePick(engine, roleOf(`steps.${key}`, { name, modelRole }), deps);
 }
 
 let labelReader = null;

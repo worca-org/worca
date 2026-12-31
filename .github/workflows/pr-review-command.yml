@@ -1,0 +1,215 @@
+# Answers the comments `worca review` and `worca approve` of a person with write access on a pull request.
+#
+# "Can the command run?" reads the comment, the permission and, for a review, the limits with a read token and no secret. "Start the review"
+# marks the comment as seen and sets the trigger label as the reviewer app, taking it off first when it is on. That label event
+# starts PR review once, as a label set by hand does. A label set with the workflow's own token would start nothing.
+# "Note the approval" checks that the person is a core maintainer who may approve, notes the approval in the bot's own answer
+# and works the state label out again. It submits no GitHub review and merges nothing.
+# No pull request code is checked out; the scripts come from the plugin on dev. The comment is read from the event file.
+# The workflow does nothing until PR_REVIEW_IMAGE is set.
+name: 'PR review: commands'
+run-name: 'Comment on PR #${{ github.event.issue.number }}'
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  decide:
+    name: Can the command run?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && github.event.issue.pull_request && github.event.comment.user.type != 'Bot' && (contains(github.event.comment.body, 'worca review') || contains(github.event.comment.body, 'worca approve')) }}
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      command: ${{ steps.decide.outputs.command }}
+      go: ${{ steps.decide.outputs.go }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - name: Check out the plugin CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+          ref: dev
+          sparse-checkout: |
+            plugins/pr-review
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Can the command run?
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_REVIEW_APP_ID: ${{ vars.PR_REVIEW_APP_ID }}
+          PR_REVIEW_MONTHLY_BUDGET_USD: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD }}
+          PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
+        run: |
+          if [ ! -f plugins/pr-review/ci/review-command.mjs ]; then
+            echo "The plugin is older than the commands: nothing to do"; exit 0
+          fi
+          node plugins/pr-review/ci/review-command.mjs decide
+
+  start:
+    name: Start the review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [decide]
+    if: ${{ needs.decide.outputs.command == 'review' }}
+    # Why: two commands in a row would each take the label off and set it; one after the other, the second sees the first.
+    concurrency:
+      group: pr-review-command-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      # Why: a reaction needs the permission for issues, which the reviewer app does not have.
+      - name: Show that the comment was seen
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID/reactions" -f content=eyes --silent
+
+      # Why: without an app token the last step still answers that the label could not be set.
+      - name: Check the reviewer app settings
+        id: app
+        continue-on-error: true
+        env:
+          PR_REVIEW_APP_ID: ${{ vars.PR_REVIEW_APP_ID }}
+          PR_REVIEW_APP_KEY_SET: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -z "$PR_REVIEW_APP_ID" ] && [ "$PR_REVIEW_APP_KEY_SET" != "true" ]; then
+            echo "mode=actions" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PR_REVIEW_APP_ID" ] && [ "$PR_REVIEW_APP_KEY_SET" = "true" ]; then
+            echo "mode=app" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PR_REVIEW_APP_ID" ]; then
+            echo "::error::PR review: the repository variable PR_REVIEW_APP_ID is set, but the secret PR_REVIEW_APP_PRIVATE_KEY is not. Set both to post as the reviewer app, or neither to post as github-actions."
+            exit 1
+          else
+            echo "::error::PR review: the secret PR_REVIEW_APP_PRIVATE_KEY is set, but the repository variable PR_REVIEW_APP_ID is not. Set both to post as the reviewer app, or neither to post as github-actions."
+            exit 1
+          fi
+
+      - name: Make the reviewer app token
+        id: app-token
+        if: steps.app.outputs.mode == 'app'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PR_REVIEW_APP_ID }}
+          private-key: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Check out the plugin CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+          ref: dev
+          sparse-checkout: |
+            plugins/pr-review
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Set the label or answer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || '' }}
+          PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
+          GO: ${{ needs.decide.outputs.go }}
+          REASON: ${{ needs.decide.outputs.reason }}
+        run: node plugins/pr-review/ci/review-command.mjs start
+
+  approve:
+    name: Note the approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [decide]
+    if: ${{ needs.decide.outputs.command == 'approve' }}
+    environment:
+      name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
+      deployment: false
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+      pull-requests: write
+      statuses: read
+    steps:
+      - name: Check the reviewer app settings
+        id: app
+        env:
+          PR_REVIEW_APP_ID: ${{ vars.PR_REVIEW_APP_ID }}
+          PR_REVIEW_APP_KEY_SET: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -z "$PR_REVIEW_APP_ID" ] && [ "$PR_REVIEW_APP_KEY_SET" != "true" ]; then
+            echo "mode=actions" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PR_REVIEW_APP_ID" ] && [ "$PR_REVIEW_APP_KEY_SET" = "true" ]; then
+            echo "mode=app" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PR_REVIEW_APP_ID" ]; then
+            echo "::error::PR review: the repository variable PR_REVIEW_APP_ID is set, but the secret PR_REVIEW_APP_PRIVATE_KEY is not. Set both to post as the reviewer app, or neither to post as github-actions."
+            exit 1
+          else
+            echo "::error::PR review: the secret PR_REVIEW_APP_PRIVATE_KEY is set, but the repository variable PR_REVIEW_APP_ID is not. Set both to post as the reviewer app, or neither to post as github-actions."
+            exit 1
+          fi
+
+      - name: Make the reviewer app token
+        id: app-token
+        if: steps.app.outputs.mode == 'app'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PR_REVIEW_APP_ID }}
+          private-key: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Check out the plugin CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
+          ref: dev
+          sparse-checkout: |
+            plugins/pr-review
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # Why: the answer holds the mark of the approval, and only a mark by the login that posts the reviews counts.
+      - name: Note the approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POST_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
+          PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
+          PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
+          PR_REVIEW_START: ${{ vars.PR_REVIEW_START }}
+        run: node plugins/pr-review/ci/approve-command.mjs

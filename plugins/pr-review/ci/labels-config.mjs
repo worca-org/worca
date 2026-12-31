@@ -11,7 +11,7 @@ const READY_KEYS = ['score', 'waitMinutes', 'checks', 'approval'];
 const APPROVAL_KEYS = ['paths', 'roles', 'logins'];
 const WHO_KEYS = ['roles', 'logins'];
 const ID = /^[a-z0-9-]{1,40}$/;
-const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
+const LOGIN = /^[A-Za-z0-9_-]{1,39}$/;
 const CONTROL = /[\x00-\x1f\x7f]/;
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

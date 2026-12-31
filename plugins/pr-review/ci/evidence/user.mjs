@@ -13,13 +13,21 @@ const prop = (n, key) => (n.properties ?? []).find((p) => p.name === key)?.value
 const on = (v) => v === true || v === 'true' || v === 'mixed';
 const list = (names) => names.slice(0, 10).map((n) => `"${n}"`).join(', ');
 
-const KEYS = {
+export const KEYS = {
   Enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
   Tab: { key: 'Tab', code: 'Tab', vk: 9 },
   Space: { key: ' ', code: 'Space', vk: 32, text: ' ' },
   Escape: { key: 'Escape', code: 'Escape', vk: 27 },
   ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 },
   ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 },
+  ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 },
+  ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
+  PageUp: { key: 'PageUp', code: 'PageUp', vk: 33 },
+  PageDown: { key: 'PageDown', code: 'PageDown', vk: 34 },
+  Home: { key: 'Home', code: 'Home', vk: 36 },
+  End: { key: 'End', code: 'End', vk: 35 },
+  Backspace: { key: 'Backspace', code: 'Backspace', vk: 8 },
+  Delete: { key: 'Delete', code: 'Delete', vk: 46 },
 };
 
 function pageIsVisible() {
@@ -57,6 +65,10 @@ function pageProbe() {
     if (top && !mine) cover = describe(top);
   }
   return { x, y, inside, disabled, cover };
+}
+
+function pageTip() {
+  return this.closest('[title]')?.title ?? '';
 }
 
 function pageEditable() {
@@ -120,12 +132,80 @@ function pageCut() {
   return out;
 }
 
+const SHOWN_ROLES = new Set(['alert', 'button', 'checkbox', 'combobox', 'dialog', 'heading', 'link', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'searchbox', 'slider', 'spinbutton', 'switch', 'tab', 'textbox', 'treeitem']);
+const MAX_CONTROLS = 90;
+
+function pagePlace() {
+  const r = this.getBoundingClientRect();
+  const x = Math.round((Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2);
+  const y = Math.round((Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2);
+  const shown = this.checkVisibility({ visibilityProperty: true }) && r.width > 0 && r.height > 0;
+  return { x, y, shown, inWindow: shown && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight };
+}
+
+function pageScrollers() {
+  const out = [];
+  for (const el of [document.documentElement, ...document.body.querySelectorAll('*')]) {
+    if (out.length >= 20) break;
+    const root = el === document.documentElement;
+    const css = getComputedStyle(el);
+    const down = el.scrollHeight > el.clientHeight + 1 && (root || ['auto', 'scroll'].includes(css.overflowY));
+    const across = el.scrollWidth > el.clientWidth + 1 && (root || ['auto', 'scroll'].includes(css.overflowX));
+    if ((!down && !across) || !el.checkVisibility({ visibilityProperty: true })) continue;
+    const r = root ? { left: 0, top: 0, width: innerWidth, height: innerHeight } : el.getBoundingClientRect();
+    if (r.width < 20 || r.height < 20) continue;
+    out.push({
+      what: root ? 'the page' : (el.getAttribute('aria-label') || `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${el.classList.length ? `.${el.classList[0]}` : ''}`).slice(0, 80),
+      x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), width: Math.round(r.width), height: Math.round(r.height),
+      ...(down ? { down: Math.round(el.scrollTop), downMax: el.scrollHeight - el.clientHeight } : {}),
+      ...(across ? { across: Math.round(el.scrollLeft), acrossMax: el.scrollWidth - el.clientWidth } : {}),
+    });
+  }
+  return out;
+}
+
+function pageWatch(until, onLoad) {
+  const w = { t0: onLoad ? 0 : null, freeze: 0, jump: 0, changed: 0, done: null };
+  window.__prReviewWatch = w;
+  const has = () => Boolean(document.body) && document.body.innerText.includes(until);
+  if (until && !onLoad && has()) throw new Error(`"${until}" is on the page already, so it cannot show when the action is done`);
+  const start = (e) => { w.t0 ??= e.timeStamp; };
+  for (const t of ['pointerdown', 'touchstart', 'keydown', 'beforeinput', 'wheel']) addEventListener(t, start, { capture: true, passive: true });
+  const watch = (type, take) => new PerformanceObserver((l) => l.getEntries().forEach(take)).observe({ type, buffered: Boolean(onLoad) });
+  watch('longtask', (e) => { if (w.t0 !== null) w.freeze = Math.max(w.freeze, e.duration); });
+  watch('layout-shift', (e) => { if (w.t0 !== null && !e.hadRecentInput) w.jump += e.value; });
+  let looking = false;
+  const look = () => {
+    looking = false;
+    if (w.t0 === null || w.done !== null) return;
+    w.changed = performance.now();
+    if (until && has()) w.done = w.changed;
+  };
+  const soon = () => { if (!looking) { looking = true; requestAnimationFrame(look); } };
+  new MutationObserver(soon).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+  soon();
+}
+
+function pageWatched(until) {
+  const w = window.__prReviewWatch;
+  if (!w) return { gone: true };
+  const now = performance.now();
+  if (!until && w.t0 !== null && w.done === null && now - Math.max(w.changed, w.t0) > 700) w.done = Math.max(w.changed, w.t0);
+  return { ms: w.done === null ? null : w.done - w.t0, freeze: w.freeze, jump: w.jump, rested: w.done !== null && now - w.done > 600 };
+}
+
+function pageStored() {
+  const all = (s) => { try { return Object.entries(s).map(([k, v]) => `${k} = ${String(v).slice(0, 160)}`); } catch { return []; } };
+  return { address: location.href, cookies: document.cookie.split('; ').filter(Boolean), local: all(localStorage), session: all(sessionStorage) };
+}
+
 export async function openAsUser({ chrome, width = 1280, height = 800, touch = false, timeout = 15000 } = {}) {
   if (!chrome) throw new Error('no Chrome was given (CHROME_BIN is empty)');
   const dir = mkdtempSync(join(tmpdir(), 'pr-review-user-'));
   let proc = null;
   let session = null;
   let sessionId = null;
+  let noted = [];
   let closed = false;
   const close = async () => {
     if (closed) return;
@@ -140,9 +220,14 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     session = await connect(proc);
     const { targetId } = await session.send('Target.createTarget', { url: 'about:blank' });
     sessionId = (await session.send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
-    for (const domain of ['Page', 'Runtime', 'DOM', 'Accessibility']) await send(`${domain}.enable`);
+    for (const domain of ['Page', 'Runtime', 'DOM', 'Accessibility', 'Network']) await send(`${domain}.enable`);
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch });
     if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    session.on('Page.javascriptDialogOpening', ({ type, message }) => {
+      noted.push(`a browser dialog (${type}) was accepted: "${squash(message).slice(0, 200)}"`);
+      send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+    });
+    session.on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => noted.push(`error on the page: ${squash(d?.exception?.description || d?.text).slice(0, 200)}`));
   } catch (e) {
     await close();
     throw e;
@@ -244,7 +329,7 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
 
   const find = (role, name, { within, timeout: ms = 0 } = {}) => poll(async () => {
     const { vis } = await locate(role, name, within);
-    if (vis.length === 1) return { done: true, value: stateOf(vis[0]) };
+    if (vis.length === 1) return { done: true, value: { ...stateOf(vis[0]), tip: squash(await call(vis[0], pageTip)) } };
     if (vis.length > 1) return { done: false, why: await ambiguousMessage(role, name, vis) };
     return { done: false, why: 'none' };
   }, ms).catch((e) => {
@@ -260,7 +345,7 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     return { done: true, value: vis[0] };
   }, ms);
 
-  const click = async (role, name, { within } = {}) => {
+  const pointAt = async (role, name, within) => {
     const what = `the ${role} "${shown(name)}"`;
     const at = await poll(async () => {
       const { all, vis } = await locate(role, name, within);
@@ -278,18 +363,69 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
       if (b.cover) return { done: false, why: `${what} is covered by ${b.cover}` };
       return { done: true, value: b };
     }, timeout);
-    const point = { x: at.x, y: at.y };
-    if (touch) {
-      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    } else {
-      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
-      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
-      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
-    }
+    return { what, point: { x: at.x, y: at.y } };
+  };
+
+  const hover = async (role, name, { within } = {}) => {
+    const { what, point } = await pointAt(role, name, within);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
+    last = `resting on ${what}`;
+    acted = true;
+    await sleep(80);
+  };
+
+  const click = async (role, name, { within, times = 1 } = {}) => {
+    const { what, point } = await pointAt(role, name, within);
+    await pressAt(point, times);
     last = what;
     acted = true;
     await sleep(80);
+  };
+
+  const pressAt = async (point, times = 1) => {
+    if (touch) {
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      return;
+    }
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
+    for (let clickCount = 1; clickCount <= times; clickCount += 1) {
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount });
+    }
+  };
+
+  const view = async (v) => {
+    ({ width, height, touch } = { width, height, touch, ...v });
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: touch });
+    await send('Emulation.setEmulatedMedia', { features: [
+      { name: 'prefers-color-scheme', value: v.dark ? 'dark' : 'light' },
+      { name: 'prefers-reduced-motion', value: v.lessMotion ? 'reduce' : 'no-preference' },
+    ] });
+    await send('Network.emulateNetworkConditions', { offline: false, latency: v.slow ? 600 : 0, downloadThroughput: v.slow ? 100 * 1024 : -1, uploadThroughput: v.slow ? 50 * 1024 : -1 });
+  };
+
+  const shot = async (region) => {
+    const { data } = await send('Page.captureScreenshot', { format: 'png', ...(region ? { clip: { ...region, scale: Math.max(1, Math.min(4, 1000 / region.width)) } } : {}) });
+    return data;
+  };
+
+  const controls = async () => {
+    const { nodes } = await send('Accessibility.getFullAXTree');
+    const out = [];
+    let more = 0;
+    for (const n of nodes) {
+      if (n.ignored || !n.backendDOMNodeId || !SHOWN_ROLES.has(n.role?.value)) continue;
+      let at;
+      try { at = await call(n, pagePlace); } catch (e) { if (isGone(e)) continue; throw e; }
+      if (!at.shown) continue;
+      if (out.length >= MAX_CONTROLS) { more += 1; continue; }
+      const s = stateOf(n);
+      const flags = ['focused', 'pressed', 'checked', 'disabled', 'expanded'].filter((k) => s[k]);
+      out.push({ role: s.role, name: s.name.slice(0, 120), ...(at.inWindow ? { x: at.x, y: at.y } : { outside: true }), ...(flags.length ? { state: flags.join(', ') } : {}), ...(s.value ? { value: s.value.slice(0, 120) } : {}) });
+    }
+    return { controls: out, more };
   };
 
   const key = async (k, modifiers = 0) => {
@@ -389,7 +525,26 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     return found;
   };
 
+  const timed = async (act, { until = '', onLoad = false, ms = 20000 } = {}) => {
+    let script = null;
+    if (onLoad) script = (await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.href !== 'about:blank') (${pageWatch})(${JSON.stringify(until)}, true)` })).identifier;
+    else await evalPage(pageWatch, until, false);
+    try {
+      await act();
+      const end = Date.now() + ms;
+      for (;;) {
+        const w = await evalPage(pageWatched, until);
+        if (w.gone) throw new Error('the action loaded another page; time the opening of that page instead');
+        if (w.rested) return { ms: Math.round(w.ms), freeze: Math.round(w.freeze), jump: Math.round(w.jump * 1000) / 1000 };
+        if (Date.now() > end) throw new Error(until ? `"${until}" did not show up in ${secs(ms)} s` : 'the page never came to rest; name a text that shows when the action is done');
+        await sleep(100);
+      }
+    } finally { if (script) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script }); }
+  };
+
   return {
+    timed,
+    stored: () => evalPage(pageStored),
     async goto(url) {
       const r = await send('Page.navigate', { url });
       if (r.errorText) throw new Error(`the page ${url} did not load in ${secs(timeout)} s (${r.errorText})`);
@@ -399,8 +554,16 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
       await send('Page.reload');
       await load(`the page did not load again in ${secs(timeout)} s`);
     },
+    async back() {
+      const { currentIndex, entries } = await send('Page.getNavigationHistory');
+      const to = entries[currentIndex - 1];
+      if (!to || to.url === 'about:blank') throw new Error('there is no page to go back to');
+      await send('Page.navigateToHistoryEntry', { entryId: to.id });
+      await sleep(400);
+    },
     find,
     click,
+    hover,
     async type(text) {
       if (!(await evalPage(pageEditable))) throw new Error('nothing to type into has the focus');
       await send('Input.insertText', { text });
@@ -411,6 +574,15 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     see,
     gone,
     trouble,
+    view,
+    shot,
+    controls,
+    scrollers: () => evalPage(pageScrollers),
+    where: () => evalPage(() => ({ path: `${location.pathname}${location.search}${location.hash}`, title: document.title })),
+    clickAt: async (x, y, times = 1) => { await pressAt({ x, y }, times); await sleep(80); },
+    hoverAt: async (x, y) => { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' }); await sleep(80); },
+    wheel: async (x, y, down, across = 0) => { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: across, deltaY: down }); await sleep(250); },
+    takeNotes: () => { const got = noted.slice(0, 10); noted = []; return got; },
     close,
   };
 }

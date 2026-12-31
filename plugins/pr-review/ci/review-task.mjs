@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { FORK_LINE } from '../gate/evidence.mjs';
 
 const SHA = /^[0-9a-f]{40}$/i;
 const SAFE_REF = /^[A-Za-z0-9._/-]{1,200}$/;
@@ -47,7 +48,8 @@ export async function main(argv) {
     return fail('--earlier-dir must be an absolute path with no ".." step');
   }
   const { buildTask } = await import(pathToFileURL(join(resolve(app), 'src/core/automations.mjs')).href);
-  const evidence = evidenceDir ? `\n\nBrowser checks folder: \`${evidenceDir}\`\n` : '';
+  const fork = payload.pull_request.head.repo?.full_name !== payload.pull_request.base.repo?.full_name;
+  const evidence = fork ? `\n\n${FORK_LINE}\n` : evidenceDir ? `\n\nBrowser checks folder: \`${evidenceDir}\`\n` : '';
   const earlier = earlierDir ? `\n\nEarlier review folder: \`${earlierDir}\`\n` : '';
   writeFileSync(out, buildTask(res.ev, { action: 'review' }) + evidence + earlier, 'utf8');
   return 0;

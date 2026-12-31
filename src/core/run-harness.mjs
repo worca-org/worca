@@ -1997,7 +1997,7 @@ export class RunHarness extends EventEmitter {
     if (run || this._modelForAll || !nc) return { model: run, effort };
     if (nc.modelSource === 'cli-decides') return engine === 'codex' ? { model: undefined, effort, cliDefault: true } : { model: undefined, effort };
     if (nc.modelSource !== null && ROLE_DEFAULT_HARNESSES.includes(engine) && !this._sessionHostModelOf(nc.nodeId)) {
-      const role = roleOf(`steps.${nc.authoredKey || nc.key || ''}`, { name: nc.meta?.displayName || '' });
+      const role = roleOf(`steps.${nc.authoredKey || nc.key || ''}`, { name: nc.meta?.displayName || '', modelRole: nc.meta?.modelRole });
       const dflt = roleDefaultFor(engine, role, { claudeAuth: roleAuthState() });
       const model = dflt ? this._engineModel(dflt.model, engine) : undefined;
       if (model) return { model, effort, source: 'worca-default' };

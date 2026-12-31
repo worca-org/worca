@@ -9,6 +9,8 @@
     { "id": "n_sec", "kind": "agent", "key": "prReviewSecurity", "x": 1020, "y": 55, "config": { "awaitAll": true } },
     { "id": "n_core", "kind": "agent", "key": "prReviewCore", "x": 1020, "y": 297, "config": { "awaitAll": true } },
     { "id": "n_tests", "kind": "agent", "key": "prReviewTests", "x": 1020, "y": 561, "config": { "awaitAll": true } },
+    { "id": "n_jointests", "kind": "script", "key": "prReviewJoin", "x": 1020, "y": 1045, "config": { "awaitAll": true, "params": { "lens": "tests" } } },
+    { "id": "n_testsor", "kind": "or", "x": 1340, "y": 561, "config": { "arity": 2 } },
     { "id": "n_design", "kind": "agent", "key": "prReviewDesign", "x": 1020, "y": 803, "config": { "awaitAll": true } },
     { "id": "n_chal", "kind": "agent", "key": "prReviewChallenge", "x": 1340, "y": 55, "config": { "awaitAll": true } },
     { "id": "n_kept", "kind": "or", "x": 1660, "y": 55, "config": { "arity": 2 } },
@@ -25,13 +27,13 @@
     { "id": "w6", "from": { "node": "n_hold", "port": "scan" }, "to": { "node": "n_sec", "port": "scan" } },
     { "id": "w7", "from": { "node": "n_hold", "port": "diff" }, "to": { "node": "n_core", "port": "diff" } },
     { "id": "w8", "from": { "node": "n_hold", "port": "scan" }, "to": { "node": "n_core", "port": "scan" } },
-    { "id": "w9", "from": { "node": "n_hold", "port": "diff" }, "to": { "node": "n_tests", "port": "diff" } },
-    { "id": "w10", "from": { "node": "n_hold", "port": "scan" }, "to": { "node": "n_tests", "port": "scan" } },
+    { "id": "w9", "from": { "node": "n_jointests", "port": "diff" }, "to": { "node": "n_tests", "port": "diff" } },
+    { "id": "w10", "from": { "node": "n_jointests", "port": "scan" }, "to": { "node": "n_tests", "port": "scan" } },
     { "id": "w11", "from": { "node": "n_hold", "port": "diff" }, "to": { "node": "n_design", "port": "diff" } },
     { "id": "w12", "from": { "node": "n_hold", "port": "scan" }, "to": { "node": "n_design", "port": "scan" } },
     { "id": "w13", "from": { "node": "n_sec", "port": "review" }, "to": { "node": "n_chal", "port": "security" } },
     { "id": "w14", "from": { "node": "n_core", "port": "review" }, "to": { "node": "n_chal", "port": "core" } },
-    { "id": "w15", "from": { "node": "n_tests", "port": "review" }, "to": { "node": "n_chal", "port": "tests" } },
+    { "id": "w15", "from": { "node": "n_testsor", "port": "out" }, "to": { "node": "n_chal", "port": "tests" } },
     { "id": "w16", "from": { "node": "n_design", "port": "review" }, "to": { "node": "n_chal", "port": "design" } },
     { "id": "w17", "from": { "node": "n_hold", "port": "diff" }, "to": { "node": "n_chal", "port": "diff" } },
     { "id": "w18", "from": { "node": "n_hold", "port": "scan" }, "to": { "node": "n_chal", "port": "scan" } },
@@ -45,6 +47,10 @@
     { "id": "w26", "from": { "node": "n_gate", "port": "evidence" }, "to": { "node": "n_hold", "port": "evidence" } },
     { "id": "w27", "from": { "node": "n_hold", "port": "evidence" }, "to": { "node": "n_core", "port": "evidence" } },
     { "id": "w28", "from": { "node": "n_hold", "port": "evidence" }, "to": { "node": "n_design", "port": "evidence" } },
-    { "id": "w29", "from": { "node": "n_hold", "port": "evidence" }, "to": { "node": "n_chal", "port": "evidence" } }
+    { "id": "w29", "from": { "node": "n_hold", "port": "evidence" }, "to": { "node": "n_chal", "port": "evidence" } },
+    { "id": "w30", "from": { "node": "n_hold", "port": "diff" }, "to": { "node": "n_jointests", "port": "diff" } },
+    { "id": "w31", "from": { "node": "n_hold", "port": "scan" }, "to": { "node": "n_jointests", "port": "scan" } },
+    { "id": "w32", "from": { "node": "n_tests", "port": "review" }, "to": { "node": "n_testsor", "port": "in1" } },
+    { "id": "w33", "from": { "node": "n_jointests", "port": "notNeeded" }, "to": { "node": "n_testsor", "port": "in2" } }
   ]
 }

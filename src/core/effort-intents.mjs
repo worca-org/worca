@@ -24,6 +24,8 @@ export const STEP_INTENT_NAMES = Object.freeze({
   'deck export': 'light',
 });
 
+export const ROLE_INTENTS = Object.freeze({ deep: 'deep', everyday: 'standard', quick: 'light' });
+
 export const INTENT_EFFORTS = Object.freeze({
   'fable-5-2': Object.freeze({ light: 'low', standard: 'medium', deep: 'high' }),
   'opus-5-5': Object.freeze({ light: 'low', standard: 'medium', deep: 'high' }),
@@ -32,8 +34,9 @@ export const INTENT_EFFORTS = Object.freeze({
   'haiku-5-5': Object.freeze({ light: 'low', standard: 'medium', deep: 'high' }),
 });
 
-export function stepIntent(agentKey, { name = '' } = {}) {
+export function stepIntent(agentKey, { name = '', modelRole = null } = {}) {
   if (typeof agentKey === 'string' && Object.hasOwn(STEP_INTENTS, agentKey)) return STEP_INTENTS[agentKey];
+  if (typeof modelRole === 'string' && Object.hasOwn(ROLE_INTENTS, modelRole)) return ROLE_INTENTS[modelRole];
   const n = typeof name === 'string' ? name.trim().toLowerCase() : '';
   if (n && Object.hasOwn(STEP_INTENT_NAMES, n)) return STEP_INTENT_NAMES[n];
   return DEFAULT_INTENT;
@@ -50,8 +53,8 @@ export function intentEffort({ intent, model, engine, efforts } = {}) {
   return nearestEffort(INTENT_EFFORTS[family][intent], efforts);
 }
 
-export async function intentEffortFor({ agentKey, name, model, engine, efforts } = {}) {
+export async function intentEffortFor({ agentKey, name, modelRole, model, engine, efforts } = {}) {
   if (!mappedFamily(model, engine)) return null;
   const list = typeof efforts === 'function' ? await efforts() : efforts;
-  return intentEffort({ intent: stepIntent(agentKey, { name }), model, engine, efforts: list });
+  return intentEffort({ intent: stepIntent(agentKey, { name, modelRole }), model, engine, efforts: list });
 }

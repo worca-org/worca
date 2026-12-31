@@ -16,6 +16,7 @@ A preset keeps the run's **choices**, never its task:
 | Human in the loop | Consents given per start: *Allow unguarded*, a team-cap override and its reason, a sync choice |
 | Source branch (project and workspace presets), *Run on the source branch*, *Sync before start* | Schedule fields |
 | Away mark, Sets opt-outs, Mock mode, run tags | |
+| [Keep the checkout's settings out of the agents](pr-review.md#keep-the-checkouts-settings-out-of-the-agents), when the run it was saved from had it | |
 | Open a PR when the run finishes (`pr`), only when you changed it from the project's or workspace's setting | |
 
 A preset stores **full picks**. When you save, Worca resolves the workflow for the project you
@@ -39,7 +40,7 @@ shows the preset's name (filled), and a muted line beside it says what the prese
   for this run only, and nothing is written to the project's settings. A **Modified** chip then
   shows, with **Update preset** (saves the change into the preset); the menu offers **Save as new…**;
 - in Simple mode, the note above Start run names what the preset applies that Simple mode hides:
-  its agent picks, loop budgets, Away mark, Sets opt-outs and engine (by its label, for example
+  its agent picks, loop budgets, Away mark, Sets opt-outs, checkout settings that are not loaded and engine (by its label, for example
   *Codex engine*);
 - the menu ticks the applied preset and adds **Rename…** and **Delete…** for it, with the same
   dialogs as Settings › Presets, at every interface level;
