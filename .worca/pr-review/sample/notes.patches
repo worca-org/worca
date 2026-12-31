@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mira Example <mira@example.test>
+Date: Thu, 1 Jan 2026 10:00:00 +0000
+Subject: Keep notes
+
+---
+ README.md           |  6 ++++++
+ package.json        |  9 +++++++++
+ src/notes.mjs       | 10 ++++++++++
+ test/notes.test.mjs |  9 +++++++++
+ 4 files changed, 34 insertions(+)
+ create mode 100644 README.md
+ create mode 100644 package.json
+ create mode 100644 src/notes.mjs
+ create mode 100644 test/notes.test.mjs
+
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..2685719
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,6 @@
++# Sample notes
++
++Notes with a colour, in one file.
++
++- `src/notes.mjs` keeps the notes.
++- `npm test` runs the tests.
+diff --git a/package.json b/package.json
+new file mode 100644
+index 0000000..12fdab8
+--- /dev/null
++++ b/package.json
+@@ -0,0 +1,9 @@
++{
++  "name": "sample-notes",
++  "version": "0.3.0",
++  "private": true,
++  "type": "module",
++  "scripts": {
++    "test": "node --test"
++  }
++}
+diff --git a/src/notes.mjs b/src/notes.mjs
+new file mode 100644
+index 0000000..e4eba51
+--- /dev/null
++++ b/src/notes.mjs
+@@ -0,0 +1,10 @@
++export function openNotes(notes = []) {
++  return {
++    all: () => [...notes],
++    add(text) {
++      if (!text?.trim()) throw new Error('a note needs a text');
++      notes.push({ number: notes.length + 1, text: text.trim() });
++      return notes.at(-1);
++    },
++  };
++}
+diff --git a/test/notes.test.mjs b/test/notes.test.mjs
+new file mode 100644
+index 0000000..e162b0f
+--- /dev/null
++++ b/test/notes.test.mjs
+@@ -0,0 +1,9 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { openNotes } from '../src/notes.mjs';
++
++test('keeps a note', () => {
++  const notes = openNotes();
++  notes.add(' Buy milk ');
++  assert.equal(notes.all()[0].text, 'Buy milk');
++});
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pat Sample <pat@example.test>
+Date: Thu, 1 Jan 2026 11:00:00 +0000
+Subject: Find a note by a word
+
+---
+ src/notes.mjs       | 1 +
+ test/notes.test.mjs | 5 +++++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/src/notes.mjs b/src/notes.mjs
+index e4eba51..c340dfb 100644
+--- a/src/notes.mjs
++++ b/src/notes.mjs
+@@ -6,5 +6,6 @@ export function openNotes(notes = []) {
+       notes.push({ number: notes.length + 1, text: text.trim() });
+       return notes.at(-1);
+     },
++    find: (word) => notes.filter((n) => n.text.toLowerCase().includes(word.toLowerCase())),
+   };
+ }
+diff --git a/test/notes.test.mjs b/test/notes.test.mjs
+index e162b0f..14da171 100644
+--- a/test/notes.test.mjs
++++ b/test/notes.test.mjs
+@@ -7,3 +7,8 @@ test('keeps a note', () => {
+   notes.add(' Buy milk ');
+   assert.equal(notes.all()[0].text, 'Buy milk');
+ });
++
++test('finds a note by a word', () => {
++  const notes = openNotes([{ number: 1, text: 'Buy milk' }, { number: 2, text: 'Call Kim' }]);
++  assert.equal(notes.find('MILK').length, 1);
++});
