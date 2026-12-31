@@ -66,7 +66,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
       return { ok: false, status: 0, data: { error: changes ? UNANSWERED : UNREACHABLE } };
     }
   };
-  const S = { yourName: { value: '', touched: false, shown: false, seeded: false }, step: stepId(step), saved: null, detect: null, answers: null, opened: null, loadError: '', tested: null, testing: false, testResults: [],
+  const S = { yourName: { value: '', saved: '', touched: false, shown: false, seeded: false }, nameWriting: false, step: stepId(step), saved: null, detect: null, answers: null, opened: null, loadError: '', tested: null, testing: false, testResults: [],
     detecting: false, detectLine: '', expanded: false, more: false, posture: null, team: null, teamHomes: [], teamSets: null,
     applying: false, early: [], job: null, results: new Map(), body: null, done: null, error: '', errField: null, pollT: null, pollFails: 0, passT: null,
     hadLogin: false, retryLogin: null, note: '', sharing: false,
@@ -401,7 +401,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     if (n.seeded) return;
     n.seeded = true;
     const savedName = S.saved?.settings?.displayName;
-    if (typeof savedName === 'string' && savedName) { n.value = savedName; return; }
+    if (typeof savedName === 'string' && savedName) { n.value = savedName; n.saved = savedName; return; }
     if (!n.shown) return;
     void call('/api/setup/git-name').then((r) => {
       const first = r.ok && typeof r.data?.name === 'string' ? r.data.name : '';
@@ -415,14 +415,20 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     const n = S.yourName;
     if (!n.shown) return { ok: true };
     const value = n.value.trim();
-    if (!value || value === (S.saved?.settings?.displayName || '')) return { ok: true };
+    if (value === n.saved) return { ok: true };
+    if (value === '' && !n.touched) return { ok: true };
     const r = await call('/api/settings', { method: 'POST', body: { displayName: value } });
-    if (r.ok) return { ok: true };
+    if (r.ok) {
+      n.saved = typeof r.data?.displayName === 'string' ? r.data.displayName : value;
+      return { ok: true };
+    }
     return { ok: false, message: refusalText(r.status, r.data) };
   }
   async function leaveWelcome(proceed) {
-    if (S.cpWriting) return;
+    if (S.cpWriting || S.nameWriting) return;
+    S.nameWriting = true;
     const saved = await saveYourName();
+    S.nameWriting = false;
     if (closed) return;
     if (!saved.ok) {
       const input = nameInput();

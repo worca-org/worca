@@ -3,6 +3,8 @@ export const HERO_VERBS = Object.freeze(['create', 'design', 'research', 'fix', 
 export const VERB_HOLD_MS = 4000;
 export const FADE_MS = 500;
 
+const graphemes = (s) => (typeof Intl !== 'undefined' && Intl.Segmenter ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s), (x) => x.segment) : Array.from(s));
+
 export function createHeroTitle({ doc, win, clock = win, name: initialName = '' }) {
   const make = (cls, text) => { const n = doc.createElement('span'); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const title = doc.createElement('h1');
@@ -15,7 +17,13 @@ export function createHeroTitle({ doc, win, clock = win, name: initialName = '' 
   lead.setAttribute('aria-hidden', 'true');
   const paintLead = () => {
     const parts = [];
-    if (name) parts.push(make('chat-home-name', `${name}, `));
+    if (name) {
+      const chars = graphemes(name);
+      const last = chars.pop();
+      const holder = make('chat-home-name', chars.join(''));
+      holder.append(make('chat-home-name-end', `${last},`), doc.createTextNode(' '));
+      parts.push(holder);
+    }
     parts.push(doc.createTextNode(name ? 'what should worca ' : 'What should worca '));
     lead.replaceChildren(...parts);
   };
