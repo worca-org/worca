@@ -37,7 +37,6 @@ function uncheckedParts(reasons, b, unanswered) {
     if (b.notRun) parts.push('some browser checks did not run');
     if (!b.notCompared && !b.notRun && !b.covered) parts.push(b.tried ? 'the checks of the main pages did not run' : 'this change needs a browser check and got none');
   }
-  if (reasons.includes('fork')) parts.push('this change needs a browser check, and nothing from a fork is run');
   if (reasons.includes('diff')) parts.push('part of the diff could not be read');
   if (reasons.includes('challenge')) parts.push(`${some(unanswered, 'possible serious point was', 'possible serious points were')} raised and not checked a second time`);
   if (reasons.includes('result')) parts.push('the result of the checks could not be read');

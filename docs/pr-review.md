@@ -248,7 +248,8 @@ The criteria are three JSON files in `.worca/pr-review/` on the base branch:
 
 - `gate.json`: the skip rules, the size bands, the live-check paths, which reviewers run and when, the questions
   asked of certain changes, and `tests` (`{ "ask": true }` by default; `false` when the project asks for no new tests: the
-  gate drops its test questions and `notCovered`, and no review asks for a test).
+  gate drops its test questions and `notCovered`, and no review asks for a test). See also [Without tests as a
+  criterion](#without-tests-as-a-criterion).
 - `areas.json`: named areas with their paths, and the sensitive paths with the reason each one matters.
 - `tripwires.json`: patterns that flag a line in the diff, each with a lens, a severity, paths to skip and the rule it
   breaks.
@@ -262,12 +263,37 @@ not valid, the gate uses the plugin's default for that file and records a warnin
 A PR never changes its own criteria. The gate reads them from the base branch only, so a PR that edits
 `.worca/pr-review/` is judged by the old rules, and its edit applies from the next PR on.
 
+### Without tests as a criterion
+
+A project that does not want its tests reviewed at all sets two keys in `gate.json`: `tests.ask` to `false` and the
+tests reviewer off, without `paths`:
+
+```json
+"tests": { "ask": false },
+"reviewers": { "security": { "always": true }, "core": { "always": true }, "tests": { "always": false } }
+```
+
+The scan then says `reviewsTests: false`, and:
+
+- No point is raised about a test that is missing, weakened, skipped, deleted, red or poorly written, nor about a CI step
+  that only runs tests. Checks and questions with the lens `tests` are dropped, and so is an issue that still names it.
+- The comment has no "Tests and gates" area, and the score has no share for it: the weight goes to the other areas.
+- Checks and questions with the lens `gates` go to the core reviewer. CI and gate files are still reviewed, and in a recheck
+  core joins for CI and gate files, while `prReviewUpdate` reads every other such check. A test file that reaches the real home folder, starts a real paid tool or reaches the network is
+  still raised, for what it does and not as a test: give such a check in `tripwires.json` the lens `gates`.
+- In a recheck `prReviewUpdate` takes an earlier point about tests back. As for every point, one it gives no clear
+  answer on stays as it was. A point of the tests area that stays, for example on a CI file, counts under core.
+
+With only one of the two keys nothing of this applies: `tests.ask` alone still reports an old test that is weakened, skipped or
+deleted without a reason.
+
 ### The rules of this repository
 
 This repository keeps its own `gate.json`, `areas.json` and `tripwires.json` in `.worca/pr-review/`. Each one replaces
 the plugin's default as a whole.
 
-`tests.ask` is `false`: this repository keeps its test suite small, so a review here never asks for a new test.
+Tests are no criterion here: `tests.ask` is `false` and the tests reviewer is off (see [Without tests as a
+criterion](#without-tests-as-a-criterion)).
 
 `skip.maxChangedLines` is `0`, so every pull request is reviewed and the cost limit per review bounds a large one:
 `PR_REVIEW_COST_LIMIT_USD` in the GitHub job, and the review rule's Cost cap per run in Worca
@@ -605,7 +631,7 @@ fixed or taken back but raised again by another reviewer stays open, and a point
 skip rule for a change that is too large holds here, as in every full review. The comment comes from `recheck.md`.
 
 Who looks at what. One reviewer, `prReviewUpdate`, judges every earlier point against the whole new head (fixed, partly
-fixed, still open or taken back). It also reads the changes since the earlier review through the core and tests lens and
+fixed, still open or taken back). It also reads the changes since the earlier review through the core and tests lens (only core when the project does not review tests) and
 raises new issues in the same shape as the other reviewers. An answer that is not clear leaves the point as it was.
 
 The four specialists (security, core, tests, design) join only when the files changed since the earlier review call for
@@ -614,7 +640,8 @@ them. The gate decides this in code and writes each decision, with a reason, int
 - Security joins when a changed file is a sensitive path of `areas.json`, sits on the path of a security check of
   `tripwires.json`, or has a security hit or question.
 - Design joins when the full review's rule for design says so for those files.
-- Tests joins when a changed file is a test, CI or gate file, or sits in the criteria folder.
+- Tests joins when a changed file is a test, CI or gate file, or sits in the criteria folder. When the project does not
+  review tests, core joins for the CI and gate files and that folder instead.
 - Core joins when more than 200 lines or more than 8 files changed, or a changed file is in no area of `areas.json`.
 - In doubt, every reviewer that is needed joins: the diff was cut, left out or shown as binary, the scan holds more checks
   than it keeps, or a project criteria file was refused.
@@ -686,19 +713,19 @@ push or a new base branch starts a recheck or a full review as [Rechecks after n
 
 A newer triggering event cancels the older review of the same pull request. An event that starts no review never does.
 
-A pull request from a fork is reviewed only when that is turned on and a person asks: see [Pull requests from forks](#pull-requests-from-forks).
+A pull request from a fork is reviewed only when a person asks: see [Pull requests from forks](#pull-requests-from-forks).
 
 **Public repositories.** GitHub starts a `pull_request_target` workflow in a public repository only when an Actions policy allows it. Add one under Settings, Actions, Policies: enforcement Active, workflow paths `.github/workflows/pr-review.yml` and `.github/workflows/pr-review-labels.yml`, allowed events `pull_request_target` and `workflow_run`. Do it before the files are on the default branch: without it both show a failed start on every pull request event, also while the variables below are empty.
 
 ### Pull requests from forks
 
-Off by default: the `PR review` check ends neutral and says why. Set the repository variable `PR_REVIEW_FORKS` to `true` and a pull request from a fork is reviewed when a person asks.
+**On by default.** A pull request from a fork is reviewed when a person asks. The repository variable `PR_REVIEW_FORKS` is the one setting: not set or `true` is on, `false` is off, and any other value counts as off (`setup-check.mjs` says so). When it is off, the `PR review` check ends neutral and says why. Before, the default was off: a project that wants to keep that sets `PR_REVIEW_FORKS` to `false` when it takes the new workflow files.
 
 - **Who starts it.** Only a person with write access: the trigger label set by hand, or the comment `worca review`. The person who set the label is read from GitHub. For a label set by a bot, somebody with write access must have written `worca review` for it within the hour before. `PR_REVIEW_START=all` starts nothing here, and neither does a label from anybody else.
 - **Which commit.** The one that was the newest when the person asked, read from the list of pushes GitHub keeps for the branch. It is compared before the review starts and once more right before the model runs. When there is a newer one, the base branch was changed after the ask, or a fact cannot be read, no review starts and one comment says so. When new commits arrive or the base branch changes while the review runs, it is not posted, and one comment says that too. A new base branch after a posted review takes the ready label off and starts nothing; the `PR review` check stays as it was. The fork must be public, because its list of pushes is read with the workflow's own token.
 - **New commits** start nothing and cost nothing. The state label goes back to waiting, and a person asks again. There is no recheck; a new full review knows the open points of the one before.
 - **Nothing from a fork is run.** No job installs, builds or starts anything from it, so there are no browser checks. The commit is only read: it is fetched by its SHA and checked, with no credentials, submodules or LFS files. `actions/checkout` refuses a fork's commit in this event unless `allow-unsafe-pr-checkout` is set; the workflow sets it for this one checkout, in a job that runs no code of it. The files are then removed and only the git data stays, so no project file of the fork is loaded and a symbolic link is a plain text file for the run.
-- **What counts as fully checked.** The review always says that nothing was tried in the browser. When the change touches `liveCheck.paths` in `gate.json`, it is not fully checked: the title says so and shows no score unless a change is needed first, and the pull request does not become ready to merge by label. Any other change can be fully checked and become ready.
+- **Result.** The comment says "Not tried in the browser.". That is no gap: the title, the score, the check and the labels follow the same rules as for any other pull request, so it can become ready to merge.
 - **No answers to replies and no conflict fix.** `worca conflict` is refused.
 - The rules come from the base branch, and the cost limit and the monthly budget hold as for every review. State labels, tagging, approvals and `worca approve` work the same.
 
@@ -720,12 +747,12 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_COST_LIMIT_USD` | `5` | The most one review may cost. |
 | `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. A value that is not an amount stops the Budget job with "… is not a valid amount. No review was started." |
 | `PR_REVIEW_REPLIES` | not set | `false` turns off the answers to replies in review threads. Anything else, or not set, leaves them on. |
-| `PR_REVIEW_FORKS` | not set | `true` reviews a pull request from a fork when a person with write access asks (see [Pull requests from forks](#pull-requests-from-forks)). |
+| `PR_REVIEW_FORKS` | `true` | Whether pull requests from forks are reviewed, when a person with write access asks. `false` turns it off, and so does any other value (see [Pull requests from forks](#pull-requests-from-forks)). |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 | `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
-The plugin comes from `dev`, so a merged change to it is live at once, and a revert takes it back. The image stays as it is set: when a plugin change needs a newer Worca, set the newer image before that change is merged. A review that is under way during such a merge can mix the two versions; add the label again if it fails.
+The plugin comes from `dev`, so a merged change to it is live at once, and a revert takes it back. The image stays as it is set: when a plugin change needs a newer Worca, set the newer image before that change is merged. A review that is under way during such a merge can mix the two versions; add the label again if it fails. The workflow files hold the default of `PR_REVIEW_FORKS`: with older files and the variable not set, no fork is reviewed.
 
 Repository secrets:
 
@@ -756,7 +783,7 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 
 | Situation | Check | Title |
 | --- | --- | --- |
-| Pull request from a fork | neutral | Not reviewed: pull requests from forks are not reviewed |
+| Pull request from a fork while `PR_REVIEW_FORKS` is off | neutral | Not reviewed: pull requests from forks are not reviewed |
 | The review of a fork did not start (see [Pull requests from forks](#pull-requests-from-forks)) | neutral | Not reviewed: the review did not start |
 | No outcome file, or null | neutral | Review not available |
 | Outcome invalid | failure | The review result did not validate |
@@ -1067,7 +1094,7 @@ Left out of the checks: the jobs of this workflow run, the check "PR review" and
 
 **The check "PR review state"** is on the head, written by the workflow's own token: the title is "Ready", "Reviewed, not ready to merge yet", "Reviewed, conflict to fix" or "Changes requested". The summary names the commit, the time (UTC), each condition that is missing in plain words, and each label that the repository does not have. It is `success` for ready and `neutral` otherwise, so it never blocks a merge.
 
-**Permissions.** The job "State label" in `pr-review.yml` has `contents: read`, `pull-requests: write`, `checks: write`, `statuses: read` and `actions: read`, and no secret. The workflow `pr-review-labels.yml` has `pull-requests: write` and `contents: read` (its job "State label again" the same permissions as "State label"), checks out only the plugin scripts at the pinned ref and never the pull request's code. Both run on GitHub only, and pull requests from forks and drafts get no label.
+**Permissions.** The job "State label" in `pr-review.yml` has `contents: read`, `pull-requests: write`, `checks: write`, `statuses: read` and `actions: read`, and no secret. The workflow `pr-review-labels.yml` has `pull-requests: write` and `contents: read` (its job "State label again" the same permissions as "State label"), checks out only the plugin scripts at the pinned ref and never the pull request's code. Both run on GitHub only, and drafts get no label, nor do pull requests from forks while `PR_REVIEW_FORKS` is off.
 
 **Limits.** A label that does not exist in the repository is never created: it is skipped and named in the check. Labels that are not state labels are never touched. A check of another workflow than `CI` that turns red after `ready` was set does not take it off at once. Do not give a state label the name of the review label.
 

@@ -7,6 +7,7 @@ import { EARLIER_LINE, readEarlierFile, applyRecheck, renderEarlierMd, parseLoc,
 import { codeNow } from './pr-review-reply-gate.mjs';
 import { changesChecks, forkEvidence, FORK_LINE, notFullyCheckedOf, readEvidence, readTryout, renderTryoutMd, triedOf } from '../gate/evidence.mjs';
 import { decideJoin } from '../gate/join.mjs';
+import { pointsWithoutTests } from '../assemble/tests-off.mjs';
 import { isCovered, renderEvidenceMd } from '../ci/evidence/format.mjs';
 
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
@@ -76,7 +77,7 @@ function readTask(inputs) {
   try { return readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
-const MEDIA = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'tif', 'tiff', 'avif', 'heic', 'heif',
+const MEDIA = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'tif', 'tiff', 'icns', 'avif', 'heic', 'heif',
   'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp3', 'wav', 'ogg', 'oga', 'flac', 'm4a', 'aac', 'opus',
   'mp4', 'm4v', 'webm', 'mov', 'avi', 'mkv', 'mpeg', 'mpg', 'pdf']);
 
@@ -231,6 +232,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     u3 = parts.filter((_, i) => keep[i]).join('');
     sections = sections.filter((_, i) => keep[i]);
     renames = renames.filter((r) => recheck.only.has(r.to) || recheck.only.has(r.from));
+    if (scan.reviewsTests === false) recheck.earlier = { ...recheck.earlier, points: pointsWithoutTests(recheck.earlier.points) };
     applyRecheck(scan, { from: recheck.earlier.head, files: recheck.files, points: recheck.earlier.points, reviewers: scanned.wholeReviewers, whole: recheck.earlier.whole });
   }
 

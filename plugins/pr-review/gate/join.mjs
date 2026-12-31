@@ -1,4 +1,4 @@
-import { areaOf } from './scan.mjs';
+import { areaOf, isGateFile, testsOff } from './scan.mjs';
 import { matchesAny } from './glob.mjs';
 
 export const DEFAULT_RECHECK_MODE = 'light';
@@ -36,24 +36,21 @@ function securityWhy({ scan, criteria, files }) {
   return '';
 }
 
-function coreWhy({ scan, criteria, files }) {
+const inFolder = (f, dir) => { const d = String(dir || '').replace(/\/+$/, ''); return Boolean(d) && f.startsWith(`${d}/`); };
+
+function coreWhy({ scan, criteria, files, criteriaDir }) {
   const lines = scan.addedLines + scan.removedLines;
   if (lines > CORE_LINES) return `${lines} changed lines, more than ${CORE_LINES}`;
   if (files.length > CORE_FILES) return `${files.length} changed files, more than ${CORE_FILES}`;
   const loose = files.find((f) => areaOf(f, criteria.areas.areas) === 'code');
-  return loose ? `${loose} is in no area` : '';
+  if (loose) return `${loose} is in no area`;
+  const gate = testsOff(criteria.gate) && files.find((f) => inFolder(f, criteriaDir) || isGateFile(f, criteria));
+  return gate ? `${gate} is a CI or gate file` : '';
 }
 
 function testsWhy({ criteria, files, criteriaDir }) {
-  const dir = String(criteriaDir || '').replace(/\/+$/, '');
-  const gates = criteria.gate.questions.filter((q) => q?.lens === 'gates' && isList(q.when));
-  for (const f of files) {
-    const area = areaOf(f, criteria.areas.areas);
-    if (area === 'tests' || area === 'ci' || (dir && f.startsWith(`${dir}/`)) || gates.some((q) => matchesAny(f, q.when))) {
-      return `${f} is a test, CI or gate file`;
-    }
-  }
-  return '';
+  const hit = files.find((f) => areaOf(f, criteria.areas.areas) === 'tests' || inFolder(f, criteriaDir) || isGateFile(f, criteria));
+  return hit ? `${hit} is a test, CI or gate file` : '';
 }
 
 const NO_MATCH = {

@@ -134,7 +134,7 @@ export function browserLine(evidence) {
   if (tryout?.status === 'not-needed') {
     return [`**In the browser:** nothing to try. ${sentence(upper(oneLine(tryout.why, 240)))}`, quickLook(evidence), evidence.screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join('\n\n');
   }
-  if (status === 'fork') return '**Not tried in the browser.** This pull request comes from a fork, and nothing from a fork is run.';
+  if (status === 'fork') return '**Not tried in the browser.**';
   const counts = evidence.counts ?? {};
   if ((status === 'passed' || status === 'failed') && Number.isInteger(evidence.total) && evidence.total > 0) {
     const notCompared = Array.isArray(evidence.notCompared) ? evidence.notCompared : [];

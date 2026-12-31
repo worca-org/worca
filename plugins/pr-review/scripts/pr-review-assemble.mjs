@@ -13,6 +13,7 @@ import { stateOf } from '../assemble/state.mjs';
 import { browserIssues, judgeInBrowser, withProof } from '../assemble/tryout.mjs';
 import { say, settlePoints, storyEvidence, storyPoints, tried } from '../assemble/story.mjs';
 import { isSerious, partsNotRead, raisedIn, reviewsIn, setAsideOf, setAsideLine } from '../assemble/set-aside.mjs';
+import { notAboutTests, withoutTests } from '../assemble/tests-off.mjs';
 import { readJudged, decidePoints, splitNew, keepRaised, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
@@ -172,7 +173,9 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     scan.diffCut = { cut: [], binary: [], ...scan.diffCut, count: (scan.diffCut?.count ?? 0) + notRead.length, left: [...(scan.diffCut?.left ?? []), ...notRead].slice(0, 200) };
     scan.unread = unreadFrom([...(scan.unread?.paths ?? []), ...notRead], scan.unread?.more ?? 0);
   }
-  const merged = mergeIssues(held.length ? challenge : { ...challenge, issues: [...challenge.issues, ...browserIssues(scan.evidence?.tryout, earlier)] }, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
+  const noTests = scan.reviewsTests === false && !held.length;
+  const judged = noTests ? withoutTests(challenge.issues, scan.gateSpots) : { kept: challenge.issues, dropped: [] };
+  const merged = mergeIssues({ ...challenge, issues: [...judged.kept, ...(held.length ? [] : browserIssues(scan.evidence?.tryout, earlier))], dropped: [...(Array.isArray(challenge.dropped) ? challenge.dropped : []), ...judged.dropped] }, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
   const dropped = merged.dropped;
   const settled = held.length ? { kept: merged.issues, dropped: [], before: [], held: [] } : settlePoints(withProof(merged.issues, scan.evidence?.tryout), scan.evidence?.tryout);
   dropped.push(...settled.dropped);
@@ -194,7 +197,9 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   }
   const all = settled.kept;
   if (!held.length) {
-    setAside.push(...setAsideOf(raisedIn(reviews), { kept: merged.issues, dropped: merged.dropped, openEarlier: decided.some((p) => p.status === 'open' || p.status === 'partly') }));
+    const raised = raisedIn(reviews);
+    const aside = setAsideOf(noTests ? withoutTests(raised, scan.gateSpots).kept : raised, { kept: merged.issues, dropped: merged.dropped, openEarlier: decided.some((p) => p.status === 'open' || p.status === 'partly') });
+    setAside.push(...(noTests ? notAboutTests(aside, merged.dropped) : aside));
   }
   if (held.length && earlier) {
     const capped = capNew(splitNew(all, earlier).fresh, earlier.length);

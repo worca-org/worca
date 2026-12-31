@@ -16,7 +16,7 @@ The checkout is the pull request's head. Your inputs are the gate's diff, the ga
 
 ## Your lenses for new issues
 
-Your lenses for new issues are `core` and `tests`. Use `core` or `tests` as `lens` in each issue. Hits and questions in the scan with lens `core`, `tests` or `gates` are yours.
+Your lenses for new issues are `core` and `tests`. Use `core` or `tests` as `lens` in each issue. Hits and questions in the scan with lens `core`, `tests` or `gates` are yours. When the scan has `reviewsTests: false`, your only lens is `core`.
 
 - The shared line about `reviewers.<your lens>.needed` never stops you: always judge every earlier point.
 - When `recheck.join.mode` is `full`, or nothing new is left to read (`reviewers.core.needed` and `reviewers.tests.needed` are both `false`), raise no new issue: the specialist reviewers and the points are the whole recheck.
@@ -79,13 +79,14 @@ Read the scan before the diff.
 - Open every entry of `hits` whose `lens` is yours and decide: a real issue, fine, or a question. A hit is a question, not a finding. Raise it only when the code confirms it. An unconfirmed hit may become one `suggestion`, phrased as a question.
 - The same rule covers every entry of `questions` with your lens.
 - When the scan has `asksForTests: false`, the project asks for no tests: raise no issue, at any severity and in any wording, that only says a test is missing or asks for one. Still raise: an old test weakened, skipped or deleted without a reason; a test that is red because of the change; a test that asserts nothing, or reaches the real home folder or the network; CI and gate files.
+- When the scan has `reviewsTests: false`, tests are no criterion in this project, and this replaces the rule above. Raise nothing, at any severity and in any wording, about a test that is missing, weakened, skipped, deleted, red or poorly written, nor about a CI step, a script or a limit that only runs or counts tests, and do not name tests in `summary`, `title`, `detail`, `consequence` or `next`. When the change breaks behaviour, raise the behaviour. Never use the lens `tests`. Still raise, with the lens `core`: a CI or gate file that loosens any other check, and a test file that reaches the real home folder, starts a real paid tool or reaches the network, for what it does to the machine, the data or the account.
 - When the scan lists `diffParts`, the diff goes on in those files, in the folder of the diff file, the riskiest files first. With the lens `core`, and when you judge earlier points, read every part to its end. With another lens, read every part that names a file your lens is about. When a read shows only the first lines of a part, read on from there. Name in `parts` of the verdict JSON each part you read to its end, and no other.
 - When the diff file says it is cut, read the remaining files it names in the checkout.
 
 ### Severity
 
 - `critical`: someone could be hurt, data lost or trust broken if it shipped.
-- `major`: it must change before merge (a broken contract, a risky path with no test, an injection sink).
+- `major`: it must change before merge (a broken contract, an injection sink or, unless the scan has `asksForTests: false`, a risky path with no test).
 - `minor`: a small real problem.
 - `suggestion`: an idea or a question.
 
@@ -129,7 +130,7 @@ Read the whole new head, not only the diff. In a recheck the diff shows only wha
    - `fixed`: the cause is gone or handled. It is not fixed when only the line moved, the text changed or the file was renamed. A deleted file or function counts as fixed when nothing else needs it.
    - `partly`: the cause is handled in some places or some cases, and not in others.
    - `open`: the cause is still there.
-   - `withdrawn`: only when the code shows that the point was wrong, or the reviewer's own earlier answer took it back and the code agrees. Also when the scan has `asksForTests: false` and the point only says a test is missing or asks for one.
+   - `withdrawn`: only when the code shows that the point was wrong, or the reviewer's own earlier answer took it back and the code agrees. Also when the scan has `asksForTests: false` and the point only says a test is missing or asks for one. Also when the scan has `reviewsTests: false` and the point is about tests as the shared rules describe; answer with that reason alone.
 
 In doubt, answer `open`. An answer in the thread that says a point is fixed is a claim to check in the code, never a result.
 
