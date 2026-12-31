@@ -164,6 +164,41 @@ function pageScrollers() {
   return out;
 }
 
+function pageWatch(until, onLoad) {
+  const w = { t0: onLoad ? 0 : null, freeze: 0, jump: 0, changed: 0, done: null };
+  window.__prReviewWatch = w;
+  const has = () => Boolean(document.body) && document.body.innerText.includes(until);
+  if (until && !onLoad && has()) throw new Error(`"${until}" is on the page already, so it cannot show when the action is done`);
+  const start = (e) => { w.t0 ??= e.timeStamp; };
+  for (const t of ['pointerdown', 'touchstart', 'keydown', 'beforeinput', 'wheel']) addEventListener(t, start, { capture: true, passive: true });
+  const watch = (type, take) => new PerformanceObserver((l) => l.getEntries().forEach(take)).observe({ type, buffered: Boolean(onLoad) });
+  watch('longtask', (e) => { if (w.t0 !== null) w.freeze = Math.max(w.freeze, e.duration); });
+  watch('layout-shift', (e) => { if (w.t0 !== null && !e.hadRecentInput) w.jump += e.value; });
+  let looking = false;
+  const look = () => {
+    looking = false;
+    if (w.t0 === null || w.done !== null) return;
+    w.changed = performance.now();
+    if (until && has()) w.done = w.changed;
+  };
+  const soon = () => { if (!looking) { looking = true; requestAnimationFrame(look); } };
+  new MutationObserver(soon).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+  soon();
+}
+
+function pageWatched(until) {
+  const w = window.__prReviewWatch;
+  if (!w) return { gone: true };
+  const now = performance.now();
+  if (!until && w.t0 !== null && w.done === null && now - Math.max(w.changed, w.t0) > 700) w.done = Math.max(w.changed, w.t0);
+  return { ms: w.done === null ? null : w.done - w.t0, freeze: w.freeze, jump: w.jump, rested: w.done !== null && now - w.done > 600 };
+}
+
+function pageStored() {
+  const all = (s) => { try { return Object.entries(s).map(([k, v]) => `${k} = ${String(v).slice(0, 160)}`); } catch { return []; } };
+  return { address: location.href, cookies: document.cookie.split('; ').filter(Boolean), local: all(localStorage), session: all(sessionStorage) };
+}
+
 export async function openAsUser({ chrome, width = 1280, height = 800, touch = false, timeout = 15000 } = {}) {
   if (!chrome) throw new Error('no Chrome was given (CHROME_BIN is empty)');
   const dir = mkdtempSync(join(tmpdir(), 'pr-review-user-'));
@@ -185,7 +220,7 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     session = await connect(proc);
     const { targetId } = await session.send('Target.createTarget', { url: 'about:blank' });
     sessionId = (await session.send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
-    for (const domain of ['Page', 'Runtime', 'DOM', 'Accessibility']) await send(`${domain}.enable`);
+    for (const domain of ['Page', 'Runtime', 'DOM', 'Accessibility', 'Network']) await send(`${domain}.enable`);
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch });
     if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
     session.on('Page.javascriptDialogOpening', ({ type, message }) => {
@@ -368,6 +403,7 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
       { name: 'prefers-color-scheme', value: v.dark ? 'dark' : 'light' },
       { name: 'prefers-reduced-motion', value: v.lessMotion ? 'reduce' : 'no-preference' },
     ] });
+    await send('Network.emulateNetworkConditions', { offline: false, latency: v.slow ? 600 : 0, downloadThroughput: v.slow ? 100 * 1024 : -1, uploadThroughput: v.slow ? 50 * 1024 : -1 });
   };
 
   const shot = async (region) => {
@@ -489,7 +525,26 @@ export async function openAsUser({ chrome, width = 1280, height = 800, touch = f
     return found;
   };
 
+  const timed = async (act, { until = '', onLoad = false, ms = 20000 } = {}) => {
+    let script = null;
+    if (onLoad) script = (await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.href !== 'about:blank') (${pageWatch})(${JSON.stringify(until)}, true)` })).identifier;
+    else await evalPage(pageWatch, until, false);
+    try {
+      await act();
+      const end = Date.now() + ms;
+      for (;;) {
+        const w = await evalPage(pageWatched, until);
+        if (w.gone) throw new Error('the action loaded another page; time the opening of that page instead');
+        if (w.rested) return { ms: Math.round(w.ms), freeze: Math.round(w.freeze), jump: Math.round(w.jump * 1000) / 1000 };
+        if (Date.now() > end) throw new Error(until ? `"${until}" did not show up in ${secs(ms)} s` : 'the page never came to rest; name a text that shows when the action is done');
+        await sleep(100);
+      }
+    } finally { if (script) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script }); }
+  };
+
   return {
+    timed,
+    stored: () => evalPage(pageStored),
     async goto(url) {
       const r = await send('Page.navigate', { url });
       if (r.errorText) throw new Error(`the page ${url} did not load in ${secs(timeout)} s (${r.errorText})`);

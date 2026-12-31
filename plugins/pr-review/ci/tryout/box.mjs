@@ -9,6 +9,7 @@ const MAX_ANSWER = 16 * 1024 * 1024;
 const APP_UID = 64001;
 const BROWSER_UID = 64002;
 const PORT = 8080;
+const BESIDE_PORT = 8081;
 const CI_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -118,20 +119,26 @@ export function dockerBoxes({ bundleDir, chrome, spawn = nodeSpawn, node = proce
       if (!existsSync(tar)) throw new Error('its build is not there');
       image ??= makeImage(run);
       const url = config.url.replace('{port}', String(PORT));
-      const app = `${tag}-${side}-app`;
-      const server = container(app, [...sealArgs({ uid: APP_UID, network: 'none', memory: '6g', nodeDir }), ...appDir(APP_UID), ...plainEnv({ PORT: String(PORT) })], ['/bin/sh', '-c', unpackThen(config.start)], { tar });
+      const entry = config.beside ? `http://127.0.0.1:${BESIDE_PORT}/` : url;
+      const name = `${tag}-${side}${config.name ? `-${config.name.replaceAll(' ', '-')}` : ''}`;
+      const app = `${name}-app`;
+      const server = container(app, [...sealArgs({ uid: APP_UID, network: 'none', memory: '6g', nodeDir }), ...appDir(APP_UID), ...plainEnv({ PORT: String(PORT), ...(config.beside ? { BESIDE_PORT: String(BESIDE_PORT) } : {}) })], ['/bin/sh', '-c', unpackThen(config.start)], { tar });
       const died = server.ended.then((code) => { throw new Error(`it ended with ${code}: ${server.said}`); });
       died.catch(() => {});
       await Promise.race([running(app), died]);
       const beside = { uid: BROWSER_UID, network: `container:${app}`, nodeDir };
-      const browser = container(`${tag}-${side}-browser`, [
+      if (config.beside) {
+        const helper = container(`${name}-beside`, [...sealArgs({ ...beside, memory: '1g' }), ...plainEnv({ PORT: String(BESIDE_PORT), APP_URL: url })], ['/bin/sh', '-c', 'cat > /tmp/beside.mjs && exec node /tmp/beside.mjs < /dev/null']);
+        helper.stdin.end(config.beside);
+      }
+      const browser = container(`${name}-browser`, [
         ...sealArgs({ ...beside, memory: '4g' }), '-v', `${CI_DIR}:/opt/ci:ro`,
-        ...plainEnv({ PR_REVIEW_BASE_URL: url, CHROME_BIN: chrome, CHROME_NO_SANDBOX: '1' }),
+        ...plainEnv({ PR_REVIEW_BASE_URL: entry, CHROME_BIN: chrome, CHROME_NO_SANDBOX: '1' }),
       ], ['/opt/node/bin/node', '/opt/ci/tryout/page.mjs'], { quiet: false });
       const send = talkTo(browser);
       await Promise.race([send('ready', { path: config.readyPath, ms: config.timeouts.readyMs }, config.timeouts.readyMs + 5000), died]);
       if (config.prepare && existsSync(join(bundleDir, 'base.tar'))) {
-        const prepare = container(`${tag}-${side}-prepare`, [...sealArgs({ ...beside, memory: '4g' }), ...appDir(BROWSER_UID), ...plainEnv({ PORT: '0', PR_REVIEW_BASE_URL: url })],
+        const prepare = container(`${name}-prepare`, [...sealArgs({ ...beside, memory: '4g' }), ...appDir(BROWSER_UID), ...plainEnv({ PORT: '0', PR_REVIEW_BASE_URL: url })],
           ['/bin/sh', '-c', unpackThen(`node "./${config.prepare}"`)], { tar: join(bundleDir, 'base.tar') });
         await Promise.race([prepare.ended, sleep(60000)]);
       }

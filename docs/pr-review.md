@@ -1362,20 +1362,82 @@ Performance never fails: a slower page is something for a person to look at.
 
 ### Trying the change
 
-For a pull request that changes the interface, a model also uses the app: it reads the change, plans what a person would notice,
-looks at real pictures of the changed parts, then clicks, types and scrolls and looks again after every step, as a person with
-a mouse and a keyboard does. No step is written in advance, and the plan changes with what the screen shows. It sets up the
-state it needs through the app, such as enough entries to make a list scroll, uses the changed part inside a whole task, and looks at what stands next to it. When something is broken, it does it again from the start, and then on the version without the change:
+A model also uses the app, as a person with a mouse and a keyboard does. No step is written in advance. It starts from the change:
+
+1. **The changed area.** From the diff it works out what a person uses that this change reaches, also through the server, and
+   how much there is to look at:
+
+   | Size | When | What happens |
+   | --- | --- | --- |
+   | `interface` | Something on a screen changed | The full try-out |
+   | `server` | Only code behind the screens changed | It confirms the one step in the app that depends on it, from start to end, in at most 25 steps and 6 minutes |
+   | `none` | Nothing in the app reaches it, such as documents, build settings or tools | No browser, and one sentence that says why |
+
+2. **The cases.** Before the first click it hands in a short plan. Each case has a kind, what to do and what would be right.
+   It takes only the kinds that fit the change:
+
+   | Kind | What it looks at |
+   | --- | --- |
+   | `visual` | How it looks |
+   | `functional` | Whether it does what it should, inside a whole task |
+   | `non-functional` | Keyboard only, a narrow window, dark mode, a slow connection |
+   | `regression` | What stands next to the change |
+   | `security` | What a person in the browser could meet: text with markup shows as plain text, a page that needs a sign-in is refused without one, one person does not see what belongs to another, no secret shows on the screen, in the address or in the browser's storage. The code reviewer for Security stays the main check |
+   | `performance` | Whether the changed part got slower |
+
+3. **The try-out.** It looks at real pictures, clicks, types and scrolls, and looks again after every step. The plan is a
+   start: it follows what looks odd, sets up the state it needs through the app, such as enough entries to make a list
+   scroll, and uses the changed part inside a whole task.
+4. **The results.** Every planned case ends as holds, broken or not reached, with the reason. The comment tells the most
+   important ones in plain sentences and names in one line what was looked at. The full plan with its results is on the page with the pictures, when there is one.
+
+When something is broken, it does it again from the start, and then on the version without the change:
 
 | What it saw | In the comment |
 | --- | --- |
 | Broken twice here, and not before this change | A normal point in the area "Browser", with a severity |
 | Broken before this change too | "There before this pull request too" |
 | Broken only sometimes, or it could not be compared | "Not sure", which never blocks |
+| Clearly slower than before this change, twice | A small problem with both numbers; one to fix before the merge only when the part is hardly usable |
 
-The review checks these rules against the recorded steps, not only the model's word: "twice" means that the page was opened again in between. A change with no visible effect gets one
-line that says so. On a recheck it tries the earlier "Browser" points again. The link in the comment opens a page with the
+The review checks these rules against the recorded steps, not only the model's word: "twice" means that the page was opened again in between. On a recheck it tries the earlier "Browser" points again. The link in the comment opens a page with the
 pictures; it needs a GitHub sign-in and works for 7 days.
+
+**Speed.** The model does not judge speed by feeling. It names the steps and the one action, and a program times it from the
+click or key until the result is on the page, on this change and on the version before it in turn, five times each after one round
+to warm up. It also takes the longest time the page stood still and how far it jumped. The middle value counts. A difference is
+reported only when the middle is at least 1.5 times as high, at least 0.15 seconds longer (or 0.1 more on the usual scale for
+jumps), nearly all rounds agree, and a second set of rounds shows it again. The limits come from the same version measured against
+itself, where the middle values of five rounds were at most 6% and 20 ms apart on a quiet machine.
+
+**More ways to start the app.** The app normally starts as `browser-checks.json` says. When a change needs another start, such as
+a signed-in person, the project can describe it in `tryout.json`, and the model picks it by name:
+
+```json
+{
+  "version": 1,
+  "apps": [
+    {
+      "name": "with sign in",
+      "about": "The app behind a sign-in. Open /sign-in and continue as one of two made-up people.",
+      "start": "SIGN_IN_URL=http://localhost:$BESIDE_PORT npm start",
+      "beside": ".worca/pr-review/apps/sign-in.mjs",
+      "readyPath": "/sign-in"
+    }
+  ]
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `name` | A name of its own in small letters, at most 30 characters. |
+| `about` | What is there and how to use it. The model reads this. |
+| `start` | The command that starts the app, with `PORT` and, with `beside`, `BESIDE_PORT` set. |
+| `beside` | Optional. One `.mjs` file without imports from the project. It runs next to the app in a sealed box of its own, gets `PORT` and `APP_URL`, and the browser opens its address instead of the app's. `prepare` does not run then, so it makes the app ready itself. |
+| `readyPath` | Optional. The path that answers when everything is ready. |
+
+At most five. Settings and file are read from the base branch, so a pull request cannot change the sign-in it is tried with. No real account
+and no secret takes part. Worca has one, `with sign in`, with two made-up people.
 
 **Points from the code.** The reviewers read the code after that. Then the model goes back to the browser with the points they
 raised, brings the app into the state each one describes, and answers:
@@ -1397,11 +1459,11 @@ A critical point and a point in the area Security are never taken out this way. 
 | The sealed boxes in the Review job run the built app and its browser | their own copy of the build | a network, the internet, a folder of the machine they could write, rights, a way to see other processes, any secret |
 | The container of the model | the model key | any tool of its own (no shell, no files, no web), the pull request's files, a way into the boxes |
 
-- The app and the browser are two containers with two users. They share only a private loopback address, which is their whole
+- The app and the browser are two containers with two users. A program that a project starts beside the app is a third one. They share only a private loopback address, which is their whole
   network. Every container drops all capabilities, cannot gain new ones, has a read-only file system and limits on memory and processes.
 - A go-between program passes the browser actions on. It is started in a step of its own, before the step that has the key, and
   never holds it. To the model it offers a fixed list: open a path of the app, look, click, hover, type, press, scroll,
-  wait, go back, reload, read or search the repository at the two commits, and hand in the report. An address outside the app is refused.
+  wait, go back, reload, see what the app keeps in the browser, time an action, read or search the repository at the two commits, and hand in the plan and the report. An address outside the app is refused.
 - The go-between reads the repository from a copy that is made before the review starts and is never handed to it.
 - The build is unpacked only inside the box. The go-between reads answers from the box as data: one line of JSON of limited
   size, and a picture that must be a PNG.
@@ -1417,6 +1479,7 @@ A critical point and a point in the area Security are never taken out this way. 
 | `enabled` | `true` | `false` turns it off. |
 | `maxSteps` | `80` | Browser steps, 5 to 200. The second look, at the points from the code, gets 60% more on top. |
 | `maxMinutes` | `16` | Minutes, 2 to 20. The second look gets 60% more on top. |
+| `apps` | none | More ways to start the app, see above. |
 | `maxCostUsd` | `5` | The most both looks may cost together, never more than half of `PR_REVIEW_COST_LIMIT_USD`. |
 
 The first look may use 70% of `maxCostUsd`, the second one 30%. The defaults leave room for a proper look at a change of ordinary size: measured on a change to five lists, the first look took 48 to 72 steps, 3 to 5 minutes and $1.40 to $2.70, the second 36 steps, 3 minutes and $1. When a limit cuts a look short, the comment says what was not reached. The cost is part of the review's cost: the reviewers get what is left of `PR_REVIEW_COST_LIMIT_USD`, and the sum counts for

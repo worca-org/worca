@@ -3,11 +3,14 @@ import { SEVERITIES } from '../../assemble/score.mjs';
 export const TRYOUT_VERSION = 1;
 export const TRYOUT_MAX_BYTES = 128 * 1024;
 export const LENS = 'browser';
-export const MAX = { tried: 6, problems: 8, notReached: 4, points: 12, how: 8, earlier: 20, pictures: 10, text: 200, detail: 380 };
+export const MAX = { tried: 6, problems: 8, notReached: 4, points: 12, how: 8, earlier: 20, pictures: 10, cases: 14, text: 200, detail: 380 };
 const STATUSES = ['done', 'not-needed', 'stopped'];
 const TIMES = ['always', 'sometimes'];
 const BASES = ['works', 'fails', 'not there', 'not tried'];
 const ANSWERS = ['yes', 'no', 'not reached', 'not visible'];
+export const KINDS = ['visual', 'functional', 'non-functional', 'security', 'regression', 'performance'];
+export const SIZES = ['interface', 'server', 'none'];
+export const RESULTS = ['holds', 'broken', 'not reached'];
 export const POINT_ID = /^[0-9a-f]{12}$/;
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -27,6 +30,41 @@ function seenErrors(p, at) {
   return e;
 }
 
+export function planErrors(p) {
+  if (!isObj(p)) return ['the plan must be an object'];
+  if (!SIZES.includes(p.size)) return [`"size" must be one of ${SIZES.join(', ')}`];
+  if (!text(p.area)) return [`"area" must say in at most ${MAX.text} characters what a person uses that this change reaches${p.size === 'none' ? ', or why it reaches nothing in the app' : ''}`];
+  if (p.size === 'none') return [];
+  if (!Array.isArray(p.cases) || !p.cases.length || p.cases.length > MAX.cases || !p.cases.every(isObj)) return [`"cases" must list 1 to ${MAX.cases} cases`];
+  return p.cases.flatMap((c, i) => [
+    ...(KINDS.includes(c.kind) ? [] : [`case ${i + 1}: "kind" must be one of ${KINDS.join(', ')}`]),
+    ...(text(c.what) && text(c.right) ? [] : [`case ${i + 1}: "what" and "right" must each be one sentence of at most ${MAX.text} characters`]),
+  ]);
+}
+
+export function resultErrors(results, plan) {
+  if (!Array.isArray(results) || !results.every(isObj)) return ['"results" must be a list with one result for every planned case'];
+  const e = plan.cases.map((_, i) => i + 1).filter((n) => results.filter((r) => r.case === n).length !== 1).map((n) => `case ${n} of your plan needs exactly one entry in "results"`);
+  for (const r of results) {
+    const at = `result of case ${r.case}`;
+    if (!plan.cases[r.case - 1]) e.push(`${at}: there is no such case`);
+    if (!RESULTS.includes(r.result)) e.push(`${at}: "result" must be one of ${RESULTS.join(', ')}`);
+    if (!text(r.saw)) e.push(`${at}: "saw" must be one sentence of at most ${MAX.text} characters`);
+    if (!steps(r.steps ?? []) || (r.result !== 'not reached' && !r.steps?.length)) e.push(`${at}: "steps" must list the step numbers that show it`);
+  }
+  return e;
+}
+
+export function resultProofErrors(r, plan, log) {
+  return r.results.flatMap((x) => {
+    const at = `result of case ${x.case}`;
+    const e = (x.steps ?? []).filter((n) => !log.has(n)).map((n) => `${at}: there is no step ${n}`);
+    if (x.result === 'broken' && !r.problems?.length && !r.earlier?.some((p) => !p.works)) e.push(`${at}: what is broken belongs under "problems" too`);
+    if (x.result !== 'not reached' && plan.cases[x.case - 1].kind === 'performance' && !(x.steps ?? []).some((n) => log.get(n)?.speed)) e.push(`${at}: speed is judged with "measure", so name the step of a measurement`);
+    return e;
+  });
+}
+
 export function reportErrors(r) {
   if (!isObj(r)) return ['the report must be an object'];
   const e = [];
@@ -43,6 +81,7 @@ export function reportErrors(r) {
     if (!text(p.consequence, 160)) e.push(`${at}: "consequence" must be one plain sentence of at most 160 characters`);
     if (!text(p.detail, MAX.detail)) e.push(`${at}: "detail" must be text of at most ${MAX.detail} characters`);
     if (!text(p.next, 200) || !p.next.trim().endsWith('?')) e.push(`${at}: "next" must be a question of at most 200 characters`);
+    if (p.kind !== undefined && !KINDS.includes(p.kind)) e.push(`${at}: "kind" must be one of ${KINDS.join(', ')}`);
     if (!SEVERITIES.includes(p.severity)) e.push(`${at}: "severity" must be one of ${SEVERITIES.join(', ')}`);
     if (!text(p.location, 300)) e.push(`${at}: "location" must be the changed file, with its line where you know it`);
     if (!TIMES.includes(p.times)) e.push(`${at}: "times" must be always or sometimes`);
@@ -59,7 +98,7 @@ export function reportErrors(r) {
 // Why: a step number says little, so "twice" counts the times the page was opened anew before a step that shows the fault.
 const PICTURED = { pictured: true };
 const runsOf = (log, ns) => new Set(ns.map((n) => log.get(n)?.run)).size;
-export const seenTwice = (log, ns, { pictured = false } = {}) => runsOf(log, ns.filter((n) => log.get(n)?.side === 'head' && (!pictured || (log.get(n).picture && log.get(n).opened)))) >= 2;
+export const seenTwice = (log, ns, { pictured = false } = {}) => ns.some((n) => log.get(n)?.side === 'head' && log.get(n).speed) || runsOf(log, ns.filter((n) => log.get(n)?.side === 'head' && (!pictured || (log.get(n).picture && log.get(n).opened)))) >= 2;
 
 function placesErrors(at, p, log, { baseGone, over }) {
   const e = [];
@@ -79,6 +118,11 @@ export function proofErrors(r, log, { baseGone = false, over = false } = {}) {
   r.problems?.forEach((p, i) => {
     const at = `problem ${i + 1}`;
     e.push(...placesErrors(at, p, log, { baseGone, over }));
+    if (p.kind === 'performance') {
+      const speed = p.steps.map((n) => log.get(n)?.speed).find((s) => s?.worse.length);
+      if (!speed) e.push(`${at}: "measure" showed no clear difference, so this is not a problem. Leave it out`);
+      else if (['critical', 'major'].includes(p.severity) && !speed.hardlyUsable) e.push(`${at}: a part that is slower but can still be used is "minor"`);
+    }
     if (!over && p.times === 'always' && !seenTwice(log, p.steps)) e.push(`${at}: open the page again and do it a second time from the start, then name the steps of both times`);
   });
   r.earlier?.forEach((p, i) => {
@@ -131,7 +175,7 @@ const SET_UP = /\b(mock|test app|empty app|no chats?|no runs?|no live)\b/i;
 
 // Why: "no time left" is taken only when it is true, so nothing is left out quietly while there is room to look.
 export function excuseErrors(r, { left }) {
-  const said = [...(r.notReached ?? []).map((n) => [n.what, n.why]), ...(r.points ?? []).filter((p) => p.answer === 'not reached').map((p) => [`point ${p.id}`, p.saw])];
+  const said = [...(r.notReached ?? []).map((n) => [n.what, n.why]), ...(r.results ?? []).filter((x) => x.result === 'not reached').map((x) => [`case ${x.case}`, x.saw]), ...(r.points ?? []).filter((p) => p.answer === 'not reached').map((p) => [`point ${p.id}`, p.saw])];
   return said.flatMap(([what, why]) => {
     if (left < 0.3) return [];
     if (NO_ROOM.test(why)) return [`${String(what).slice(0, 80)}: there is room left. Go and look, or give the real reason`];
@@ -148,6 +192,8 @@ function read(raw, head) {
   return t;
 }
 
+export const kindsSeen = (plan, results) => KINDS.filter((k) => results.some((r) => r.result !== 'not reached' && plan.cases[r.case - 1].kind === k));
+
 export function parseTryout(raw, { head } = {}) {
   const bad = (error) => ({ ok: false, error });
   let t;
@@ -156,9 +202,13 @@ export function parseTryout(raw, { head } = {}) {
   if (t.status === 'stopped') return text(t.why) ? { ok: true, tryout: { status: 'stopped', why: t.why } } : bad('the browser report does not say why it stopped');
   const errors = reportErrors(t.report);
   if (errors.length || t.report.needed !== (t.status === 'done')) return bad(`the browser report is not valid: ${errors[0] ?? 'its status does not fit'}`);
+  if (t.plan !== undefined) {
+    const wrong = planErrors(t.plan)[0] ?? (t.status === 'done' ? resultErrors(t.report.results, t.plan)[0] : undefined);
+    if (wrong) return bad(`the browser report is not valid: ${wrong}`);
+  }
   if (t.status === 'not-needed') return { ok: true, tryout: { status: 'not-needed', why: t.report.why } };
   const { summary, tried = [], problems = [], notReached = [], earlier = [] } = t.report;
-  return { ok: true, tryout: { status: 'done', summary, tried, problems: problems.map((p) => ({ ...p, kind: kindOf(p) })), notReached, earlier, pictures: Number.isInteger(t.pictures) ? t.pictures : 0 } };
+  return { ok: true, tryout: { status: 'done', summary, tried, problems: problems.map((p) => ({ ...p, kind: kindOf(p) })), notReached, earlier, ...(t.plan ? { size: t.plan.size, area: t.plan.area, kinds: kindsSeen(t.plan, t.report.results) } : {}), pictures: Number.isInteger(t.pictures) ? t.pictures : 0 } };
 }
 
 export function parseAnswers(raw, { head } = {}) {

@@ -242,7 +242,7 @@ Without a file the plugin's own default applies. Every file below is optional.
 - `labels.json`: state labels. Example: `{ "version": 1, "sets": [ { "id": "all", "others": true, "from": "opened", "labels": { "waiting": "needs-review", "changes": "needs-changes", "ready": "merge-ready", "done": "reviewed" } } ] }`. Without it, no label is set.
 - `notify.json`: who a review tags when somebody has to act. Example: `{ "version": 1, "author": true, "maintainers": ["maintainer_one", "maintainer_two"], "maintainersFor": ["approval", "held", "bot-author"] }`. Without it, or when one of the maintainers is the author, nobody is tagged; a review still says what is needed. See [Who acts next](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#who-acts-next).
 - `browser-checks.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. The optional `prepare` names a script that takes the app past its first-run windows. Without the file, no browser job runs. See [Browser checks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#browser-checks-ci).
-- `tryout.json`: the limits for [trying the change](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#trying-the-change). Example: `{ "version": 1, "maxSteps": 80, "maxMinutes": 16, "maxCostUsd": 5 }`. Without it, these values hold.
+- `tryout.json`: the limits for [trying the change](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#trying-the-change). Example: `{ "version": 1, "maxSteps": 80, "maxMinutes": 16, "maxCostUsd": 5 }`. Without it, these values hold. With `apps` it also describes more ways to start the app, such as one with a sign-in.
 - `fix.json`: the tests the conflict fix runs. Example: `{ "version": 1, "setup": "npm ci", "test": "npm test", "timeoutMs": 1800000 }`. Without it, the conflict fix does nothing.
 
 `gate.json` and `voice.json` are written as starters. They hold the plugin's own defaults, so they change nothing. Edit them as
@@ -297,7 +297,8 @@ shows it on each step as "inherit (Deep thinking)".
   about 7.5 minutes: 2.5 for the review step and 3 for the browser checks. A recheck costs less than a full review, because a specialist
   joins only when the changed files call for it. With `recheck.mode` set to `full`, every reviewer that a full review needs
   joins again.
-- Trying a change in the browser came to 0.40 to 0.90 US dollars and 1 to 2 minutes more in our trials. It counts inside
+- The first look at a change in the browser came to 0.13 US dollars for a change nothing in the app reaches, 0.26 to 0.46 for a
+  change behind the screens and 1.70 to 2.20, in 4 to 6 minutes, for a large change to a screen in our trials. It counts inside
   `PR_REVIEW_COST_LIMIT_USD`.
 - A diff over 512,000 bytes goes on in further files, which the core reviewer reads in full: up to
   about 330,000 tokens more. A very large pull request can go over a low cost limit; the review then stops and posts

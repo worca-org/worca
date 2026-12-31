@@ -40,6 +40,13 @@ export function storyPoints(points, { wording = 'simple' } = {}) {
   return [rows.join('\n'), sorted.length > MAX_POINTS ? `And ${sorted.length - MAX_POINTS} more on the lines.` : ''].filter(Boolean).join('\n\n');
 }
 
+const KIND_WORDS = { visual: 'how it looks', functional: 'how it works', 'non-functional': 'keyboard, window sizes and the like', regression: 'what stands next to it', security: 'security', performance: 'speed' };
+function lookedAt({ size, kinds = [] }) {
+  if (!kinds.length) return '';
+  if (size === 'server') return 'No screen changed, so I only checked the step that depends on the change.';
+  return `I looked at ${andList(Object.keys(KIND_WORDS).filter((k) => kinds.includes(k)).map((k) => KIND_WORDS[k]))}.`;
+}
+
 export function storyEvidence(evidence, { lenses = {}, points = [], before = [], held = [] } = {}) {
   const t = evidence.tryout;
   const of = (kind) => t.problems.filter((p) => p.kind === kind);
@@ -53,6 +60,7 @@ export function storyEvidence(evidence, { lenses = {}, points = [], before = [],
   return [
     good.length ? ['**Tried, and it held up:**', '', ...good].join('\n') : '',
     rest.length ? ['**Also seen in the browser:**', '', ...rest].join('\n') : '',
+    lookedAt(t),
     quickLook(evidence),
     quiet.length ? `Reading the code for ${andList(quiet)} turned up nothing${points.length ? ' else' : ''}.` : '',
     evidence.screenshots ? SCREENSHOTS_MARK : '',

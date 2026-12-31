@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "apps": [
+    {
+      "name": "with sign in",
+      "about": "Worca as a team uses it, behind a sign-in. Open /sign-in and continue as Mira Example or Pat Sample, or sign out there. Without a sign-in every page is refused. For a change to signing in, to who sees what, or to anything a signed-in person has.",
+      "start": "WORCA_ALLOWED_HOSTS=worca.test WORCA_IDENTITY_ISSUER=http://localhost:$BESIDE_PORT node src/cli/worca-cc.mjs ui start --port $PORT --mock",
+      "beside": ".worca/pr-review/apps/sign-in.mjs",
+      "readyPath": "/sign-in"
+    }
+  ]
+}

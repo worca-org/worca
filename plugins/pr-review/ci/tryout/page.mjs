@@ -37,6 +37,8 @@ const ACTIONS = {
   async wait({ ms }) { await sleep(ms); },
   async back() { await (await open()).back(); },
   async reload() { await (await open()).reload(); },
+  async timed({ action, args, until, ms }) { return (await open()).timed(() => ACTIONS[action](args), { until, ms, onLoad: ['open', 'reload'].includes(action) }); },
+  async stored() { return (await open()).stored(); },
   async look({ region, settle }) {
     const p = await open();
     await sleep(settle ?? 350);
