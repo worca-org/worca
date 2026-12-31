@@ -1448,7 +1448,7 @@ Worca's file, `.worca/pr-review/apps/sample-data.mjs`, fills the app as if it ha
 
 It starts the app once with `--mock`, makes everything through the app's own API, and stops it again. Nothing in the app can set a time in the past, so times, costs and
 the titles of a few runs are changed in the database afterwards, and most of the finished runs are copies of two real ones. A part that cannot be made is left out, the log names it, and the app starts all the same.
-It adds about 7 seconds to a start, measured on a laptop, and stops adding data after 35.
+It adds about 7 seconds to a start, measured on a laptop, and stops adding data after 35. With `before` the app may take 60 seconds more than `timeouts.readyMs` to answer. The job log shows what `before` wrote last, such as `sample data: 38 runs, 24 chats in 7.2 s; not made: a design`.
 
 `with sign in` has the same data, shared between the two people. `empty` starts without any data. The browser checks start the app as before and do not use this file.
 
@@ -1494,7 +1494,7 @@ A critical point and a point in the area Security are never taken out this way. 
 | `version` | none, must be `1` | The format version. |
 | `enabled` | `true` | `false` turns it off. |
 | `maxSteps` | `80` | Browser steps, 5 to 200. The second look, at the points from the code, gets 60% more on top. |
-| `maxMinutes` | `16` | Minutes, 2 to 20. The second look gets 60% more on top. |
+| `maxMinutes` | `16` | Minutes, 2 to 20. The second look gets 60% more on top. Starting the app does not count, up to 400 seconds in each look. |
 | `before`, `about` | none | Sample data for the app and what it is, see above. |
 | `apps` | none | More ways to start the app, see above. |
 | `maxCostUsd` | `5` | The most both looks may cost together, never more than half of `PR_REVIEW_COST_LIMIT_USD`. |

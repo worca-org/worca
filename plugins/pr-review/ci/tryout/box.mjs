@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const MAX_ANSWER = 16 * 1024 * 1024;
@@ -27,9 +28,19 @@ export function sealArgs({ uid, network, memory, nodeDir, exists = existsSync })
 
 const plainEnv = (extra) => Object.entries({ PATH: '/opt/node/bin:/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', CI: 'true', HOME: '/home/box', TMPDIR: '/tmp', ...extra }).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
 const appDir = (uid) => ['--tmpfs', `/app:rw,exec,nosuid,nodev,size=4g,uid=${uid},gid=${uid},mode=0700`];
-const FIRST = 'printf %s "$BEFORE_START" | node --input-type=module - || echo "the before file ended with an error" >&2\nunset BEFORE_START\n';
+const FILL_MS = 60000;
+const FILLED = 'before: ';
+const FIRST = `printf %s "$BEFORE_START" | node --input-type=module - 2> /tmp/before.log || echo "it ended with an error" >> /tmp/before.log\ngrep -vE '^ *(at .*)?$' /tmp/before.log | tail -n 8 | sed 's/^/${FILLED}/' >&2\nunset BEFORE_START\n`;
 export const startOf = (config) => `${config.before ? FIRST : ''}${config.start}`;
 const unpackThen = (cmd) => `tar -x -C /app -f - && cd /app && { ${cmd}\n} < /dev/null`;
+
+// Why: the sample data is made inside the same wait, so a slow machine must not lose the whole look for it.
+export const readyMs = (config) => config.timeouts.readyMs + (config.before ? FILL_MS : 0);
+
+export function linesOfBefore(stream, say, most = 8) {
+  let told = 0;
+  createInterface({ input: stream }).on('line', (l) => { if (l.startsWith(FILLED) && (told += 1) <= most) say(l); });
+}
 
 export function talkTo(child, { maxAnswer = MAX_ANSWER } = {}) {
   const waiting = new Map();
@@ -90,7 +101,7 @@ function makeImage(run) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-export function dockerBoxes({ bundleDir, chrome, spawn = nodeSpawn, node = process.execPath, run = (args, opts = {}) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120000, stdio: ['pipe', 'pipe', 'pipe'], ...opts }) }) {
+export function dockerBoxes({ bundleDir, chrome, say = () => {}, spawn = nodeSpawn, node = process.execPath, run = (args, opts = {}) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120000, stdio: ['pipe', 'pipe', 'pipe'], ...opts }) }) {
   const tag = `pr-review-box-${randomBytes(4).toString('hex')}`;
   const nodeDir = resolve(dirname(realpathSync(node)), '..');
   const names = [];
@@ -125,6 +136,7 @@ export function dockerBoxes({ bundleDir, chrome, spawn = nodeSpawn, node = proce
       const name = `${tag}-${side}${config.name ? `-${config.name.replaceAll(' ', '-')}` : ''}`;
       const app = `${name}-app`;
       const server = container(app, [...sealArgs({ uid: APP_UID, network: 'none', memory: '6g', nodeDir }), ...appDir(APP_UID), ...plainEnv({ PORT: String(PORT), ...(config.beside ? { BESIDE_PORT: String(BESIDE_PORT) } : {}), ...(config.before ? { BEFORE_START: config.before } : {}) })], ['/bin/sh', '-c', unpackThen(startOf(config))], { tar });
+      linesOfBefore(server.stderr, (l) => say(`the app of the ${side === 'base' ? 'base' : 'pull request'}${config.name ? ` ${config.name}` : ''}, ${l}`));
       const died = server.ended.then((code) => { throw new Error(`it ended with ${code}: ${server.said}`); });
       died.catch(() => {});
       await Promise.race([running(app), died]);
@@ -138,7 +150,7 @@ export function dockerBoxes({ bundleDir, chrome, spawn = nodeSpawn, node = proce
         ...plainEnv({ PR_REVIEW_BASE_URL: entry, CHROME_BIN: chrome, CHROME_NO_SANDBOX: '1' }),
       ], ['/opt/node/bin/node', '/opt/ci/tryout/page.mjs'], { quiet: false });
       const send = talkTo(browser);
-      await Promise.race([send('ready', { path: config.readyPath, ms: config.timeouts.readyMs }, config.timeouts.readyMs + 5000), died]);
+      await Promise.race([send('ready', { path: config.readyPath, ms: readyMs(config) }, readyMs(config) + 5000), died]);
       if (config.prepare && existsSync(join(bundleDir, 'base.tar'))) {
         const prepare = container(`${name}-prepare`, [...sealArgs({ ...beside, memory: '4g' }), ...appDir(BROWSER_UID), ...plainEnv({ PORT: '0', PR_REVIEW_BASE_URL: url })],
           ['/bin/sh', '-c', unpackThen(`node "./${config.prepare}"`)], { tar: join(bundleDir, 'base.tar') });
