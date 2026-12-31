@@ -709,7 +709,6 @@ Repository variables (the secrets are listed after them):
 | Name | Default | Meaning |
 | --- | --- | --- |
 | `PR_REVIEW_IMAGE` | none, required | The Worca image, pinned by digest. |
-| `PR_REVIEW_PLUGIN_REF` | `dev` | Which plugin runs: `dev`, the newest one, or a full commit SHA to stay on one. |
 | `PR_REVIEW_PLUGIN_REPO` | `worca-org/worca` | The repository that holds the plugin, as `owner/name`. It is used for the script checkouts and for `worca plugin install --repo`. |
 | `PR_REVIEW_WORKFLOW` | `wfp_pr-review_default` | The workflow to run. |
 | `PR_REVIEW_LABEL` | `worca-review` | The trigger label. |
@@ -726,7 +725,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 | `PR_REVIEW_ENVIRONMENT` | not set | The GitHub environment the jobs that hold a key run in. |
 
-The plugin comes from `dev`, so a merged change to it is live at once, and a revert takes it back. The image stays as it is set: when a plugin change needs a newer Worca, set the newer image before that change is merged. A review that is under way during such a merge can mix the two versions; add the label again if it fails. In a protected environment set `PR_REVIEW_PLUGIN_REF` to `dev` too, so that the jobs that hold a key do not follow the repository's own variable.
+The plugin comes from `dev`, so a merged change to it is live at once, and a revert takes it back. The image stays as it is set: when a plugin change needs a newer Worca, set the newer image before that change is merged. A review that is under way during such a merge can mix the two versions; add the label again if it fails.
 
 Repository secrets:
 

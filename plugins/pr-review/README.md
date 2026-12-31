@@ -111,7 +111,6 @@ Repository variables and secrets, set in the repository settings. Only the two m
 | Name | Kind | Required | Default | Meaning | Example |
 | --- | --- | --- | --- | --- | --- |
 | `PR_REVIEW_IMAGE` | variable | yes | not set | The Worca image, pinned by digest. | ghcr.io/worca-org/worca:VERSION, then its digest |
-| `PR_REVIEW_PLUGIN_REF` | variable | no | `dev` | Which plugin runs: `dev`, the newest one, or a full commit SHA to stay on one. | `dev` |
 | `PR_REVIEW_PLUGIN_REPO` | variable | no | `worca-org/worca` | The repository that holds the plugin, as owner/name. | `worca-org/worca` |
 | `PR_REVIEW_WORKFLOW` | variable | no | `wfp_pr-review_default` | The workflow a review runs. If you change it, change `PR_REVIEW_RECHECK_WORKFLOW` too, or every recheck is a full review. | `wfp_pr-review_default` |
 | `PR_REVIEW_LABEL` | variable | no | `worca-review` | The trigger label. | `worca-review` |
@@ -135,7 +134,6 @@ Repository variables and secrets, set in the repository settings. Only the two m
 To get the digest of the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the
 release you want) and use the digest it prints. Write the image as its name, an at sign, then `sha256:` and 64 hex
 characters. The plugin comes from `dev`, as every official plugin does, so there is nothing to set for it. When it needs a newer Worca, set a newer image.
-To stay on one plugin, set `PR_REVIEW_PLUGIN_REF` to a full commit SHA.
 
 Until a release fits this plugin, use an image from `dev`: a maintainer of `worca-org/worca` starts the workflow "Container image
 from dev" (Actions, Run workflow, branch `dev`). It builds the current `dev` commit when its CI is green and prints its value
@@ -209,9 +207,9 @@ the environment named by the variable `PR_REVIEW_ENVIRONMENT`. Without that vari
    type the exact name of the default branch. You should see one rule with that name.
 3. Under Environment secrets, "Add environment secret": `PR_REVIEW_ANTHROPIC_API_KEY`, the further model keys if you have any, and `PR_REVIEW_APP_PRIVATE_KEY` when
    you use an app. You should see their names.
-4. Under Environment variables add `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and `PR_REVIEW_PLUGIN_REPO` (also when it is the
+4. Under Environment variables add `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REPO` (also when it is the
    default `worca-org/worca`) and, when you use them, `PR_REVIEW_EGRESS_ALLOW` and `PR_REVIEW_APP_ID`, with the same values
-   as in the repository. Write `dev` for `PR_REVIEW_PLUGIN_REF` when you did not set it. The repository keeps them too: the jobs read them before the environment.
+   as in the repository. The repository keeps them too: the jobs read them before the environment.
 5. In Settings, Secrets and variables, Actions, Variables: set `PR_REVIEW_ENVIRONMENT` to the environment's name.
 6. Delete these keys from the repository's own secrets.
 7. Run the setup check. You should see `set` for the environment, its branch rule, each key and each variable, and no `error`.
@@ -224,7 +222,7 @@ What it needs:
 - Private repositories need GitHub Pro, Team or Enterprise; public ones work on any plan.
 - Only an admin can edit an environment's secrets and variables. Write access is enough for the repository's own.
 
-When you change `PR_REVIEW_IMAGE` or `PR_REVIEW_PLUGIN_REF`, change it in both places.
+When you change `PR_REVIEW_IMAGE`, change it in both places.
 
 ## Project rules
 
@@ -288,7 +286,7 @@ shows it on each step as "inherit (Deep thinking)".
   Deep thinking itself. Your pick wins.
 - On GitHub Actions: the run uses Worca's default for the role. To use another model, put it in a copy of the plugin: set
   `"modelRole"` in `agents/<agent>.meta.json` to `everyday` or `quick`, or a `model` in a step's `config` in `workflows/*.json`.
-  Then point `PR_REVIEW_PLUGIN_REPO` at the copy, and `PR_REVIEW_PLUGIN_REF` at its commit.
+  Then point `PR_REVIEW_PLUGIN_REPO` at the copy. The reviews take its branch `dev`.
 - The role needs a Worca image that knows `modelRole`. An older one runs the steps on Everyday tasks.
 
 ## Costs
@@ -377,7 +375,6 @@ Each line is a message or a check title you can see, what causes it and what to 
 - A missing key file, or "operation not permitted" on a Mac, when you set the key from a file: set the secret in the browser instead.
 - "PR_REVIEW_COST_LIMIT_USD must be a number": set a number such as `5`, or remove the variable.
 - "PR_REVIEW_IMAGE must be pinned by digest": use the image name, then its digest, as in Settings.
-- "PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA": use `dev` or the 40-character commit SHA, not another branch or a tag, or remove the variable.
 - Nothing happens when the label is added: the workflow files are not on the default branch, `PR_REVIEW_IMAGE` is not set,
   the label does not exist, or the repository or organization blocks `pull_request_target` for the workflow files (see
   Permissions). Run the setup check.

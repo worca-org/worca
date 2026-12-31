@@ -5,7 +5,7 @@
 # starts PR review once, as a label set by hand does. A label set with the workflow's own token would start nothing.
 # "Note the approval" checks that the person is a core maintainer who may approve, notes the approval in the bot's own answer
 # and works the state label out again. It submits no GitHub review and merges nothing.
-# No pull request code is checked out; the scripts come from the pinned plugin ref. The comment is read from the event file.
+# No pull request code is checked out; the scripts come from the plugin on dev. The comment is read from the event file.
 # The workflow does nothing until PR_REVIEW_IMAGE is set.
 name: 'PR review: commands'
 run-name: 'Comment on PR #${{ github.event.issue.number }}'
@@ -34,20 +34,12 @@ jobs:
       command: ${{ steps.decide.outputs.command }}
       go: ${{ steps.decide.outputs.go }}
       reason: ${{ steps.decide.outputs.reason }}
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -68,7 +60,7 @@ jobs:
           PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
         run: |
           if [ ! -f plugins/pr-review/ci/review-command.mjs ]; then
-            echo "The plugin at PR_REVIEW_PLUGIN_REF is older than the commands: nothing to do"; exit 0
+            echo "The plugin is older than the commands: nothing to do"; exit 0
           fi
           node plugins/pr-review/ci/review-command.mjs decide
 
@@ -89,8 +81,6 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
       # Why: a reaction needs the permission for issues, which the reviewer app does not have.
       - name: Show that the comment was seen
@@ -130,17 +120,11 @@ jobs:
           private-key: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY }}
           permission-pull-requests: write
 
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -176,8 +160,6 @@ jobs:
       contents: read
       pull-requests: write
       statuses: read
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
       - name: Check the reviewer app settings
         id: app
@@ -206,17 +188,11 @@ jobs:
           private-key: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY }}
           permission-pull-requests: write
 
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false

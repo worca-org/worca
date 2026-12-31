@@ -1,7 +1,7 @@
 # Sets one state label on a pull request (waiting, changes, ready, done) as .worca/pr-review/labels.json on the base branch says.
 #
 # Why pull_request_target: the labels need a write token. A pull request from a fork gets a label only with PR_REVIEW_FORKS=true. No pull request code is
-# checked out, and the scripts come from the pinned plugin ref. Without the file nothing is labelled.
+# checked out, and the scripts come from the plugin on dev. Without the file nothing is labelled.
 #
 # Why workflow_run: an approval and a finished CI can change the label after the review. They only wake the job "State label
 # again", which runs from the default branch, reads everything from GitHub and works from the result the review stored: no
@@ -29,20 +29,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -75,20 +67,12 @@ jobs:
       checks: write
       statuses: read
       actions: read
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -107,6 +91,6 @@ jobs:
           PR_REVIEW_START: ${{ vars.PR_REVIEW_START }}
         run: |
           if [ ! -f plugins/pr-review/ci/labels-again.mjs ]; then
-            echo "The plugin at PR_REVIEW_PLUGIN_REF is older than this step: nothing to do"; exit 0
+            echo "The plugin is older than this step: nothing to do"; exit 0
           fi
           node plugins/pr-review/ci/labels-again.mjs

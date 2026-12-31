@@ -63,20 +63,12 @@ jobs:
       total: ${{ steps.decide.outputs.total }}
       asked: ${{ steps.decide.outputs.asked }}
       facts-id: ${{ steps.facts.outputs.artifact-id }}
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -127,14 +119,10 @@ jobs:
     env:
       PR_REVIEW_MONTHLY_BUDGET_USD: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD }}
       PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD || '5' }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
-      - name: Check the pin and settings
+      - name: Check the settings
         run: |
           bad=0
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; bad=1
-          fi
           if ! printf '%s' "$PR_REVIEW_COST_LIMIT_USD" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
             echo "::error::PR review: PR_REVIEW_COST_LIMIT_USD must be a number"; bad=1
           fi
@@ -144,7 +132,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -183,21 +171,12 @@ jobs:
     env:
       BASE_REF: ${{ needs.decide.outputs.base-ref }}
       HEAD_SHA: ${{ needs.decide.outputs.head }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
-      - name: Check the pin and settings
-        run: |
-          bad=0
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; bad=1
-          fi
-          exit $bad
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -239,7 +218,7 @@ jobs:
 
       - name: Browser checks
         run: |
-          # Why: an older pinned plugin cannot hand the built app over; the change is then not tried by hand.
+          # Why: an older plugin cannot hand the built app over; the change is then not tried by hand.
           bundle=""
           if [ -f plugins/pr-review/ci/tryout/serve.mjs ]; then bundle="--bundle $RUNNER_TEMP/pr-review-app"; fi
           node plugins/pr-review/ci/evidence/run-evidence.mjs --checkout pr --base-ref "$BASE_REF" --head "$HEAD_SHA" --app-user pr-review-app --checks-user pr-review-checks --out "$RUNNER_TEMP/pr-review-evidence" $bundle
@@ -290,19 +269,15 @@ jobs:
       MODE: ${{ needs.decide.outputs.mode }}
       JUDGE: ${{ needs.decide.outputs.judge }}
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
       PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
       PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD || '5' }}
       PR_REVIEW_WORKFLOW: ${{ (needs.decide.outputs.mode == 'recheck' || needs.decide.outputs.judge == 'true') && (vars.PR_REVIEW_RECHECK_WORKFLOW || 'wfp_pr-review_recheck') || vars.PR_REVIEW_WORKFLOW || 'wfp_pr-review_default' }}
     steps:
-      - name: Check the pins and settings
+      - name: Check the settings
         run: |
           bad=0
           if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
             echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
-          fi
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; bad=1
           fi
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
@@ -346,24 +321,24 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           path: pr-review-plugin
           sparse-checkout: plugins/pr-review
           persist-credentials: false
 
       - name: Install the plugin
         env:
-          PR_REVIEW_PLUGIN_REF: ${{ steps.plugin.outputs.commit }}
+          PLUGIN_COMMIT: ${{ steps.plugin.outputs.commit }}
         run: |
           mkdir -p "$RUNNER_TEMP/worca"
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/worca:/work" \
             -e HOME=/work/home -e WORCA_HOME=/work/home \
-            -e PR_REVIEW_PLUGIN_REF -e PR_REVIEW_PLUGIN_REPO -e PR_REVIEW_COST_LIMIT_USD \
+            -e PLUGIN_COMMIT -e PR_REVIEW_PLUGIN_REPO -e PR_REVIEW_COST_LIMIT_USD \
             "$PR_REVIEW_IMAGE" sh -c '
               set -e
               mkdir -p /work/home
-              worca plugin install pr-review --repo "https://github.com/$PR_REVIEW_PLUGIN_REPO" --ref "$PR_REVIEW_PLUGIN_REF" --yes
+              worca plugin install pr-review --repo "https://github.com/$PR_REVIEW_PLUGIN_REPO" --ref "$PLUGIN_COMMIT" --yes
               worca config set pipeline-cost-limit "$PR_REVIEW_COST_LIMIT_USD"
             '
 
@@ -473,7 +448,7 @@ jobs:
           WORCA_EGRESS_MODE: allow
           WORCA_EGRESS_ALLOW: ${{ vars.PR_REVIEW_EGRESS_ALLOW || 'api.anthropic.com' }}
         run: |
-          # Why: an older pinned plugin has no pick-key.sh; the first key is used then.
+          # Why: an older plugin has no pick-key.sh; the first key is used then.
           pick="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/pick-key.sh"
           if [ -f "$pick" ]; then . "$pick"; fi
           # The browser checks folder (named to the gate by the task text); empty when the Browser checks job produced nothing.
@@ -579,7 +554,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      # Why: an older pinned plugin has no export-cost.mjs, and a missing cost only counts at the cost limit; neither may fail the review.
+      # Why: an older plugin has no export-cost.mjs, and a missing cost only counts at the cost limit; neither may fail the review.
       - name: Record the cost
         if: always() && steps.fresh.outputs.stop == ''
         continue-on-error: true
@@ -636,18 +611,14 @@ jobs:
       PR_REVIEW_NEXT: ${{ needs.decide.outputs.next }}
       PR_REVIEW_HELD: ${{ needs.decide.outputs.held }}
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
       PR_REVIEW_COMMENT_ONLY: ${{ vars.PR_REVIEW_COMMENT_ONLY }}
       PR_REVIEW_FIX_CONFLICTS: ${{ needs.decide.outputs.fork != 'true' && vars.PR_REVIEW_FIX_CONFLICTS || '' }}
     steps:
-      - name: Check the pins
+      - name: Check the settings
         run: |
           bad=0
           if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
             echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
-          fi
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; bad=1
           fi
           exit $bad
 
@@ -670,12 +641,12 @@ jobs:
             exit 1
           fi
 
-      # Trusted plugin scripts from the pinned ref, never PR code (no install path is printed by `worca plugin`).
+      # Trusted plugin scripts from dev, never PR code (no install path is printed by `worca plugin`).
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           path: pr-review-plugin
           sparse-checkout: plugins/pr-review
           persist-credentials: false
@@ -709,7 +680,7 @@ jobs:
         run: |
           node "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/post-check.mjs" --neutral true --repo "$REPO" --head "$HEAD_SHA" --login "$PR_REVIEW_LOGIN" --title "$PR_REVIEW_HELD_TITLE" --summary "$PR_REVIEW_HELD"
 
-      # Why: an older pinned plugin has no notify.mjs; nobody is tagged then.
+      # Why: an older plugin has no notify.mjs; nobody is tagged then.
       - name: Tell who can go on after a pause
         if: needs.decide.outputs.held-title == 'Review paused'
         env:
@@ -869,20 +840,12 @@ jobs:
       checks: write
       statuses: read
       actions: read
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
     steps:
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^([0-9a-f]{40}|dev)$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be dev or a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF || 'dev' }}
+          ref: dev
           path: pr-review-plugin
           sparse-checkout: |
             plugins/pr-review
