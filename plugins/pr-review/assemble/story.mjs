@@ -34,6 +34,7 @@ export function storyPoints(points, { wording = 'simple' } = {}) {
     return [
       `${i + 1}. **${LABELS[p.severity] ?? LABELS.minor}:** ${text}${p.location ? ` (${quote(p.location)})` : ''}`,
       ...proof.map((l) => `   - ${l}`),
+      ...(p.seen?.worse ? [`   - **Why it needs a change first:** ${say(p.seen.worse)}`] : []),
       `   - ${nextOf(p)}${p.seen ? '' : ` *Found by reading the code, not seen on the screen.${p.missed ? ` ${say(p.missed)}` : ''}*`}`,
     ].join('\n');
   });
@@ -62,6 +63,9 @@ export function storyEvidence(evidence, { lenses = {}, points = [], before = [],
 // Why: a page can be made to look fine, so what the screen shows never takes back a critical or a security point.
 const canDrop = (issue) => issue.severity !== 'critical' && !lensesOf(issue).includes('security');
 
+// Why: only what shows every time here and not before may make a point heavier.
+const isWorse = (issue, a) => issue.severity === 'minor' && Boolean(a.worse) && a.twice === true && ['works', 'not there'].includes(a.base) && (a.baseSteps ?? []).length > 0;
+
 export function settlePoints(issues, tryout) {
   const answers = new Map((tried({ tryout })?.points ?? []).map((a) => [a.id, a]));
   const kept = [];
@@ -73,7 +77,7 @@ export function settlePoints(issues, tryout) {
     const drop = (reason) => dropped.push({ title: plainTitle(i), lens: i.lens, location: i.location, reason });
     if (a?.answer === 'no' && canDrop(i)) { drop('tried in the browser: it does not happen'); held.push(a); }
     else if (a?.answer === 'yes' && a.base === 'fails' && canDrop(i)) { drop('tried in the browser: it was there before this pull request'); before.push(a); }
-    else kept.push(a?.answer === 'yes' ? { ...i, ...(canDrop(i) ? { consequence: a.consequence } : {}), seen: a } : a?.answer === 'not reached' ? { ...i, missed: a.saw } : i);
+    else kept.push(a?.answer === 'yes' ? { ...i, ...(canDrop(i) ? { consequence: a.consequence } : {}), ...(isWorse(i, a) ? { severity: 'major', evidence: `${i.evidence ?? ''} Made heavier after the browser: ${oneLine(a.worse, 200)}`.trim(), seen: a } : { seen: { ...a, worse: '' } }) } : a?.answer === 'not reached' ? { ...i, missed: a.saw } : i);
   }
   return { kept, dropped, before, held };
 }

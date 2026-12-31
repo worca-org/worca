@@ -86,9 +86,11 @@ Read the scan before the diff.
 ### Severity
 
 - `critical`: someone could be hurt, data lost or trust broken if it shipped.
-- `major`: it must change before merge (a broken contract, an injection sink or, unless the scan has `asksForTests: false`, a risky path with no test).
-- `minor`: a small real problem.
+- `major`: it must change before merge: the changed part does not do what the pull request says, or a normal action (a double click, back, reload, Enter twice, a slow connection) skips a step, loses or keeps the wrong data, or leaves the wrong result. So does any other serious fault (a broken contract, an injection sink or, unless the scan has `asksForTests: false`, a risky path with no test).
+- `minor`: a small real problem that a person sees but gets past, such as a stray comma or a covered word.
 - `suggestion`: an idea or a question.
+
+Judge by what the person ends up with, not by how small the cause is. Rare input alone does not make a problem `major`.
 
 ### Limits
 

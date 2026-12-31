@@ -3,13 +3,14 @@ import { lensesOf } from './score.mjs';
 
 export const VOICE_DEFAULT = { version: 1, signature: 'Worca Reviewer', tone: 'warm', humour: true, wording: 'simple', ideas: true };
 export const PLAIN_MAX = 240;
-export const LABELS = { critical: "Let's pause here", major: 'Before we merge', minor: 'An idea', suggestion: 'An idea' };
+export const LABELS = { critical: "Let's pause here", major: 'Before we merge', minor: 'Small problem', suggestion: 'An idea' };
 export const POINTS_MARK = '<!-- worca:points -->';
 export const PUSH = "Push the fix whenever you're ready.";
 export const FIX_MARK = '<!-- worca:fix-conflicts -->';
 export const SCREENSHOTS_MARK = '<!-- worca:screenshots -->';
-const LABEL_SEVERITY = { [LABELS.critical]: 'critical', [LABELS.major]: 'major', [LABELS.minor]: 'minor' };
-const FALLBACK_NEXT = { critical: 'Could you fix this before anything else?', major: 'Could you fix this before we merge?', minor: 'Would you like to change this?', suggestion: 'Would you like to change this?' };
+// Why: comments posted before small problems had a label of their own say "An idea" for them too.
+const LABEL_SEVERITY = { [LABELS.critical]: 'critical', [LABELS.major]: 'major', [LABELS.minor]: 'minor', [LABELS.suggestion]: 'minor' };
+const FALLBACK_NEXT = { critical: 'Could you fix this before anything else?', major: 'Could you fix this before we merge?', minor: 'Could you fix this?', suggestion: 'Would you like to change this?' };
 const CONSEQUENCE_TAIL = /\n*Consequence: [^\n]*\n\n<!-- pr-review:issue [0-9a-f]{12} -->$/;
 const SHOWN_NAMES = 3;
 
@@ -67,9 +68,12 @@ export function plainOf(issue) {
   return sentence(oneLine(raw, PLAIN_MAX));
 }
 
-export function leftOutLine(n) {
-  if (!n) return '';
-  return n === 1 ? "1 small idea was left out, as this project's settings ask." : `${n} small ideas were left out, as this project's settings ask.`;
+export const smallCount = (problems, ideas) => [problems ? `${problems} small problem${problems === 1 ? '' : 's'}` : '', ideas ? `${ideas} idea${ideas === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+
+export function leftOutLine(issues) {
+  if (!issues.length) return '';
+  const problems = issues.filter((i) => i.severity === 'minor').length;
+  return `${smallCount(problems, issues.length - problems)} ${issues.length === 1 ? 'was' : 'were'} left out, as this project's settings ask.`;
 }
 
 export function lineComment(issue, { wording = 'simple' } = {}) {

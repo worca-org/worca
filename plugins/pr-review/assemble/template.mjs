@@ -1,5 +1,5 @@
 import { areaName, cleanText } from './merge.mjs';
-import { pointLine } from './voice.mjs';
+import { pointLine, smallCount } from './voice.mjs';
 
 export const TEMPLATE_PLACEHOLDERS = ['status', 'title', 'score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head', 'evidence', 'opening', 'signature', 'commit', 'notChecked'];
 export const RECHECK_PLACEHOLDERS = [...TEMPLATE_PLACEHOLDERS, 'heading', 'points'];
@@ -35,11 +35,11 @@ export function pointsRoom(text, values) {
 }
 
 export function countPhrase(c) {
-  const ideas = c.minor + c.suggestion;
   return [
     c.critical ? `${c.critical} to pause on` : '',
     c.major ? `${c.major} before we merge` : '',
-    ideas ? `${ideas} idea${ideas === 1 ? '' : 's'}` : '',
+    c.minor ? smallCount(c.minor, 0) : '',
+    c.suggestion ? smallCount(0, c.suggestion) : '',
   ].filter(Boolean).join(', ');
 }
 
