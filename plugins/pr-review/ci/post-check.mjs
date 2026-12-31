@@ -44,8 +44,9 @@ export function readState(dir) {
     const file = join(dir, 'checked.json');
     if (statSync(file).size > MAX_VERDICT_BYTES) return undefined;
     const v = JSON.parse(readFileSync(file, 'utf8'));
-    return typeof v?.state === 'string' ? v.state : v?.notFullyChecked === true ? 'unchecked' : undefined;
-  } catch { return undefined; }
+    const state = typeof v?.state === 'string' ? v.state : v?.notFullyChecked === true ? 'unchecked' : undefined;
+    return { state, small: Number.isInteger(v?.small) && v.small > 0 ? v.small : 0 };
+  } catch { return {}; }
 }
 
 const MAX_NOTE = 1000;
@@ -250,7 +251,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
     }
   }
 
-  const check = checkFor({ fork, outcome, post, verdictField, state: readState(result) });
+  const check = checkFor({ fork, outcome, post, verdictField, ...readState(result) });
   const code = publish(spawn, repo, head, check, { login });
   return code === 0 && (check.retry || outputsFailed) ? 3 : code;
 }

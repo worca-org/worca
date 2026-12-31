@@ -526,7 +526,7 @@ The emoji, the title and the first sentence of a review come from one state, so 
 | A conflict with the base branch | ⚠️ Needs a look: conflict with dev | This can't be merged yet: it has a conflict with `dev` in `a.mjs`. Please merge `dev` into your branch, fix the conflict and push. The code review found nothing to change. | Reviewed: conflict with the base branch |
 | No area was reviewed | ⚠️ Not reviewed | No area of this change was reviewed, so there is no score. | No area of this change was reviewed |
 | Not fully checked | ⚠️ Needs a look: not fully checked | I could not check everything: some browser checks did not run. The part I checked needs no change. Can you look at the rest before merging? | Reviewed: not fully checked |
-| At least one small problem | ⚠️ 94/100 · 4 small problems to fix | It works, but I found 4 small problems and 1 idea. None of them blocks the merge. | Reviewed: small problems to fix |
+| At least one small problem | ⚠️ 94/100 · 4 small problems to fix | It works, but I found 4 small problems and 1 idea. None of them blocks the merge. | Reviewed: 4 small problems to fix |
 | Everything else, see also [Who acts next](#who-acts-next) | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. Only ideas are open here. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
 
 - A failure that was there before the pull request, and a warning, are not a failed check here. A failed check that could not be compared with the base is "not fully checked".
@@ -534,7 +534,7 @@ The emoji, the title and the first sentence of a review come from one state, so 
 - **"It works"** is said only when the change was tried in the browser and nothing serious was seen there. When a part of it could not be reached, it says "What I tried works". Otherwise the sentence starts with "I found 4 small problems".
 - **A change nobody tried:** when the change could not be tried in the browser (see [Trying the change](#trying-the-change)), the comment says so and why, and the heading reads "Looks good (changed part not tried in the browser)".
 - The state changes no score and blocks nothing. When the review only comments, the check of a review with a critical or major point says "Reviewed: a change is needed before merge", and that of a held one "Not reviewed yet: a change is needed first".
-- A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "⚠️ 2 of 4 points fixed, 2 small problems to fix", "✅ 3 of 4 points fixed, nothing blocks the merge" when only an idea is left.
+- A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one change needed", "⚠️ 2 of 4 points fixed, 2 small problems to fix", "✅ 3 of 4 points fixed, nothing blocks the merge" when only an idea is left. The title, the first sentence, the check and the text of the state label name the same number of small problems, and the numbered list holds exactly those; ideas are counted apart.
 - The state label follows the same facts: a critical or major point, a held review and a conflict give `changes`; a failed check, a change no area of which was reviewed, or a review that is not fully checked never gives `ready`. For small problems the project's own `ready.score` decides, so a pull request with a few of them can still be `ready`; the check of the label names them.
 
 ### The comment template
@@ -633,7 +633,10 @@ skip rule for a change that is too large holds here, as in every full review. Th
 
 Who looks at what. One reviewer, `prReviewUpdate`, judges every earlier point against the whole new head (fixed, partly
 fixed, still open or taken back). It also reads the changes since the earlier review through the core and tests lens (only core when the project does not review tests) and
-raises new issues in the same shape as the other reviewers. An answer that is not clear leaves the point as it was.
+raises new issues in the same shape as the other reviewers. For a partly fixed or still open point it also writes the point anew: one
+sentence that says what is still wrong now and, for a partly fixed one, one that says what is fixed. A small point with nothing left that a person would
+notice is fixed. For a "Browser" point the sentence comes from what the model sees when it tries the point again. The new sentence takes the place of the first text in the comment, in the
+answer in the thread and in the stored points. An answer that is not clear leaves the point as it was.
 
 The four specialists (security, core, tests, design) join only when the files changed since the earlier review call for
 them. The gate decides this in code and writes each decision, with a reason, into the scan as `recheck.join`:
@@ -657,19 +660,24 @@ no reviewer looked at are not named as checked, except those of an earlier point
 With `recheck.mode` set to `full` in `gate.json` on the base branch, every reviewer that a full review needs joins. The
 default is `light`. The reviewers and the challenge never raise an earlier point again, and a fault the fix brings is a new
 point. The comment comes from the file `recheck.md` (the plugin's default, or the project's own in the criteria folder on
-the base branch): it starts with "X of Y points fixed" and the sentence of the state, and lists what is fixed, partly fixed, still open, taken back and new. Fixed points
-are listed by their place; when two points share one place, by their titles too.
+the base branch): it starts with "X of Y points fixed" and the sentence of the state, names in one line each what is fixed and what is taken back, by its place (when
+two points share one place, by the title too), and then lists everything that is left under one numbering: the earlier points first, marked "still open" or
+"partly fixed", then the new ones. The counts in the title and in the first sentence are the counts of that list.
 
 ```markdown
-### 🔧 3 of 5 points fixed
+### 🔧 3 of 5 points fixed, one change needed and 2 small problems to fix
 
-2 changes are still needed before merge.
+One change is still needed before merge. 2 small problems are open too.
 
 - **Fixed:** `sheet.min.js:2`, `orders.mjs:14`, `orders.mjs:31`
-- **Still open:**
-  - `sheet.min.js:1` — no test loads this library.
-  - `orders.mjs:40` — the total is not rounded.
-- **New:** none
+
+1. **Before we merge, still open:** An order with a discount is charged one cent too much. (`orders.mjs:40`)
+   - Could you fix this before we merge?
+2. **Small problem, partly fixed:** On a phone the last column of the table is still cut off. (`sheet.css:12`)
+   - **Fixed already:** On a wide screen the whole table shows.
+   - Could you fix this?
+3. **Small problem:** The empty table shows no hint what to do first. (`sheet.mjs:8`)
+   - Could the empty table say how to add an order?
 
 Yours,<br>**Worca Reviewer**
 
@@ -802,7 +810,7 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | Verdict posted, a conflict with the base branch | neutral | Reviewed: conflict with the base branch |
 | Verdict posted, not fully checked | neutral | Reviewed: not fully checked |
 | Verdict posted, no area reviewed | neutral | No area of this change was reviewed |
-| Verdict posted, otherwise | success | Reviewed, or Reviewed: small problems to fix |
+| Verdict posted, otherwise | success | Reviewed, or Reviewed: 4 small problems to fix |
 | A review of this head is already on the pull request | the posted review's: failure for changes requested, as in the rows above for a comment, neutral "Reviewed earlier" when its state is unknown | Changes requested, the title of its state, Reviewed earlier |
 | Monthly budget reached | neutral | Monthly review budget reached |
 | Budget setting not a valid amount | neutral | PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount |
@@ -841,7 +849,7 @@ a full review and the counters from zero. With `all` and no label on the pull re
 
 **What Post answers.** After a posted review, the Post job answers the earlier points in their own threads: a fixed point
 gets one reply ("Fixed in `1a2b3c4`. Thanks!") and its thread is collapsed as resolved, a withdrawn point gets one reply ("You're right, I take this back." and the reason) and is collapsed as
-outdated. Points that are still open stay as they are. After a full review, the earlier review's thread comments are collapsed as
+outdated. A partly fixed or still open point whose text is new gets one reply for this head that says what is still wrong and what is fixed; its thread stays open. After a full review, the earlier review's thread comments are collapsed as
 outdated, except those of the earlier points it was given. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. It stays when the new
 review was held, when the result could not be read, when a possible serious point was not checked a second time, and while an earlier critical or major point has no judgement. When part of the diff was not read, it goes only when the review was given an earlier critical or major point
 and every point in the threads of the open requests is judged. The comment still names what was not read. A review that asks for changes also tells a
@@ -1418,6 +1426,8 @@ a signed-in person, the project can describe it in `tryout.json`, and the model 
 ```json
 {
   "version": 1,
+  "about": "A sample project with one order. Everything in it is made up.",
+  "before": ".worca/pr-review/apps/sample-data.mjs",
   "apps": [
     {
       "name": "with sign in",
@@ -1438,8 +1448,18 @@ a signed-in person, the project can describe it in `tryout.json`, and the model 
 | `beside` | Optional. One `.mjs` file without imports from the project. It runs next to the app in a sealed box of its own, gets `PORT` and `APP_URL`, and the browser opens its address instead of the app's. `prepare` does not run then, so it makes the app ready itself. |
 | `readyPath` | Optional. The path that answers when everything is ready. With `beside` it is a path of that program, which must answer it with an error, such as 503, until the app itself is ready too. |
 
-At most five. Settings and file are read from the base branch, so a pull request cannot change the sign-in it is tried with. No real account
+At most five. Settings and files are read from the base branch, so a pull request cannot change the sign-in or the data it is tried with. No real account
 and no secret takes part. Worca has one, `with sign in`, with two made-up people.
+
+**Something to work with.** A fresh app is empty, and many parts show only with data in them. Two optional keys at the top of `tryout.json` help:
+
+| Key | Meaning |
+| --- | --- |
+| `before` | One `.mjs` file without imports from the project. It runs with `node` in the app's folder, inside the app's own sealed box, before every start: on both versions, in the usual start and in each of `apps`. It has the app's environment and no network. When it fails, the app still starts, and the app's log says so. |
+| `about` | What is in the app when it starts and how to use it, in at most 900 characters. The model reads this. Say here too how to get back to an empty app, for a change that is about the empty state. |
+
+Worca's file makes a small git repository, `sample-shop`, and adds it with `worca add`. Runs and chat answers there are made up (`--mock`): a run can be started from the
+chat and from New run, shows its card, waits for an answer and finishes. A message with `MOCK_SLOW` gets an answer that takes about 20 seconds, so it can end while the reader is scrolled up.
 
 **Points from the code.** The reviewers read the code after that. Then the model goes back to the browser with the points they
 raised, brings the app into the state each one describes, and answers:
@@ -1482,6 +1502,7 @@ A critical point and a point in the area Security are never taken out this way. 
 | `enabled` | `true` | `false` turns it off. |
 | `maxSteps` | `80` | Browser steps, 5 to 200. The second look, at the points from the code, gets 60% more on top. |
 | `maxMinutes` | `16` | Minutes, 2 to 20. The second look gets 60% more on top. |
+| `before`, `about` | none | Sample data for the app and what it is, see above. |
 | `apps` | none | More ways to start the app, see above. |
 | `maxCostUsd` | `5` | The most both looks may cost together, never more than half of `PR_REVIEW_COST_LIMIT_USD`. |
 

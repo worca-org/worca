@@ -11,6 +11,7 @@ import { oneLine } from '../assemble/voice.mjs';
 
 export const FIXED_MARK = (id) => `<!-- pr-review:fixed ${id} -->`;
 export const WITHDRAWN_MARK = (id) => `<!-- pr-review:withdrawn ${id} -->`;
+export const NOW_MARK = (id, head) => `<!-- pr-review:now ${id} ${head.slice(0, 7)} -->`;
 export const DISMISS_MESSAGE = 'The points that asked for changes are fixed.';
 export const DISMISS_FULL_MESSAGE = 'A new full review asks for no change.';
 
@@ -86,6 +87,14 @@ export function planActions({ threads, reviews, points, mode, head, login, key, 
           plan.replies.push({ rootId: root.id, body: `${marker}\n${mark}\n${text}` });
         }
         if (!root.isMinimized) plan.collapses.push({ nodeId: root.nodeId, classifier: fixed ? 'RESOLVED' : 'OUTDATED', rootId: root.id });
+      }
+    }
+    const before = new Map(earlier.map((p) => [p.id, p.consequence]));
+    for (const p of points.points.filter((x) => ['open', 'partly'].includes(x.status) && before.has(x.id) && before.get(x.id) !== x.consequence)) {
+      const mark = NOW_MARK(p.id, head);
+      for (const t of ownRoots.filter((x) => pointOf(x.comments[0].body) === p.id && !x.comments.slice(1).some((c) => isOwn(c, login) && c.body.includes(mark)))) {
+        const done = p.status === 'partly' && p.why ? ` Fixed already: ${oneLine(p.why, 600)}` : '';
+        plan.replies.push({ rootId: t.comments[0].id, body: `${marker}\n${mark}\n**${p.status === 'partly' ? 'Partly fixed' : 'Still open'} in \`${head.slice(0, 7)}\`.** ${oneLine(p.consequence, 600)}${done}` });
       }
     }
   }

@@ -48,6 +48,6 @@ Keep every sentence under 200 characters, `consequence` under 160, `summary` und
 - `results`: for each case, by its number: `holds`, `broken` or `not reached`, and what you saw or why you could not get there. This list goes on a page of its own.
 - `tried`: what you did and saw that holds up, one sentence each, at most six, the most important first. Start with what the change is for, when that works. The comment shows this list and not `results`. Only what you saw in the browser, never what you read. What is broken belongs under `problems`; do not tell it twice.
 - `notReached`: a changed part a person can meet that you could not reach, and the real reason. Leave out what no person would miss. One short sentence each. Never say something works when you did not see it. While steps and minutes are left, "no time" is not a reason: go and look.
-- `earlier`: for each earlier browser point in the task, whether it works now and what you saw. Do not repeat it under `problems` unless you give its id in `earlier` there.
+- `earlier`: for each earlier browser point in the task, whether it works now and what you saw. When part of it is still wrong, `saw` says in one plain sentence what is wrong now, without what is fixed. When nothing is left that a person would notice, it works. Do not repeat it under `problems` unless you give its id in `earlier` there.
 - `pictures`: the steps whose pictures show best what holds up, with a caption.
 A missing test is never a problem.

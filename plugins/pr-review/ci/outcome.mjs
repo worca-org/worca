@@ -1,3 +1,5 @@
+import { smallCount } from '../assemble/voice.mjs';
+
 export const OUTCOME_VERSION = 1;
 const MAX_OUTCOME_BYTES = 1024;
 const OUTCOMES = ['verdict', 'none', 'stopped'];
@@ -63,10 +65,10 @@ const LOOK_FIRST = ['failed', 'conflict', 'unchecked', 'unreviewed'];
 
 const POSTED = 'The review is posted on the pull request.';
 
-export function checkFor({ fork, outcome, post, verdictField, state }) {
+export function checkFor({ fork, outcome, post, verdictField, state, small }) {
   const why = post?.reason ? ` Reason: ${cleanReason(post.reason)}` : '';
   const res = (conclusion, title, summary, extra = {}) => ({ conclusion, title, summary, ...extra });
-  const reviewed = (summary) => res(LOOK_FIRST.includes(state) ? 'neutral' : 'success', Object.hasOwn(REVIEWED, state ?? '') ? REVIEWED[state] : 'Reviewed', summary, { review: true });
+  const reviewed = (summary) => res(LOOK_FIRST.includes(state) ? 'neutral' : 'success', state === 'small' && small ? `Reviewed: ${smallCount(small, 0)} to fix` : Object.hasOwn(REVIEWED, state ?? '') ? REVIEWED[state] : 'Reviewed', summary, { review: true });
   if (fork) return res('neutral', 'Not reviewed: pull requests from forks are not reviewed', 'Pull requests from forks are not reviewed.');
   if (!outcome) return res('neutral', 'Review not available', 'The review run left no result.');
   if (outcome.invalid !== undefined) return res('failure', 'The review result did not validate', 'The review run left a result that did not validate, so nothing was posted.');

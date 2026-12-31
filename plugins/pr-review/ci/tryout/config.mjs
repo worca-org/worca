@@ -6,7 +6,11 @@ const LIMITS = { maxSteps: [5, 200], maxMinutes: [2, 20], maxCostUsd: [0.1, 50] 
 const APP_KEYS = ['name', 'about', 'start', 'beside', 'readyPath'];
 export const APP_NAME = /^[a-z][a-z0-9 ]{0,29}$/;
 const PATH_RE = /^\/[A-Za-z0-9/#?=&._-]{0,200}$/;
+const ABOUT_MAX = 900;
 const FILE_RE = /^[A-Za-z0-9_.][A-Za-z0-9._/-]{0,199}\.mjs$/;
+
+const isAbout = (x) => typeof x === 'string' && x.trim() !== '' && x.length <= ABOUT_MAX;
+const isFile = (x) => FILE_RE.test(x) && !x.split('/').includes('..');
 
 function appError(a, i, all) {
   const at = `"apps" ${i + 1}`;
@@ -14,22 +18,24 @@ function appError(a, i, all) {
   const extra = Object.keys(a).find((k) => !APP_KEYS.includes(k));
   if (extra) return `${at}: unknown key "${extra.slice(0, 40)}"`;
   if (!APP_NAME.test(a.name ?? '') || all.findIndex((b) => b?.name === a.name) !== i) return `${at}: "name" must be a name of its own in small letters, at most 30 characters`;
-  if (typeof a.about !== 'string' || !a.about.trim() || a.about.length > 600) return `${at}: "about" must say in at most 600 characters what is there and how to use it`;
+  if (!isAbout(a.about)) return `${at}: "about" must say in at most ${ABOUT_MAX} characters what is there and how to use it`;
   if (typeof a.start !== 'string' || !a.start.trim()) return `${at}: "start" must be a command`;
-  if (a.beside !== undefined && !(FILE_RE.test(a.beside) && !a.beside.split('/').includes('..'))) return `${at}: "beside" must be an .mjs file inside the repository`;
+  if (a.beside !== undefined && !isFile(a.beside)) return `${at}: "beside" must be an .mjs file inside the repository`;
   if (a.readyPath !== undefined && !PATH_RE.test(a.readyPath)) return `${at}: "readyPath" must be a path that starts with "/"`;
   return null;
 }
 
 export function validateTryout(obj) {
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, error: 'it must be a JSON object' };
-  for (const k of Object.keys(obj)) if (!['version', 'apps'].includes(k) && !(k in DEFAULTS)) return { ok: false, error: `unknown key "${k.slice(0, 40)}"` };
+  for (const k of Object.keys(obj)) if (!['version', 'about', 'before', 'apps'].includes(k) && !(k in DEFAULTS)) return { ok: false, error: `unknown key "${k.slice(0, 40)}"` };
   if (obj.version !== 1) return { ok: false, error: '"version" must be 1' };
   if (obj.enabled !== undefined && typeof obj.enabled !== 'boolean') return { ok: false, error: '"enabled" must be true or false' };
   for (const [k, [min, max]] of Object.entries(LIMITS)) {
     const v = obj[k];
     if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max && (k === 'maxCostUsd' || Number.isInteger(v)))) return { ok: false, error: `"${k}" must be a number from ${min} to ${max}` };
   }
+  if (obj.about !== undefined && !isAbout(obj.about)) return { ok: false, error: `"about" must say in at most ${ABOUT_MAX} characters what is in the app and how to use it` };
+  if (obj.before !== undefined && !isFile(obj.before)) return { ok: false, error: '"before" must be an .mjs file inside the repository' };
   const apps = obj.apps ?? [];
   if (!Array.isArray(apps) || apps.length > 5) return { ok: false, error: '"apps" must be a list of at most 5' };
   const bad = apps.map(appError).find(Boolean);
@@ -49,14 +55,16 @@ export function loadTryout({ cwd, base, criteriaDir, read = readBaseFile }) {
   return r.ok ? { config: r.value } : { error: `${path} is not valid: ${r.error}` };
 }
 
-// Why: the file comes from the base branch, so a pull request cannot change the sign-in it is tried with.
+// Why: the files come from the base branch, so a pull request cannot change the sign-in or the data it is tried with.
 export function appsOf(config, app, { cwd, base, read = readBaseFile }) {
-  const ways = { usual: app };
+  const before = config.before ? read({ cwd, base, path: config.before }) : null;
+  const usual = { ...app, ...(before ? { before } : {}) };
+  const ways = { usual: { ...usual, ...(config.about ? { about: config.about } : {}) } };
   for (const a of config.apps) {
     const beside = a.beside ? read({ cwd, base, path: a.beside }) : undefined;
     if (a.beside && !beside) continue;
-    const { prepare, ...same } = app;
-    ways[a.name] = { ...(beside ? same : app), name: a.name, about: a.about, start: a.start, readyPath: a.readyPath ?? app.readyPath, ...(beside ? { beside } : {}) };
+    const { prepare, ...same } = usual;
+    ways[a.name] = { ...(beside ? same : usual), name: a.name, about: a.about, start: a.start, readyPath: a.readyPath ?? app.readyPath, ...(beside ? { beside } : {}) };
   }
   return ways;
 }

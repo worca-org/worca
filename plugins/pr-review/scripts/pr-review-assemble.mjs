@@ -14,7 +14,7 @@ import { browserIssues, judgeInBrowser, withProof } from '../assemble/tryout.mjs
 import { say, settlePoints, storyEvidence, storyPoints, tried } from '../assemble/story.mjs';
 import { isSerious, partsNotRead, raisedIn, reviewsIn, setAsideOf, setAsideLine } from '../assemble/set-aside.mjs';
 import { notAboutTests, withoutTests } from '../assemble/tests-off.mjs';
-import { readJudged, decidePoints, splitNew, keepRaised, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
+import { readJudged, decidePoints, splitNew, keepRaised, capNew, pointOfIssue, recheckHeading, closedLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
 const safeDir = (d) => { const s = String(d || ''); return s && !s.startsWith('/') && !s.startsWith('-') && !s.split('/').includes('..') && !s.includes('\\'); };
@@ -248,9 +248,10 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     opening, signature: signatureLine(voice.value), commit: String(scan.head ?? '').slice(0, 7),
   };
   const newPoints = rechecking && shown.length > 0;
-  const freshText = story && newPoints ? storyPoints(shown, { wording }) : '';
-  const used = [leftOutText, freshText].reduce((n, t) => n + (t ? t.length + 2 : 0), 0);
-  const rechecked = rechecking ? { heading: state.title, points: [recheckLines(allPoints, { room: pointsRoom(recheckTemplate.value, { ...values, heading: state.title }) - used, wording, fresh: !freshText }), freshText, leftOutText, newPoints ? POINTS_MARK : ''].filter(Boolean).join('\n\n') } : {};
+  const closed = rechecking ? closedLines(allPoints) : '';
+  const used = [closed, leftOutText, newPoints ? POINTS_MARK : ''].reduce((n, t) => n + (t ? t.length + 2 : 0), 0) + 40;
+  const listed = [...decided.filter((p) => p.status === 'open' || p.status === 'partly'), ...shown];
+  const rechecked = rechecking ? { heading: state.title, points: [closed, storyPoints(listed, { wording, tried: Boolean(story), room: pointsRoom(recheckTemplate.value, { ...values, heading: state.title }) - used }), leftOutText, newPoints ? POINTS_MARK : ''].filter(Boolean).join('\n\n') } : {};
   const text = (recheckTemplate ?? template).value;
   const rendered = renderComment(text, { ...rechecked, ...values }).trim();
   const verdict = verdictWord(params.requestChanges, counted);
@@ -272,12 +273,12 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     `Set aside: ${setAside.length}`,
     ...setAside.map((p) => `- ${p.severity}: ${p.title} (${p.lens || 'no lens'}, ${p.location || 'no location'}): ${p.reason}`), '',
   ].join('\n'), 'utf8');
-  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, state: state.key, verdict, ...checked, lenses: s.lenses, issues, dropped, setAside, unread: scan.unread, criteria }, null, 2)}\n`, 'utf8');
+  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, state: state.key, ...(state.key === 'small' && state.problems ? { small: state.problems } : {}), verdict, ...checked, lenses: s.lenses, issues, dropped, setAside, unread: scan.unread, criteria }, null, 2)}\n`, 'utf8');
 
   writeFileSync(join(ctx.pipelineDir, `pr-assembled-cycle${cycleOf({ inputs, outputs }) ?? 0}.json`), `${JSON.stringify({ cwd: ctx.cwd, inputs, outputs, params })}\n`, 'utf8');
 
   if (outputs.points) {
-    const list = rechecking ? allPoints
+    const list = rechecking ? allPoints.map(({ done, ...p }) => p)
       : held.length && earlier ? [...earlier.map((p) => ({ ...p, why: HELD_WHY })), ...shown.map(pointOfIssue)]
         : shown.map(pointOfIssue);
     writeFileSync(outputs.points.path, `${JSON.stringify({ version: 1, from: scan.recheck?.from ?? null, head: scan.head, points: list }, null, 2)}\n`, 'utf8');

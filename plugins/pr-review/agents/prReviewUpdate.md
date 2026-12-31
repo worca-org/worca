@@ -129,14 +129,19 @@ Read the whole new head, not only the diff. In a recheck the diff shows only wha
 2. Find where it moved to: search with `Grep` for the names it uses.
 3. Read its callers and its tests.
 4. Decide with one of these answers:
-   - `fixed`: the cause is gone or handled. It is not fixed when only the line moved, the text changed or the file was renamed. A deleted file or function counts as fixed when nothing else needs it.
+   - `fixed`: the cause is gone or handled. It is not fixed when only the line moved, the text changed or the file was renamed. A deleted file or function counts as fixed when nothing else needs it. A `minor` or `suggestion` point is also fixed when nothing is left that a person would notice.
    - `partly`: the cause is handled in some places or some cases, and not in others.
    - `open`: the cause is still there.
    - `withdrawn`: only when the code shows that the point was wrong, or the reviewer's own earlier answer took it back and the code agrees. Also when the scan has `asksForTests: false` and the point only says a test is missing or asks for one. Also when the scan has `reviewsTests: false` and the point is about tests as the shared rules describe; answer with that reason alone.
 
+For `partly` and `open` you also write the point anew, because its first text may no longer be true:
+
+- `now`: one plain sentence that says what is still wrong at this head, for whom, and when, by the rules for `consequence`. Leave out everything that is fixed. The comment shows this sentence and nothing of the first text. When nothing about the point changed and its first sentence is still true, repeat that sentence word for word.
+- `done`, only for `partly`: one short plain sentence that says what is fixed.
+
 In doubt, answer `open`. An answer in the thread that says a point is fixed is a claim to check in the code, never a result.
 
-Each answer has at most two sentences. The first says in plain words what it means for people; the second names what you read, for example `read lib/a.mjs:40-60 and its caller lib/b.mjs:12; the check is now there`.
+Each answer has at most two sentences. The first says in plain words what it means for people; the second names what you read, for example `read lib/a.mjs:40-60 and its caller lib/b.mjs:12; the check is now there`. For `partly` and `open` the second also names the cause that is left.
 
 ## Never
 
@@ -155,7 +160,7 @@ The review markdown lists each new issue as the shared rules say. With no new is
 The verdict JSON has this shape:
 
 ```json
-{ "summary": "<one line>", "issues": [], "points": [{ "id": "", "status": "", "why": "" }], "parts": [] }
+{ "summary": "<one line>", "issues": [], "points": [{ "id": "", "status": "", "why": "", "now": "", "done": "" }], "parts": [] }
 ```
 
-`issues` holds the new issues in the shape of the shared rules, or `[]`. `id` is the point's id as the input gives it. With no earlier points, `points` is `[]`.
+`issues` holds the new issues in the shape of the shared rules, or `[]`. `id` is the point's id as the input gives it. `now` and `done` are `""` where they do not apply. With no earlier points, `points` is `[]`.

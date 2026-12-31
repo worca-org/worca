@@ -23,22 +23,28 @@ export function proofLines(seen) {
 
 const andList = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] ?? '');
 
-export function storyPoints(points, { wording = 'simple' } = {}) {
-  const sorted = [...points].sort((a, b) => RANK.indexOf(a.severity) - RANK.indexOf(b.severity));
+const EARLIER = { open: ', still open', partly: ', partly fixed' };
+
+export function storyPoints(points, { wording = 'simple', tried = true, room = Infinity } = {}) {
+  const sorted = [...points].sort((a, b) => Boolean(b.status) - Boolean(a.status) || RANK.indexOf(a.severity) - RANK.indexOf(b.severity));
   let used = 0;
-  const rows = sorted.slice(0, MAX_POINTS).map((p, i) => {
+  const all = sorted.slice(0, MAX_POINTS).map((p, i) => {
     const text = (wording === 'simple' && plainOf(p)) || sentence(oneLine(plainTitle(p), 300));
     const proof = used < PROOF_ROOM ? proofLines(p.seen) : [];
     used += proof.join('').length;
     if (proof.length) proof[proof.length - 1] += pictureMark(p.seen.shot);
     return [
-      `${i + 1}. **${LABELS[p.severity] ?? LABELS.minor}:** ${text}${p.location ? ` (${quote(p.location)})` : ''}`,
+      `${i + 1}. **${LABELS[p.severity] ?? LABELS.minor}${EARLIER[p.status] ?? ''}:** ${text}${p.location ? ` (${quote(p.location)})` : ''}`,
+      ...(p.status === 'partly' && p.done ? [`   - **Fixed already:** ${say(p.done)}`] : []),
       ...proof.map((l) => `   - ${l}`),
       ...(p.seen?.worse ? [`   - **Why it needs a change first:** ${say(p.seen.worse)}`] : []),
-      `   - ${nextOf(p)}${p.seen ? '' : ` *Found by reading the code, not seen on the screen.${p.missed ? ` ${say(p.missed)}` : ''}*`}`,
+      `   - ${nextOf(p)}${p.seen || p.status || !tried ? '' : ` *Found by reading the code, not seen on the screen.${p.missed ? ` ${say(p.missed)}` : ''}*`}`,
     ].join('\n');
   });
-  return [rows.join('\n'), sorted.length > MAX_POINTS ? `And ${sorted.length - MAX_POINTS} more on the lines.` : ''].filter(Boolean).join('\n\n');
+  let size = 0;
+  const rows = all.filter((r) => (size += r.length + 1) <= room);
+  const more = sorted.length - rows.length;
+  return [rows.join('\n'), more > 0 ? `And ${more} more on the lines.` : ''].filter(Boolean).join('\n\n');
 }
 
 const KIND_WORDS = { visual: 'how it looks', functional: 'how it works', 'non-functional': 'ease of use', regression: 'what stands next to it', security: 'security', performance: 'speed' };

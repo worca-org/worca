@@ -1,5 +1,5 @@
 import { orderedLenses } from './template.mjs';
-import { FIX_MARK, cleanSentence, isUntried, oneLine, quote, smallCount } from './voice.mjs';
+import { FIX_MARK, cleanSentence, isUntried, oneLine, quote, smallCount, upper } from './voice.mjs';
 
 export const STATES = ['held', 'changes', 'failed', 'conflict', 'unreviewed', 'unchecked', 'small', 'ready'];
 const MARKS = { held: '🔧', changes: '🔧', ready: '✅' };
@@ -43,14 +43,14 @@ function uncheckedParts(reasons, b, unanswered) {
   return parts.join('; ');
 }
 
-export function recheckTitle(key, { heading, failedTitle, toFix, left, fresh, conflictTail }) {
+export function recheckTitle(key, { heading, failedTitle, toFix, left, blocking, problems, conflictTail }) {
   const tail = {
     conflict: conflictTail ? `, but ${conflictTail}` : '',
-    changes: fresh ? `, ${some(fresh, 'new change', 'new changes')} needed` : '',
+    changes: `, ${some(blocking, 'change', 'changes')} needed${problems ? ` and ${toFix}` : ''}`,
     failed: `, but ${failedTitle}`, unchecked: ', but not fully checked', unreviewed: ', but not reviewed again',
     small: `, ${toFix}`, ready: left ? ', nothing blocks the merge' : '',
   }[key] ?? '';
-  return `${heading}${/^\d+ new point/.test(heading) && key === 'changes' ? '' : tail}`;
+  return `${heading}${tail}`;
 }
 
 function worksOf(evidence) {
@@ -84,7 +84,7 @@ export function stateOf({ scored, config, issues, shown = issues, evidence = nul
   const also = `${clashToo}${gaps ? ` I also ${LEFT}: ${gaps}.` : ''}`;
   const them = b.failed > 1 ? 'them' : 'it';
   const found = scored.score === null && !recheck ? 'No area of this change was reviewed, and' : small ? 'The code review found nothing that blocks the merge, but' : `The code review found nothing ${recheck ? 'more ' : ''}to change, but`;
-  const still = recheck ? 'still ' : '';
+  const still = recheck && !recheck.fresh ? 'still ' : '';
   const list = smallCount(problems, ideas);
   const noBlock = `${problems + ideas === 1 ? 'It does not block' : 'None of them blocks'} the merge.`;
   const works = worksOf(evidence);
@@ -93,7 +93,7 @@ export function stateOf({ scored, config, issues, shown = issues, evidence = nul
     held: `${scored.closing}${clashToo}`,
     changes: `${critical
       ? `Let's pause here: ${some(critical, 'critical problem needs', 'critical problems need')} fixing first.`
-      : `${blocking === 1 ? 'One change is' : `${blocking} changes are`} ${still}needed before merge.`}${b.failed ? ` In the browser, ${b.failedNames} failed too.` : ''}${also}`,
+      : `${blocking === 1 ? 'One change is' : `${blocking} changes are`} ${still}needed before merge.`}${recheck && list ? ` ${upper(foundSmall)} too.` : ''}${b.failed ? ` In the browser, ${b.failedNames} failed too.` : ''}${also}`,
     failed: `${found} ${b.failedNames} failed in the browser. Can you check ${them} before merging?${also}`,
     conflict: clash && `This can't be merged yet: it ${clash.it}. ${clash.next} ${scored.score === null && !recheck ? 'No area of this change was reviewed.'
       : small ? 'The code review found nothing else that blocks the merge.' : `The code review found nothing ${recheck ? 'more ' : ''}to change.`}${gaps ? ` I also ${LEFT}: ${gaps}.` : ''}`,
@@ -106,6 +106,6 @@ export function stateOf({ scored, config, issues, shown = issues, evidence = nul
           : cleanSentence(orderedLenses(scored.lenses), evidence),
   }[key];
   const withScore = scored.score !== null && ['changes', 'small', 'ready'].includes(key);
-  const title = recheck && !held ? recheckTitle(key, { ...recheck, failedTitle, toFix, left: small, conflictTail: `conflict with ${oneLine(conflict?.base, 60)}` }) : `${withScore ? `${scored.score}/100 · ` : ''}${band}`;
-  return { key, mark: MARKS[key] ?? '⚠️', title, band, sentence };
+  const title = recheck && !held ? recheckTitle(key, { ...recheck, failedTitle, toFix, left: small, blocking, problems, conflictTail: `conflict with ${oneLine(conflict?.base, 60)}` }) : `${withScore ? `${scored.score}/100 · ` : ''}${band}`;
+  return { key, mark: MARKS[key] ?? '⚠️', title, band, sentence, problems };
 }
