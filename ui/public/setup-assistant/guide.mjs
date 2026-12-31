@@ -344,6 +344,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     flows: {
       testProxy, autoDetect, recheck, findOpenaiModels, savePictures, testPictures,
       share: () => shareDraft(), retryRoleTest, back: (id) => (closed || navLocked() ? undefined : backToGuide(id)), openSettings: () => openSettings(), finish: () => finishGuide(),
+      start: () => foot.querySelector('.sg-primary')?.click(),
       get copilot() { return copilotFlow(); },
     },
   };

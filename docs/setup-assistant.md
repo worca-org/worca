@@ -19,7 +19,7 @@ On a fresh install the guide opens before the welcome. Its seven steps are **Wel
   the GitHub CLI not installed or not signed in (`gh auth login`), Git not installed, and Docker not running or not
   installed. Each row has a command to copy where one applies and **Check again**; Git and Docker are
   **Optional**. On a first setup, a **Your name** row comes first under **Found on this machine** (not in that list), filled with the first word of your global
-  `git config user.name` when there is one; **Start** and **Skip all** save it, Escape and Close do not. Emptying a saved
+  `git config user.name` when there is one; **Start** and **Skip all** save it (Enter in the field is the same as **Start**), Escape and Close do not. Emptying a saved
   name and pressing **Start** or **Skip all** clears it. When your team shares a setup, a team item says "Using your team’s setup" with **Undo**. Nothing
   missing is an error: it is what the guide asks about next, and the check fills a field only when that field is
   empty. Click **Start** to go on.

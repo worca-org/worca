@@ -52,6 +52,11 @@ export function paintWelcome(ctx) {
     input.dataset.saField = 'yourName';
     input.setAttribute('aria-labelledby', title.id); input.setAttribute('aria-describedby', line.id);
     input.addEventListener('input', () => { S.yourName.value = input.value; S.yourName.touched = true; });
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing || e.repeat) return;
+      e.preventDefault();
+      ctx.flows.start();
+    });
     field.append(input);
     row.append(head, field);
     panel.append(row);
