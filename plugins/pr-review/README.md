@@ -297,6 +297,8 @@ shows it on each step as "inherit (Deep thinking)".
   about 7.5 minutes: 2.5 for the review step and 3 for the browser checks. A recheck costs less than a full review, because a specialist
   joins only when the changed files call for it. With `recheck.mode` set to `full`, every reviewer that a full review needs
   joins again.
+- Wording the review at the end, so that it reads like a note from a colleague, came to 0.02 to 0.08 US dollars. See
+  [docs/pr-review.md](../../docs/pr-review.md#who-words-it).
 - The first look at a change in the browser came to 0.13 US dollars for a change nothing in the app reaches, 0.26 to 0.46 for a
   change behind the screens and 1.70 to 2.20, in 4 to 6 minutes, for a large change to a screen in our trials. It counts inside
   `PR_REVIEW_COST_LIMIT_USD`.

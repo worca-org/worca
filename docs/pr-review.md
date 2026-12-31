@@ -144,14 +144,14 @@ thread as it is.
 
 The reply is written through `reply.md`, a template in the criteria folder (the same folder rules as the other
 criteria files apply, and the base branch's copy wins). It has four placeholders: `reply` (the agent's text, required),
-`disposition` (the decision line, in bold), `title` (the point's title) and `commit` (the first 7 characters of the checkout's head). The default is `{{disposition}} {{reply}}`.
-The first line is the decision, then at most two sentences:
+`disposition` (the decision line, in bold, only when the text needs it), `title` (the point's title) and `commit` (the first 7 characters of the checkout's head). The default is `{{disposition}} {{reply}}`.
+The answer refers to what the author wrote or changed, in at most two sentences, in the same voice as the review:
 
-- **Fixed in `1a2b3c4`.** Thanks!
-- **You're right, I take this back.** The caller already checks for an empty list.
-- **I'd still change this.** The check runs after the write, so an empty list is saved first.
+- Fixed: "Yes, only the icon changes now and the text stays readable, thanks."
+- Taken back: "You're right, the caller already checks for an empty list. I take this back."
+- Still open: "I see why you kept it short, but the check runs after the write, so an empty list is saved first. Could it move above the write?"
 
-A fixed reply shows the decision line only. The first comment of a thread is read in the older form (`**major**: …`) and in the current one (`**Before we merge · Core**`).
+An answer that contradicts the decision, or speaks of an approval, is shown with the decision line in front (**Fixed in `1a2b3c4`.** Thanks!, **You're right, I take this back.** or **I'd still change this.**); for a fixed point that line stands alone. The decision itself is stored apart from the text. The first comment of a thread is read in the older form (`**major**: …`) and in the current one (`**Before we merge · Core**`).
 
 Only an issue posted inline has a thread. An issue that was folded into the review body is answered by a new review
 round, which a conversation comment on the PR queues. In GitHub Actions a reply is answered as described in [Replies from GitHub](#replies-from-github).
@@ -398,25 +398,31 @@ is that link, read from the gate's scan, and a challenge verdict in the run fold
 
 ### What is posted
 
-A review is short: the first lines say whether the change can go in and what to do, each fault stands once under the area where its fix lands, and the four labels are **Let's pause here** (critical), **Before we merge** (major), **Small problem** (minor) and **An idea** (suggestion). The review has one line per point, and the details are on the line in the code. The review is posted with `ownText`, so the heading "Worca review" is not added.
+A review reads like a note from a colleague. It opens with where the pull request stands: what is good now, what is left and whether that holds up the merge. The points follow under one numbering, each as two or three sentences: what was tried or read, what happened, what would help. Everything else sits in one folded part, **Details**. The four labels are **Let's pause here** (critical), **Before we merge** (major), **Small problem** (minor) and **An idea** (suggestion). The review is posted with `ownText`, so the heading "Worca review" is not added.
 
 ```markdown
 ### 🔧 76/100 · Needs a change before merge
 
-One change is needed before merge. Nice, focused update. The Orders table took the day off.
+Sorting the Orders table by date works well, both ways and also for an empty table. One thing has to be fixed before the merge: the order is lost when you open an order and come back.
 
-- **[ok] Security**
-- **[fix] Core**
-  - **Before we merge:** `sheet.min.js:2`: the Orders table never shows, because the library looks for the rows in the wrong place. Could you try a working build of it?
-- **[!] Tests and gates**
-  - **Small problem:** `sheet.min.js:1`: no test loads this library yet. How about a small one that opens the page?
-- **[ok] Design**
+1. **Before we merge:** I sorted by date, opened the first order and went back, and the table was in its first order again. People who go through a long list start over each time, so this comes first. Could you keep the order in the address of the page? (`orders.js:42`) [Screenshot](https://github.com/o/r/actions/runs/1/artifacts/2#p1)
 
-**Tried in the browser:** 9 of 12 checks passed, 1 warning.
-- **Warning:** the page is missing some security headers
-- **Failed:** Orders, Console errors
+<details>
+<summary>Details</summary>
 
-[Download the screenshots](https://github.com/o/r/actions/runs/1) (at the bottom of the page, under Artifacts)
+**How to see it yourself:**
+
+- **Point 1:** Open Orders › Click "Date" › Open the first order › Press back. The table is back in its first order. What I expected: The table is still sorted by date.
+
+**What I tried, and it works:**
+
+- Sorted 40 orders by date, both ways: the newest and the oldest order stand first.
+
+Reading the code for security, tests and gates and design turned up nothing else.
+
+[See the screenshots](https://github.com/o/r/actions/runs/1/artifacts/2)
+
+</details>
 
 Push the fix whenever you're ready and I'll take another look.
 
@@ -425,46 +431,19 @@ Yours,<br>**Worca Reviewer**
 <sub>Reviewed `cc50a0c`</sub>
 ```
 
-When a model [tried the change](#trying-the-change) in the browser, the review reads like a colleague's note instead of a list of areas:
+**Details** holds, as far as there is something to say: what is fixed, by its place; the steps to see each point; which points come from reading the code alone; what was tried and works; what could not be tried; the page checks that failed or warned; what was not read; and the link to the screenshots.
 
-```markdown
-### 🔧 76/100 · Needs a change before merge
+The comment on a line has the label and area, the same sentences as the point in the review, and a folded **Details** with the title and at most two sentences on the cause.
 
-The Orders table can now be sorted by date, but the order is lost when you go back to it. One change is needed before merge.
+#### Who words it
 
-1. **Before we merge:** the chosen order is gone after a visit to an order. (`orders.js:42`)
-   - **To see it:** Open Orders › Click "Date" › Open the first order › Press back
-   - **Expected:** The table is still sorted by date.
-   - **Happened:** The table is back in its first order. [Screenshot](https://github.com/o/r/actions/runs/1/artifacts/2#p1)
-   - Could you keep the order in the address of the page?
+The result is made by code: the state, the title, the score, the points and their weight, the counts, and the sentence that says who acts or approves. In CI a last step then lets the model (Opus) word that result. It gets the result as data, with the title and text of the pull request and what was written in the threads, has no tool, and hands back three things: the opening, one text for each point, and one answer for each earlier point.
 
-**Tried, and it held up:**
+Code checks each text and leaves out one that does not fit the result. For example the opening must say that a needed change comes before the merge, or that nothing blocks it, as the state has it; a number of points must be one of the real counts; "everything is fixed" needs an empty list; a point that was only read may not be told as seen on the screen; and no text may speak of an approval, tag a person or hold a link. In place of a text that was left out stands the one made from code, so the review never waits for the wording. The opening is always made from code when the review was held, is not fully checked, has a conflict or a failed browser check.
 
-- Sorted 40 orders by date, both ways: the newest and the oldest order stand first.
-- Sorted a table without orders: the empty message stays.
+The step costs a few cents, at most $0.50, and only what is left of `PR_REVIEW_COST_LIMIT_USD`; with less than $0.10 left it is skipped. A run outside CI has no such step and shows the texts made from code.
 
-Reading the code for security, tests and gates and design turned up nothing else.
-
-[See the screenshots](https://github.com/o/r/actions/runs/1/artifacts/2)
-```
-
-It starts with what the change does for people and whether it does that. The points follow, the most important first. A point that was seen has the steps to
-repeat it, what was expected, what happened and its picture; one that was not says so. Areas with nothing to say share one sentence. The page checks are named only when
-one failed, warned about something new or did not run.
-
-A review with nothing found is a few lines: "Nothing to change. Security, core, tests and design are fine, and all 10 browser checks passed." When a check only warned, the sentence leaves the browser out and the browser lines follow it. The comment on a line has the label and area, the plain sentence in bold (what goes wrong for people), `**Detail:**` with the title and at most two sentences on the cause, and the next step as a question:
-
-```markdown
-**Before we merge · Core**
-
-**Every visitor sees an empty Orders page, without an error message.**
-
-**Detail:** The Orders table never shows. `mount` stores the rows in `d[3]` but reads `d[9]`, so it stops before the table is added.
-
-**Next step:** could you use a working build of the library?
-```
-
-A point's line in the review and a point in a recheck are named by the plain sentence, and by the title when the sentence is empty or longer than 240 characters. A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. The first sentence always comes from the state, never from the challenge. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was cut from the diff is always said, in one line starting "Not checked:"; points that were set aside and files no browser check covers are counted in one starting "Good to know:".
+A point's line in the review and a point in a recheck are named by the plain sentence, and by the title when the sentence is empty or longer than 240 characters. A point's `next` is a question of at most 200 characters; without a usable one, assemble asks a plain question for its severity. The first sentence always comes from the state, never from the challenge. The challenge's `light` line is left out with a critical point, a security point, in a recheck, when the review was held and with the plain tone. More than 20 points in the list end with "and N more on the lines". What was cut from the diff is always said under **Details**, in one line starting "Not checked:"; points that were set aside and files no browser check covers are counted in one starting "Good to know:".
 
 Only the issues the challenge kept can be posted. The reviewers' own verdicts are read only to count what was [set aside](#the-challenge). On top of the challenge,
 code rules drop an issue, each with a reason:
@@ -547,17 +526,17 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{title}}` | The words next to the emoji, with the score in front when the title is about the score. |
 | `{{score}}` | The score, or `–` when no lens applies. |
 | `{{band}}` | The title without the score. |
-| `{{areas}}` | The points with their steps and pictures when the change was [tried in the browser](#trying-the-change); otherwise one line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with one line under it for each of its points (at most 20). Empty for a review with nothing found. Required. |
+| `{{areas}}` | The points under one numbering, each with its label, its text, its place and its picture (at most 20). Empty for a review with nothing found. Required. |
 | `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 small problems, 1 idea", or "No points". |
 | `{{closing}}` | The closing sentence, when the review has a point and its state is not ✅: "Push the fix whenever you're ready." on a line that is marked with a hidden comment, which CI replaces (see [Rechecks after new commits](#rechecks-after-new-commits)). |
-| `{{opening}}` | The opening paragraph. It always starts with the sentence of the state. When a change is needed, or there are only ideas, the challenge's `opening` and, when it fits, its `light` line follow. In a recheck it is the sentence alone. When the change was tried in the browser, it starts with what the change does for people, and neither `opening` nor `light` follows. |
+| `{{opening}}` | The opening paragraph: where the pull request stands, [worded by the model](#who-words-it) and checked by code. Without wording it starts with what the change does for people, when it was tried in the browser, then the sentence of the state; when a change is needed, or there are only ideas, and it was not tried, the challenge's `opening` and, when it fits, its `light` line follow. |
 | `{{signature}}` | `Yours,` and the signature of `voice.json`; empty when the signature is empty. |
 | `{{commit}}` | The first 7 characters of the head commit. |
-| `{{notChecked}}` | The line "Good to know: …" with how many possible serious points were set aside and how many changed files no browser check covers, and the line "Not checked: …" that names what was cut from the diff; empty when there is nothing to say. A template without it gets this text inside `{{evidence}}`; one without either does not show it. |
+| `{{notChecked}}` | Empty in a template that has `{{evidence}}`, where this text stands under **Details**. In a template without it: the line "Good to know: …" with how many possible serious points were set aside and how many changed files no browser check covers, and the line "Not checked: …" that names what was cut from the diff. |
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
-| `{{evidence}}` | The browser lines: what was tried and held up, or how many page checks passed and warned, then what worked, each warning, what failed, what did not run or was not compared, and the link to the screenshots (see [Browser checks (CI)](#browser-checks-ci)). A line whose placeholder is empty is dropped. |
+| `{{evidence}}` | The folded part **Details**: what is fixed, how to see each point, what was tried and works, what could not be tried, the page checks, what was not read, and the link to the screenshots (see [Browser checks (CI)](#browser-checks-ci)). At most 9000 characters. A line whose placeholder is empty is dropped. |
 
 The points themselves are not in the template. The review builder posts each one once: on its line when that line is
 in the diff, in a list otherwise.
@@ -613,7 +592,7 @@ A recheck looks at a pull request again after new commits. It is the workflow `w
 What a recheck reads. The task text names an earlier review folder with the line `Earlier review folder: ` and the
 folder in backticks, after the review sentence (the CI task script writes it with `--earlier-dir`). The folder is an
 absolute path outside the checkout and holds `earlier.json`: the earlier head, and the open or partly fixed points with
-their answers from the thread, and the files the earlier review could not read. The gate refuses a missing or broken file, and an earlier head that is not an ancestor of
+the answers from the thread (the reviewer's own, and as untrusted data what the author and the people of the repository wrote), the points that were taken back in a thread and are not raised again, and the files the earlier review could not read. The gate refuses a missing or broken file, and an earlier head that is not an ancestor of
 the head now (a rebase or a force push). The reviewers read only the files of the pull request that changed since the
 earlier head, and the gate lists each earlier point with the code at its place now. The live check, the browser checks and
 the links out stay for the whole pull request. A recheck is never skipped for its size or for docs only: with nothing new to
@@ -660,31 +639,32 @@ no reviewer looked at are not named as checked, except those of an earlier point
 With `recheck.mode` set to `full` in `gate.json` on the base branch, every reviewer that a full review needs joins. The
 default is `light`. The reviewers and the challenge never raise an earlier point again, and a fault the fix brings is a new
 point. The comment comes from the file `recheck.md` (the plugin's default, or the project's own in the criteria folder on
-the base branch): it starts with "X of Y points fixed" and the sentence of the state, names in one line each what is fixed and what is taken back, by its place (when
-two points share one place, by the title too), and then lists everything that is left under one numbering: the earlier points first, marked "still open" or
-"partly fixed", then the new ones. The counts in the title and in the first sentence are the counts of that list.
+the base branch): it starts with "X of Y points fixed" and the opening, which looks at the whole history: what was asked, what was done since and what the author
+answered. Then it lists everything that is left under one numbering: the earlier points first, each saying what is better and what is left, then the new ones.
+What is fixed and what is taken back is named under **Details**, by its place (when two points share one place, by the title too). The counts in the title are the counts of that list.
 
 ```markdown
-### 🔧 3 of 5 points fixed, one change needed and 2 small problems to fix
+### 🔧 3 of 5 points fixed, one change needed
 
-One change is still needed before merge. 2 small problems are open too.
+The sums are right now for normal orders, and the table opens fast again. An order with a discount is still one cent off, and that has to be fixed before the merge. The other two points are small.
+
+1. **Before we merge:** The rounding is right for normal orders now, thanks. With a discount the total is still one cent too much, so a customer would pay the wrong sum. Could you round after the discount instead of before? (`orders.mjs:40`)
+2. **Small problem:** On a wide screen the whole table shows now. On a phone the last column is still cut off. Could the table scroll sideways there? (`sheet.css:12`)
+3. **Small problem:** The empty table shows no hint what to do first. Could it say how to add an order? (`sheet.mjs:8`)
+
+<details>
+<summary>Details</summary>
 
 - **Fixed:** `sheet.min.js:2`, `orders.mjs:14`, `orders.mjs:31`
 
-1. **Before we merge, still open:** An order with a discount is charged one cent too much. (`orders.mjs:40`)
-   - Could you fix this before we merge?
-2. **Small problem, partly fixed:** On a phone the last column of the table is still cut off. (`sheet.css:12`)
-   - **Fixed already:** On a wide screen the whole table shows.
-   - Could you fix this?
-3. **Small problem:** The empty table shows no hint what to do first. (`sheet.mjs:8`)
-   - Could the empty table say how to add an order?
+</details>
 
 Yours,<br>**Worca Reviewer**
 
 <sub>Checked `1a2b3c4`</sub>
 ```
 
-The browser line, the "Not checked" line and the closing sentence stand there too when there is something to say. The score and the wish for
+The closing sentence stands there too when there is something to say. The score and the wish for
 changes count the open, partly fixed and new points.
 
 Every review, also a normal one, writes a `points` file (`pr-points-cycle1.json`): the id, severity, lens, title,
@@ -848,8 +828,8 @@ a full review and the counters from zero. With `all` and no label on the pull re
 **The closing sentence.** "Is a review needed?" gives the output `next`: with rechecks on and room below both limits, "Push the fix whenever you're ready and I'll take another look."; otherwise "Push the fix whenever you're ready, then set the label `worca-review` again for another look." (the label of the setting). The Post job puts it in place of the marked line of the review when the review has a point. The pause note goes to the same place and wins. Nothing follows the signature lines. The screenshots link, `[Screenshots](URL of the workflow run)`, is put after the browser line from GitHub's own variables; without them the mark goes away.
 
 **What Post answers.** After a posted review, the Post job answers the earlier points in their own threads: a fixed point
-gets one reply ("Fixed in `1a2b3c4`. Thanks!") and its thread is collapsed as resolved, a withdrawn point gets one reply ("You're right, I take this back." and the reason) and is collapsed as
-outdated. A partly fixed or still open point whose text is new gets one reply for this head that says what is still wrong and what is fixed; its thread stays open. After a full review, the earlier review's thread comments are collapsed as
+gets one reply that says what is better now ("Yes, the shadow makes it clear now, thanks.") and its thread is collapsed as resolved, a withdrawn point gets one reply that says why the author is right and is collapsed as
+outdated. Without a worded answer that fits the result, the reply is "Fixed in `1a2b3c4`. Thanks!" or "You're right, I take this back." and the reason. A partly fixed or still open point whose text is new gets one reply for this head that says what is still wrong and what is fixed; its thread stays open. After a full review, the earlier review's thread comments are collapsed as
 outdated, except those of the earlier points it was given. When no critical or major point is left, the reviewer's own "changes requested" is dismissed. It stays when the new
 review was held, when the result could not be read, when a possible serious point was not checked a second time, and while an earlier critical or major point has no judgement. When part of the diff was not read, it goes only when the review was given an earlier critical or major point
 and every point in the threads of the open requests is judged. The comment still names what was not read. A review that asks for changes also tells a
@@ -1399,7 +1379,7 @@ A model also uses the app, as a person with a mouse and a keyboard does. No step
    start: it follows what looks odd, sets up the state it needs through the app, such as enough entries to make a list
    scroll, and uses the changed part inside a whole task.
 4. **The results.** Every planned case ends as holds, broken or not reached, with the reason. The comment tells the most
-   important ones in plain sentences and names in one line what was looked at. The full plan with its results is on the page with the pictures, when there is one.
+   important ones in plain sentences. The full plan with its results is on the page with the pictures, when there is one.
 
 When something is broken, it does it again from the start, and then on the version without the change:
 
@@ -1468,7 +1448,7 @@ raised, brings the app into the state each one describes, and answers:
 | --- | --- |
 | It happens | It stays, with the steps to repeat it, what was expected, what happened and a picture |
 | It happened before this change too | It is taken out and named under "There before this pull request too" |
-| It does not happen, tried twice from the start | It is taken out, and what was seen is named under "Tried, and it held up" |
+| It does not happen, tried twice from the start | It is taken out, and what was seen is named under **Details**, "What I tried, and it works" |
 | It could not get there, or no screen can show it | It stays, marked as found by reading the code; for the first, with what was in the way |
 
 When the screen shows more harm than a small problem, every time from the start and not before this change, the point becomes one to fix before the merge, and the comment says why. It never becomes critical this way.

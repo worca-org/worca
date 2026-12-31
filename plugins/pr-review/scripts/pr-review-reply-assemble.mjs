@@ -5,6 +5,7 @@ import { readBaseFile, DEFAULTS_DIR } from '../gate/criteria.mjs';
 import { resolveBase } from './pr-review-gate.mjs';
 import { validateReplyTemplate, renderReply, cleanText, dispositionLine, DISPOSITIONS } from '../reply/template.mjs';
 import { oneLine } from '../assemble/voice.mjs';
+import { threadText } from '../assemble/words.mjs';
 
 const safeDir = (d) => { const s = String(d || ''); return s && !s.startsWith('/') && !s.startsWith('-') && !s.split('/').includes('..') && !s.includes('\\'); };
 const safeFile = (f) => { const s = String(f || ''); return s && !s.includes('/') && !s.includes('\\') && !s.includes('..') && !s.startsWith('-'); };
@@ -52,7 +53,8 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const disposition = DISPOSITIONS.includes(asked) ? asked : 'kept';
   const raw = [agent.reply, agent.summary].find((v) => typeof v === 'string' && v.trim()) ?? '';
   if (!raw) throw new Error('prReviewReplyAssemble: the reply is empty');
-  const reply = disposition === 'fixed' ? '' : oneLine(raw, 400);
+  const told = threadText(raw, disposition);
+  const reply = told ? oneLine(told, 600) : disposition === 'fixed' ? '' : oneLine(raw, 400);
 
   if (!safeDir(params.criteriaDir)) throw new Error('prReviewReplyAssemble: "criteriaDir" must be a folder inside the repository');
   if (!safeFile(params.template)) throw new Error('prReviewReplyAssemble: "template" must be a file name, with no "/" or ".."');
@@ -65,7 +67,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   if (tpl.warning) log('warn', tpl.warning);
   const sha = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: ctx.cwd, encoding: 'utf8' }).stdout?.trim() ?? '';
   const commit = /^[0-9a-f]{40,64}$/.test(sha) ? sha.slice(0, 7) : '';
-  const rendered = renderReply(tpl.text, { reply, disposition: dispositionLine(disposition, { commit }), title, commit }).trim();
+  const rendered = renderReply(tpl.text, { reply, disposition: told ? '' : dispositionLine(disposition, { commit }), title, commit }).trim();
 
   writeFileSync(outputs.reply.path, [
     rendered, '', '## Audit', '',

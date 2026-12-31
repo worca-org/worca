@@ -25,6 +25,11 @@ export function parseIssue(body) {
   const label = /^\*\*(.+?) · .+\*\*$/.exec(first);
   const sev = label ? labelSeverity(label[1]) : null;
   if (sev) {
+    const folded = /^([\s\S]*?)\n+<details>\n<summary>Details<\/summary>\n+([\s\S]*?)\n+<\/details>$/.exec(rest.join('\n').trim());
+    if (folded) {
+      const [, told, why] = folded.map((t) => t.trim());
+      return { severity: sev, title: (/^(.+?[.?!])(?=\s|$)/.exec(why)?.[1] ?? why).trim(), detail: `${told}\n\n${why}`, consequence: told };
+    }
     const paragraphs = rest.join('\n').trim().split(/\n{2,}/);
     const bold = /^\*\*(.+?)\*\*\s*(.*)$/s.exec(paragraphs[0] ?? '');
     const lead = /^\*\*(.+)\*\*$/s.exec(paragraphs[0] ?? '');

@@ -522,6 +522,54 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -v "$GITHUB_WORKSPACE/pr:/work/pr" -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
             -e HOME=/tmp "$PR_REVIEW_IMAGE" node /plugin/ci/tryout/confirm.mjs apply --log /work/run.log --answers /work/answers.json --checkout /work/pr --head "$HEAD_SHA" --result /work/result
 
+      # The result is final here. The model only words it; code checks every sentence against the result and keeps its own text where one does not fit.
+      - name: Collect the result to word
+        id: words
+        if: steps.fresh.outputs.stop == ''
+        continue-on-error: true
+        run: |
+          out="$RUNNER_TEMP/pr-review-words"
+          rm -rf "$out"
+          mkdir -p "$out" "$RUNNER_TEMP/pr-review-decide"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -v "$out:/out" -v "$RUNNER_TEMP/pr-review-decide:/facts:ro" -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/work/home -e WORCA_HOME=/work/home "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/words/words.mjs collect --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --facts /facts --limit "$1" --out /out --extra /work/tryout-cost.json --extra /work/points-cost.json
+            ' sh "$PR_REVIEW_COST_LIMIT_USD"
+          if [ -f "$out/usd" ]; then echo "usd=$(cat "$out/usd")" >> "$GITHUB_OUTPUT"; fi
+
+      # Why: the model gets the result as text and has no tool, so nothing written in a pull request can make it do more than word it.
+      - name: Word the review
+        if: steps.words.outputs.usd != ''
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY_2: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_2 }}
+          ANTHROPIC_API_KEY_3: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_3 }}
+          ANTHROPIC_API_KEY_4: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_4 }}
+          ANTHROPIC_API_KEY_5: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_5 }}
+          USD: ${{ steps.words.outputs.usd }}
+        run: |
+          . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/pick-key.sh"
+          docker run --rm -i --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp/home -e ANTHROPIC_API_KEY -e USD -e DISABLE_AUTOUPDATER=1 --workdir /tmp "$PR_REVIEW_IMAGE" sh -c '
+              mkdir -p /tmp/home
+              exec timeout -k 10 300 node /plugin/ci/words/words.mjs ask /plugin/ci/words/prompt.md
+            ' < "$RUNNER_TEMP/pr-review-words/task.json" > "$RUNNER_TEMP/pr-review-words/claude.json"
+
+      # Why: when this fails, the review stays as it was exported above.
+      - name: Put the words into the review
+        if: always() && steps.words.outputs.usd != ''
+        continue-on-error: true
+        env:
+          USD: ${{ steps.words.outputs.usd }}
+        run: |
+          out="$RUNNER_TEMP/pr-review-words"
+          rm -rf "$RUNNER_TEMP/worca/words-cost.json"
+          node "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/spent.mjs" --result "$out/claude.json" --cap "$USD" --out "$RUNNER_TEMP/worca/words-cost.json"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -v "$out:/out:ro" -v "$GITHUB_WORKSPACE/pr:/work/pr" -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp "$PR_REVIEW_IMAGE" node /plugin/ci/words/words.mjs apply --log /work/run.log --answer /out/claude.json --checkout /work/pr --result /work/result
+
       - name: Upload the pictures
         id: pictures
         if: always() && steps.sealed.outputs.pid != ''
@@ -564,7 +612,7 @@ jobs:
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
             -e HOME=/work/home -e WORCA_HOME=/work/home \
             "$PR_REVIEW_IMAGE" sh -c '
-              node /plugin/ci/export-cost.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --out /work/cost --extra /work/tryout-cost.json --extra /work/points-cost.json
+              node /plugin/ci/export-cost.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --out /work/cost --extra /work/tryout-cost.json --extra /work/points-cost.json --extra /work/words-cost.json
             '
 
       - name: Upload the cost

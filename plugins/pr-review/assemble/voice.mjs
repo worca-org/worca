@@ -76,27 +76,19 @@ export function leftOutLine(issues) {
   return `${smallCount(problems, issues.length - problems)} ${issues.length === 1 ? 'was' : 'were'} left out, as this project's settings ask.`;
 }
 
-export function lineComment(issue, { wording = 'simple' } = {}) {
+export function lineComment(issue, { wording = 'simple', text = '' } = {}) {
   const cause = oneLine(String(issue.detail ?? '').replace(CONSEQUENCE_TAIL, ''), 400);
   const plain = wording === 'simple' ? plainOf(issue) : '';
-  const head = `**${LABELS[issue.severity] ?? LABELS.minor} · ${areaOf(issue)}**`;
-  const next = `**Next step:** ${lower(nextOf(issue))}`;
-  const mark = `<!-- pr-review:issue ${issue.id} -->`;
-  const body = plain
-    ? [`**${plain}**`, `**Detail:** ${titleOf(issue)}${cause ? ` ${cause}` : ''}`]
-    : [`**${titleOf(issue)}**${cause ? ` ${cause}` : ''}`];
-  return [head, ...body, next, mark].join('\n\n');
+  const why = `${titleOf(issue)}${cause ? ` ${cause}` : ''}`;
+  const told = text || (plain ? `${plain} ${nextOf(issue)}` : '');
+  return [
+    `**${LABELS[issue.severity] ?? LABELS.minor} · ${areaOf(issue)}**`,
+    ...(told ? [told, `<details>\n<summary>Details</summary>\n\n${why}\n\n</details>`] : [`${why} ${nextOf(issue)}`]),
+    `<!-- pr-review:issue ${issue.id} -->`,
+  ].join('\n\n');
 }
 
 export const quote = (p) => `\`${cleanText(String(p).replace(/[\u0000-\u001f\u007f`]/g, ' ')).slice(0, 80)}\``;
-
-export function pointLine(issue, { wording = 'simple' } = {}) {
-  const label = `**${LABELS[issue.severity] ?? LABELS.minor}:**`;
-  const text = (wording === 'simple' && plainOf(issue)) || titleOf(issue);
-  return issue.location
-    ? `${label} ${quote(issue.location)}: ${lower(text)} ${nextOf(issue)}`
-    : `${label} ${text} ${nextOf(issue)}`;
-}
 
 export function lightOf({ light, issues = [], rechecking = false, held = false, tone = 'warm', humour = true }) {
   if (rechecking || held || tone === 'plain' || humour === false) return '';

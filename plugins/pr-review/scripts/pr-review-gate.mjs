@@ -233,7 +233,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     sections = sections.filter((_, i) => keep[i]);
     renames = renames.filter((r) => recheck.only.has(r.to) || recheck.only.has(r.from));
     if (scan.reviewsTests === false) recheck.earlier = { ...recheck.earlier, points: pointsWithoutTests(recheck.earlier.points) };
-    applyRecheck(scan, { from: recheck.earlier.head, files: recheck.files, points: recheck.earlier.points, reviewers: scanned.wholeReviewers, whole: recheck.earlier.whole });
+    applyRecheck(scan, { from: recheck.earlier.head, files: recheck.files, points: recheck.earlier.points, settled: recheck.earlier.settled, reviewers: scanned.wholeReviewers, whole: recheck.earlier.whole });
   }
 
   const maxBytes = Number.isFinite(params.maxDiffBytes) && params.maxDiffBytes > 0 ? params.maxDiffBytes : 512000;

@@ -11,7 +11,7 @@ import { LENS, MAX, parseAnswers } from './format.mjs';
 
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
-function runOf(log) {
+export function runOf(log) {
   const dir = pipelineDirOf(readFileSync(log, 'utf8'));
   if (!dir) return null;
   for (let cycle = 9; cycle >= 0; cycle -= 1) if (existsSync(join(dir, `pr-assembled-cycle${cycle}.json`))) return { dir, cycle };
@@ -32,11 +32,17 @@ export async function apply(run, { answers, checkout, result }) {
   const scan = json(made.inputs.scan.path);
   scan.evidence.tryout.points = answers;
   writeFileSync(made.inputs.scan.path, JSON.stringify(scan));
-  const { verdict } = await assemble({ ...made, ctx: { cwd: existsSync(made.cwd) ? made.cwd : checkout, pipelineDir: run.dir }, log: () => {} });
+  await rebuild(run, { checkout, result });
+}
+
+export async function rebuild(run, { checkout, result, words }) {
+  const made = json(join(run.dir, `pr-assembled-cycle${run.cycle}.json`));
+  const { verdict, threads } = await assemble({ ...made, words, ctx: { cwd: existsSync(made.cwd) ? made.cwd : checkout, pipelineDir: run.dir }, log: (level, text) => console.log(`pr-review: ${text}`) });
   const { summary, issues, score, openBefore, ownText } = verdict;
   writeFileSync(join(result, 'verdict.json'), JSON.stringify({ summary, issues, verdict: verdict.verdict, ...(score === undefined ? {} : { score }), ...(openBefore === undefined ? {} : { openBefore }), ...(ownText === true ? { ownText } : {}) }));
   if (made.outputs.points) copyFileSync(made.outputs.points.path, join(result, 'points.json'));
   writeFileSync(join(result, 'checked.json'), JSON.stringify(readChecked(run.dir, run.cycle)));
+  return { threads };
 }
 
 export async function main([what, ...argv]) {

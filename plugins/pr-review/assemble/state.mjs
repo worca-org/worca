@@ -46,7 +46,7 @@ function uncheckedParts(reasons, b, unanswered) {
 export function recheckTitle(key, { heading, failedTitle, toFix, left, blocking, problems, conflictTail }) {
   const tail = {
     conflict: conflictTail ? `, but ${conflictTail}` : '',
-    changes: `, ${some(blocking, 'change', 'changes')} needed${problems ? ` and ${toFix}` : ''}`,
+    changes: `, ${some(blocking, 'change', 'changes')} needed`,
     failed: `, but ${failedTitle}`, unchecked: ', but not fully checked', unreviewed: ', but not reviewed again',
     small: `, ${toFix}`, ready: left ? ', nothing blocks the merge' : '',
   }[key] ?? '';
