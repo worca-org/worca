@@ -31,9 +31,11 @@ const page = (who) => `<!doctype html><html lang="en"><meta charset="utf-8"><tit
 <h1>Sign in</h1><p>${Object.hasOwn(PEOPLE, who ?? '') ? `You are signed in as ${PEOPLE[who].name}.` : 'Nobody is signed in.'}</p>
 <form method="post" action="/sign-in">${Object.entries(PEOPLE).map(([id, p]) => `<button name="who" value="${id}">Continue as ${p.name}</button>`).join('')}<button name="who" value="nobody">Sign out</button></form></html>`;
 
+let appIsReady = false;
 const server = createServer((req, res) => {
   const path = req.url.split('?')[0];
   if (path === '/.well-known/jwks.json') { res.setHeader('content-type', 'application/json'); res.end(keys); return; }
+  if (path === '/sign-in' && !appIsReady) { res.statusCode = 503; res.end(); return; }
   if (path === '/sign-in' && req.method === 'POST') {
     let body = '';
     req.on('data', (d) => { body = `${body}${d}`.slice(0, 200); });
@@ -69,7 +71,8 @@ const send = (who, path, body) => new Promise((done) => {
 });
 
 await new Promise((r) => { server.listen(port, r); });
-for (let i = 0; i < 120 && !(await send('mira', '/api/health')); i += 1) await wait(500);
+while (!(await send('mira', '/api/health'))) await wait(500);
 for (const who of Object.keys(PEOPLE)) {
   for (const [path, body] of [['/api/onboarding', { welcomeSeen: true }], ['/api/onboarding', { roleDefaultsNoticeSeen: true }], ['/api/worca-level/ack', { what: 'welcome' }]]) await send(who, path, body);
 }
+appIsReady = true;

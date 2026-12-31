@@ -1436,7 +1436,7 @@ a signed-in person, the project can describe it in `tryout.json`, and the model 
 | `about` | What is there and how to use it. The model reads this. |
 | `start` | The command that starts the app, with `PORT` and, with `beside`, `BESIDE_PORT` set. |
 | `beside` | Optional. One `.mjs` file without imports from the project. It runs next to the app in a sealed box of its own, gets `PORT` and `APP_URL`, and the browser opens its address instead of the app's. `prepare` does not run then, so it makes the app ready itself. |
-| `readyPath` | Optional. The path that answers when everything is ready. |
+| `readyPath` | Optional. The path that answers when everything is ready. With `beside` it is a path of that program, which must answer it with an error, such as 503, until the app itself is ready too. |
 
 At most five. Settings and file are read from the base branch, so a pull request cannot change the sign-in it is tried with. No real account
 and no secret takes part. Worca has one, `with sign in`, with two made-up people.
