@@ -216,8 +216,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   if (unanswered) Object.assign(checked, { notFullyChecked: true, reasons: [...checked.reasons, 'challenge'] });
   const { humour, wording, ideas } = voice.value;
   const shown = ideas ? issues : issues.filter((i) => i.severity === 'critical' || i.severity === 'major');
-  const leftOut = issues.length - shown.length;
-  const leftOutText = leftOutLine(leftOut);
+  const leftOutText = leftOutLine(issues.filter((i) => !shown.includes(i)));
   const counts = { critical: 0, major: 0, minor: 0, suggestion: 0 };
   for (const i of counted) if (shown.includes(i) || !issues.includes(i)) counts[i.severity] += 1;
   const allPoints = rechecking ? [...decided, ...shown.map(pointOfIssue)] : null;

@@ -86,7 +86,7 @@ const REPORT = tool('report', 'Hand in the result. It ends the work.', {
   earlier: items({ id: str, works: { type: 'boolean' }, saw: str, steps: STEPS }, ['id', 'works', 'saw', 'steps']),
   pictures: items({ step: { type: 'integer' }, caption: str }, ['step', 'caption']),
 }, ['summary', 'results']);
-const ANSWER = tool('report', 'Hand in the answers, one for every point. It ends the work.', { points: items({ id: str, answer: { type: 'string', enum: ['yes', 'no', 'not reached', 'not visible'] }, saw: str, consequence: { ...str, description: 'Only with yes: what goes wrong for a person, as a fact.' }, ...SEEN }, ['id', 'answer', 'saw']) }, ['points']);
+const ANSWER = tool('report', 'Hand in the answers, one for every point. It ends the work.', { points: items({ id: str, answer: { type: 'string', enum: ['yes', 'no', 'not reached', 'not visible'] }, saw: str, consequence: { ...str, description: 'Only with yes: what goes wrong for a person, as a fact.' }, worse: { ...str, description: 'Only with yes, for a point rated minor that is major by the rule: why, for a person. Leave it out otherwise.' }, ...SEEN }, ['id', 'answer', 'saw']) }, ['points']);
 const named = (t, names) => (t.name === 'open' && names.length > 1 ? { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, app: { type: 'string', enum: names, description: 'The way the app was started. Left out: the one you used last on this side.' } } } } : t);
 export const toolsFor = (points, names = []) => [...ACTIONS.map((t) => named(t, names)), ...(points ? [ANSWER] : [PLAN, REPORT])];
 
@@ -325,7 +325,7 @@ export function makeTools({ boxes, apps, limits: most, git, revs, now = Date.now
         return shown?.picture ? firstPicture + pictures.push({ caption, side: shown.side, data: shown.picture }) : undefined;
       };
       const about = { version: TRYOUT_VERSION, head, steps: used, seconds: Math.round(spent() / 1000) };
-      if (points) onReport({ ...about, points: args.points.map((p) => ({ ...p, shot: keep(p.picture, p.saw) })) }, pictures);
+      if (points) onReport({ ...about, points: args.points.map((p) => ({ ...p, twice: seenTwice(log, p.steps ?? []), shot: keep(p.picture, p.saw) })) }, pictures);
       else {
         const problems = (args.problems ?? []).map((p) => {
           const speed = p.kind === 'performance' ? p.steps.map((n) => log.get(n)?.speed).find((s) => s?.worse.length) : null;

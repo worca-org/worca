@@ -56,7 +56,7 @@ const REVIEWED = {
   conflict: 'Reviewed: conflict with the base branch',
   unchecked: 'Reviewed: not fully checked',
   unreviewed: 'No area of this change was reviewed',
-  small: 'Reviewed: small points to look at',
+  small: 'Reviewed: small problems to fix',
 };
 
 const LOOK_FIRST = ['failed', 'conflict', 'unchecked', 'unreviewed'];

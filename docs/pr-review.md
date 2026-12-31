@@ -398,7 +398,7 @@ is that link, read from the gate's scan, and a challenge verdict in the run fold
 
 ### What is posted
 
-A review is short: the first lines say whether the change can go in and what to do, each fault stands once under the area where its fix lands, and the three labels are **Let's pause here** (critical), **Before we merge** (major) and **An idea** (minor and suggestion). The review has one line per point, and the details are on the line in the code. The review is posted with `ownText`, so the heading "Worca review" is not added.
+A review is short: the first lines say whether the change can go in and what to do, each fault stands once under the area where its fix lands, and the four labels are **Let's pause here** (critical), **Before we merge** (major), **Small problem** (minor) and **An idea** (suggestion). The review has one line per point, and the details are on the line in the code. The review is posted with `ownText`, so the heading "Worca review" is not added.
 
 ```markdown
 ### 🔧 76/100 · Needs a change before merge
@@ -409,7 +409,7 @@ One change is needed before merge. Nice, focused update. The Orders table took t
 - **[fix] Core**
   - **Before we merge:** `sheet.min.js:2`: the Orders table never shows, because the library looks for the rows in the wrong place. Could you try a working build of it?
 - **[!] Tests and gates**
-  - **An idea:** `sheet.min.js:1`: no test loads this library yet. How about a small one that opens the page?
+  - **Small problem:** `sheet.min.js:1`: no test loads this library yet. How about a small one that opens the page?
 - **[ok] Design**
 
 **Tried in the browser:** 9 of 12 checks passed, 1 warning.
@@ -511,7 +511,7 @@ has the weight 10.
 The score falls into a band: "Looks good" from 90, "Nearly there" from 75, "Needs some work" from 50,
 "Worth reworking together" below. Any major issue gives "Needs a change before merge". Any critical issue gives
 "Hold: critical finding". When no lens applies there is no score, and the band is "Not reviewed". The heading shows the
-first band's name only when nothing blocks the merge, nothing failed and everything was checked; the names of the lower bands are kept in
+first band's name only when nothing blocks the merge, nothing failed, everything was checked and no small problem is open; the names of the lower bands are kept in
 `pr-issues-cycle<n>.json` (see [The state of a review](#the-state-of-a-review)).
 
 ### The state of a review
@@ -526,15 +526,16 @@ The emoji, the title and the first sentence of a review come from one state, so 
 | A conflict with the base branch | ⚠️ Needs a look: conflict with dev | This can't be merged yet: it has a conflict with `dev` in `a.mjs`. Please merge `dev` into your branch, fix the conflict and push. The code review found nothing to change. | Reviewed: conflict with the base branch |
 | No area was reviewed | ⚠️ Not reviewed | No area of this change was reviewed, so there is no score. | No area of this change was reviewed |
 | Not fully checked | ⚠️ Needs a look: not fully checked | I could not check everything: some browser checks did not run. The part I checked needs no change. Can you look at the rest before merging? | Reviewed: not fully checked |
-| Score below the first band | ⚠️ 88/100 · 6 small points to look at | Nothing blocks the merge, but 6 small points are worth a look first. | Reviewed: small points to look at |
-| Everything else, see also [Who acts next](#who-acts-next) | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
+| At least one small problem | ⚠️ 94/100 · 4 small problems to fix | It works, but I found 4 small problems and 1 idea. None of them blocks the merge. | Reviewed: small problems to fix |
+| Everything else, see also [Who acts next](#who-acts-next) | ✅ 98/100 · Looks good | Nothing blocks the merge. There is one small idea to consider. Only ideas are open here. With no point: "Nothing to change. Security, core, tests and design are fine." | Reviewed |
 
 - A failure that was there before the pull request, and a warning, are not a failed check here. A failed check that could not be compared with the base is "not fully checked".
 - **A conflict** is found by git itself in the checkout (`git merge-tree`, with the default merge rules: the pull request's `.gitattributes` does not count), so the answer does not depend on how far GitHub is. With a critical or major point, or a failed check, that state stays first and the conflict follows in the next sentence. When git cannot tell, the comment says "I could not tell whether this pull request has a conflict with `dev`". The comment offers `worca conflict` only where `PR_REVIEW_FIX_CONFLICTS` is `true`.
+- **"It works"** is said only when the change was tried in the browser and nothing serious was seen there. When a part of it could not be reached, it says "What I tried works". Otherwise the sentence starts with "I found 4 small problems".
 - **A change nobody tried:** when the change could not be tried in the browser (see [Trying the change](#trying-the-change)), the comment says so and why, and the heading reads "Looks good (changed part not tried in the browser)".
 - The state changes no score and blocks nothing. When the review only comments, the check of a review with a critical or major point says "Reviewed: a change is needed before merge", and that of a held one "Not reviewed yet: a change is needed first".
-- A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "✅ 3 of 4 points fixed, nothing blocks the merge".
-- The state label follows the same facts: a critical or major point, a held review and a conflict give `changes`; a failed check, a change no area of which was reviewed, or a review that is not fully checked never gives `ready`. For small points the project's own `ready.score` decides.
+- A recheck has the count as its title and adds what is left: "⚠️ 4 of 4 points fixed, but a browser check failed", "🔧 4 of 4 points fixed, one new change needed", "⚠️ 2 of 4 points fixed, 2 small problems to fix", "✅ 3 of 4 points fixed, nothing blocks the merge" when only an idea is left.
+- The state label follows the same facts: a critical or major point, a held review and a conflict give `changes`; a failed check, a change no area of which was reviewed, or a review that is not fully checked never gives `ready`. For small problems the project's own `ready.score` decides, so a pull request with a few of them can still be `ready`; the check of the label names them.
 
 ### The comment template
 
@@ -547,7 +548,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{score}}` | The score, or `–` when no lens applies. |
 | `{{band}}` | The title without the score. |
 | `{{areas}}` | The points with their steps and pictures when the change was [tried in the browser](#trying-the-change); otherwise one line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with one line under it for each of its points (at most 20). Empty for a review with nothing found. Required. |
-| `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
+| `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 small problems, 1 idea", or "No points". |
 | `{{closing}}` | The closing sentence, when the review has a point and its state is not ✅: "Push the fix whenever you're ready." on a line that is marked with a hidden comment, which CI replaces (see [Rechecks after new commits](#rechecks-after-new-commits)). |
 | `{{opening}}` | The opening paragraph. It always starts with the sentence of the state. When a change is needed, or there are only ideas, the challenge's `opening` and, when it fits, its `light` line follow. In a recheck it is the sentence alone. When the change was tried in the browser, it starts with what the change does for people, and neither `opening` nor `light` follows. |
 | `{{signature}}` | `Yours,` and the signature of `voice.json`; empty when the signature is empty. |
@@ -648,6 +649,7 @@ them. The gate decides this in code and writes each decision, with a reason, int
 - A reviewer that is not needed at all (nothing new to read, or turned off by the project) never joins.
 
 A specialist that does not join starts no model: a script step before it hands the challenge a short "Not needed" review.
+In a full review the same step stands before the reviewer of tests, so a project that does not review tests pays for none.
 The challenge is left out only when every review says "No issues in this lens." or is a "Not needed" or "Joined" text, with no
 issue line; anything else, an empty or missing review too, starts it. Then assemble gets an empty challenge result. Areas that
 no reviewer looked at are not named as checked, except those of an earlier point.
@@ -800,7 +802,7 @@ The budget sums the runs of `pr-review.yml` (both of its events), `pr-review-rep
 | Verdict posted, a conflict with the base branch | neutral | Reviewed: conflict with the base branch |
 | Verdict posted, not fully checked | neutral | Reviewed: not fully checked |
 | Verdict posted, no area reviewed | neutral | No area of this change was reviewed |
-| Verdict posted, otherwise | success | Reviewed, or Reviewed: small points to look at |
+| Verdict posted, otherwise | success | Reviewed, or Reviewed: small problems to fix |
 | A review of this head is already on the pull request | the posted review's: failure for changes requested, as in the rows above for a comment, neutral "Reviewed earlier" when its state is unknown | Changes requested, the title of its state, Reviewed earlier |
 | Monthly budget reached | neutral | Monthly review budget reached |
 | Budget setting not a valid amount | neutral | PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount |
@@ -878,7 +880,7 @@ is tagged comes from `.worca/pr-review/notify.json` on the base branch:
 | Maintainers, `approval` | Only the approval is missing for `ready` (see [State labels](#state-labels)); checks that still run do not matter. So a changed file is under `ready.approval.paths` of `labels.json`, and nobody with the approval role has approved this commit. Only maintainers whose approval counts are tagged. The sentence names up to three of the files. |
 | Maintainers, `bot-author` | The author would be tagged but is a bot. |
 | Maintainers, `held` | New commits came after the recheck limit, so the review is paused until somebody sets the label again. This is a comment of its own, because no review is posted. An author who can set the label is tagged instead, when `author` is `true`. |
-| Nobody | The author is one of the `maintainers`, whatever the reason; upper and lower case do not matter. Or there is nothing to change, or only small ideas, and no approval is missing. |
+| Nobody | The author is one of the `maintainers`, whatever the reason; upper and lower case do not matter. Or there is nothing to change, or only small problems and ideas, and no approval is missing. |
 
 - A review tags the author or the maintainers, never both. While the author has work, the maintainers are not tagged.
 - When a maintainer is the author, the review still says what is needed, for example "This needs an approval from a maintainer, …". GitHub tells the author about a review anyway. A pause then posts no comment.
@@ -888,7 +890,7 @@ is tagged comes from `.worca/pr-review/notify.json` on the base branch:
 - Without a tag, a review still has the sentence for a missing approval, for an author that is a bot, and for a conflict or a failed check that the rest of the review does not name.
 - When GitHub does not say enough to know whether an approval is needed, for example with more than 1000 changed files, the review says so and nobody is tagged.
 - A custom workflow that does not record what it checked counts as not fully checked, as it does for the state labels. Its review names a missing approval but tags nobody for it.
-- The heading follows: "⏳ 100/100 · Looks good, but needs an approval".
+- The heading follows: "⏳ 100/100 · Looks good, but needs an approval", or "⚠️ 94/100 · 4 small problems to fix, and needs an approval".
 - The checks are read when the review is posted. A check that ends later tags nobody. The state labels tag nobody.
 - The mentions are added by the Post job from the base branch's file and the author GitHub names. A pull request that changes `notify.json` is handled by the file on the base branch.
 - **Switch it off:** delete the file, or set `author` to `false` and `maintainers` to `[]`. A review still says when an approval is needed. A file that is not valid tags nobody, and the job summary says what is wrong.
@@ -1449,6 +1451,7 @@ raised, brings the app into the state each one describes, and answers:
 | It does not happen, tried twice from the start | It is taken out, and what was seen is named under "Tried, and it held up" |
 | It could not get there, or no screen can show it | It stays, marked as found by reading the code; for the first, with what was in the way |
 
+When the screen shows more harm than a small problem, every time from the start and not before this change, the point becomes one to fix before the merge, and the comment says why. It never becomes critical this way.
 A critical point and a point in the area Security are never taken out this way. When this second look does not finish, the review stays as the reviewers wrote it.
 
 **How the key stays apart from the pull request's code.** Three parts, each with less than it would need to do harm:

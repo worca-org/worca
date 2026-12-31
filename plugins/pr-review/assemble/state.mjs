@@ -1,5 +1,5 @@
 import { orderedLenses } from './template.mjs';
-import { FIX_MARK, cleanSentence, isUntried, oneLine, quote } from './voice.mjs';
+import { FIX_MARK, cleanSentence, isUntried, oneLine, quote, smallCount } from './voice.mjs';
 
 export const STATES = ['held', 'changes', 'failed', 'conflict', 'unreviewed', 'unchecked', 'small', 'ready'];
 const MARKS = { held: '🔧', changes: '🔧', ready: '✅' };
@@ -43,14 +43,20 @@ function uncheckedParts(reasons, b, unanswered) {
   return parts.join('; ');
 }
 
-export function recheckTitle(key, { heading, failedTitle, left, fresh, conflictTail }) {
+export function recheckTitle(key, { heading, failedTitle, toFix, left, fresh, conflictTail }) {
   const tail = {
     conflict: conflictTail ? `, but ${conflictTail}` : '',
     changes: fresh ? `, ${some(fresh, 'new change', 'new changes')} needed` : '',
     failed: `, but ${failedTitle}`, unchecked: ', but not fully checked', unreviewed: ', but not reviewed again',
-    small: ', small points left', ready: left ? ', nothing blocks the merge' : '',
+    small: `, ${toFix}`, ready: left ? ', nothing blocks the merge' : '',
   }[key] ?? '';
   return `${heading}${/^\d+ new point/.test(heading) && key === 'changes' ? '' : tail}`;
+}
+
+function worksOf(evidence) {
+  const t = evidence?.tryout;
+  if (t?.status !== 'done' || !t.tried.length || t.problems.some((p) => ['critical', 'major'].includes(p.severity))) return '';
+  return t.notReached.length ? 'What I tried works' : 'It works';
 }
 
 // Why: The mark, the title and the first sentence come from one key, so they cannot disagree.
@@ -59,23 +65,30 @@ export function stateOf({ scored, config, issues, shown = issues, evidence = nul
   const critical = count(issues, 'critical');
   const blocking = critical + count(issues, 'major');
   const small = count(issues, 'minor', 'suggestion');
-  const ideas = count(shown, 'minor', 'suggestion');
+  const problems = count(issues, 'minor');
+  const ideas = count(shown, 'suggestion');
   const b = browserFacts(evidence);
   const gaps = uncheckedParts(reasons, b, unanswered);
   const clash = conflict?.status === 'conflict' ? conflictFacts(conflict) : null;
   const key = held ? 'held' : blocking ? 'changes' : b.failed ? 'failed' : clash ? 'conflict' : scored.score === null && !recheck ? 'unreviewed'
-    : reasons.length ? 'unchecked' : scored.score !== null && scored.score < config.bands[0].min ? 'small' : 'ready';
+    : reasons.length ? 'unchecked' : problems || (scored.score !== null && scored.score < config.bands[0].min) ? 'small' : 'ready';
   const failedTitle = b.failed > 1 ? `${b.failed} browser checks failed` : 'a browser check failed';
+  const untried = isUntried(evidence) ? ' (changed part not tried in the browser)' : '';
+  const toFix = problems ? `${smallCount(problems, 0)} to fix` : `${some(small, 'small point', 'small points')} to look at`;
   const band = {
-    held: scored.band, changes: `${scored.band}${reasons.length ? ' (not fully checked)' : ''}`, unreviewed: scored.band, ready: `${scored.band}${isUntried(evidence) ? ' (changed part not tried in the browser)' : ''}`,
+    held: scored.band, changes: `${scored.band}${reasons.length ? ' (not fully checked)' : ''}`, unreviewed: scored.band, ready: `${scored.band}${untried}`,
     conflict: `Needs a look: conflict with ${oneLine(conflict?.base, 60)}`,
-    failed: `Needs a look: ${failedTitle}`, unchecked: 'Needs a look: not fully checked', small: `${some(small, 'small point', 'small points')} to look at`,
+    failed: `Needs a look: ${failedTitle}`, unchecked: 'Needs a look: not fully checked', small: `${toFix}${untried}`,
   }[key];
   const clashToo = clash ? ` The pull request also ${clash.it}. ${clash.next}` : '';
   const also = `${clashToo}${gaps ? ` I also ${LEFT}: ${gaps}.` : ''}`;
   const them = b.failed > 1 ? 'them' : 'it';
   const found = scored.score === null && !recheck ? 'No area of this change was reviewed, and' : small ? 'The code review found nothing that blocks the merge, but' : `The code review found nothing ${recheck ? 'more ' : ''}to change, but`;
   const still = recheck ? 'still ' : '';
+  const list = smallCount(problems, ideas);
+  const noBlock = `${problems + ideas === 1 ? 'It does not block' : 'None of them blocks'} the merge.`;
+  const works = worksOf(evidence);
+  const foundSmall = recheck ? `${list} ${problems + ideas === 1 ? 'is' : 'are'} open` : `I found ${list}`;
   const sentence = {
     held: `${scored.closing}${clashToo}`,
     changes: `${critical
@@ -85,14 +98,14 @@ export function stateOf({ scored, config, issues, shown = issues, evidence = nul
     conflict: clash && `This can't be merged yet: it ${clash.it}. ${clash.next} ${scored.score === null && !recheck ? 'No area of this change was reviewed.'
       : small ? 'The code review found nothing else that blocks the merge.' : `The code review found nothing ${recheck ? 'more ' : ''}to change.`}${gaps ? ` I also ${LEFT}: ${gaps}.` : ''}`,
     unreviewed: scored.closing,
-    unchecked: `I ${LEFT}: ${gaps}. ${small ? 'Nothing in the part I checked blocks the merge.' : 'The part I checked needs no change.'} Can you look at the rest before merging?`,
-    small: `Nothing blocks the merge, but ${some(small, 'small point is', 'small points are')} worth a look first.`,
+    unchecked: `I ${LEFT}: ${gaps}. ${problems ? `In the part I checked, ${foundSmall}. ${noBlock}` : small ? 'Nothing in the part I checked blocks the merge.' : 'The part I checked needs no change.'} Can you look at the rest before merging?`,
+    small: problems ? `${works ? `${works}, but ` : ''}${foundSmall}. ${noBlock}` : `Nothing blocks the merge, but ${some(small, 'small point is', 'small points are')} worth a look first.`,
     ready: ideas ? `Nothing blocks the merge. There ${ideas === 1 ? 'is one small idea' : `are ${ideas} small ideas`} to consider.`
       : small ? 'Nothing blocks the merge.'
         : recheck ? 'Nothing is left to change before merge.'
           : cleanSentence(orderedLenses(scored.lenses), evidence),
   }[key];
   const withScore = scored.score !== null && ['changes', 'small', 'ready'].includes(key);
-  const title = recheck && !held ? recheckTitle(key, { ...recheck, failedTitle, left: small, conflictTail: `conflict with ${oneLine(conflict?.base, 60)}` }) : `${withScore ? `${scored.score}/100 · ` : ''}${band}`;
+  const title = recheck && !held ? recheckTitle(key, { ...recheck, failedTitle, toFix, left: small, conflictTail: `conflict with ${oneLine(conflict?.base, 60)}` }) : `${withScore ? `${scored.score}/100 · ` : ''}${band}`;
   return { key, mark: MARKS[key] ?? '⚠️', title, band, sentence };
 }

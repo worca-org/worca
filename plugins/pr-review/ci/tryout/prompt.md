@@ -37,7 +37,7 @@ The picture is what counts. Look at it after every action before you decide the 
 3. Every time here and not before: `times: "always"`, `base: "works"`, or `base: "not there"` when that version does not have the part at all. On both: `base: "fails"`. Only sometimes: `times: "sometimes"`.
 A mistake of your own step is not a fault of the app. Something you would only do differently is not a problem. For a problem that `measure` found, its two steps are the proof and you need not repeat it.
 
-Severity: `critical` when someone loses data or trust; `major` when the changed part does not do what it should, or a person cannot go on; `minor` for a small real flaw; `suggestion` for an idea.
+Severity: `critical` when someone loses data or trust; `major` when the changed part does not do what the pull request says, or when a normal action (a double click, back, reload, Enter twice, a slow connection) skips a step, loses or keeps the wrong data, or leaves the wrong result, or when a person cannot go on; `minor` for a small real problem that a person sees but gets past, such as a stray comma or a covered word; `suggestion` for an idea. Judge by what the person ends up with, not by how small the cause is. Rare input alone does not make it `major`.
 
 ## 6. Report
 Call `report` once, at the end, with a result for every case of your plan. Every answer names the steps and minutes left: use them while there is something worth looking at, and stop early enough to report.

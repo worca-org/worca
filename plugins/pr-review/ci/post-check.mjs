@@ -86,6 +86,8 @@ export function placeText(summary, { tail = '', next = '', runUrl = null, pictur
 
 const CONFLICT_RE = /Please (merge `[^`\n]{1,90}` into your branch, fix the conflict and push\.)/;
 const LEFT = { approval: ['⏳', 'but needs an approval'], work: ['⚠️', 'but not ready to merge'], unknown: ['⚠️', 'but the approval could not be checked'] };
+const SMALL_LEFT = { approval: 'and needs an approval', work: 'and not ready to merge', unknown: 'and the approval could not be checked' };
+const SMALL_TITLE = /^(#+ ⚠️ [^\n]*\d small problems? to fix(?: \([^)\n]*\))?)$/m;
 const SIGNATURE_RE = /\n\nYours,<br>[^\n]*(?:\n\n[^\n]*)?\s*$/;
 const ROOM = 2500;
 
@@ -101,6 +103,7 @@ export function withWho(summary, who, max = MAX_SUMMARY) {
   if (!who) return text;
   if (LEFT[who.left]) {
     text = text.replace(/^(#+ )✅ ([^\n]*)/, (_, hash, title) => `${hash}${LEFT[who.left][0]} ${title.replace(/, nothing blocks the merge$/, '')}, ${LEFT[who.left][1]}`)
+      .replace(SMALL_TITLE, (title) => `${title}, ${SMALL_LEFT[who.left]}`)
       .replace(/^Nothing blocks the merge/m, 'The code review found nothing that blocks the merge');
   }
   if (who.left === 'work') text = text.replace(/^Nothing is left to change before merge\./m, 'The code review found nothing left to change.');

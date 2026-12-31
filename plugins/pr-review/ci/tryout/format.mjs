@@ -151,6 +151,7 @@ export function answerErrors(r, ids) {
     else if (['yes', 'no'].includes(p.answer) && !p.steps?.length) e.push(`${at}: "steps" must name the steps that show it`);
     if (p.answer === 'yes') {
       if (!text(p.consequence, 160)) e.push(`${at}: "consequence" must be one plain sentence of at most 160 characters`);
+      if (p.worse !== undefined && !text(p.worse)) e.push(`${at}: "worse" must be one plain sentence of at most ${MAX.text} characters`);
       e.push(...seenErrors(p, at));
     }
   });
@@ -165,7 +166,11 @@ export function answerProofErrors(r, log, { baseGone = false, over = false, head
     if (p.answer === 'not reached' && (over || headGone)) return [];
     if (p.answer === 'not reached' && (p.steps ?? []).filter((n) => !others.has(n)).length < 3) return [`${at}: you did not really try to reach it. Bring the app into that state step by step, then name those steps`];
     const e = placesErrors(at, p, log, { baseGone, over });
+    const speeds = (p.steps ?? []).map((n) => log.get(n)?.speed).filter(Boolean);
+    if (p.answer === 'yes' && speeds.length && !speeds.some((s) => s.worse.length)) e.push(`${at}: "measure" showed no clear difference, so the answer is no`);
+    if (p.worse && speeds.length && !speeds.some((s) => s.hardlyUsable)) e.push(`${at}: a part that is slower but can still be used stays as it is rated. Leave "worse" out`);
     if (p.answer === 'no' && !seenTwice(log, p.steps, PICTURED)) e.push(`${at}: open the page again and try it a second time before you answer no, or answer "not reached"`);
+    if (p.answer === 'yes' && p.worse && !over && (!['works', 'not there'].includes(p.base) || !seenTwice(log, p.steps))) e.push(`${at}: "worse" needs the fault seen twice, each time from opening the page, and not on the version before this change. Show that, or leave "worse" out`);
     return e;
   });
 }

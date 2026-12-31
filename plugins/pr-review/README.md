@@ -94,7 +94,7 @@ What it reads, runs and writes:
 | Signature, tone | `voice.json`, `signature`, `tone` | text up to 60; `warm` or `plain` | `Worca Reviewer`, `warm` |
 | Light line | `voice.json`, `humour` | `true`, `false` | `true` |
 | Wording | `voice.json`, `wording` | `simple`, `technical` | `simple` |
-| Small ideas | `voice.json`, `ideas` | `true`, `false` | `true` |
+| Small problems and ideas | `voice.json`, `ideas` | `true`, `false` | `true` |
 | Comment layout | `comment.md`, `recheck.md` | the placeholders | the plugin's |
 | Ask for changes or only comment | `PR_REVIEW_COMMENT_ONLY` (see [Settings](#settings)) | `true` | not set |
 | Labels and "ready" | `labels.json`, `sets`, `ready` | roles, score, checks, wait | no labels |
@@ -238,7 +238,7 @@ Without a file the plugin's own default applies. Every file below is optional.
 - `comment.md`: the template of the comment. Example: the lines `### {{status}} {{title}}`, an empty line, `{{opening}}`, `{{areas}}` and `{{closing}}`. Without it, the plugin's default.
 - `recheck.md`: the template of the comment for a recheck after new commits. Example: the lines `### {{status}} {{heading}}`, an empty line and `{{points}}`. Without it, the plugin's default.
 - `reply.md`: the template of a reply in a thread. Example: the one line `{{disposition}} {{reply}}`. Without it, the plugin's default.
-- `voice.json`: the signature, the tone, the light line (`humour`), the wording (`simple` or `technical`) and whether small ideas are shown (`ideas`). Example: `{ "version": 1, "signature": "Reviewer", "tone": "plain", "humour": false, "wording": "technical", "ideas": false }`. Without it, the signature is `Worca Reviewer`, the tone `warm`, `humour` and `ideas` are `true` and the wording `simple`.
+- `voice.json`: the signature, the tone, the light line (`humour`), the wording (`simple` or `technical`) and whether small problems and ideas are shown (`ideas`). Example: `{ "version": 1, "signature": "Reviewer", "tone": "plain", "humour": false, "wording": "technical", "ideas": false }`. Without it, the signature is `Worca Reviewer`, the tone `warm`, `humour` and `ideas` are `true` and the wording `simple`.
 - `labels.json`: state labels. Example: `{ "version": 1, "sets": [ { "id": "all", "others": true, "from": "opened", "labels": { "waiting": "needs-review", "changes": "needs-changes", "ready": "merge-ready", "done": "reviewed" } } ] }`. Without it, no label is set.
 - `notify.json`: who a review tags when somebody has to act. Example: `{ "version": 1, "author": true, "maintainers": ["maintainer_one", "maintainer_two"], "maintainersFor": ["approval", "held", "bot-author"] }`. Without it, or when one of the maintainers is the author, nobody is tagged; a review still says what is needed. See [Who acts next](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#who-acts-next).
 - `browser-checks.json`: the browser job. It needs `start` and `routes`. Example: `{ "version": 1, "setup": "npm ci && npm run build", "start": "npm run serve -- --port $PORT", "routes": [ { "path": "/", "selector": "main", "name": "Home" } ] }`. The optional `prepare` names a script that takes the app past its first-run windows. Without the file, no browser job runs. See [Browser checks](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#browser-checks-ci).
@@ -351,7 +351,7 @@ Each line is a message or a check title you can see, what causes it and what to 
 - "Superseded: the pull request has moved on": a newer commit came, so this review was not posted. The newer commit has its own review.
 - "Closed: the pull request is closed or merged": nothing was posted. Nothing to do.
 - "Changes requested", "Reviewed" and "Reviewed earlier" are the normal results: the review is on the pull request.
-- "Reviewed: a browser check failed", "Reviewed: not fully checked", "Reviewed: small points to look at", "Reviewed: a change is needed before merge", "Not reviewed yet: a change is needed first" and "No area of this change was reviewed": the review is on the pull request too, and says what to look at.
+- "Reviewed: a browser check failed", "Reviewed: not fully checked", "Reviewed: small problems to fix", "Reviewed: a change is needed before merge", "Not reviewed yet: a change is needed first" and "No area of this change was reviewed": the review is on the pull request too, and says what to look at.
 - "Monthly review budget reached": this month's reviews reached `PR_REVIEW_MONTHLY_BUDGET_USD`. Raise it and add the label again.
 - "GitHub API rate limit reached": no review was started. The summary says when it opens. Add the label again then.
 - "Workflow file not counted by the budget": the review runs from a workflow file the budget does not count. Use the plugin's own workflow files.

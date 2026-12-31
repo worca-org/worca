@@ -72,7 +72,7 @@ An issue is a duplicate only when the same fix removes both faults. When a revie
 
 ## Severity
 
-You may lower a severity when the consequence is smaller than the review claims. Say so in `evidence`. A missing test is `major` only when the untested code can lose data, open access, spend money or break something that worked before; for a new timeout, a size limit, an error message or a read-only command it is `minor` at most. The challenge never raises a severity.
+You may lower a severity when the consequence is smaller than the review claims. Say so in `evidence`. A missing test is `major` only when the untested code can lose data, open access, spend money or break something that worked before; for a new timeout, a size limit, an error message or a read-only command it is `minor` at most. Never lower an issue below `major` when the changed part does not do what the pull request says, or when a normal action (a double click, back, reload, Enter twice, a slow connection) skips a step, loses or keeps the wrong data, or leaves the wrong result. A flaw that a person sees but gets past, such as a stray comma or a covered word, is `minor`, and rare input alone does not make a problem `major`. The challenge never raises a severity.
 
 ## No new issues
 
