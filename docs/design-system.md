@@ -271,13 +271,14 @@ glyphs). The branch name in the run head is the model.
    top right corner of the box, which gains room on the right so the button never covers a word.
 2. Name. `aria-label` says what it does, verb first, sentence case: `Copy branch name`, `Copy the visible log lines`,
    `Copy path`, `Copy command`. The title is the same, or the full text when the label is shortened.
-3. Feedback. Through `copyFromButton(btn, text)` only, for 1200 ms the glyph turns into
-   a `--green-ink` tick followed by a green `Copied` caption (12px sans, `.copy-btn-msg`, inside the button), and the
-   title says `Copied` (`.copied`). A failed write or empty text shows a `--red-ink-strong` × and the reason as the
-   caption and title (`Copy failed`, `Nothing to copy`; `.copy-miss`). An icon square widens to hold its caption for
-   that window, except `.msg-copy` (a person's bubble and the message line), which stays the icon square: the tick or ×
-   shows with no caption, and the word is only in the title and the status region. The outcome is also said to screen readers through one polite `#copy-live` status region (the
-   caption is not read: the aria-label names the button). The label never changes and no toast is raised for success.
+3. Feedback. Through `copyFromButton(btn, text)` only, for 1200 ms the glyph turns into a `--green-ink` tick followed
+   by a green `Copied` caption (12px sans, `.copy-btn-msg`, inside the button), and the title says `Copied` (`.copied`).
+   A failed write or empty text shows a `--red-ink-strong` × and the reason as the caption and title (`Copy failed`,
+   `Nothing to copy`; `.copy-miss`). An icon square widens to hold its caption for that window, except `.msg-copy` (a
+   person's bubble and the message line), which stays the icon square: the tick or × shows with no caption, and the word
+   is only in the title and the status region. The outcome is also said to screen readers through one polite
+   `#copy-live` status region (the caption is not read: the aria-label names the button). The label never changes and no
+   toast is raised for success.
 4. A failure the person must act on (the text is needed elsewhere: a command to run, a path, a sign-in code) also goes
    to the surface's status line, which outlasts the 1200 ms flash, and says what to do instead ("Type ABCD-1234 on
    GitHub instead", "select it and copy it by hand"). A failure with nothing to do (the Logs bar) needs only the flash.
@@ -699,14 +700,15 @@ with `position:fixed`. It is `pointer-events:none`, `user-select:none` and `[hid
 to tell when a message was sent, after the pointer rests on it for 2 s.
 
 ### Message line
-`.msg-line` is the sticky line on top of a chat: the person's message that the text at the top of the view answers. It takes
-the bubble's tokens (`--field`, `10px 14px`, 13px/1.6, at most 78% wide) in `--ink-2`, one line that fades at its end
-(`.is-cut`); on hover or focus it shows up to 6 lines in `--ink`, and the open box keeps the closed box's width, so it never
-gets narrower than closed (a hidden one-line copy of the text, `data-line`, sizes it). `.msg-line-band` carries a `--panel`
-ground with a 24px fade beneath it, so no answer text reads behind the line. The ground also covers the scroller's top
-padding above the band (`--msg-line-reach`), and its fade begins at the line's bottom (`--msg-line-ground`); both are set
-by the line's script. While open it takes the floating surface's edge, `box-shadow:0 0 0 1px var(--line-2),var(--shadow-pop)`, so it reads as
-its own box over the message below; closed it has none and keeps its size. `.is-away` fades it out. A copy button, `.msg-copy`, sits in its corner.
+`.msg-line` is the sticky line on top of a chat: the person's message that the text at the top of the view answers. It
+takes the bubble's tokens (`--field`, `10px 14px`, 13px/1.6, at most 78% wide) in `--ink-2`, one line that fades at its
+end (`.is-cut`); on hover or focus it shows up to 6 lines in `--ink`, and the open box keeps the closed box's width, so
+it never gets narrower than closed (a hidden one-line copy of the text, `data-line`, sizes it). `.msg-line-band` carries
+a `--panel` ground with a 24px fade beneath it, so no answer text reads behind the line. The ground also covers the
+scroller's top padding above the band (`--msg-line-reach`), and its fade begins at the line's bottom
+(`--msg-line-ground`); both are set by the line's script. While open it takes the floating surface's edge,
+`box-shadow:0 0 0 1px var(--line-2),var(--shadow-pop)`, so it reads as its own box over the message below; closed it has
+none and keeps its size. `.is-away` fades it out. A copy button, `.msg-copy`, sits in its corner.
 
 ### Menu
 One menu skin. The box is `.menu`: 4px padding, `--menu`, 1px `--line`, `--r-md` (8px), `--shadow-menu`, 13px. A row is
