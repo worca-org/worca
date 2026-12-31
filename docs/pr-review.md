@@ -1427,19 +1427,32 @@ a signed-in person, the project can describe it in `tryout.json`, and the model 
 | `start` | The command that starts the app, with `PORT` and, with `beside`, `BESIDE_PORT` set. |
 | `beside` | Optional. One `.mjs` file without imports from the project. It runs next to the app in a sealed box of its own, gets `PORT` and `APP_URL`, and the browser opens its address instead of the app's. `prepare` does not run then, so it makes the app ready itself. |
 | `readyPath` | Optional. The path that answers when everything is ready. With `beside` it is a path of that program, which must answer it with an error, such as 503, until the app itself is ready too. |
+| `fresh` | Optional. `true` starts the app without `before` and without `prepare`, as a new user meets it. For first-run screens and empty pages. |
 
 At most five. Settings and files are read from the base branch, so a pull request cannot change the sign-in or the data it is tried with. No real account
-and no secret takes part. Worca has one, `with sign in`, with two made-up people.
+and no secret takes part. Worca has two: `with sign in`, with two made-up people, and `empty`, for the first start.
 
 **Something to work with.** A fresh app is empty, and many parts show only with data in them. Two optional keys at the top of `tryout.json` help:
 
 | Key | Meaning |
 | --- | --- |
-| `before` | One `.mjs` file without imports from the project. It runs with `node` in the app's folder, inside the app's own sealed box, before every start: on both versions, in the usual start and in each of `apps`. It has the app's environment and no network. When it fails, the app still starts, and the app's log says so. |
-| `about` | What is in the app when it starts and how to use it, in at most 900 characters. The model reads this. Say here too how to get back to an empty app, for a change that is about the empty state. |
+| `before` | One `.mjs` file without imports from the project. It runs with `node` in the app's folder, inside the app's own sealed box, before every start: on both versions, in the usual start and in each of `apps` without `fresh`. It has the app's environment and no network. When it fails, the app still starts, and the app's log says so. |
+| `about` | What is in the app when it starts and how to use it, in at most 900 characters. The model reads this, so name the places and entries it should open. |
 
-Worca's file makes a small git repository, `sample-shop`, and adds it with `worca add`. Runs and chat answers there are made up (`--mock`): a run can be started from the
-chat and from New run, shows its card, waits for an answer and finishes. A message with `MOCK_SLOW` gets an answer that takes about 20 seconds, so it can end while the reader is scrolled up.
+Worca's file, `.worca/pr-review/apps/sample-data.mjs`, fills the app as if it had been in use for over a year. Everything in it is made up:
+
+- **Projects:** two small git repositories, `sample-shop` and `sample-notes`.
+- **Runs:** finished, stopped, paused by an error, waiting for an answer, running, and queued behind another one. The finished ones have a branch, a diff, a cost and a time, and the list is long enough to scroll.
+- **Chats:** from today back to last year. One is long, one has a picture, code and a table, one a run card, one a question. There is a group, a pinned and an archived chat, and titles that are long, right to left, or hold emoji or `<b>`.
+- **The rest:** a design with two versions, a workflow, a schedule, a feature in Requirements, tags and a notice.
+
+It starts the app once with `--mock`, makes everything through the app's own API, and stops it again. Nothing in the app can set a time in the past, so times, costs and
+the titles of a few runs are changed in the database afterwards, and most of the finished runs are copies of two real ones. A part that cannot be made is left out, the log names it, and the app starts all the same.
+It adds about 7 seconds to a start, measured on a laptop, and stops adding data after 35.
+
+`with sign in` has the same data, shared between the two people. `empty` starts without any data. The browser checks start the app as before and do not use this file.
+
+In the app a run can be started from the chat and from New run, shows its card, waits for an answer and finishes. A message with `MOCK_SLOW` gets an answer that takes about 20 seconds, so it can end while the reader is scrolled up.
 
 **Points from the code.** The reviewers read the code after that. Then the model goes back to the browser with the points they
 raised, brings the app into the state each one describes, and answers:
