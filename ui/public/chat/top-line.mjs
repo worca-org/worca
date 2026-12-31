@@ -4,6 +4,9 @@ import { copyButton, copyFromButton } from '../copy-button.mjs';
 
 const SWAP_MS = 160;
 const INSET = 8;
+const FADE = 24;
+const LABEL_PREFIX = 'Go to your message: ';
+const LABEL_MAX = 80;
 
 export function lineText(row) {
   const { quote, rest } = parseQuotedMessage(row.text || '');
@@ -11,10 +14,16 @@ export function lineText(row) {
   return shown.trim() ? { text: shown, copy: shown } : { text: momentTitle(row), copy: null };
 }
 
-export function topLineTurn(spans, { scrollTop, band }) {
+export function lineLabel(text) {
+  const chars = Array.from(String(text).replace(/\s+/g, ' ').trim());
+  const excerpt = chars.length > LABEL_MAX ? `${chars.slice(0, LABEL_MAX - 1).join('')}…` : chars.join('');
+  return LABEL_PREFIX + excerpt;
+}
+
+export function topLineTurn(spans, { scrollTop, ground }) {
   let i = -1;
-  for (let k = 0; k < spans.length; k += 1) if (spans[k] && spans[k].top <= scrollTop + band) i = k;
-  return i >= 0 && spans[i].bottom <= scrollTop ? i : -1;
+  for (let k = 0; k < spans.length; k += 1) if (spans[k] && spans[k].bottom <= scrollTop) i = k;
+  return i >= 0 && spans[i].end > scrollTop + ground ? i : -1;
 }
 
 export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, reveal, raf, motionOk, measureCards, paintJump,
@@ -38,6 +47,7 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
   let list = [];
   let spans = [];
   let slot = 56;
+  let reach = 0;
   let shown = -1;
   let shownId = null;
   let copyValue = null;
@@ -56,6 +66,7 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
     const { text: words, copy } = lineText(row);
     text.textContent = words;
     text.setAttribute('data-line', words);
+    go.setAttribute('aria-label', lineLabel(words));
     copyValue = copy;
     if (copy && !copyBtn) {
       copyBtn = copyButton(doc, { name: 'Copy message', cls: 'msg-copy' });
@@ -103,7 +114,7 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
   function paint(instant = false) {
     if (dead) return;
     const off = page.dataset.view !== 'thread' || switching() || !list.length || scroller.clientHeight < minHeight;
-    const index = off ? -1 : topLineTurn(spans, { scrollTop: scroller.scrollTop, band: slot });
+    const index = off ? -1 : topLineTurn(spans, { scrollTop: scroller.scrollTop, ground: reach + slot + FADE });
     if (index < 0) { if (shown >= 0) hide(); } else if (index !== shown || list[index].user.id !== shownId) show(index, instant);
     paintJump();
   }
@@ -122,14 +133,22 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
       const node = rowEl(turn.user.id);
       if (!node || !node.isConnected) return null;
       const r = node.getBoundingClientRect();
-      return { top: r.top - base, bottom: r.bottom - base };
+      let end = r.bottom - base;
+      for (const row of turn.rows) {
+        const el = rowEl(row.id);
+        if (!el || !el.isConnected) continue;
+        const box = el.getBoundingClientRect();
+        if (box.height > 0) end = Math.max(end, box.bottom - base);
+      }
+      return { top: r.top - base, bottom: r.bottom - base, end };
     });
     if (shown >= 0) {
       if (!line.matches(':hover, :focus-within') && line.offsetHeight) slot = INSET + line.offsetHeight;
       measureCut();
     }
-    setBand('--msg-line-reach', parseFloat(win.getComputedStyle(scroller).paddingTop) || 0);
-    setBand('--msg-line-ground', slot + 24);
+    reach = parseFloat(win.getComputedStyle(scroller).paddingTop) || 0;
+    setBand('--msg-line-reach', reach);
+    setBand('--msg-line-ground', slot + FADE);
     measureCards();
   }
 
@@ -186,6 +205,8 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
   go.addEventListener('click', onGo);
   for (const type of ['pointerenter', 'pointerleave', 'focusin', 'focusout']) line.addEventListener(type, measureCut);
   column.addEventListener('focusin', onFocusIn);
+  const onRowAnimationEnd = () => refresh();
+  column.addEventListener('animationend', onRowAnimationEnd);
   doc.addEventListener('keydown', onKeydown, true);
   let ro = null;
   if (typeof win.ResizeObserver === 'function') {
@@ -199,6 +220,7 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
     clearSwap();
     if (ro) { ro.disconnect(); ro = null; }
     column.removeEventListener('focusin', onFocusIn);
+    column.removeEventListener('animationend', onRowAnimationEnd);
     doc.removeEventListener('keydown', onKeydown, true);
     if (tabTimer != null) { win.clearTimeout(tabTimer); tabTimer = null; }
     band.remove();

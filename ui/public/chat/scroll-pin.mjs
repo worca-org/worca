@@ -96,7 +96,12 @@ export function createScrollPin(ctx) {
   function onJumpClick() {
     if (waiting.length) {
       const target = st.cardEls.get(waiting[0].id)?.el;
-      if (target && ctx.revealNode(target)) { paintJump(); return; }
+      if (target && ctx.revealNode(target)) {
+        if (!target.hasAttribute('tabindex') && target.tabIndex < 0) target.setAttribute('tabindex', '-1');
+        target.focus({ preventScroll: true });
+        paintJump();
+        return;
+      }
     }
     jumpToLatest();
   }

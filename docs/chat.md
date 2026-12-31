@@ -373,8 +373,9 @@ unless `WORCA_TERMINAL_REMOTE=1`. See [Terminal](terminal.md).
 Four small helpers keep you oriented in a long chat. They work on the Chat page, in the dock beside another page and in a
 design's chat, at every interface level.
 
-- **The line on top.** When the text at the top of the view answers one of your messages that has scrolled out above it, a
-  line shows that message. Hover it to see up to six lines of the message, click it to go to the message.
+- **The line on top.** While some of the answer to one of your messages is still in view below the line, and the message
+  itself has scrolled out above it, a line shows that message; otherwise there is no line. Hover it to see up to six
+  lines of the message, click it to go to the message.
 - **The arrow.** Jump to latest is an icon button. A dark dot means a reply ended or a new card arrived below; an amber dot
   means a card below waits for you, and a click centres it.
 - **The time of a message.** Rest the pointer on a message for two seconds and a label tells when it was sent. A tap on

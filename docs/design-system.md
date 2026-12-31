@@ -708,7 +708,9 @@ a `--panel` ground with a 24px fade beneath it, so no answer text reads behind t
 scroller's top padding above the band (`--msg-line-reach`), and its fade begins at the line's bottom
 (`--msg-line-ground`); both are set by the line's script. While open it takes the floating surface's edge,
 `box-shadow:0 0 0 1px var(--line-2),var(--shadow-pop)`, so it reads as its own box over the message below; closed it has
-none and keeps its size. `.is-away` fades it out. A copy button, `.msg-copy`, sits in its corner.
+none and keeps its size. `.is-away` fades it out. A copy button, `.msg-copy`, sits in its corner. The button is
+named `Go to your message: ` plus the start of the message on one line (at most 80 characters, cut with `…`; the file name
+for a message with only files).
 
 ### Menu
 One menu skin. The box is `.menu`: 4px padding, `--menu`, 1px `--line`, `--r-md` (8px), `--shadow-menu`, 13px. A row is
