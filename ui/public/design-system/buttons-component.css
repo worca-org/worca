@@ -46,9 +46,9 @@
 .copy-btn.mono{font-family:var(--mono);}
 .copy-btn-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .copy-btn-msg{display:none;flex:none;font:500 var(--fs-meta) var(--sans);}
-.copy-btn.copied .copy-btn-msg{display:inline;color:var(--green-ink);}
-.copy-btn.copy-miss .copy-btn-msg{display:inline;color:var(--red-ink-strong);}
-.copy-btn.btn-icon:is(.copied,.copy-miss){width:auto;padding:0 8px;}
+.copy-btn.copied:not(.msg-copy) .copy-btn-msg{display:inline;color:var(--green-ink);}
+.copy-btn.copy-miss:not(.msg-copy) .copy-btn-msg{display:inline;color:var(--red-ink-strong);}
+.copy-btn.btn-icon:not(.msg-copy):is(.copied,.copy-miss){width:auto;padding:0 8px;}
 .copy-btn-action:is(.copied,.copy-miss) .copy-btn-words{display:none;}
 .md-code{position:relative;}
 .md-code > .md-code-copy,:is(.ask-user-bubble,.msg-line) > .msg-copy{position:absolute;top:5px;right:5px;background:var(--field);box-shadow:0 0 0 4px var(--field);}

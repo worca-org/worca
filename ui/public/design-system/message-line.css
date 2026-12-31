@@ -5,7 +5,7 @@
 .msg-line{pointer-events:auto;position:relative;max-width:78%;min-width:0;padding:10px 14px;border-radius:var(--r-card) var(--r-card) var(--r-sm) var(--r-card);
   background:var(--field);color:var(--ink-2);font-size:13px;line-height:1.6;transition:opacity .16s,color .12s;}
 .msg-line.is-away{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .16s,visibility 0s .16s;}
-.msg-line:is(:hover,:focus-within){color:var(--ink);}
+.msg-line:is(:hover,:focus-within){color:var(--ink);box-shadow:0 0 0 1px var(--line-2),var(--shadow-pop);}
 .msg-line-go{display:block;width:100%;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer;
   white-space:nowrap;overflow:hidden;}
 .msg-line:is(:hover,:focus-within) .msg-line-go{white-space:pre-wrap;overflow-wrap:anywhere;}

@@ -378,7 +378,7 @@ design's chat, at every interface level.
 - **The arrow.** Jump to latest is an icon button. A dark dot means a reply ended or a new card arrived below; an amber dot
   means a card below waits for you, and a click centres it.
 - **The time of a message.** Rest the pointer on a message for two seconds and a label tells when it was sent. A tap on
-  your phone shows it, and so does keyboard focus.
+  your phone shows it, and so does keyboard focus on the line on top and on a message reached with `[` and `]`.
 - **Copy your message.** Your own bubbles and the line on top have a copy button.
 
 ## Pinpoint

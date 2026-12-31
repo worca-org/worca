@@ -166,9 +166,19 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
     if (node) reveal(node);
   }
 
+  let tabbing = false;
+  let tabTimer = null;
+  function clearTabbing() { tabbing = false; tabTimer = null; }
+  function onKeydown(e) {
+    if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
+    tabbing = true;
+    if (tabTimer != null) win.clearTimeout(tabTimer);
+    tabTimer = win.setTimeout(clearTabbing, 0);
+  }
+
   function onFocusIn(e) {
     const t = e.target;
-    if (shown < 0 || !t || typeof t.getBoundingClientRect !== 'function' || line.contains(t)) return;
+    if (!tabbing || shown < 0 || !t || typeof t.getBoundingClientRect !== 'function' || line.contains(t)) return;
     const overlap = line.getBoundingClientRect().bottom + INSET - t.getBoundingClientRect().top;
     if (overlap > 0) scroller.scrollTop -= overlap;
   }
@@ -176,6 +186,7 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
   go.addEventListener('click', onGo);
   for (const type of ['pointerenter', 'pointerleave', 'focusin', 'focusout']) line.addEventListener(type, measureCut);
   column.addEventListener('focusin', onFocusIn);
+  doc.addEventListener('keydown', onKeydown, true);
   let ro = null;
   if (typeof win.ResizeObserver === 'function') {
     ro = new win.ResizeObserver(() => refresh());
@@ -188,6 +199,8 @@ export function mountTopLine({ doc, win, scroller, column, page, turns, rowEl, r
     clearSwap();
     if (ro) { ro.disconnect(); ro = null; }
     column.removeEventListener('focusin', onFocusIn);
+    doc.removeEventListener('keydown', onKeydown, true);
+    if (tabTimer != null) { win.clearTimeout(tabTimer); tabTimer = null; }
     band.remove();
   }
 
