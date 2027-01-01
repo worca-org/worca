@@ -29,7 +29,8 @@ at a time; agents never get it, in any guardrail set.
 
 - **Forks.** A pull request between two repositories is refused before anything is pushed:
   *Azure DevOps pull requests between repositories (forks) are not supported yet, push to
-  origin.* (the message names your base remote). Push to the base repository instead.
+  origin.* (the message names your base remote). Push to the base repository instead. **Publish branch** to a
+  fork on the same host is refused the same way; a remote on another host is published.
 - **On-premises Azure DevOps Server** (TFS). Only `dev.azure.com` and `*.visualstudio.com`.
 - **Service principals and managed identities.** PAT only.
 - **"Push as me."** It is GitHub-only. `WORCA_GH_AS_PERSON=required` does not refuse an Azure

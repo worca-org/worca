@@ -27,7 +27,8 @@ credential for its own host, one call at a time; agents never get it, in any gua
 - **Forks.** A pull request between two repositories is refused before anything is pushed:
   *Bitbucket pull requests between repositories (forks) are not supported yet. Push to origin.*
   (the message names your base remote). Push to the base repository instead. **Publish branch** to a
-  fork of a Bitbucket base is refused the same way, as for Azure DevOps.
+  fork on the same host as the base is refused the same way, as for Azure DevOps. A remote on another host, for
+  example GitHub, is published.
 - **Bitbucket Data Center / Server** (self-hosted, `/scm/` remotes). Only `bitbucket.org`.
 - **App passwords.** Use an access token or an Atlassian API token (below).
 - **"Push as me."** It is GitHub-only; a Bitbucket push uses the deployment's Bitbucket token.

@@ -459,13 +459,16 @@ One file or folder that git cannot add in a sandbox no longer costs the whole st
 names it. The log also names a separate git repository that an agent made in a subfolder, because its files do not come
 back. A run continues in a new sandbox after a folder became a file or a link, and a deleted file stays deleted there.
 
+Publish branch to a remote on another host, such as GitHub after a Bitbucket pull request, is no longer refused as a
+fork. A fork on the same host is still refused.
+
 A change that kept a file's length, in the same second in which git had looked at the file, could be missing from a diff,
 and a resumed run could overlook it. Both see it now. In Design, the page no longer ends a pixel short for a moment when
 the stage zooms in.
 
 Chips: CLI · Plugins · Server · Sandboxes
 
-Read it: [Command line](../cli.md) · [Feature flags](../feature-flags.md) · [E2B](../e2b.md)
+Read it: [Command line](../cli.md) · [Feature flags](../feature-flags.md) · [E2B](../e2b.md) · [Bitbucket](../bitbucket.md)
 
 Pull requests (add each number when it opens):
 

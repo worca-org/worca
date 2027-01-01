@@ -61,7 +61,10 @@ app.post('/api/runs/:id/publish', async (req, res) => {
   const picked = await ctx.pickPrRemotes(body, repoDir);
   if (picked.error) return res.status(picked.status).json({ error: picked.error });
   const { remotes, pushRemote, baseRemote, pushR, baseR } = picked;
-  const refusal = ctx.forkPrRefusal(pushR, baseR);
+  const pushHost = typeof pushR?.host === 'string' ? pushR.host.toLowerCase() : '';
+  const baseHost = typeof baseR?.host === 'string' ? baseR.host.toLowerCase() : '';
+  const otherHost = pushHost && baseHost && pushHost !== baseHost;
+  const refusal = otherHost ? null : ctx.forkPrRefusal(pushR, baseR);
   if (refusal) return res.status(422).json({ error: refusal, kind: 'unsupported' });
 
   const tips = await branchTips(repoDir, feature, pushRemote);
