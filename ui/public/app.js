@@ -2182,10 +2182,15 @@ async function loadWhoami() {
     if (signature === appliedWhoami?.signature) return;
     const previous = appliedWhoami;
     appliedWhoami = { signature, name: who && who.name, source: who && who.source };
+    const otherPerson = previous && (previous.name !== appliedWhoami.name || previous.source !== appliedWhoami.source);
     const name = attributedName(who && who.name);
     viewer.shared = !!(who && who.shared === true && name);
     viewer.name = viewer.shared ? name : null;
     acctState.who = who;
+    if (otherPerson) {
+      setSavedName('');
+      paintDisplayName('');
+    }
     setProfileName(who && who.profileName);
     setNameSource(who && who.source);
     acctState.account = describeAccount(who, shownName());
@@ -2194,7 +2199,7 @@ async function loadWhoami() {
     paintAccount();
     paintIdentityCard(document.getElementById('acct-id'), acctState.account);
     if (viewer.shared) repaintPeople();
-    if (previous && (previous.name !== appliedWhoami.name || previous.source !== appliedWhoami.source)) reloadSettingsForPerson();
+    if (otherPerson) reloadSettingsForPerson();
   } catch {}
 }
 

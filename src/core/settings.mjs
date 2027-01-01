@@ -5,7 +5,7 @@ import { suggestModelHandle, runsOn, effortsOn } from '../shared/connections.mjs
 export { suggestModelHandle };
 import { readFileSync, existsSync, statSync, chmodSync, readdirSync } from 'node:fs';
 import { readJsonFileSync } from './json-file.mjs';
-import { cleanIdentityText } from './identity.mjs';
+import { hasRefusedCharacter } from './identity.mjs';
 import { jsonFileProblem, readJsonToChange } from './json-store.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
 import { join, resolve, dirname } from 'node:path';
@@ -1429,8 +1429,8 @@ export function cleanDisplayName(value) {
   const s = value.trim();
   if (!s) return '';
   if (graphemeCount(s) > DISPLAY_NAME_MAX) throw new Error(`displayName must be 1 to ${DISPLAY_NAME_MAX} characters`);
-  if (s.length > 200) throw new Error('displayName is too long');
-  if (cleanIdentityText(s) === null) throw new Error('displayName can’t hold <, > or control characters');
+  if (s.length > 1000) throw new Error('displayName is too long');
+  if (hasRefusedCharacter(s)) throw new Error('displayName can’t hold <, > or control characters');
   return s;
 }
 
