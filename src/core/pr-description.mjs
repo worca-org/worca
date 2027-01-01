@@ -8,6 +8,7 @@ import { helperCost } from './title.mjs';
 import { forgetBridgeTag } from './bridge/telemetry.mjs';
 import { runsOn } from '../shared/connections.mjs';
 import { AUX_EFFORT, helperEngineFor } from './model-env.mjs';
+import { FORGE_LABEL, isFamilyForge } from './forge.mjs';
 import { lookupPipelineRow, runDirForRow, projectDirOfRow } from './runs/run-rows.mjs';
 import { upsertSubAgent } from './runs/run-parts.mjs';
 import { readPipelineExtras } from './runs/run-record.mjs';
@@ -72,6 +73,7 @@ function withTemplateRule(prompt, template) {
 }
 
 function hostPrompt(forge) {
+  if (isFamilyForge(forge)) return PR_DESCRIPTION_SYSTEM_PROMPT.replace('a GitHub pull request', `a ${FORGE_LABEL[forge]} pull request`);
   if (forge === 'bitbucket' || forge === 'bitbucket-server') {
     return PR_DESCRIPTION_SYSTEM_PROMPT
       .replace('a GitHub pull request', 'a Bitbucket pull request')

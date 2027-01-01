@@ -240,7 +240,8 @@ function buildCloneCard(block, ctx) {
   const { card } = block;
   const summary = card.summary || 'clone a repository';
   const url = String(card.url || '');
-  const host = /^https:\/\/dev\.azure\.com\//i.test(url) ? 'Azure DevOps' : /^https:\/\/bitbucket\.org\//i.test(url) ? 'Bitbucket' : 'GitHub';
+  const family = /^(?:the |none \()(Gitea|Forgejo|Codeberg)\b/.exec(String(card.github || ''));
+  const host = /^https:\/\/dev\.azure\.com\//i.test(url) ? 'Azure DevOps' : /^https:\/\/bitbucket\.org\//i.test(url) ? 'Bitbucket' : family ? family[1] : 'GitHub';
   return buildChangeCard(block, ctx, {
     summary, title: CLONE_TITLES[block.state] || 'Proposed project', chip: 'Clone', look: 'ask-clonecard', hook: 'data-ask-clonecard',
     body(el, kit) {

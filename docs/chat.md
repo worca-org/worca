@@ -158,12 +158,16 @@ the Copy link button"`), and **Start run** starts it with the plan there too.
 - the parts it holds that could each ship and be used on their own;
 - the areas of the code it touches;
 - the decisions only you can make: none, some or many;
+- the causes it has not traced: every problem in the task whose cause is still unknown, such as a failing or flaky test
+  nobody has explained;
 - the risk: high when it touches stored data, money, sign-in or security, or something other code or teams rely on.
 
 Worca reads the counts, not Chat. A task is large with 3 or more parts, 2 parts in 3 or more areas, many open
-decisions, or a high risk with 2 parts or some open decisions. A small or medium task is one run on the ordinary run
-card. Chat says in one sentence what it counted and what happens next, for example "I counted 4 parts in 3 areas, so
-this is planned first." Say "plan it first" or "just run it" in your message to decide yourself.
+decisions, 2 or more untraced causes, 1 untraced cause with 2 parts, or a high risk with 2 parts, some open decisions
+or 1 untraced cause. Worca also checks the parts against the task text Chat wrote: a text with more numbered sections
+than counted parts is sent back to be counted again. A small or medium task is one run on the ordinary run card. Chat
+says in one sentence what it counted and what happens next, for example "I counted 4 parts in 3 areas, so this is
+planned first." Say "plan it first" or "just run it" in your message to decide yourself.
 
 **A large task is planned first.** Chat proposes one card: under its title it reads "{project} · plans first, then
 {workflow}", the workflow that builds each plan (a chat app's card reads **plans first, then build**). It starts by

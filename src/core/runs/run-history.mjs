@@ -10,7 +10,6 @@ import { rollupMemberPrs, workspaceMembers, liveFeature } from '../workspace-prs
 import { getWatch, watchActive } from '../pr-watch.mjs';
 import { readTagsFor } from '../run-tags-store.mjs';
 import { readLabelsFor } from '../run-labels-store.mjs';
-import { workInBase } from '../in-base.mjs';
 import { LIVE } from '../../shared/run-status.mjs';
 import { j, projectDirOfRow, readStoreMeta, runDirIndex, findPipelineRowById } from './run-rows.mjs';
 import {
@@ -20,6 +19,7 @@ import {
 } from './run-state.mjs';
 import { persistPrState, readPrState, persistMemberPrState, withFixing, readMemberPrStates } from './run-record.mjs';
 import { artifactPaths } from './run-create.mjs';
+import { runBranches, workInMainLine } from './main-line.mjs';
 
 const PR_FINAL = new Set(['MERGED', 'CLOSED']);
 const prFinal = (pr) => !!pr?.url && PR_FINAL.has(String(pr.state || '').toUpperCase());
@@ -83,7 +83,7 @@ function wireRoundOf(m) {
     ...(outcome ? { outcome } : {}) };
 }
 
-async function rowToHistoryEntry(row, repoDir = null, opts = {}) {
+async function rowToHistoryEntry(row, repoDir = null, opts = {}, branches = runBranches()) {
   const branchObj = j(row.branch, null);
   const dropped = !!branchObj?.branchDeleted && row.target !== 'workspace';
   const feature = dropped ? null : branchObj?.feature ?? (typeof branchObj === 'string' ? branchObj : null);
@@ -155,8 +155,8 @@ async function rowToHistoryEntry(row, repoDir = null, opts = {}) {
     if (push) entry.push = push;
   }
   const hasMembers = Array.isArray(entry.members) && entry.members.length > 0;
-  if (!hasMembers && !opts.lite && repoDir && feature && survived && !mergeBack) {
-    const inBase = await workInBase({ repoDir, feature, source, startSha: branchObj?.baseSha || null });
+  if (!hasMembers && !opts.lite && repoDir) {
+    const inBase = await workInMainLine(row, { repoDir, survived, mergeBack, branches });
     if (inBase) entry.inBase = inBase;
   }
   if (hasMembers && opts.withPr) {
@@ -184,6 +184,14 @@ async function rowToHistoryEntry(row, repoDir = null, opts = {}) {
   return entry;
 }
 
+export async function runInBase(row, repoDir) {
+  if (!row || !repoDir || row.target === 'workspace') return null;
+  const br = j(row.branch, null);
+  const survived = !!br?.feature && !br.branchDeleted && await branchExists(repoDir, br.feature) === true;
+  const mergeBack = await settleLandedMergeBack(mergeBackFor(row), repoDir, br?.feature, br?.source);
+  return workInMainLine(row, { repoDir, survived, mergeBack });
+}
+
 export function listPipelines(projectDir, opts = {}, workspaceKey) {
   return withRefSnapshot(() => listPipelinesNow(projectDir, opts, workspaceKey));
 }
@@ -196,11 +204,12 @@ async function listPipelinesNow(projectDir, opts, workspaceKey) {
     WHERE ${workspaceKey ? 'workspace_key = ?' : 'project_key = ?'} AND archived_at IS NULL AND is_test IS NULL
     ORDER BY started_at DESC
   `).all(workspaceKey ? workspaceKey : projectKey(projectDir));
+  const branches = runBranches();
   const out = [];
   for (const row of rows) {
     row.dir = dirById.get(row.id) || join(pipelinesDir, row.id);
     const ownPrimary = workspaceKey ? j(row.workspace_meta, null)?.projects?.[0]?.projectDir : null;
-    out.push(await rowToHistoryEntry(row, ownPrimary || projectDir, opts));
+    out.push(await rowToHistoryEntry(row, ownPrimary || projectDir, opts, branches));
   }
   const tagMap = readTagsFor(out.map((e) => e.id));
   for (const e of out) e.tags = tagMap.get(e.id) || [];
@@ -281,6 +290,7 @@ async function listAllPipelinesNow(opts, { batchSize = 16 } = {}) {
     return { row, tag, repoDir: opts.lite ? null : repoDir, pipelinesDir };
   });
 
+  const branches = runBranches();
   const out = [];
   for (let i = 0; i < tasks.length; i += batchSize) {
     const slice = tasks.slice(i, i + batchSize);
@@ -288,7 +298,7 @@ async function listAllPipelinesNow(opts, { batchSize = 16 } = {}) {
       let idx = dirIndexCache.get(t.pipelinesDir);
       if (!idx) { idx = await runDirIndex(t.pipelinesDir); dirIndexCache.set(t.pipelinesDir, idx); }
       t.row.dir = idx.get(t.row.id) || join(t.pipelinesDir, t.row.id);
-      const e = await rowToHistoryEntry(t.row, t.repoDir, opts);
+      const e = await rowToHistoryEntry(t.row, t.repoDir, opts, branches);
       if (opts.archived) { e.archived = true; e.archivedAt = t.row.archived_at || null; }
       return Object.assign(e, t.tag);
     }));

@@ -49,7 +49,7 @@ import { readPreset as readPresetRow } from '../run-presets-store.mjs';
 import { normalizeRunPlan, readRunPlan } from '../run-plan.mjs';
 import { findPipelineRowById } from '../runs/run-rows.mjs';
 import { RUN_PLAN_CARD_TEXT_MAX, RUN_PLAN_ERRORS, planFirstSentence, planTitle, workflowPlanRefusal } from '../../shared/plan-input.mjs';
-import { parseTaskSize, taskSize, taskSizeWords } from '../../shared/task-size.mjs';
+import { TASK_SIZE_LIMITS, numberedSections, parseTaskSize, taskSize, taskSizeWords } from '../../shared/task-size.mjs';
 import { catalogPlanning } from './catalog.mjs';
 import { proseHead } from './redact.mjs';
 
@@ -90,6 +90,7 @@ export const PROPOSAL_ERRORS = Object.freeze({
   bothTargets: 'provide workspaceId OR projectKey, not both',
   confirm: 'confirm is one line of at most 120 characters.',
   largeTask: (words) => `This counts as a large task (${words}). Plan it first: call propose_run_sequence with plansFirst. Pass size.person "run" only if the person said to just run it.`,
+  fewParts: (sections, parts) => `The brief has ${sections} numbered sections and size.parts says ${parts}. Count every section that could ship on its own as a part; write the steps of one result as a list under one heading.`,
   noTarget: 'workspaceId or projectKey is required',
   tooManyTargets: NO_PROJECT_ERRORS.proposalTarget,
   noProjectType: 'noProject must be true',
@@ -428,6 +429,8 @@ export function createProposalValidator({
       if (brief) errors.push(PROPOSAL_ERRORS.briefAndSource);
     } else if (!brief && (inp.plan === undefined || inp.plan === null)) errors.push(PROPOSAL_ERRORS.briefRequired);
     else if (brief.length > ASK_LIMITS.briefMaxChars) errors.push(PROPOSAL_ERRORS.briefTooLong);
+    const sections = Math.min(numberedSections(brief), TASK_SIZE_LIMITS.parts);
+    if (size && size.person !== 'run' && sections >= 2 && size.parts < sections) errors.push(PROPOSAL_ERRORS.fewParts(sections, size.parts));
 
     let sourceBranch = null;
     const sourceIn = none || inp.sourceBranch === undefined || inp.sourceBranch === null ? '' : String(inp.sourceBranch).trim();
