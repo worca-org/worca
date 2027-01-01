@@ -15,7 +15,7 @@ const script = (key, displayName) => ({ key, displayName, origin: 'user', runtim
 const agent = (key, displayName) => ({ key, displayName, origin: 'user', domain: 'coding', color: 'blue', metaVersion: 2, inputs: [{ id: 'task', type: 'md', required: true }], outputs: [{ id: 'out', type: 'md', when: 'always' }] });
 const set = (id, name) => ({ id, name, group: 'set', usedBy: [], serverCount: 2 });
 const preset = (id, name) => ({ id, name, scope: { kind: 'global' }, setup: { workflowId: 'wf_g' } });
-const chat = (id, title) => ({ id, title, messageCount: 1, updatedAt: '2026-12-01T10:00:00Z' });
+const chat = (id, title) => ({ id, title, messageCount: 1, updatedAt: new Date().toISOString() });
 const ticket = (id, title, more = {}) => ({ id, kind: 'once', title, status: 'scheduled', runAt: SOON, projectDir: '/repos/shop', projectKey: KEY, summary: { prompt: 'p' }, ...more });
 const series = (id, title, status) => ({ id, kind: 'recurring', title, status, rule: { freq: 'daily', interval: 1, time: '02:00', tz: 'UTC', anchor: '2026-01-01', end: { type: 'never' } }, tz: 'UTC',
   overlap: 'skip', maxFailures: 3, ifMissed: 'run', graceMin: 360, nextRunAt: status === 'active' ? SOON : null, summary: { prompt: 'p' } });
