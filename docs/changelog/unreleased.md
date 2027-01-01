@@ -1876,4 +1876,4 @@ Chips: Away mode · Reviews
 
 Pull requests (add each number when it opens):
 
-- Away mode waits when a critical issue is left
+- Away mode waits when a critical issue is left (#2176)
