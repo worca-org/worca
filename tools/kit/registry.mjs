@@ -97,7 +97,7 @@ export const COMPONENTS = Object.freeze([
     id: 'segmented-control', name: 'Segmented control', kind: 'control',
     purpose: 'One --field container of 28px buttons, the selected one on --surface.',
     css: ['design-system/tabs.css'], base: ['seg'], elements: [],
-    variants: [], sizes: pick([['medium']]), shapes: [], tones: [],
+    variants: pick([['seg-icons', 'with icons']]), sizes: pick([['medium']]), shapes: [], tones: [],
     states: [{ name: 'selected', class: 'on', attrs: ['aria-pressed', 'aria-checked'] }], parts: [], guests: [], hooks: [],
     example: null,
     examples: [{ name: 'two options', html: '<div class="seg" role="group" aria-label="View"><button class="on" aria-pressed="true">List</button><button aria-pressed="false">Board</button></div>' }],

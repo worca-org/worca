@@ -51,7 +51,7 @@ export function chip(el, doc) {
   const f = flagByKey(key);
   const label = STAGE_LABEL[f.stage] || f.stage;
   const title = `${f.title} is ${f.stage === 'beta' ? 'in beta' : 'in Labs'}.`;
-  if (el.matches(TAB_HOST) || el.matches('.nav button')) {
+  if (el.matches(TAB_HOST) || el.matches('.nav button, .acct-menu .mi')) {
     const s = d.createElement('span');
     s.className = `flag-chip flag-chip-${f.stage}`;
     if (el.dataset.flag) s.dataset.flag = el.dataset.flag;

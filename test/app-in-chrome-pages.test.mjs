@@ -88,16 +88,16 @@ test('every page and every settings tab opens without an error, also when saved 
     ...CX_TABS.map(([, , route]) => route), ...under(project, ['team', 'memory', 'settings', 'mcp', 'actions', 'automations']), ...under(space, ['map', 'team', 'actions', 'automations']),
     'settings/runs/actions', 'settings/general/network-proxy', 'models/jobs/helpers', 'models/providers/openai', 'new/schedule', `marketplace/browse/${marketplace.id}/marked-kit`,
     'plugins', 'guardrails/gr_strict', 'settings/plugins', 'settings/mcp', 'settings/models', 'settings/providers', 'providers', 'composer', 'agents', 'scripts', 'agent-create']);
-  const shown = () => page.run(() => ({
+  const shown = (at) => page.run((list) => ({
     headings: [...document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role=heading]')].filter((h) => h.checkVisibility()).length,
-    text: [...document.querySelectorAll('main, [role=dialog]')].map((x) => x.innerText + [...x.querySelectorAll('input')].map((i) => i.value)).join(),
-  }));
+    text: [...document.querySelectorAll(`main, [role=dialog]${list}`)].map((x) => x.innerText + [...x.querySelectorAll('input')].map((i) => i.value)).join(),
+  }), at === 'running' ? ', #side-runs' : '');
   page.faults.length = 0;
   await page.open();
   for (const at of all) {
     await page.go(at);
-    await waitFor(async () => { const { headings, text } = await shown(); return headings && text.length > 100 && (!named.includes(at) || text.includes(NAME)); })
-      .catch(async () => assert.fail(`${at} is empty, or does not show ${named.includes(at) ? NAME : 'anything'} as text: ${JSON.stringify(await shown()).slice(0, 1000)}`));
+    await waitFor(async () => { const { headings, text } = await shown(at); return headings && text.length > 100 && (!named.includes(at) || text.includes(NAME)); })
+      .catch(async () => assert.fail(`${at} is empty, or does not show ${named.includes(at) ? NAME : 'anything'} as text: ${JSON.stringify(await shown(at)).slice(0, 1000)}`));
     assert.equal(await page.run(() => window.__ran), undefined, at);
     assert.deepEqual(page.faults, [], at);
   }

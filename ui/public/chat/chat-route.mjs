@@ -34,6 +34,7 @@ export function createChatRoute({ deps, page, side, latestPipelineRun }) {
       }
     }
     page.askPanel?.open({ threadId });
+    if (side.askListOnChat) { side.askListOnChat = false; page.askPanel?.focusSideList(); }
     if (designAlias) page.chatHome?.showDesign({ designs: designAll });
     if (chatComposerAdd) {
       const add = chatComposerAdd;

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, rmSync, statSync } from 'node:fs';
 import { findChrome } from '../../../assets/deck-preview/chrome.mjs';
 import { signalTree } from '../engines/spawn.mjs';
+import { onExit } from '../on-exit.mjs';
 import { escapeActive } from './html-scan.mjs';
 import { previewCsp, safeInlineScript, stripBuildDoc } from './preview-doc.mjs';
 
@@ -48,7 +49,7 @@ export function captureDoc(html, { script }) {
 }
 
 const liveChildren = new Map();
-process.on('exit', () => {
+onExit(() => {
   for (const [child, kill] of liveChildren) { try { kill(child, 'SIGKILL'); } catch {} }
 });
 

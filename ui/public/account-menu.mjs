@@ -3,6 +3,7 @@ import { bareReason, lostAnswer } from './action-errors.mjs';
 import { freeDailyRow } from './openrouter-free-view.mjs';
 import { button, h, svg } from './dom.mjs';
 import { ICONS, iconSvg } from './icons.mjs';
+import { levelShows } from './ui-level.mjs';
 import { stopAfter } from '../../src/shared/text.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -190,4 +191,13 @@ export function paintAwayRow(btn, row, { busy = false, err = '' } = {}) {
   btn.setAttribute('aria-description', tip);
   if (row.disabled || busy) btn.setAttribute('aria-disabled', 'true');
   else btn.removeAttribute('aria-disabled');
+}
+
+export function paintAcctPages(doc, { level, flagOn = () => false } = {}) {
+  const sect = doc.getElementById('acct-pages');
+  if (!sect) return;
+  const shows = (g) => (!!g.dataset.levelKeep || levelShows(level, g.dataset.minLevel || 'simple'))
+    && String(g.dataset.flag || '').split(/\s+/).filter(Boolean).every((k) => flagOn(k));
+  const hide = ![...sect.querySelectorAll('.msub')].some(shows);
+  if (sect.hidden !== hide) sect.hidden = hide;
 }

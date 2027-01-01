@@ -53,7 +53,7 @@ const LISTS = {
   '/api/models': { models: ['far', 'near'].map((id) => ({ id, label: `Model ${id}`, custom: true, efforts: [] })) },
   '/api/models/far/refs': { jobs: [{ key: 'plan' }, { key: 'review' }], steps: [], nodes: [] },
 };
-const app = useSharedApp({ before, beforeEach, after }, { level: 'expert', flags: { workflowTests: true, requirements: true, runLabels: true },
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url) => (url.startsWith('/api/ask/threads?') ? ok(LISTS['/api/ask/threads']) : null), level: 'expert', flags: { workflowTests: true, requirements: true, runLabels: true },
   setup: (window) => { globalThis.DOMParser = window.DOMParser; } });
 const D = 'DELETE';
 const ROWS = [
@@ -71,7 +71,7 @@ const ROWS = [
   { at: 'workspaces/wks_1', clicks: ['.ws-delete'], names: ['Both', 'Waits for it'], sent: [D, '/api/workspaces/wks_1'] },
   { at: `projects/${KEY}/automations`, clicks: ['.automations-rule[data-rule="ru_1"] .pl-actions button:last-child'], names: ['rule'], sent: [D, '/api/automations/rules/ru_1'], stays: 'acme/shop' },
   { at: 'workflows/wf_g/tests', clicks: ['More for Example two', 'Delete'], names: ['Example two'], sent: [D, '/api/workflows/wf_g/tests/examples/2'] },
-  { at: 'chat/ask_00000001', open: 'History', clicks: ['More for Old talk', /^Delete/], names: ['Old talk'], sent: [D, '/api/ask/threads/ask_00000001'] },
+  { at: 'chat/ask_00000001', clicks: ['More for Old talk', /^Delete/], names: ['Old talk'], sent: [D, '/api/ask/threads/ask_00000001'] },
   { at: 'schedules', clicks: ['[data-key="s:sch_1"] .sx-row-btn', '[data-key="s:sch_1"] [data-act="delete"]'], names: ['Nightly'], sent: [D, '/api/schedules/sch_1'] },
   { at: 'schedules', clicks: ['[data-key="t:t2"] .sx-row-btn', '[data-key="t:t2"] [data-act="cancel"]'], names: ['Late run', 'Waits for it'], sent: [D, '/api/schedules/t2'] },
   { at: 'schedules', clicks: ['[data-chain="c1"] .sx-cancel-waiting'], names: ['1 run'], sent: ['POST', '/api/schedules/chains/cancel-waiting', { chainId: 'c1', expect: 1 }], stays: 'c1 first' },
@@ -112,7 +112,7 @@ const told = () => app.document.querySelector('#toasts').textContent + all('main
 const LOST = () => Promise.reject(new TypeError('Failed to fetch'));
 const REFUSED = () => fail(409, { error: 'the moon is full' });
 
-async function pageOf({ at, open, clicks, stays, typed, more }) {
+async function pageOf({ at, clicks, stays, typed, more }) {
   let answer = null;
   const lists = { ...LISTS, ...more };
   await app.fresh({ fetchHandler: (url, { method = 'GET' } = {}) => {
@@ -126,7 +126,6 @@ async function pageOf({ at, open, clicks, stays, typed, more }) {
   app.recv({ type: 'state', runId: 'live-two', id: 'p-two', status: 'running', steps: [{ key: 's1', nodeId: 'n1', label: 'Plan', status: 'running' }], active: [{ nodeId: 'n1', key: 's1' }] });
   await app.settle(3);
   if (more) await waitFor(() => isThere(clicks[0]));
-  if (open) await press(open);
   const writes = () => app.calls.filter((c) => (c.opts.method || 'GET') !== 'GET' && !/preview$|history\/pr$/.test(c.url)).map((c) => [c.opts.method, c.url, ...(c.opts.body ? [JSON.parse(c.opts.body)] : [])]);
   const [last, ...first] = [...clicks].reverse();
   first.reverse();
@@ -149,7 +148,7 @@ async function pageOf({ at, open, clicks, stays, typed, more }) {
         if (how === 'refused') assert.match(told(), /the moon is full/i, 'the reason of the server');
         else assert.notEqual(told(), before, 'nothing says that the answer is lost');
         assert.equal(all('#toasts .toast.ok, #toasts [data-tone="ok"]').length, 0, `${how}: ${told()}`);
-        assert.ok(all('main > .view').some((v) => v.textContent.includes(stays)), `${how}: ${stays} is gone from the page`);
+        assert.ok(all('main > .view, #side-chats').some((v) => v.textContent.includes(stays)), `${how}: ${stays} is gone from the page`);
         assert.ok(app.window.location.hash.startsWith(`#${at}`), `${how}: it went to ${app.window.location.hash}`);
       }
     },

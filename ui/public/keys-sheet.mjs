@@ -16,7 +16,7 @@ export function sheetSections({ advanced = true, page = 'runs' } = {}) {
     anywhere,
     { title: 'Chat page', col: 1, list: 'chat-page', rows: [
       { label: 'New chat', keys: [['alt', 'mod', 'N']] },
-      { label: 'Show or hide the list', keys: [['mod', '\\']] },
+      { label: 'Fold or unfold the menu', keys: [['mod', '\\']] },
       { label: 'Focus the list', keys: [['mod', 'shift', 'L']] },
       { label: 'Previous or next chat', keys: [['alt', 'ArrowUp'], ['alt', 'ArrowDown']] },
       { label: 'Previous or next moment', keys: [['['], [']']] },

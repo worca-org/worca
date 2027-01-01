@@ -108,7 +108,8 @@ const REVEAL_WAIT_MS = 5000;
 const HISTORY_KEY = 'worca-cc.chat.history';
 const HISTORY_OVERLAY_BELOW = 1100;
 
-export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContext, openNewPipeline, openComposer = null, showTerminal = () => {}, openEngineSetup = null, openAddModel = null, loadMarkdown, hljsLoader, storage, raf, now, runStore = null, createVoice = null, voiceLongPressMs = 500, chatDeps = null, onRoute = null, onUnread = null, composerActions = null, summariseCommands = () => true, getPageChips = () => [], getPageScope = () => null, sideActions = null, onToolScope = () => {}, onChatsClosed = () => {}, designChat = null, chatWidgets = null }) {
+export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContext, openNewPipeline, openComposer = null, showTerminal = () => {}, openEngineSetup = null, openAddModel = null, loadMarkdown, hljsLoader, storage, raf, now, runStore = null, createVoice = null, voiceLongPressMs = 500, chatDeps = null, onRoute = null, onUnread = null, composerActions = null, summariseCommands = () => true, getPageChips = () => [], getPageScope = () => null, sideActions = null, onToolScope = () => {}, onChatsClosed = () => {}, designChat = null,
+  sideChatsHost = null, sideChatsActions = null, goChat = () => {}, closeSideNav = () => {}, toggleSideRail = () => {}, revealSideList = () => false, chatWidgets = null }) {
   const st = {
     open: false,
     threadId: null,
@@ -154,7 +155,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     wantThread: undefined,
     threadLoad: null,
     unread: false,
-    historyStale: true,
+    historyStale: false,
     historyAsPush: false,
     unreadThread: null,
     askedIn: new Set(),
@@ -281,8 +282,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     page.dataset.fresh = 'yes';
     page.dataset.host = 'page';
     page.dataset.widgets = 'none';
-    st.historyAsPush = initialHistoryOpen();
-    page.dataset.history = st.historyAsPush ? 'open' : 'closed';
+    page.dataset.history = 'closed';
 
     el.history = buildHistory();
     page.appendChild(el.history);
@@ -1606,11 +1606,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   function setUnread(on, threadId = null) {
+    const was = `${st.unread}:${st.unreadThread}`;
     if (on && threadId) st.unreadThread = threadId;
     if (!on) st.unreadThread = null;
-    if (st.unread === on) return;
-    st.unread = on;
-    if (typeof onUnread === 'function') { try { onUnread(on); } catch {} }
+    if (st.unread !== on) {
+      st.unread = on;
+      if (typeof onUnread === 'function') { try { onUnread(on); } catch {} }
+    }
+    if (`${st.unread}:${st.unreadThread}` !== was) paintHistoryCurrent();
   }
 
   function openPage(req, { focus = true } = {}) {
@@ -1633,7 +1636,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       refChips.show();
       onPageChange();
       scheduleMcpRefresh();
-      if (st.historyStale) loadHistory();
+      if (st.historyStale) loadHistory({ side: false });
+      paintHistoryCurrent();
       if (createVoice && voiceUsedBefore()) voice().preload();
     }
     if (routed) showThread(req.threadId);
@@ -1683,6 +1687,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     closePopover({ focusTrigger: false });
     if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
     st.open = false;
+    paintHistoryCurrent();
   }
 
   function syncView() {
@@ -1815,7 +1820,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.page.dataset.host = next;
     closePopover({ focusTrigger: false });
     syncMeterPopup();
-    setHistoryOpen(next === 'dock' ? false : initialHistoryOpen(), { persist: false });
+    setHistoryOpen(false, { persist: false });
+    if (next === 'dock') ensureDockCol();
     syncView();
     onPageChange();
     applyPin();
@@ -1953,8 +1959,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.destroyed || !st.open) return;
     const fitW = el.input.clientWidth;
     if (fitW !== st.fitW) { st.fitW = fitW; sizeInputAndSaveDraft(); }
-    if (st.historyAsPush && overlayMode() && historyOpen()) setHistoryOpen(false, { persist: false });
-    if (historyOpen() && !overlayMode()) st.historyAsPush = true;
     paintHistory();
     relayoutCards();
     applyPin();
@@ -2068,13 +2072,18 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     return aside;
   }
 
-  let chatsCol = null;
+  let sideCol = null;
+  let dockCol = null;
+  const cols = () => [sideCol, dockCol].filter(Boolean);
+  const hostCol = () => (st.host === 'dock' ? dockCol : sideCol);
   function setListDesigns(on) {
     st.listDesigns = !!on;
-    if (!el.listNew) return;
-    const name = st.listDesigns ? 'New design' : el.listNewName;
-    el.listNew.title = name;
-    el.listNew.setAttribute('aria-label', name);
+    for (const [b, name] of [[el.listNew, el.listNewName], [el.sideNew, 'New chat']]) {
+      if (!b) continue;
+      const label = st.listDesigns ? 'New design' : name;
+      b.title = label;
+      b.setAttribute('aria-label', label);
+    }
   }
   function newChatPlus(words = 'New chat', { list = false } = {}) {
     const b = iconButton(doc, 'btn btn-sm btn-primary chat-head-btn chat-new-plus', `New chat ${keyHint(['alt', 'mod', 'N'], isMac(win))}`,
@@ -2088,29 +2097,19 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     b.setAttribute('data-ask-new-btn', '');
     return b;
   }
-  function mountChats() {
-    el.page.dataset.chats = 'on';
-    el.listNew = newChatPlus('New', { list: true });
-    el.listNewName = el.listNew.getAttribute('aria-label');
-    el.listNew.classList.add('chat-list-new');
-    el.listHowto = chatDep('howtoButton', doc) || null;
-    const currentId = () => (typeof st.wantThread === 'string' ? st.wantThread : st.threadId);
-    const openChat = (id) => {
-      const overlay = historyOverlayOpen();
-      if (overlay) setHistoryOpen(false, { persist: false });
-      showThread(id);
-      route(id);
-      if (overlay) focusComposer();
-    };
-    chatsCol = mountChatsColumn({ host: el.history, newButton: el.listNew, howtoButton: el.listHowto, fetch, storage, win, now, level: () => currentLevel(doc),
-      scopeName: (sc) => chatDep('scopeName', sc) || '', currentId,
-      onOpen: openChat,
+  const pageChatId = () => (typeof st.wantThread === 'string' ? st.wantThread : st.threadId);
+  function openChat(id) {
+    const overlay = historyOverlayOpen();
+    if (overlay) setHistoryOpen(false, { persist: false });
+    showThread(id);
+    route(id);
+    if (overlay) focusComposer();
+  }
+  const onChatPage = () => st.host === 'page' && st.open;
+  function chatsListDeps() {
+    return { fetch, storage, win, now, level: () => currentLevel(doc),
+      scopeName: (sc) => chatDep('scopeName', sc) || '',
       runRows: (refs) => chatDep('chatRunRows', refs) || [],
-      onOpenRun: (ref, chatId) => {
-        if (chatId && chatId !== currentId()) openChat(chatId);
-        else if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
-        chatDep('openRun', ref);
-      },
       onRename: (r) => { void renameThread(r); }, onDelete: (r) => { void deleteThread({ id: r.id, title: r.title }); },
       onHelp: (opener) => openChatKeys(opener),
       flagOn: (k) => flagOn(k, doc), confirm: (o) => confirm(o), requestRefresh: () => scheduleThreadsRefresh(),
@@ -2127,7 +2126,39 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           newThread();
           route(null, { replace: true });
         }
+      } };
+  }
+  function sideNewButton() {
+    const b = make('button', 'btn btn-sm btn-quiet btn-icon side-chats-new');
+    b.append(lineIcon(ICONS.plus, 14, 2));
+    b.type = 'button';
+    b.setAttribute('data-side-new', '');
+    b.setAttribute('aria-label', 'New chat');
+    b.title = 'New chat';
+    b.addEventListener('click', () => {
+      if (onChatPage()) {
+        if (st.listDesigns) route(null, { design: true });
+        else { newThread(); route(null); }
+      } else goChat(null, { design: st.listDesigns });
+      closeSideNav();
+    });
+    return b;
+  }
+  function ensureDockCol() {
+    if (dockCol || st.destroyed || !el.history) return;
+    el.listNew = newChatPlus('New', { list: true });
+    el.listNewName = el.listNew.getAttribute('aria-label');
+    el.listNew.classList.add('chat-list-new');
+    el.listHowto = chatDep('howtoButton', doc) || null;
+    dockCol = mountChatsColumn({ host: el.history, newButton: el.listNew, howtoButton: el.listHowto, ...chatsListDeps(),
+      currentId: pageChatId,
+      onOpen: openChat,
+      onOpenRun: (ref, chatId) => {
+        if (chatId && chatId !== pageChatId()) openChat(chatId);
+        else if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
+        chatDep('openRun', ref);
       },
+      onViewChange: (v) => sideCol?.syncView(v),
       onThreads: (threads, _view, { loaded = true, newest = false } = {}) => {
         if (!loaded || threads === st.recentFrom) return;
         st.recentFrom = threads;
@@ -2135,6 +2166,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         st.recentGen += 1;
         setRecent(threads);
       } });
+    setListDesigns(st.listDesigns);
     const foot = make('div', 'chat-history-foot');
     const inChat = make('button', 'btn btn-sm btn-quiet chat-history-in-chat', 'Open History in Chat');
     inChat.type = 'button';
@@ -2145,6 +2177,28 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     });
     foot.appendChild(inChat);
     el.history.appendChild(foot);
+    paintHistory();
+    st.historyStale = true;
+    if (st.open) loadHistory({ side: false });
+  }
+  function mountChats() {
+    el.page.dataset.chats = 'on';
+    if (sideChatsHost) {
+      el.sideNew = sideNewButton();
+      sideCol = mountChatsColumn({ host: sideChatsHost, idPrefix: 'side-chats', variant: 'side', search: true, newButton: el.sideNew, actionsHost: sideChatsActions,
+        ...chatsListDeps(),
+        currentId: () => (onChatPage() ? pageChatId() : null),
+        unreadId: () => (st.unread ? st.unreadThread : null),
+        onOpen: (id) => { if (onChatPage()) openChat(id); else goChat(id); closeSideNav(); },
+        onOpenRun: (ref, chatId) => {
+          if (onChatPage()) {
+            if (chatId && chatId !== pageChatId()) openChat(chatId);
+            chatDep('openRun', ref);
+          } else chatDep('openRun', ref, chatId ? { threadId: chatId } : {});
+          closeSideNav();
+        },
+        onViewChange: (v) => dockCol?.syncView(v) });
+    }
     el.historyBtn.after(el.headPlus = newChatPlus());
     el.headLive = make('span', 'chat-head-live');
     el.headLive.hidden = true;
@@ -2182,21 +2236,25 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     loadHistory();
   }
   function openChatKeys(opener) {
-    openKeysSheet({ doc, opener, page: 'chat', advanced: levelShows(currentLevel(doc), 'advanced'), fallback: () => chatsCol && chatsCol.focusTarget() });
+    openKeysSheet({ doc, opener, page: 'chat', advanced: levelShows(currentLevel(doc), 'advanced'), fallback: () => hostCol()?.focusTarget() });
   }
   function onChatKeys(e) {
-    if (!chatsCol || !st.open || st.destroyed || e.defaultPrevented || modalUp() || el.page.closest('[inert]')) return;
+    const col = hostCol();
+    if (!col || !st.open || st.destroyed || e.defaultPrevented || modalUp()) return;
     const t = e.target;
     if (st.host === 'dock' && !(t && el.page.contains(t))) return;
     const inField = !!(t && typeof t.closest === 'function' && t.closest(LIST_FIELD));
     const act = chatPageKeyAction({ key: e.key, code: e.code, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey, inField }, { mac: isMac(win) });
+    if (act !== 'toggle-list' && el.page.closest('[inert]')) return;
     if (act) {
       e.preventDefault();
       if (act === 'new-chat') el.headPlus.click();
-      else if (act === 'toggle-list') toggleHistory();
-      else if (act === 'focus-list') { if (!historyOpen()) setHistoryOpen(true, { persist: !overlayMode() }); chatsCol.focusList(); }
-      else {
-        const id = chatsCol.neighbour(st.threadId, act === 'next-chat' ? 1 : -1);
+      else if (act === 'toggle-list') { if (st.host === 'page') toggleSideRail(); else toggleHistory(); }
+      else if (act === 'focus-list') {
+        if (st.host === 'page') { revealSideList(); raf(() => { if (!st.destroyed) col.focusList(); }); }
+        else { if (!historyOpen()) setHistoryOpen(true, { persist: !overlayMode() }); col.focusList(); }
+      } else {
+        const id = col.neighbour(st.threadId, act === 'next-chat' ? 1 : -1);
         if (id) { showThread(id); route(id); }
       }
       return;
@@ -2210,22 +2268,23 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   function overlayMode() { return st.host === 'dock' || (win.innerWidth || 0) < HISTORY_OVERLAY_BELOW; }
-  function historyToggle() { return st.host === 'dock' ? el.sideThread : el.historyBtn; }
+  function historyToggle() { return st.host === 'dock' ? el.sideThread : null; }
   function historyOpen() { return !!el.page && el.page.dataset.history === 'open'; }
   function historyOverlayOpen() { return historyOpen() && overlayMode(); }
-  function initialHistoryOpen() {
-    if (overlayMode()) return false;
-    let stored = null;
-    try { stored = storage.getItem(HISTORY_KEY); } catch { stored = null; }
-    return stored !== 'closed';
-  }
   function setHistoryOpen(open, { persist = true } = {}) {
-    if (!el.page) return;
+    if (!el.page) return false;
+    if (st.host === 'page') {
+      el.page.dataset.history = 'closed';
+      st.historyAsPush = false;
+      paintHistory();
+      return false;
+    }
     el.page.dataset.history = open ? 'open' : 'closed';
     st.historyAsPush = !!open && !overlayMode();
     if (open && overlayMode()) st.widgets?.closeSheet?.();
     paintHistory();
     if (persist) { try { storage.setItem(HISTORY_KEY, open ? 'open' : 'closed'); } catch {} }
+    return true;
   }
   function toggleHistory() {
     const opening = !historyOpen();
@@ -2240,33 +2299,33 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (el.sideThread) el.sideThread.setAttribute('aria-expanded', String(open && st.host === 'dock'));
     if (el.scrim) el.scrim.hidden = !(open && overlayMode());
     const docked = st.host === 'dock';
+    if (el.historyBtn) el.historyBtn.hidden = !docked;
     if (el.listHowto) el.listHowto.hidden = docked;
     if (el.headHowto) el.headHowto.hidden = docked || open;
     st.widgets?.relayout();
   }
 
-  function loadHistory() {
-    if (!chatsCol) return;
-    if (!st.open) { st.historyStale = true; return; }
+  function loadHistory({ side = true } = {}) {
+    if (side && sideCol) void sideCol.refresh();
+    if (!dockCol) return;
+    if (!(st.open && st.host === 'dock')) { st.historyStale = true; return; }
     st.historyStale = false;
-    void chatsCol.refresh().then((ok) => { if (ok === false) st.historyStale = true; });
+    void dockCol.refresh().then((ok) => { if (ok === false) st.historyStale = true; });
   }
 
   function scheduleThreadsRefresh() {
     if (st.destroyed) return;
-    if (!st.open) { st.historyStale = true; return; }
     if (st.threadsRefresh) return;
     st.threadsRefresh = setTimeout(() => {
       st.threadsRefresh = null;
       if (st.destroyed) return;
-      if (st.open) loadHistory();
-      else st.historyStale = true;
+      loadHistory();
     }, THREADS_REFRESH_MS);
     if (st.threadsRefresh && typeof st.threadsRefresh.unref === 'function') st.threadsRefresh.unref();
   }
 
   function paintHistoryCurrent() {
-    if (chatsCol) chatsCol.paintCurrent();
+    for (const c of cols()) c.paintCurrent();
   }
 
   function pageContext() {
@@ -2278,6 +2337,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     try { const c = getPageChips(); return Array.isArray(c) ? c : []; } catch { return []; }
   }
   function onPageChange() {
+    for (const c of cols()) c.scopesChanged();
     paintPageChips();
     if (st.host === 'dock' && st.scopeFollowsPage && isNewChat()) followPageScope();
     paintSideEmpty();
@@ -2450,10 +2510,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   async function deleteThread(t) {
     closePopover({ focusTrigger: false });
-    const from = el.history && el.history.contains(doc.activeElement) ? doc.activeElement : null;
+    const listHost = [sideChatsHost, el.history].find((h) => h && h.contains(doc.activeElement)) || null;
+    const from = listHost ? doc.activeElement : null;
     const back = () => {
       if (!from) { focusComposer(); return; }
-      try { (from.isConnected ? from : el.history).focus({ preventScroll: true }); } catch {}
+      try { (from.isConnected ? from : listHost).focus({ preventScroll: true }); } catch {}
     };
     const ok = await confirm({
       title: 'Delete this chat?',
@@ -3180,7 +3241,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     showTerminal, runStore, summariseCommands, commandCardOf, renderer, refChips, fileLinks, renderFeatureMarkdown, containsNode,
     buildAttachmentPill, buildNotice, buildDivider, buildWorkflowCard, postCardJson, cardCtx, registeredCardBuilder, closedProposalLine,
     registeredRev, isProgressBlock,
-    get chatsCol() { return chatsCol; },
+    chatLists: () => cols(),
     applyPin: () => applyPin(), keepInPlace: (control, change) => keepInPlace(control, change), mcpOffOf: (off) => mcpOffOf(off), scheduleMcpRefresh: () => scheduleMcpRefresh(),
     scopedContext: (page) => scopedContext(page), applyThreadScope: (context) => applyThreadScope(context),
     applyServerScope: (scope, label) => applyServerScope(scope, label), activeEngine: () => activeEngine(),
@@ -3282,7 +3343,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     orbs.destroy();
     doc.removeEventListener('keydown', onDocKeydown, true);
     doc.removeEventListener('keydown', onChatKeys);
-    if (chatsCol) { chatsCol.destroy(); chatsCol = null; }
+    for (const c of cols()) c.destroy();
+    sideCol = null;
+    dockCol = null;
     doc.removeEventListener('pointerdown', onDocPointerdown, true);
     doc.removeEventListener('worca:level', onLevelChange);
     focusKeep.destroy();
@@ -3359,11 +3422,15 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     },
     focusDesign: (threadId, designId) => focusDesign(threadId, designId),
     refreshDesign: (threadId) => refreshDesign(threadId),
-    designChatLoading: (id) => typeof id === 'string' && !!id && st.threadId !== id && !!chatsCol && chatsCol.hasDesign(id),
-    refreshChatFlags() { chatsCol?.refreshFlags(); },
+    designChatLoading: (id) => typeof id === 'string' && !!id && st.threadId !== id && !!(sideCol?.hasDesign(id) || dockCol?.hasDesign(id)),
+    refreshChatFlags() { for (const c of cols()) c.refreshFlags(); },
     setHost,
     host: () => st.host,
-    runsChanged: () => { if (chatsCol) chatsCol.runsChanged(); },
+    runsChanged: () => { for (const c of cols()) c.runsChanged(); },
+    focusSideList() {
+      revealSideList();
+      if (sideCol && !sideCol.focusList()) { try { sideChatsHost.focus({ preventScroll: true }); } catch {} }
+    },
     appendToComposer,
     addFiles: (files) => addFiles(files),
     setQuote,

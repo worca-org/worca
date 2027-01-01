@@ -9,6 +9,7 @@ import { remoteModeOf } from './remote-access.mjs';
 import { agentIdentityFor } from './agent-pool.mjs';
 import { currentOwner } from './billing.mjs';
 import { killTree, trackChild } from './graph/script-runner.mjs';
+import { onExit } from './on-exit.mjs';
 
 const READ_MAX = 1024 * 1024;
 const FILES = { zsh: '.zshrc', bash: '.bashrc' };
@@ -25,19 +26,20 @@ const TEST = (command) => `shopt -s expand_aliases 2>/dev/null; source "$WORCA_S
 
 let inflight = null;
 const liveDirs = new Set();
+let stopCleanup = null;
 
 function removeLiveDirs() {
   for (const d of liveDirs) { try { rmSync(d, { recursive: true, force: true }); } catch {} }
 }
 
 function trackDir(dir) {
-  if (liveDirs.size === 0) process.on('exit', removeLiveDirs);
+  stopCleanup ??= onExit(removeLiveDirs);
   liveDirs.add(dir);
 }
 
 function untrackDir(dir) {
   liveDirs.delete(dir);
-  if (liveDirs.size === 0) process.off('exit', removeLiveDirs);
+  if (liveDirs.size === 0) { stopCleanup?.(); stopCleanup = null; }
 }
 
 export function shellFileFor(env = process.env, { platform = process.platform } = {}) {

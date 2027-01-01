@@ -24,7 +24,7 @@ take the format away ([Chat home](chat-home.md#the-feature-tabs)); a plain chat 
 
 ## A chat that is the home page
 
-Open **Chat** from the first sidebar row or the worca logo. It's also the last row of the top bar's search (⌘K /
+Open **Chat** from the **Chats** tab in the sidebar or the worca logo. It's also the last row of the top bar's search (⌘K /
 Ctrl K).
 
 Chat answers from Worca's own records: runs with their diffs, progress and clarify answers, workflows and agents,

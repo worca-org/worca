@@ -3,7 +3,7 @@ export const SIDE_MAX = 680;
 export const SIDE_DEFAULT = 440;
 export const SIDE_MS = 320;
 export const PAGE_MIN = 640;
-export const MENU_W = 224;
+export const MENU_W = 256;
 export const OPEN_KEY = 'worca-cc.askSide.open';
 export const WIDTH_KEY = 'worca-cc.askSide.width';
 const STEP = 20;
@@ -24,6 +24,11 @@ export function sideTier(innerWidth) {
 
 export function railForced({ innerWidth, sideW, termW = 0, shown }) {
   return !!shown && sideTier(innerWidth) === 'push' && (Number(innerWidth) || 0) - MENU_W - (Number(sideW) || 0) - (Number(termW) || 0) < PAGE_MIN;
+}
+
+export function menuRoom({ innerWidth, sideW, termW = 0, shown }) {
+  if (!shown || sideTier(innerWidth) !== 'push') return Infinity;
+  return (Number(innerWidth) || 0) - (Number(sideW) || 0) - (Number(termW) || 0) - PAGE_MIN;
 }
 
 export function createAskSide({ doc, win, storage, aside, button, getTermW = () => 0, onShow = () => {}, onHide = () => {}, onLayout = () => {} }) {
@@ -171,6 +176,7 @@ export function createAskSide({ doc, win, storage, aside, button, getTermW = () 
     wanted,
     width: () => st.width,
     forcesRail: () => railForced({ innerWidth: win.innerWidth || 0, sideW: st.width, termW: getTermW(), shown: st.shown }),
+    menuRoom: () => menuRoom({ innerWidth: win.innerWidth || 0, sideW: st.width, termW: getTermW(), shown: st.shown }),
     relayout: () => onLayout(),
     destroy() {
       st.dead = true;

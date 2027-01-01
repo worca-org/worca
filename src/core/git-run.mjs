@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { ENGLISH_GIT, gitAvailable, gitMissingResult, wholeAnswer } from './git-available.mjs';
 import { abortedGit, guardedGitEnv } from './git-guard.mjs';
+import { onExit } from './on-exit.mjs';
 
 // Why: runGit must not drop these by itself: a call that brings its own GIT_INDEX_FILE would then write the real index.
 export const GIT_ENV_DROP = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX']);
@@ -21,14 +22,8 @@ const TERM_GRACE_MS = 1_000;
 const guardBudget = (timeout) => (timeout > 0 && timeout < 10_000 ? timeout : 0);
 
 const liveGroups = new Set();
-let exitHooked = false;
-function trackGroup(pid) {
-  // Why: A group of its own gets no Ctrl+C and no hangup: it would go on running after the server is gone.
-  liveGroups.add(pid);
-  if (exitHooked) return;
-  exitHooked = true;
-  process.on('exit', () => { for (const p of liveGroups) { try { process.kill(-p, 'SIGKILL'); } catch {} } });
-}
+// Why: A group of its own gets no Ctrl+C and no hangup: it would go on running after the server is gone.
+onExit(() => { for (const pid of liveGroups) { try { process.kill(-pid, 'SIGKILL'); } catch {} } });
 
 export async function runGit(cwd, args, {
   timeout = 30_000, env, fullEnv, hooks = false, maxBytes = 0, group = false, kill = 'now', signal, startSignal = signal, guard = true,
@@ -48,7 +43,7 @@ export async function runGit(cwd, args, {
     try {
       child = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: ownGroup, signal, env: childEnv });
     } catch (err) { done({ ok: false, stdout: '', stderr: err.message, code: -1 }); return; }
-    if (ownGroup && child.pid) trackGroup(child.pid);
+    if (ownGroup && child.pid) liveGroups.add(child.pid);
     const out = [], err = [];
     let outBytes = 0, settled = false, timer = null, stopped = null;
     const text = (chunks) => Buffer.concat(chunks).toString('utf8');

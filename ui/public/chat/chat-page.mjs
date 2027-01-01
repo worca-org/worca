@@ -38,13 +38,19 @@ export function createChatPage({ deps }) {
     chatSummariesPref = on;
     askPanel?.refreshCommandCards();
   }
+  let workspacesAsked = false;
+  function askWorkspaces() {
+    if (workspacesAsked) return;
+    workspacesAsked = true;
+    void Promise.resolve(deps.withWorkspaces()).catch(() => {});
+  }
   const chatDeps = {
     openRun: (ref, opts) => openRun(ref, opts),
     openArtifact: (ref, artifact) => chatDeps.openRun(ref, { tab: 'artifacts' }),
     prompt: (o) => promptModal(o),
     scopeName: (s) => {
       if (s && s.projectKey) { const p = (state.projects || []).find((x) => x.key === s.projectKey); return p ? p.name || projectName(p.path) : ''; }
-      if (s && s.workspaceId) { const w = (state.workspaces || []).find((x) => x.id === s.workspaceId); return w ? w.name : ''; }
+      if (s && s.workspaceId) { const w = (state.workspaces || []).find((x) => x.id === s.workspaceId); if (!w) askWorkspaces(); return w ? w.name : ''; }
       return '';
     },
   };
@@ -154,10 +160,16 @@ export function createChatPage({ deps }) {
       onToolScope: (hint) => deps.toolPanel?.onContextChange(hint),
       onChatsClosed: (ids) => { for (const id of ids || [null]) deps.toolPanel?.closeScope({ type: 'chat', id }); },
       getPageScope,
+      sideChatsHost: $('#side-chats'), sideChatsActions: $('#side-chats-acts'),
+      goChat: (id, { design = false } = {}) => {
+        const want = design ? 'chat/new/design' : id ? `chat/${id}` : 'chat/new';
+        if (location.hash.slice(1) !== want) location.hash = want;
+      },
+      closeSideNav: deps.closeSideNav, toggleSideRail: deps.toggleSideRail, revealSideList: deps.revealSideList,
       sideActions: {
         hide: () => side.askSide?.hide(),
         openInChat: (id) => { location.hash = id ? `chat/${id}` : 'chat/new'; },
-        openHistoryInChat: () => { side.askHistoryOnChat = true; location.hash = askPanel.threadId() ? `chat/${askPanel.threadId()}` : 'chat/new'; },
+        openHistoryInChat: () => { side.askListOnChat = true; location.hash = askPanel.threadId() ? `chat/${askPanel.threadId()}` : 'chat/new'; },
         uncover: () => side.askSide?.uncover(),
       },
     });

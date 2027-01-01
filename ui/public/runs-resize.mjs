@@ -15,9 +15,8 @@ export const DEFAULT_W = 340;
 export const defaultListWidth = (shellW) => Math.max(MIN_W, Math.min(DEFAULT_W, MAX_W, Math.floor((Number(shellW) || 0) / 2)));
 
 export function mountRunsResize(shell, { storage, win, key = LIST_W_KEY, cssVar = '--runs-list-w', paneSel = '.runs-list-pane',
-  label = 'Resize the runs list' }) {
+  pane = shell.querySelector(paneSel) || shell, label = 'Resize the runs list' }) {
   const doc = shell.ownerDocument;
-  const pane = shell.querySelector(paneSel) || shell;
   const handle = doc.createElement('div');
   handle.className = 'runs-resize';
   handle.setAttribute('role', 'separator');

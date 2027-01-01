@@ -8,7 +8,8 @@ The status line of a stopped run reads "Stopped" when a person stopped it and "S
 ended it. The line stays on one line (an ellipsis cuts it); hover it to see the whole line and the whole reason. A group
 row shows its whole text and, when the reviewer stopped its run, the reason on hover.
 
-**Where to find it:** **Runs** in the sidebar. A run opens beside the list.
+**Where to find it:** the **Runs** tab beside **Chats** in the sidebar. A run opens beside the list. With the sidebar folded
+to icons, and on tablets and phones, the list is on the Runs page; the Runs icon or tab opens it.
 
 ## Find the runs you want
 
