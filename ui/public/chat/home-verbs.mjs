@@ -19,9 +19,9 @@ export function createHeroTitle({ doc, win, clock = win, name: initialName = '' 
     const parts = [];
     if (name) {
       const chars = graphemes(name);
-      const last = chars.pop();
+      const end = chars.splice(-3).join('');
       const holder = make('chat-home-name', chars.join(''));
-      holder.append(make('chat-home-name-end', `${last},`), doc.createTextNode(' '));
+      holder.append(make('chat-home-name-end', `${end},`), doc.createTextNode(' '));
       parts.push(holder);
     }
     parts.push(doc.createTextNode(name ? 'what should worca ' : 'What should worca '));
