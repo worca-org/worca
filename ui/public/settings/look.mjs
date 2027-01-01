@@ -135,6 +135,7 @@ export function createLookSettings({ host: el }) {
 
   function wire() {
     el.displayName?.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') { e.preventDefault(); void commitName(false); }
       else if (e.key === 'Escape') { nameTyped = false; el.displayName.value = confirmedName; clearFieldErrors(el.displayNameRow); }
     });

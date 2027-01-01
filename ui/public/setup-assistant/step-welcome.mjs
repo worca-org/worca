@@ -53,7 +53,7 @@ export function paintWelcome(ctx) {
     input.setAttribute('aria-labelledby', title.id); input.setAttribute('aria-describedby', line.id);
     input.addEventListener('input', () => { S.yourName.value = input.value; S.yourName.touched = true; });
     input.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' || e.isComposing || e.repeat) return;
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.repeat) return;
       e.preventDefault();
       ctx.flows.start();
     });
