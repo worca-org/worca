@@ -514,7 +514,8 @@ export async function runCopilotProcess({
         const fanOut = !readOnly && Array.isArray(allowedTools) && allowedTools.some((t) => t === 'Agent' || t === 'Task');
         if (fanOut) {
           writeFileSync(join(agentsDir, `${COPILOT_INVESTIGATOR_AGENT}.agent.md`), copilotInvestigatorAgent({ agents, subagentSystemPrompt: appendSubagentSystemPrompt }), { mode: 0o600 });
-          gateDir = join(scratch, 'task-gate');
+          gateDir = `${scratch}-gate`;
+          defer(() => rmSync(gateDir, { recursive: true, force: true }));
           for (const [rel, body] of Object.entries(copilotTaskGatePlugin(remote ? { node: 'node' } : {}))) {
             mkdirSync(dirname(join(gateDir, rel)), { recursive: true });
             writeFileSync(join(gateDir, rel), body, { mode: 0o600 });
@@ -544,7 +545,7 @@ export async function runCopilotProcess({
 
       return {
         file: exe, cwd, env: childEnv, stdin: String(prompt ?? ''), cap: turnCapOf(maxTurns), execEnv: remote,
-        asAgent: remote ? false : asAgent, stagedDir: remote ? scratch : (asAgent ? { dir: scratch, writable: true } : null),
+        asAgent: remote ? false : asAgent, stagedDir: remote ? [scratch, gateDir].filter(Boolean) : (asAgent ? [{ dir: scratch, writable: true }, ...(gateDir ? [{ dir: gateDir }] : [])] : null),
         ...(route ? { wrapEvents: (on) => remote.meteredEvents(route.id, on) } : {}),
         attempt: () => {
           // Why: Emitted later, a step paused before copilot's first line could not resume its session.

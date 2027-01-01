@@ -16,12 +16,10 @@ let stdin = ''; process.stdin.on('data', (d) => { stdin += d; }).on('end', () =>
   const agentName = at('--agent');
   const agentFile = addDirs.length && agentName ? read(path.join(addDirs[0], '.github', 'agents', agentName + '.agent.md')) : null;
   const investigator = addDirs.length ? read(path.join(addDirs[0], '.github', 'agents', 'worca-investigator.agent.md')) : null;
-  const gate = at('--plugin-dir');
-  const plugin = gate ? Object.fromEntries(['plugin.json', 'hooks/hooks.json', 'hooks/task-gate.mjs'].map((f) => [f, read(path.join(gate, f))])) : null;
   const mcp = at('--additional-mcp-config');
   const env = Object.fromEntries(cfg.envNames.map((n) => [n, process.env[n] ?? null]));
   const mode = (p) => { try { return fs.statSync(p).mode & 0o777; } catch { return null; } };
-  fs.writeFileSync(cfg.rec, JSON.stringify({ argv, stdin, cwd: process.cwd(), env, agentFile, investigator, plugin, mcp: mcp ? read(mcp.replace(/^@/, '')) : null,
+  fs.writeFileSync(cfg.rec, JSON.stringify({ argv, stdin, cwd: process.cwd(), env, agentFile, investigator, mcp: mcp ? read(mcp.replace(/^@/, '')) : null,
     scratchMode: addDirs.length ? mode(addDirs[0]) : null, agentsMode: addDirs.length ? mode(path.join(addDirs[0], '.github', 'agents')) : null }));
   const usageFile = at('--usage-output-file');
   if (usageFile && cfg.usage) fs.writeFileSync(usageFile, JSON.stringify(cfg.usage));
