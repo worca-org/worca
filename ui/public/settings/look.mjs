@@ -90,6 +90,16 @@ export function createLookSettings({ host: el }) {
     const input = el.displayName;
     if (input && !nameTyped && input.ownerDocument.activeElement !== input) input.value = confirmedName;
   }
+  function forgetDisplayName() {
+    nameSeq += 1;
+    pendingName = null;
+    nameTyped = false;
+    confirmedName = '';
+    if (el.displayName) {
+      el.displayName.value = '';
+      clearFieldErrors(el.displayNameRow);
+    }
+  }
   function paintNamePlaceholder(text) {
     if (el.displayName) el.displayName.placeholder = text || '';
   }
@@ -154,7 +164,7 @@ export function createLookSettings({ host: el }) {
   }
 
   return {
-    paintTheme, paintScreensaver, paintDisplayName, showNameRow, paintNamePlaceholder, wire,
+    paintTheme, paintScreensaver, paintDisplayName, forgetDisplayName, showNameRow, paintNamePlaceholder, wire,
     get screensaverPref() { return screensaverPref; },
   };
 }

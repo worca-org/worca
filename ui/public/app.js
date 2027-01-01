@@ -2189,7 +2189,7 @@ async function loadWhoami() {
     acctState.who = who;
     if (otherPerson) {
       setSavedName('');
-      paintDisplayName('');
+      lookSettings.forgetDisplayName();
     }
     setProfileName(who && who.profileName);
     setNameSource(who && who.source);

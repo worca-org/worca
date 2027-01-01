@@ -1428,8 +1428,8 @@ export function cleanDisplayName(value) {
   if (typeof value !== 'string') throw new Error('displayName must be text');
   const s = value.trim();
   if (!s) return '';
-  if (graphemeCount(s) > DISPLAY_NAME_MAX) throw new Error(`displayName must be 1 to ${DISPLAY_NAME_MAX} characters`);
   if (s.length > 1000) throw new Error('displayName is too long');
+  if (graphemeCount(s) > DISPLAY_NAME_MAX) throw new Error(`displayName must be 1 to ${DISPLAY_NAME_MAX} characters`);
   if (hasRefusedCharacter(s)) throw new Error('displayName can’t hold <, > or control characters');
   return s;
 }
