@@ -42,8 +42,9 @@ On the run page, *Away mode on this run* overrides the setting for one run: *As 
 
 Away mode is bounded on purpose:
 
-- While critical or major issues remain at a review loop that has spent its cycles, the run continues with a flag.
-  Away mode buys no extra fix round unless you configure one.
+- When a review loop has spent its cycles and a critical issue is left, Worca does not answer: the question waits for
+  you. A run started with `--yes` pauses instead, and resuming it with `--yes` accepts the issues as they are. With only
+  major issues left, the run continues with a flag. Away mode buys no extra fix round unless you configure one.
 - A failed step is retried up to 3 times. Then the run pauses.
 - A run pauses after 20 answers by default.
 - An optional spend cap pauses runs that reach it. It counts across all projects from the start of the away

@@ -48,6 +48,7 @@ export async function decideAsk(q, env) {
     }
     case 'gate': {
       const g = gateRule({ issues: q.issues || [], extraUsed: env.gateCyclesUsed ? env.gateCyclesUsed(q.wireId) : 0 }, config);
+      if (g.decision === 'wait') return null;
       return { payload: { decision: g.decision }, record: { choice: g.decision, strategy: 'rule', confidence: null, flagged: g.flagged, rationale: g.reason,
         reversible: g.decision === 'another', meta: { wireId: q.wireId, deliveryNo: q.deliveryNo } } };
     }

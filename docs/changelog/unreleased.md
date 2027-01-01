@@ -1862,3 +1862,18 @@ Chips: Runs · Pull requests
 Pull requests (add each number when it opens):
 
 - A run's PR follows its branch's upstream (#1962)
+
+## Away mode waits when a critical issue is left
+
+**A review loop that runs out of rounds with a critical issue open no longer goes on without you.**
+
+Away mode used to continue such a run and flag the answer, so the run could end as done with the issue still in it. Now the
+question waits for you, with the open issues listed. A run started with `--yes` has nobody to ask, so it pauses; resuming it
+with `--yes` accepts the issues as they are. With only major issues left, the run still continues with a flag. If you allow
+extra fix rounds under **Settings › Runs › Away mode**, Worca uses those first.
+
+Chips: Away mode · Reviews
+
+Pull requests (add each number when it opens):
+
+- Away mode waits when a critical issue is left
