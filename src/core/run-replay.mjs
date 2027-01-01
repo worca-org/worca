@@ -21,5 +21,6 @@ export function replayFrames(events, { pendingId = null, snapshots = false, logs
 }
 
 export function logBatchOf(runId, events) {
+  if (!events) return { type: 'log-batch', runId, unknown: true, lines: [] };
   return { type: 'log-batch', runId, lines: events.filter((ev) => ev.type === 'log') };
 }

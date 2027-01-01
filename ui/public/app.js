@@ -1352,6 +1352,7 @@ const logPane = createLogPane({
     localStorage, maxLogLines: MAX_LOG_LINES,
     rdOpenRun: (...a) => rdOpenRun(...a), paintRdGraph: (...a) => paintRdGraph(...a), rdAppendLogFrame: (...a) => rdAppendLogFrame(...a),
     rdRefillLog: (...a) => rdRefillLog(...a),
+    savedLogUrlOf: (r) => { const rec = rdArchiveRecord(r); return rec?.projectKey ? historyRunUrl(rec.id, rec, '/log') : ''; },
     bindMarkdown, bindMarkdownReady,
     get runDetailState() { return livePage.runDetailState; }, get liveLog() { return liveLog; }, get runPages() { return runPages; },
   },
@@ -2519,7 +2520,7 @@ function onHello(msg, { historyAsked = false } = {}) {
   applyServerMock(msg.serverMock);
   if (msg.flags) applyFlags(msg.flags);
   if (msg.git) applyGit(msg.git);
-  if (rebooted) for (const r of runs.values()) r.staleBoot = true;
+  for (const r of runs.values()) { r.logsAsked = false; if (rebooted) r.staleBoot = true; }
 
   const firstHello = !runStore.helloSeeded;
   if (!runStore.helloSeeded) {
@@ -2619,6 +2620,8 @@ function onHello(msg, { historyAsked = false } = {}) {
   refreshBudget();
   const cur = currentView();
   if (inRunsView(cur)) renderRunningView();
+  const shownRun = rdOpenRun();
+  if (shownRun) ensureRunLogs(shownRun);
   const first = firstHistoryAsk();
   if (inRunsView(cur) || first) { loadHistoryView(); void loadRunGroups(); } else if (!historyAsked && historyMayBeOutdated()) { loadHistoryView({ force: true }); void loadRunGroups(); }
 }

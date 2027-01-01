@@ -4,7 +4,8 @@ import { cycleSeparatorBefore, isThinkingRec, logLineClass, logLineTime, newCycl
 import { applyLogView, paintLogMsg, readLogView, syncLogViewSeg, writeLogView } from '../log-view.mjs';
 import { helperLabelOf } from '../../../src/shared/run-card.mjs';
 import { flagOn } from '../flags.mjs';
-import { mergeLogBatch } from '../log-batch.mjs';
+import { mergeLogBatch, mergeSavedLog } from '../log-batch.mjs';
+import { logTailUrl, parseLogRecs } from '../run-page/saved-log.mjs';
 import { isGraphRun } from './step-model.mjs';
 
 export function copyLogToClipboard(btn, recs) {
@@ -63,7 +64,7 @@ export function appendLog({ source, level, text }) {
 }
 
 export function createLogPane({ deps }) {
-  const { localStorage, maxLogLines, rdOpenRun, paintRdGraph, rdAppendLogFrame, rdRefillLog, bindMarkdown, bindMarkdownReady } = deps;
+  const { localStorage, maxLogLines, rdOpenRun, paintRdGraph, rdAppendLogFrame, rdRefillLog, savedLogUrlOf, bindMarkdown, bindMarkdownReady } = deps;
 
   let logViewPref = readLogView(localStorage);
   const logView = () => (flagOn('commandSummaries') ? logViewPref : 'raw');
@@ -257,15 +258,32 @@ export function createLogPane({ deps }) {
 
   function onLogBatch(r, msg) {
     if (!r.logsLazy || !Array.isArray(msg.lines)) return;
+    if (msg.unknown) { void loadSavedLines(r); return; }
     const batch = [];
     for (const line of msg.lines) {
       const rec = line && typeof line.seq === 'number' ? logRecOf(line) : null;
       if (rec) batch.push({ ...rec, seq: line.seq });
     }
+    takeLines(r, batch, mergeLogBatch);
+  }
+
+  async function loadSavedLines(r) {
+    const url = savedLogUrlOf(r);
+    if (!url) return;
+    let saved = [];
+    try {
+      const res = await fetch(logTailUrl(url, maxLogLines));
+      if (res.ok) saved = parseLogRecs(await res.text());
+      else if (res.status >= 500) return;
+    } catch { return; }
+    if (r.logsLazy) takeLines(r, saved, mergeSavedLog);
+  }
+
+  function takeLines(r, lines, merge) {
     r.logsLazy = false;
     r.logsAsked = false;
-    r.logLines = mergeLogBatch(r.logLines, batch, maxLogLines);
-    for (const rec of batch) noteLiveLine(r, rec);
+    r.logLines = merge(r.logLines, lines, maxLogLines);
+    for (const rec of lines) noteLiveLine(r, rec);
     if (rdOpenRun() === r) rdRefillLog(r);
   }
 

@@ -502,7 +502,7 @@ wss.on('connection', (ws, req) => {
     if (subId && runs.has(subId)) {
       replayEntry(ws, runs.get(subId), { logs: msg.logs !== false });
     }
-    if (msg && msg.type === 'logs' && runs.has(msg.runId)) send(ws, logBatchOf(msg.runId, runs.get(msg.runId).events));
+    if (msg && msg.type === 'logs' && typeof msg.runId === 'string') send(ws, logBatchOf(msg.runId, runs.get(msg.runId)?.events));
     const askThreadId = msg && msg.type === 'subscribe' && typeof msg.threadId === 'string' ? msg.threadId : null;
     if (askThreadId && askJobs.has(askThreadId) && askSocketSees(ws, askThreadId)) {
       replayAskJob(ws, askJobs.get(askThreadId));
