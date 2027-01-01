@@ -1,6 +1,5 @@
 import { appendAuditById } from '../../../src/core/runs/run-record.mjs';
 import { updateBranchRecords } from '../../../src/core/checkout.mjs';
-import { setPrRemotePrefs } from '../../../src/core/config.mjs';
 import { branchPushedTo, branchTips, pushBranch, tipsRelation } from '../../../src/core/git-info.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { liveFeature, workspaceMembers as prStateMembers } from '../../../src/core/workspace-prs.mjs';
@@ -60,7 +59,7 @@ app.post('/api/runs/:id/publish', async (req, res) => {
 
   const picked = await ctx.pickPrRemotes(body, repoDir);
   if (picked.error) return res.status(picked.status).json({ error: picked.error });
-  const { remotes, pushRemote, baseRemote, pushR, baseR } = picked;
+  const { pushRemote, pushR, baseR } = picked;
   const refusal = ctx.forkPrRefusal(pushR, baseR);
   if (refusal) return res.status(422).json({ error: refusal, kind: 'unsupported' });
 
@@ -82,9 +81,6 @@ app.post('/api/runs/:id/publish', async (req, res) => {
     appendAuditById(runId, tips.remote
       ? `Pushed changes to \`${pushRemote}/${feature}\`${where}${byActor(by)}.`
       : `Branch \`${feature}\` published to \`${pushRemote}\`${where}${byActor(by)}.`, { actor: by });
-  }
-  if (remotes.length) {
-    try { await setPrRemotePrefs(repoDir, { pushRemote, baseRemote }); } catch {}
   }
   ctx.emitChanged('pipelines-changed', 'updated');
   res.json({ ok: true, remote: pushRemote, branch: feature, sha: tips.local, upToDate, ...(memberKey ? { memberKey } : {}) });

@@ -33,7 +33,7 @@ import { guardedGitEnv } from './git-guard.mjs';
 import { gaveNoAnswer, mustAnswer, runGit, GIT_ENV_DROP } from './git-run.mjs';
 import { limitTracking, limitBlocked, noteLimited, isRateLimitText, probeGhReset, RateLimitedError, _testing as limitsTesting } from './host-rate-limit.mjs';
 import { forgetPrStatus, _testing as prStatusTesting } from './pr-status-cache.mjs';
-export { parseRemoteUrl, remoteRepoSlug, sameRepo } from './forge.mjs';
+export { parseRemoteUrl, remoteRepoSlug, sameRepo, sameHost } from './forge.mjs';
 export { prHeadRef, normalizeMergeable, prVerdictOf, latestChecks, rollupChecks, prMergeStatus, baseChecks, PR_WATCH_LOG_BYTES, tailBytes } from './pr/github.mjs';
 
 async function defaultRun(cmd, args, { cwd, timeout = 0, env = null } = {}) {

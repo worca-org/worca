@@ -119,6 +119,11 @@ export function sameRepo(a, b) {
     && a.repo.toLowerCase() === b.repo.toLowerCase();
 }
 
+export function sameHost(a, b) {
+  if (!a?.host || !b?.host) return true;
+  return String(a.host).toLowerCase() === String(b.host).toLowerCase();
+}
+
 export function forgeOf(parsed) {
   if (!parsed) return null;
   if (parsed.host === 'github.com') return 'github';

@@ -422,6 +422,24 @@ Pull requests (add each number when it opens):
 
 - New run starts what you asked for
 
+## A pull request between two hosts is refused before the push
+
+**Create PR no longer pushes your branch to Bitbucket when the pull request was meant for GitHub.**
+
+A push remote on one host and an **Into** remote on another, for example `bit` on bitbucket.org and `origin` on
+github.com, cannot make a pull request. Worca used to push the branch and only then fail. It now refuses the pair at
+once, names both remotes and both hosts, and pushes nothing. The remotes Create PR starts with always share one host,
+and the push remote never moves to another host: a project with `origin` on Bitbucket and `upstream` on GitHub starts
+with `origin` for both. Publish no longer changes them.
+
+Chips: Pull requests
+
+Read it: [Runs](../runs.md)
+
+Pull requests (add each number when it opens):
+
+- A pull request between two hosts is refused before the push
+
 ## Smaller fixes in the terminal, plugins and the server
 
 **The terminal names a pause as the app does, and removed feature switches in your settings no longer bring a
