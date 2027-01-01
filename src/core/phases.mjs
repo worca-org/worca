@@ -340,8 +340,8 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
     return (
       '## Workspace fan-out — explore across member projects\n\n' +
       (endpointRouted
-        ? 'Dispatch ONE read-only `general-purpose` investigator per member project (cap 8) to survey '
-        : 'Dispatch ONE read-only Explore sub-agent per member project (cap 8) to survey ') +
+        ? `Dispatch ONE read-only \`general-purpose\` investigator per member project (cap ${LIMITS.INVESTIGATOR_CONCURRENCY}) to survey `
+        : `Dispatch ONE read-only Explore sub-agent per member project (cap ${LIMITS.INVESTIGATOR_CONCURRENCY}) to survey `) +
       (relative
         ? 'its checkout at `./repos/<projectKey>` inside the shared cwd (modules, public ' +
           'API, deps) — read files there directly' + (noShell ? ' ' : ' and use `git -C repos/<projectKey> …` ') +
@@ -358,7 +358,7 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
     return (
       '## Workspace fan-out — one sub-agent per plan task\n\n' +
       'Read the plan\'s `## Tasks`; dispatch ONE implementer sub-agent per task ' +
-      '(cap 8, `subagent_type:"general-purpose"`), each editing ONLY the worktree(s) ' +
+      `(cap ${LIMITS.INVESTIGATOR_CONCURRENCY}, \`subagent_type:"general-purpose"\`), each editing ONLY the worktree(s) ` +
       (relative
         ? 'of the project(s) named in that task\'s `Projects:` tag — operate in ' +
           '`./repos/<projectKey>` (edit files there' + (noShell ? '' : ' and run git as ') +
@@ -374,7 +374,7 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
   if (strategy === 'review') {
     return (
       '## Workspace fan-out — one reviewer per member the goal reaches\n\n' +
-      'Dispatch ONE reviewer sub-agent per member the goal reaches (cap 8, touched members first): every ' +
+      `Dispatch ONE reviewer sub-agent per member the goal reaches (cap ${LIMITS.INVESTIGATOR_CONCURRENCY}, touched members first): every ` +
       'TOUCHED member project, plus every member that consumes what a changed member provides. Each touched ' +
       'member\'s sub-agent reviews its ' +
       (relative

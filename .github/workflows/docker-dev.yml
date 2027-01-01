@@ -87,7 +87,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish and print the two values
+      - name: Publish and print the value
         run: |
           for tag in "dev-${GITHUB_SHA:0:9}" dev; do
             docker tag worca:built "$IMAGE:$tag"
@@ -96,10 +96,9 @@ jobs:
           digest="$(docker buildx imagetools inspect "$IMAGE:dev-${GITHUB_SHA:0:9}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           {
-            echo "Set both together:"
+            echo "Set:"
             echo
             echo "| Setting | Value |"
             echo "| --- | --- |"
             echo "| \`PR_REVIEW_IMAGE\` | \`$IMAGE@$digest\` |"
-            echo "| \`PR_REVIEW_PLUGIN_REF\` | \`$GITHUB_SHA\` |"
           } >> "$GITHUB_STEP_SUMMARY"

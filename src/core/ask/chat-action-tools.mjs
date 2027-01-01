@@ -110,13 +110,15 @@ export function chatActionToolFamily({ deps, SCHEMA, str, parseJson, UUID_RE, As
         if (row.target !== 'workspace') {
           const branch = parseJson(row.branch, null);
           if (!branch || !branch.feature || branch.branchDeleted) return { ok: false, error: 'the run has no feature branch' };
+          const pr = typeof ca.prState === 'function' ? ca.prState(row.id) : null;
+          if (pr && pr.url) return { ok: false, error: `the run already has a pull request: ${pr.url}` };
+          const landed = typeof ca.inBase === 'function' ? await ca.inBase(row) : null;
+          if (landed) return { ok: false, error: `the run's work is already in ${landed.base}: there is nothing left for a pull request` };
           if (branch.sameAsSource === true && branch.mergeBack?.merged !== false) {
             return { ok: false, error: branch.mergeBack?.merged === true
               ? `the run's work is already on ${branch.source}: offer to push ${branch.source} instead of a pull request`
               : 'the run is still merging its work back into its source branch' };
           }
-          const pr = typeof ca.prState === 'function' ? ca.prState(row.id) : null;
-          if (pr && pr.url) return { ok: false, error: `the run already has a pull request: ${pr.url}` };
         }
       }
       return { ok: true, requested: { kind: 'pull-request', runId }, note: 'A card offers it; the user opens the pull request from its Create PR dialog. Never say one was opened.' };

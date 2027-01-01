@@ -50,7 +50,7 @@ export function readChecked(pipelineDir, cycle) {
     if (statSync(file).size > MAX_CHECKED_BYTES) return UNREAD;
     const issues = JSON.parse(readFileSync(file, 'utf8'));
     const scan = scanOf(pipelineDir, cycle);
-    return { version: 1, ...checkedFrom(issues), failedNew: failedNewOf(scan), unread: [issues?.unread, scan?.unread].find(isUnread) ?? null, ...(STATES.includes(issues?.state) ? { state: issues.state } : {}) };
+    return { version: 1, ...checkedFrom(issues), failedNew: failedNewOf(scan), unread: [issues?.unread, scan?.unread].find(isUnread) ?? null, ...(STATES.includes(issues?.state) ? { state: issues.state } : {}), ...(Number.isInteger(issues?.small) && issues.small > 0 ? { small: issues.small } : {}) };
   } catch { return UNREAD; }
 }
 

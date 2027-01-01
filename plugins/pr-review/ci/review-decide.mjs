@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createApi, readZipEntry, BudgetReadError } from './budget.mjs';
 import { LIMITS, parsePoints, earlierFrom, parseEarlier, isUnread, unreadFrom } from '../gate/earlier.mjs';
+import { WITHDRAWN_MARK } from './recheck-post.mjs';
 import { pointOf } from '../reply/thread.mjs';
 import { githubClient } from './threads.mjs';
 import { permissionOf } from './fix-decide.mjs';
@@ -278,14 +279,33 @@ export function decide({ start, pr, state, ahead, settings, repo }) {
   return { ...base, go: true, mode: 'full', inRow: 0, total, earlier: handOn(true), note: noteFor(0, total), why: `${start.action === 'edited' ? 'a new base branch' : 'new commits'}, a full review (${reason})` };
 }
 
+const ownBy = (login) => (c) => Boolean(login) && c?.user?.type === 'Bot' && c.user.login.toLowerCase() === login.toLowerCase();
+const bodyOf = (c) => c.body.replace(/<!--[\s\S]*?-->/g, '').replaceAll('\0', '').trim().slice(0, LIMITS.answer);
+const TEAM = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+
+export function saidOf(threads, id, { login, author }) {
+  const own = ownBy(login);
+  const heard = (c) => c.user?.type !== 'Bot' && (c.user?.login === author || TEAM.includes(c.author_association));
+  return threads.filter(({ comments: [root] }) => own(root) && pointOf(root.body) === id)
+    .flatMap(({ comments: [, ...rest] }) => rest.filter(heard).map(bodyOf).filter(Boolean)).slice(-LIMITS.answers);
+}
+
+export function settledOf(threads, open, { login, author }) {
+  const own = ownBy(login);
+  const ids = threads.filter(({ comments: [root, ...rest] }) => own(root) && pointOf(root.body) && !open.includes(pointOf(root.body)) && rest.some((c) => own(c) && c.body.includes(WITHDRAWN_MARK(pointOf(root.body)))))
+    .map(({ comments: [root] }) => ({ id: pointOf(root.body), point: bodyOf(root) }));
+  return [...new Map(ids.map((s) => [s.id, s])).values()].slice(-LIMITS.settled)
+    .map((s) => ({ ...s, said: saidOf(threads, s.id, { login, author }), answers: answersOf(threads, s.id, login) }));
+}
+
 export function answersOf(threads, id, login) {
-  const own = (c) => Boolean(login) && c?.user?.type === 'Bot' && c.user.login.toLowerCase() === login.toLowerCase();
+  const own = ownBy(login);
   const answers = [];
   for (const { comments: [root, ...rest] } of threads) {
     if (!own(root) || pointOf(root.body) !== id) continue;
     for (const c of rest) {
       if (!own(c)) continue;
-      const text = c.body.replace(/<!--[\s\S]*?-->/g, '').replaceAll('\0', '').trim().slice(0, LIMITS.answer);
+      const text = bodyOf(c);
       if (text) answers.push(text);
     }
   }
@@ -406,7 +426,9 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
     try {
       const threads = await githubClient({ fetch, apiUrl: env.GITHUB_API_URL || 'https://api.github.com', graphqlUrl: env.GITHUB_GRAPHQL_URL, token: env.GH_TOKEN })
         .reviewThreads({ repo, number: start.number });
-      for (const p of d.earlier.points) p.answers = answersOf(threads, p.id, state.login);
+      const who = { login: state.login, author: pr.user?.login };
+      for (const p of d.earlier.points) Object.assign(p, { answers: answersOf(threads, p.id, state.login), said: saidOf(threads, p.id, who) });
+      d.earlier.settled = settledOf(threads, d.earlier.points.map((p) => p.id), who);
     } catch (e) {
       say(`::warning::PR review: the answers in the review threads could not be read (${one(e?.message ?? e, 200)})`);
     }

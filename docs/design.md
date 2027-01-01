@@ -47,7 +47,7 @@ ones a chat's own request started included, as one flat list (Show is one choice
 the counts beside All, Needs you and Archived keep counting every chat), and under it the list's **New design** opens
 the Chat home with a new chat and the Design tab in front. A stored Designs view reads as All while the flag is off and comes back with it.
 Otherwise there is no difference once the design has
-started: the chat is in the Chat lists and their search with the Design mark before its title, `#chat/<id>` opens it, and it can do everything a chat does (runs, schedules, settings, MCP
+started: the chat is in the Chat lists and their search (the recent chats beside a page show the Design mark before its title), `#chat/<id>` opens it, and it can do everything a chat does (runs, schedules, settings, MCP
 servers, skills, commands, its own title and suggestions, any engine). What the design adds:
 
 - **Its cards are the chat's.** The design's questions, the sound card and each round's row with **Back to before

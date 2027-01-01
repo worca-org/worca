@@ -10,6 +10,7 @@ export const TL_ZOOMS = Object.freeze(['month', 'week', 'day']);
 export const TL_MODES = Object.freeze(['items', 'people']);
 export const TL_FILTERS = Object.freeze(['shipped', 'review', 'attention']);
 const HOUR = 3_600_000;
+const HOST_LABEL = { gitea: 'Gitea', forgejo: 'Forgejo', codeberg: 'Codeberg' };
 const DAY_PX = 24;
 const WEEKDAY_PX = 110;
 const HOUR_PX = 52;
@@ -132,7 +133,14 @@ export function prNotice(doc, { status = null, loading = false, prKnown = false 
     if (status.bitbucketError) parts.push(`Bitbucket did not answer for some pull requests: ${status.bitbucketError}`);
     const cutBb = Array.isArray(status.bitbucketTruncated) ? status.bitbucketTruncated : [];
     if (cutBb.length) parts.push(`${cutBb.join(', ')} ${cutBb.length === 1 ? 'has' : 'have'} more pull requests than one listing covers; older runs there may show without merge data.`);
-    if ((status.unsupportedRepos || []).length) parts.push(`Merge tracking covers GitHub, Azure DevOps and Bitbucket repositories; ${status.unsupportedRepos.join(', ')} show${status.unsupportedRepos.length === 1 ? 's' : ''} without merge data.`);
+    for (const [host, h] of Object.entries(status.hosts || {})) {
+      const name = HOST_LABEL[h.forge] || host;
+      const v = h.forge === 'codeberg' ? 'WORCA_CODEBERG_TOKEN' : `WORCA_GITEA_TOKEN_${host.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+      if (h.state === 'missing') parts.push(`Merge dates for ${name} repositories on ${host} need a token: set \`${v}\` where worca runs.`);
+      if (h.state === 'unauthenticated') parts.push(`${host} refused the token in \`${v}\`: check that it has not expired and can read pull requests.`);
+      if (h.error) parts.push(`${host} did not answer for some pull requests: ${h.error}`);
+    }
+    if ((status.unsupportedRepos || []).length) parts.push(`Merge tracking covers GitHub, Azure DevOps, Bitbucket, Gitea, Forgejo and Codeberg repositories; ${status.unsupportedRepos.join(', ')} show${status.unsupportedRepos.length === 1 ? 's' : ''} without merge data.`);
   }
   if (!parts.length) return null;
   const n = h(doc, 'div', 'hint tl-note');

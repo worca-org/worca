@@ -1,10 +1,10 @@
 # Chat basics
 
 The small things in the composer and the chats list that save you a step: sending while a reply runs, reusing a
-message, the context ring, the icon on each chat, the copy buttons, finding the run behind a pull request, and moving
+message, the context ring, what each chat is doing, the copy buttons, finding the run behind a pull request, and moving
 through a long chat.
 
-**Where to find it:** the **Chat** page (first sidebar row), and the Ask worca dock beside any page.
+**Where to find it:** the **Chats** tab in the sidebar, and the Ask worca dock beside any page.
 
 ## Queue messages while a reply runs
 
@@ -37,21 +37,12 @@ rows, and how much is left "until auto-compact". Once the context is large, the 
 re-sends about that many tokens. On the Chat page, for a chat that has
 started, the click opens the Overview in the tool panel with the same Context section.
 
-## The icon on each chat
+## What each chat is doing
 
-In the chats list, the column before a chat's title shows what the chat did:
-
-| Icon | Tooltip |
-| --- | --- |
-| Bubble | Chat |
-| Run | Started a run |
-| Track | Follows a run |
-| Workflow | Proposed a workflow |
-| Amber **?** | Run needs you |
-
-A dot pulses while the chat is replying, running a command or following a run. Chat shows one icon, the first that
-applies in this order: needs you, started a run, follows a run, proposed a workflow. See the
-[Chats column](chat-home.md#chats-column).
+In the chats list, a second line under a chat's title says what the chat does now: "Run needs you", "Replying",
+"Running a command" or "Following a run". A chat that does nothing right now shows its title alone. The chat with a new
+reply carries a small dot at the right end of its row. See the
+[chats in the sidebar](chat-home.md#chats-in-the-sidebar).
 
 ## Copy buttons
 
@@ -87,5 +78,5 @@ and the Workflows chat never have them.
 ## Related
 
 - [Chat](chat.md): which engine answers, scopes and cards you confirm.
-- [Chat home](chat-home.md): the chats column and the page around the composer.
+- [Chat home](chat-home.md): the chats in the sidebar and the page around the composer.
 - [Runs](runs.md): the runs Chat finds and follows.

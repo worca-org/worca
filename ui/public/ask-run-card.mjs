@@ -42,6 +42,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null, live
   const x = extras && typeof extras === 'object' ? extras : null;
   const pr = x && x.pr && typeof x.pr.url === 'string' && x.pr.url ? x.pr : null;
   const prUnknown = !pr && !!x && x.prUnknown === true;
+  const inBase = !pr && x && x.inBase && x.inBase.base ? { base: x.inBase.base } : null;
   return {
     source: 'rest',
     runId: null,
@@ -81,7 +82,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null, live
     ...(workModeOf(state) !== 'git' ? { workMode: workModeOf(state), changes: x && x.changes && typeof x.changes === 'object' ? x.changes : null } : {}),
     run: { stepper: state.stepper || null, status, steps: state.steps || [], active: state.active || [],
       endReached: !!state.endReached, tokens: state.tokens || {}, progressFacts: state.progressFacts || null,
-      pendingQuestion: null, pauseReason: state.pauseReason || '', pr, ...(prUnknown ? { prUnknown } : {}),
+      pendingQuestion: null, pauseReason: state.pauseReason || '', pr, ...(prUnknown ? { prUnknown } : {}), ...(inBase ? { inBase } : {}),
       ...(typeof state.resumable === 'boolean' ? { resumable: state.resumable } : {}),
       branch: state.branch && typeof state.branch === 'object' ? state.branch : null, round: state.round || null,
       target: state.target || null, branches: state.branches && typeof state.branches === 'object' ? state.branches : null,

@@ -154,7 +154,7 @@ export function createStream(ctx) {
       else if (frame.type === 'ask-history-cleared') dismissSubject((s) => s.startsWith(chatSubject('')), { doc });
       if (frame.type === 'ask-thread-deleted') return;
     }
-    if (ctx.chatsCol) ctx.chatsCol.onFrame(frame);
+    for (const c of ctx.chatLists()) c.onFrame(frame);
     if (frame.type === 'ask-history-cleared') {
       const gone = Array.isArray(frame.threadIds) ? frame.threadIds : [...st.askedIn];
       for (const id of gone) st.askedIn.delete(id);

@@ -19,6 +19,11 @@ services:
     # Why: a stop pauses active runs first (20 s by default); Docker's own 10 s would SIGKILL it halfway.
     stop_grace_period: 30s
     user: "${WORCA_UID:-1000}:${WORCA_GID:-1000}"
+    # Why: per-host token names (WORCA_GITEA_TOKEN_<HOST>) cannot be listed under environment. Every line of this file
+    # enters the container, so keep it to those tokens (docs/docker.md, "Gitea and Forgejo").
+    env_file:
+      - path: ./forges.env
+        required: false
     ports:
       # Why: loopback only: this UI has no sign-in and runs agents.
       - "127.0.0.1:${WORCA_PORT:-4317}:4317"
@@ -49,6 +54,10 @@ services:
       WORCA_BB_SERVER_TOKEN: ${WORCA_BB_SERVER_TOKEN:-}
       WORCA_BB_SERVER_READ_TOKEN: ${WORCA_BB_SERVER_READ_TOKEN:-}
       WORCA_BB_SERVER_WRITE_TOKEN: ${WORCA_BB_SERVER_WRITE_TOKEN:-}
+      WORCA_GITEA_HOSTS: ${WORCA_GITEA_HOSTS:-}
+      WORCA_CODEBERG_TOKEN: ${WORCA_CODEBERG_TOKEN:-}
+      WORCA_CODEBERG_READ_TOKEN: ${WORCA_CODEBERG_READ_TOKEN:-}
+      WORCA_CODEBERG_WRITE_TOKEN: ${WORCA_CODEBERG_WRITE_TOKEN:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}

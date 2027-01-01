@@ -13,6 +13,13 @@ import { NO_ANSWER_MS } from '../git-available.mjs';
 import { listPullRequestsForBranches, mergedAt as bitbucketMergedAt } from '../pr/bitbucket.mjs';
 import { readBitbucketCredentials } from '../bitbucket-credentials.mjs';
 import { bitbucketPrUrl, parseBitbucketPrUrl } from '../../shared/bitbucket-remote.mjs';
+import { FAMILY_PR } from '../pr/family.mjs';
+import { familyCredentialsOf } from '../gitea-family-credentials.mjs';
+import { giteaHosts } from '../gitea-credentials.mjs';
+import { forgejoHosts } from '../forgejo-credentials.mjs';
+import { giteaPrUrl, parseGiteaPrUrl } from '../../shared/gitea-remote.mjs';
+import { parseCodebergPrUrl } from '../../shared/codeberg-remote.mjs';
+import { familyForgeOfHost, isFamilyForge } from '../forge.mjs';
 import { parseGithubPrUrl } from '../../shared/github-remote.mjs';
 import { stripAllForgesExcept } from '../host-credentials.mjs';
 
@@ -51,7 +58,10 @@ const lower = (s) => String(s || '').toLowerCase();
 export const isGithubSlug = (slug) => typeof slug === 'string' && /^[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(slug);
 export const isAzureSlug = (slug) => typeof slug === 'string' && /^dev\.azure\.com\/[^/]+\/[^/]+\/[^/]+$/i.test(slug);
 export const isBitbucketSlug = (slug) => typeof slug === 'string' && /^bitbucket\.org\/[^/]+\/[^/]+$/i.test(slug);
-export const forgeOfSlug = (slug) => (isGithubSlug(slug) ? 'github' : isAzureSlug(slug) ? 'azure' : isBitbucketSlug(slug) ? 'bitbucket' : null);
+const HOST_SLUG_RE = /^([a-z0-9.-]+)\/([^/]+)\/([^/]+)$/i;
+export const familyForgeOfSlug = (slug) => { const m = HOST_SLUG_RE.exec(String(slug || '')); return m ? familyForgeOfHost(m[1]) : null; };
+export const familyCoordsForSlug = (slug) => { const m = HOST_SLUG_RE.exec(String(slug || '')); return m ? { host: m[1].toLowerCase(), owner: m[2], repo: m[3] } : null; };
+export const forgeOfSlug = (slug) => (isGithubSlug(slug) ? 'github' : isAzureSlug(slug) ? 'azure' : isBitbucketSlug(slug) ? 'bitbucket' : familyForgeOfSlug(slug));
 export const bitbucketCoordsForSlug = (slug) => {
   const m = /^bitbucket\.org\/([^/]+)\/([^/]+)$/i.exec(String(slug || ''));
   return m ? { host: 'bitbucket.org', owner: m[1].toLowerCase(), repo: m[2].toLowerCase() } : null;
@@ -64,6 +74,8 @@ export function parsePrUrl(url) {
   if (az) return { repo: azureMetricsSlug(az), number: az.number };
   const bb = parseBitbucketPrUrl(url);
   if (bb) return { repo: metricsSlugFromUrl(`https://bitbucket.org/${bb.owner}/${bb.repo}.git`), number: bb.number };
+  const fam = parseCodebergPrUrl(url) || parseGiteaPrUrl(url, forgejoHosts()) || parseGiteaPrUrl(url, giteaHosts());
+  if (fam) return { repo: metricsSlugFromUrl(`https://${fam.host}/${fam.owner}/${fam.repo}.git`), number: fam.number };
   return null;
 }
 
@@ -285,8 +297,52 @@ function localPrs(ids) {
   return out;
 }
 
+const familyState = (p) => (p?.merged === true ? 'MERGED' : p?.state === 'open' ? 'OPEN' : p?.state === 'closed' ? 'CLOSED' : null);
+
+function fromFamilyPr(slug, coords, forge, p, merged) {
+  const state = familyState(p);
+  if (!state || !Number.isInteger(p.number)) return null;
+  return { repo: slug, number: p.number, url: giteaPrUrl(coords, p.number), title: p.title || null,
+    head: p.head?.ref || null, base: p.base?.ref || null, state,
+    createdAt: isoOrNull(p.created_at), mergedAt: state === 'MERGED' ? merged : null,
+    closedAt: state === 'OPEN' ? null : isoOrNull(p.closed_at) || merged || isoOrNull(p.updated_at), via: forge };
+}
+
+export async function lookupBranchesViaFamily(lookups, { coordsFor = familyCoordsForSlug } = {}) {
+  const byRepo = new Map();
+  for (const l of lookups) {
+    const g = byRepo.get(l.repo) || { slug: l.repo, branches: new Set() };
+    g.branches.add(l.branch);
+    byRepo.set(l.repo, g);
+  }
+  const results = new Map();
+  const hosts = {};
+  await mapWithCap([...byRepo.values()], AZURE_CONCURRENCY, async (g) => {
+    const coords = coordsFor(g.slug);
+    const cred = coords && familyCredentialsOf(coords.host);
+    if (!cred) return;
+    const h = (hosts[coords.host] ||= { forge: cred.forge, state: 'ok', error: null });
+    if (cred.mode === 'none') { h.state = 'missing'; return; }
+    try {
+      const api = FAMILY_PR[cred.forge];
+      const listing = await api.listPullRequestsForBranches(coords, [...g.branches]);
+      const merged = new Map();
+      for (const p of listing.prs) if (p?.merged === true && Number.isInteger(p.number)) merged.set(p.number, await api.mergedAt(coords, p));
+      for (const b of g.branches) {
+        const found = listing.prs.filter((p) => p?.head?.ref === b)
+          .map((p) => fromFamilyPr(g.slug, coords, cred.forge, p, merged.get(p.number) ?? null)).filter(Boolean);
+        if (found.length || listing.complete) results.set(`${lower(g.slug)}#${b}`, found);
+      }
+    } catch (e) {
+      if (e.kind === 'auth') h.state = 'unauthenticated';
+      else h.error ||= String(e.message || e);
+    }
+  });
+  return { results, hosts };
+}
+
 const RANK = { OPEN: 0, CLOSED: 1, MERGED: 2 };
-const VIA_RANK = { local: 1, gh: 2, azure: 2, bitbucket: 2, action: 3 };
+const VIA_RANK = { local: 1, gh: 2, azure: 2, bitbucket: 2, gitea: 2, forgejo: 2, codeberg: 2, action: 3 };
 function better(a, b) {
   if (!a) return b;
   if (RANK[b.state] !== RANK[a.state]) return RANK[b.state] > RANK[a.state] ? b : a;
@@ -304,10 +360,10 @@ function sanitizeLookup(x) {
 
 const sinkDir = (sink) => (typeof sink === 'string' ? worktreePath(sink) : readableBranchDir(sink.slug, sink.projectDir ?? null));
 
-export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAzure = true, useBitbucket = true, coordsFor = azureCoordsForSlug } = {}) {
+export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAzure = true, useBitbucket = true, useFamily = true, coordsFor = azureCoordsForSlug } = {}) {
   const now = _now();
   const lookups = runs.map(sanitizeLookup).filter(Boolean).slice(0, MAX_LOOKUPS);
-  const status = { gh: 'unused', ghDetail: null, ghError: null, azure: 'unused', azureError: null, azureTruncated: [], bitbucket: 'unused', bitbucketError: null, bitbucketTruncated: [], actionRepos: [], unsupportedRepos: [], checked: 0 };
+  const status = { gh: 'unused', ghDetail: null, ghError: null, azure: 'unused', azureError: null, azureTruncated: [], bitbucket: 'unused', bitbucketError: null, bitbucketTruncated: [], hosts: {}, actionRepos: [], unsupportedRepos: [], checked: 0 };
 
   const byBranch = new Map();
   const byNumber = new Map();
@@ -384,6 +440,15 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
       for (const [key, prs] of results) cache.entries[key] = { prs, checkedAt: now };
       if (results.size) await saveCache(cache);
     }
+  }
+
+  const famNeed = [...need.values()].filter((n) => isFamilyForge(n.forge));
+  if (useFamily && famNeed.length) {
+    const { results, hosts } = await lookupBranchesViaFamily(famNeed);
+    status.hosts = hosts;
+    status.checked += results.size;
+    for (const [key, prs] of results) cache.entries[key] = { prs, checkedAt: now };
+    if (results.size) await saveCache(cache);
   }
 
   const prs = {};

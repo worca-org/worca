@@ -1,0 +1,1 @@
+{"mcpServers":{"browser":{"command":"node","args":["/plugin/ci/tryout/shim.mjs","/socket/browser.sock"]}}}

@@ -5,7 +5,7 @@ import { resolve, join } from 'node:path';
 import process from 'node:process';
 
 import { DEFAULT_ALLOW } from '../core/egress-proxy.mjs';
-import { dotenvValue, isLoopbackProxy, boxProxyEnv, gitConfigValue, composeValue } from './container.mjs';
+import { dotenvValue, isLoopbackProxy, boxProxyEnv, gitConfigValue, composeValue, PER_HOST_TOKEN_KEY } from './container.mjs';
 import { splitInline } from './args.mjs';
 import { readHidden } from './proxy.mjs';
 
@@ -28,9 +28,11 @@ export const GIT_HOSTS = Object.freeze({
   'github.com': { tokenVar: 'GH_TOKEN', allow: ['github.com', '.github.com', '.githubusercontent.com'] },
   'dev.azure.com': { tokenVar: 'WORCA_ADO_TOKEN', allow: ['dev.azure.com', '.visualstudio.com', 'vssps.dev.azure.com'] },
   'bitbucket.org': { tokenVar: 'WORCA_BB_TOKEN', allow: ['bitbucket.org', 'api.bitbucket.org'] },
+  'codeberg.org': { tokenVar: 'WORCA_CODEBERG_TOKEN', allow: ['codeberg.org'] },
 });
-const GIT_ALIASES = { github: 'github.com', azure: 'dev.azure.com', ado: 'dev.azure.com', bitbucket: 'bitbucket.org' };
-const GIT_TOKEN_VARS = ['GH_TOKEN', 'WORCA_ADO_TOKEN', 'WORCA_ADO_READ_TOKEN', 'WORCA_ADO_WRITE_TOKEN', 'WORCA_BB_TOKEN', 'WORCA_BB_READ_TOKEN', 'WORCA_BB_WRITE_TOKEN'];
+const GIT_ALIASES = { github: 'github.com', azure: 'dev.azure.com', ado: 'dev.azure.com', bitbucket: 'bitbucket.org', codeberg: 'codeberg.org' };
+const GIT_TOKEN_VARS = ['GH_TOKEN', 'WORCA_ADO_TOKEN', 'WORCA_ADO_READ_TOKEN', 'WORCA_ADO_WRITE_TOKEN', 'WORCA_BB_TOKEN', 'WORCA_BB_READ_TOKEN', 'WORCA_BB_WRITE_TOKEN',
+  'WORCA_CODEBERG_TOKEN', 'WORCA_CODEBERG_READ_TOKEN', 'WORCA_CODEBERG_WRITE_TOKEN'];
 const PLACEHOLDERS = { GIT_AUTHOR_NAME: 'Your Name', GIT_AUTHOR_EMAIL: 'you@example.com' };
 const MODEL_KEY_VARS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'CURSOR_API_KEY', 'OPENROUTER_API_KEY'];
 
@@ -45,7 +47,7 @@ The hardened box (docs/hardened-box.md): one developer, on their own machine, Do
 
 Setup flags (each also settable without a prompt; secrets never on the command line):
   --model-key-file <f>   The broker's model credential (API key or subscription token); or WORCA_BROKER_KEY_ANTHROPIC in the environment
-  --git-host <h>         github.com (default), dev.azure.com or bitbucket.org
+  --git-host <h>         github.com (default), dev.azure.com, bitbucket.org or codeberg.org
   --git-token-file <f>   The git token Worca holds (agents never get it); or WORCA_GIT_TOKEN (or GH_TOKEN, …) in the environment
   --git-name <n>, --git-email <e>   Commit identity (default: your git config)
   --allow <hosts>        Extra hosts for the allow-list, comma-separated (your package registry, …)
@@ -204,7 +206,10 @@ export function terminalAsk({ input = process.stdin, output = process.stderr } =
   };
 }
 
-export async function planSetup({ body, flags = {}, env = {}, ask = null, gitConfig = () => '', detectProxy = () => '',
+const hasPerHostToken = (text) => [...String(text || '').matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)]
+  .some((m) => PER_HOST_TOKEN_KEY.test(m[1]) && !!envValue(text, m[1]));
+
+export async function planSetup({ body, forgesBody = '', flags = {}, env = {}, ask = null, gitConfig = () => '', detectProxy = () => '',
   random = () => randomBytes(32).toString('base64url'), exists = existsSync }) {
   const has = (k) => !!envValue(body, k);
   const entries = [];
@@ -226,11 +231,12 @@ export async function planSetup({ body, flags = {}, env = {}, ask = null, gitCon
 
   let host = String(flags.gitHost || '').trim().toLowerCase();
   host = GIT_ALIASES[host] || host;
-  if (host && !GIT_HOSTS[host]) return { entries, notes, error: `--git-host must be github.com, dev.azure.com or bitbucket.org (another host: set its token in .env and add it with --allow)` };
-  const tokenSet = GIT_TOKEN_VARS.some(has);
+  if (host && !GIT_HOSTS[host]) return { entries, notes, error: `--git-host must be github.com, dev.azure.com, bitbucket.org or codeberg.org (another host: set its token in .env and add it with --allow)` };
+  const tokenSet = GIT_TOKEN_VARS.some(has) || hasPerHostToken(body) || hasPerHostToken(forgesBody)
+    || Object.keys(env).some((k) => PER_HOST_TOKEN_KEY.test(k) && String(env[k]).trim());
   if (!tokenSet) {
-    if (!host) { host = (await askLine('Git host (github.com, dev.azure.com or bitbucket.org)', 'github.com')).toLowerCase(); host = GIT_ALIASES[host] || host; }
-    if (!GIT_HOSTS[host]) return { entries, notes, error: `git host ${host}: the setup knows github.com, dev.azure.com and bitbucket.org` };
+    if (!host) { host = (await askLine('Git host (github.com, dev.azure.com, bitbucket.org or codeberg.org)', 'github.com')).toLowerCase(); host = GIT_ALIASES[host] || host; }
+    if (!GIT_HOSTS[host]) return { entries, notes, error: `git host ${host}: the setup knows github.com, dev.azure.com, bitbucket.org and codeberg.org` };
     const tokenVar = GIT_HOSTS[host].tokenVar;
     let token = '';
     if (flags.gitTokenFile) { try { token = readTrimmed(flags.gitTokenFile); } catch { return { entries, notes, error: `--git-token-file: cannot read ${flags.gitTokenFile}` }; } }
@@ -442,12 +448,14 @@ export async function hardenedBefore({ a, dir, exec, bin, out, c, fail, env, set
   }
   const envFile = join(dir, '.env');
   const body = existsSync(envFile) ? readFileSync(envFile, 'utf8') : '';
+  const forgesFile = join(dir, 'forges.env');
+  const forgesBody = existsSync(forgesFile) ? readFileSync(forgesFile, 'utf8') : '';
   const interactive = !flags.yes && !!stdin?.isTTY;
   const ask = askOverride !== undefined ? askOverride : (interactive ? terminalAsk({ input: stdin }) : null);
   const gitConfig = (k) => gitConfigValue(exec, k);
   let plan;
   try {
-    plan = await planSetup({ body, flags, env, ask, gitConfig, detectProxy: () => detectProxy({ env, settings, login }) });
+    plan = await planSetup({ body, forgesBody, flags, env, ask, gitConfig, detectProxy: () => detectProxy({ env, settings, login }) });
   } catch (e) {
     fail(e && e.code === 'ABORT_ERR' ? 'cancelled; nothing was written' : `the setup stopped: ${e && e.message ? e.message : e}`);
     return e && e.code === 'ABORT_ERR' ? 130 : 1;

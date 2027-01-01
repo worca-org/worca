@@ -5,8 +5,8 @@
 # starts PR review once, as a label set by hand does. A label set with the workflow's own token would start nothing.
 # "Note the approval" checks that the person is a core maintainer who may approve, notes the approval in the bot's own answer
 # and works the state label out again. It submits no GitHub review and merges nothing.
-# No pull request code is checked out; the scripts come from the pinned plugin ref. The comment is read from the event file.
-# The workflow does nothing until PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF are set.
+# No pull request code is checked out; the scripts come from the plugin on dev. The comment is read from the event file.
+# The workflow does nothing until PR_REVIEW_IMAGE is set.
 name: 'PR review: commands'
 run-name: 'Comment on PR #${{ github.event.issue.number }}'
 
@@ -25,7 +25,7 @@ jobs:
     name: Can the command run?
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && github.event.issue.pull_request && github.event.comment.user.type != 'Bot' && (contains(github.event.comment.body, 'worca review') || contains(github.event.comment.body, 'worca approve')) }}
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && github.event.issue.pull_request && github.event.comment.user.type != 'Bot' && (contains(github.event.comment.body, 'worca review') || contains(github.event.comment.body, 'worca approve')) }}
     permissions:
       actions: read
       contents: read
@@ -34,20 +34,12 @@ jobs:
       command: ${{ steps.decide.outputs.command }}
       go: ${{ steps.decide.outputs.go }}
       reason: ${{ steps.decide.outputs.reason }}
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
     steps:
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -65,10 +57,10 @@ jobs:
           PR_REVIEW_APP_ID: ${{ vars.PR_REVIEW_APP_ID }}
           PR_REVIEW_MONTHLY_BUDGET_USD: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD }}
           PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD }}
-          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
         run: |
           if [ ! -f plugins/pr-review/ci/review-command.mjs ]; then
-            echo "The plugin at PR_REVIEW_PLUGIN_REF is older than the commands: nothing to do"; exit 0
+            echo "The plugin is older than the commands: nothing to do"; exit 0
           fi
           node plugins/pr-review/ci/review-command.mjs decide
 
@@ -89,8 +81,6 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
     steps:
       # Why: a reaction needs the permission for issues, which the reviewer app does not have.
       - name: Show that the comment was seen
@@ -130,17 +120,11 @@ jobs:
           private-key: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY }}
           permission-pull-requests: write
 
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -156,7 +140,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || '' }}
           PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
-          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
           GO: ${{ needs.decide.outputs.go }}
           REASON: ${{ needs.decide.outputs.reason }}
         run: node plugins/pr-review/ci/review-command.mjs start
@@ -176,8 +160,6 @@ jobs:
       contents: read
       pull-requests: write
       statuses: read
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
     steps:
       - name: Check the reviewer app settings
         id: app
@@ -206,17 +188,11 @@ jobs:
           private-key: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY }}
           permission-pull-requests: write
 
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -234,6 +210,6 @@ jobs:
           POST_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
           PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
           PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
-          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
           PR_REVIEW_START: ${{ vars.PR_REVIEW_START }}
         run: node plugins/pr-review/ci/approve-command.mjs

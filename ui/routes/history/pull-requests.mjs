@@ -8,6 +8,8 @@ import { failedBecauseSignedOut } from '../../../src/core/claude-auth.mjs';
 import { readPrRemotePrefs, setPrRemotePrefs } from '../../../src/core/config.mjs';
 import { recordRunRelease, releaseVersionHint } from '../../../src/core/draft-release.mjs';
 import { FORGE_LABEL, forgeOfPrUrl, REST_PR_FORGES } from '../../../src/core/forge.mjs';
+import { logFamilyCredentialWarnings } from '../../../src/core/pr/family.mjs';
+import { watchHosts } from '../../../src/core/gitea-hosts.mjs';
 import { anyPrHost, hasGh, listRemoteBranches, listRemotes, prBaseBranch, prChecks, prMergeable, prProviderFor } from '../../../src/core/git-info.mjs';
 import { INTERACTIVE_TTL_MS, commitsBetween, fetchRemote, isSafeBranchName, isSafeRemoteName, scrubGitText } from '../../../src/core/git-sync.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
@@ -24,6 +26,9 @@ import { errText } from '../../../src/shared/error-text.mjs';
 import { badRequest, optBool, sendMapped } from '../http.mjs';
 
 export function register(app, ctx) {
+  logFamilyCredentialWarnings((w) => console.warn(`[worca-ui] ${w}`));
+  watchHosts({ log: (w) => console.warn(`[worca-ui] ${w}`) }).catch(() => {});
+
 app.get('/api/pr/remotes', async (req, res) => {
   const resolved = await ctx.resolvePrPipeline(req.query || {}, res);
   if (!resolved) return;

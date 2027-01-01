@@ -426,7 +426,7 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
     if (planFirst) {
       const { brief = 'Mock run', workflowId: _single, ...target } = card;
       const input = { ...target, workflowId: planPair.build, plansFirst: { workflowId: planPair.planning, brief },
-        size: { parts: 4, areas: 3, unknowns: 'some', risk: 'low' } };
+        size: { parts: 4, areas: 3, unknowns: 'some', untraced: 0, risk: 'low' } };
       frames.push(delta('[mock] '), delta('planning '), delta('it first'), atext(MSG1, 'I counted 4 parts in 3 areas, so this is planned first.'),
         atool(MSG1, 'toolu_mock_sequence', 'mcp__worca__propose_run_sequence', input), uresult('toolu_mock_sequence', JSON.stringify({ ok: true })));
       answerMsg = MSG2;

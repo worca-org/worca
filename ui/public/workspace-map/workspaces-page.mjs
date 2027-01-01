@@ -180,7 +180,7 @@ export function createWorkspacesView({ host: el, deps }) {
     deps.askPanel?.pageChanged?.();
     for (const w of state.workspaces) if (w && w.rescan && w.rescan.runId) trackWsRescan(w.id, w.rescan);
     const remembered = localStorage.getItem(LAST_WORKSPACE_KEY) || '';
-    if (remembered && !state.workspaces.some((w) => w && w.id === remembered)) {
+    if (ok && remembered && !state.workspaces.some((w) => w && w.id === remembered)) {
       localStorage.removeItem(LAST_WORKSPACE_KEY);
       if (state.selectedWorkspaceId === remembered) state.selectedWorkspaceId = '';
       if (state.runTarget === 'workspace') setRunTarget('project');

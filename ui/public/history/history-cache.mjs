@@ -140,7 +140,7 @@ export function createHistoryCache({ host: el, deps }) {
     historyFresh = listed && !historyReloadOwed;
     historySeen = true;
     state.ghAvailable = !!data.ghAvailable;
-    state.adoAvailable = !!(data.prHosts && (data.prHosts.azure || data.prHosts.bitbucket || data.prHosts['bitbucket-server']));
+    state.adoAvailable = !!(data.prHosts && Object.entries(data.prHosts).some(([forge, on]) => forge !== 'github' && on));
     paintHistory();
     reconcileLastRun();
     rdRepaintOpenGlance();

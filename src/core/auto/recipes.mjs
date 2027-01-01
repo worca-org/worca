@@ -20,7 +20,7 @@ export const RECIPE_GUIDE = [
 
 export const WORKSPACE_GUIDE = [
   '## Workspace targets (several repositories)',
-  'On a workspace the engine already spreads the work: planner, refiner, planReviewer and implementer fan out per project or per plan task (the implementer runs one sub-agent per plan task, cap 8), and reviewer runs as the workspace reviewer. Never add stages to split the work by repository.',
+  'On a workspace the engine already spreads the work: planner, refiner, planReviewer and implementer fan out per project or per plan task (the implementer runs one sub-agent per plan task, cap 12), and reviewer runs as the workspace reviewer. Never add stages to split the work by repository.',
   '- the large-task modifier does not apply to a workspace: never insert decomposer and never set fanOut; take the rung the task would get without that modifier',
 ].join('\n');
 

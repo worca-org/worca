@@ -219,10 +219,10 @@ export function createRunsView({ host: el, deps }) {
 
   const runsPeople = () => historyPeople().map((pp) => ({ key: pp.key, name: pp.label }));
   const runsSheet = (opener) => openKeysSheet({ doc: document, opener, advanced: levelAtLeast('advanced'),
-    fallback: () => roveRunsList() || document.getElementById('runs-view-btn') });
+    fallback: () => roveRunsList() || runsViewBtn() });
   function setRunsView(patch) {
     if (patch.select) { runsUi.selecting = true; paintRunsList(); return; }
-    if (patch.shortcuts) { runsSheet(document.getElementById('runs-view-btn')); return; }
+    if (patch.shortcuts) { runsSheet(runsViewBtn()); return; }
     runsUi.view = { ...runsUi.view, ...patch };
     saveRunsView(localStorage, runsUi.view);
     runsUi.recentShown = RECENT_PAGE;
@@ -266,7 +266,7 @@ export function createRunsView({ host: el, deps }) {
     const rows = [...pipelineTabRuns(), ...(deps.historyCache.historyAll || []), ...(deps.historyCache.historyArchived || [])];
     const labelsOn = flagOn('runLabels');
     const known = labelsOn ? (await fetchLabels()).map((x) => x.label) : [];
-    openTagFilter({ doc: document, anchor: () => document.getElementById('runs-view-btn'),
+    openTagFilter({ doc: document, anchor: runsViewBtn,
       groups: filterGroups({ dims, rows, chosen: runsUi.view.tags || [] }),
       labels: labelsOn ? { known, chosen: runsUi.view.labels } : null, chosen: runsUi.view.tags || [],
       onChange: ({ tags, labels }) => setRunsView(labelsOn ? { tags, labels } : { tags }) });
@@ -435,14 +435,16 @@ export function createRunsView({ host: el, deps }) {
     }
     if (found.size < want.size) notify({ tone: 'info', title: `Selected ${found.size} of ${want.size} runs`, detail: 'The others are archived, filtered out, or further down the list.' });
   }
+  const runsViewBtn = () => document.getElementById(el.runsShell?.dataset.list === 'side' ? 'side-runs-view' : 'runs-view-btn');
   function runsLayout() {
     return el.runsShell && el.runsShell.dataset.layout === 'slide' ? 'slide' : 'split';
   }
   function holdRunsAnim() { holdAnim(el.runsShell); }
   function setRunsLayout(w) {
     const shell = el.runsShell;
-    if (!shell || !w) return;
-    const want = w < RUNS_SPLIT_MIN ? 'slide' : 'split';
+    const inSidebar = shell?.dataset.list === 'side';
+    if (!shell || (!w && !inSidebar)) return;
+    const want = !inSidebar && w < RUNS_SPLIT_MIN ? 'slide' : 'split';
     if (shell.dataset.layout === want) return;
     const a = document.activeElement;
     const inList = !!a && !!el.runsListPane && el.runsListPane.contains(a);
@@ -560,13 +562,14 @@ export function createRunsView({ host: el, deps }) {
       e.preventDefault();
       goRunsList();
     });
-    document.getElementById('runs-view-btn')?.addEventListener('click', (e) => {
+    const openView = (e) => {
       const btn = e.currentTarget;
       const archived = runsUi.lastModel?.counts.archived ?? runsUi.archivedTotal;
       openMenu({ doc: document, anchor: btn, align: 'end', label: 'View', className: 'wfv-view-menu',
         items: viewMenuItems(runsUi.view, { ...(runsUi.listCounts || {}), archived },
           { people: deps.viewer.shared ? runsPeople() : [], onPick: setRunsView, mac: isMac(window), onTags: () => void openRunsTagFilter() }) });
-    });
+    };
+    for (const id of ['runs-view-btn', 'side-runs-view']) document.getElementById(id)?.addEventListener('click', openView);
     document.querySelector('#runs-view-chip .runs-view-reset')?.addEventListener('click', () => setRunsView({ show: 'all', person: '', labels: [], tags: [] }));
     el.runsList?.addEventListener('change', (e) => {
       const box = e.target.closest && e.target.closest('.runs-check');
@@ -608,8 +611,8 @@ export function createRunsView({ host: el, deps }) {
       paintRunsList();
     }, { signal: life.signal });
     document.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || document.querySelector('section.view[data-view="runs"]')?.classList.contains('hidden') !== false) return;
-      if (e.target?.closest?.('#ask-side')) return;
+      if (e.defaultPrevented || (!e.target?.closest?.('#side-runs') && document.querySelector('section.view[data-view="runs"]')?.classList.contains('hidden') !== false)) return;
+      if (e.target?.closest?.('#ask-side, #side-chats')) return;
       const t = e.target;
       if (listKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey,
         targetIsRow: false, inField: !!t.closest?.(LIST_FIELD) }) !== 'help') return;
@@ -630,7 +633,7 @@ export function createRunsView({ host: el, deps }) {
       watch.observe(el.runsShell);
       life.signal.addEventListener('abort', () => watch.disconnect());
     }
-    if (el.runsShell) mountRunsResize(el.runsShell, { storage: localStorage, win: window });
+    if (el.runsShell) mountRunsResize(el.runsShell, { storage: localStorage, win: window, pane: el.runsListPane });
   }
 
   return {
