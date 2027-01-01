@@ -9,7 +9,6 @@
 }
 .brand{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;height:var(--topnav-h);padding:0 10px 0 20px;
   border-bottom:1px solid transparent;transition:border-color .15s;}
-.sidebar.under-top .brand{border-bottom-color:var(--line);}
 .brand .logo{display:block;height:32px;aspect-ratio:512/190;background:var(--ink);
   -webkit-mask:url(/assets/worca-logo.svg) center/contain no-repeat;mask:url(/assets/worca-logo.svg) center/contain no-repeat;}
 .side-scroll{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;
@@ -52,7 +51,10 @@
   color:var(--ink-2);padding:8px 12px 6px;}
 .side-foot{flex:none;display:flex;flex-direction:column;gap:4px;padding:8px 10px 10px;
   border-top:1px solid transparent;transition:border-color .15s;}
-.sidebar.under-bottom .side-foot{border-top-color:var(--line);}
+@supports not (animation-timeline:scroll()){
+  .sidebar.under-top .brand{border-bottom-color:var(--line);}
+  .sidebar.under-bottom .side-foot{border-top-color:var(--line);}
+}
 .user{display:flex;align-items:center;gap:11px;padding:6px 8px;}
 .user .ava{width:36px;height:36px;border-radius:50%;flex:0 0 auto;
   background:var(--ava-a);}

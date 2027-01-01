@@ -48,7 +48,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   reset.title = 'Reset view';
   reset.append(icon(doc, 'x', 12));
   chip.append(chipT, reset);
-  const list = el('div', 'runs-list chats-list');
+  const list = el('div', 'runs-list chats-list scroll-fade');
   list.id = 'chats-list';
   list.setAttribute('aria-label', 'Chats');
   const bar = el('div', 'runs-bulk');

@@ -92,6 +92,7 @@
     "runs/running-redesign.css",
     "runs/running-detail-header.css",
     "design-system/status-mark.css",
+    "design-system/scroll-fade.css",
     "runs/running-detail-bar.css",
     "runs/running-detail-question.css",
     "runs/run-card.css",

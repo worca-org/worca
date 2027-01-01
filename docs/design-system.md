@@ -1262,6 +1262,19 @@ of container width and below (`@container drows`) the State word takes its own l
 its indent. Use it for one
 thing whose settings fold under a one-line summary. Never a box per row (the `.drow` divider splits them), and never a
 state colour in the summary.
+### Scroll fade
+`.scroll-fade` (`ui/public/design-system/scroll-fade.css`) on the element that scrolls: its content fades out over 32px at
+each end that has more beyond it, and the end that has no more is sharp. The fade grows and shrinks with the first and
+last 48px of the scroll; under reduced motion it is there or not. It is CSS alone (a scroll timeline and a mask): no
+listener, no attribute, nothing to refresh when the list repaints. The outer 8px at the right stay sharp, so the
+scrollbar does not fade, and `scroll-padding-block` keeps a row that takes the keyboard focus clear of the fade.
+Worn by the sidebar (`.side-scroll`), the Runs list and the Chats column (`.runs-list`), a chat's widget column
+(`.chat-widgets`) and the settings sections (`.settings-tabs`). A scroller opened as a sheet (`role="dialog"`) keeps its
+solid ground: a mask would let the page behind show through. A browser without scroll timelines shows the list with
+sharp ends, and there the sidebar draws a `--line` under its logo row and over its foot instead.
+Use it for a side bar's list on the ground it shares with its frame. Never on a scroller with a sticky head or foot, on
+one whose ground differs from what lies behind it or that draws a border or shadow of its own, or on a dialog's body,
+which marks its ends with a line.
 ### Side panel
 `aside#model-panel.mdl-side` (`renderModelPanel` in `ui/public/models/catalogue-view.mjs`, in `#model-panel-host`):
 the Catalogue's open model, over the page's right edge under the top bar at full height (`position:absolute`, z 30:

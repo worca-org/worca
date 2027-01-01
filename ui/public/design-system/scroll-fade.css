@@ -1,0 +1,19 @@
+@property --scroll-fade-above{syntax:"<length>";inherits:false;initial-value:0px;}
+@property --scroll-fade-below{syntax:"<length>";inherits:false;initial-value:0px;}
+@keyframes scroll-fade-above{to{--scroll-fade-above:32px;}}
+@keyframes scroll-fade-below{from{--scroll-fade-below:32px;}}
+@supports (animation-timeline:scroll()){
+  .scroll-fade{
+    scroll-padding-block:32px;
+    mask:linear-gradient(to bottom,transparent,var(--ink) var(--scroll-fade-above),var(--ink) calc(100% - var(--scroll-fade-below)),transparent) left / calc(100% - 8px) 100% no-repeat,
+      linear-gradient(var(--ink),var(--ink)) right / 8px 100% no-repeat;
+    animation:scroll-fade-above linear both,scroll-fade-below linear both;
+    animation-timeline:scroll(self);
+    animation-range:1px 49px,calc(100% - 49px) calc(100% - 1px);
+  }
+  .scroll-fade[role="dialog"]{mask:none;}
+}
+@media (prefers-reduced-motion:reduce){
+  .scroll-fade{animation-timing-function:step-start,step-end;}
+}
+
