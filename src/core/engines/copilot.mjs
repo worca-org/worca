@@ -189,7 +189,21 @@ export function copilotInvestigatorAgent({ agents, subagentSystemPrompt } = {}) 
     prompt, tools: ['view', 'rg', 'glob', ...SHELL_TOOLS] });
 }
 
-export function buildCopilotArgs({ sessionId, resume = false, model, effort, agent, addDirs, mcpConfigFile, disableMcp, availableTools, excludedTools, deny, usageFile, readOnly = false, ask = false, allowMcp } = {}) {
+const TASK_GATE_SOURCE = new URL('./copilot-task-gate.mjs', import.meta.url);
+
+export function copilotTaskGatePlugin({ node = process.execPath } = {}) {
+  const q = (s) => JSON.stringify(String(s).replaceAll('\\', '/'));
+  const hook = { type: 'command', matcher: 'task',
+    bash: `${q(node)} "$COPILOT_HOOK_DIR/task-gate.mjs" ${COPILOT_INVESTIGATOR_AGENT}`,
+    powershell: `& ${q(node)} (Join-Path $env:COPILOT_HOOK_DIR 'task-gate.mjs') ${COPILOT_INVESTIGATOR_AGENT}` };
+  return {
+    'plugin.json': `${JSON.stringify({ name: 'worca-task-gate', version: '1.0.0', description: 'Lets the task tool start only the worca investigator, on the step model.', hooks: 'hooks/hooks.json' }, null, 2)}\n`,
+    'hooks/hooks.json': `${JSON.stringify({ version: 1, hooks: { preToolUse: [hook] } }, null, 2)}\n`,
+    'hooks/task-gate.mjs': readFileSync(TASK_GATE_SOURCE, 'utf8'),
+  };
+}
+
+export function buildCopilotArgs({ sessionId, resume = false, model, effort, agent, addDirs, pluginDirs, mcpConfigFile, disableMcp, availableTools, excludedTools, deny, usageFile, readOnly = false, ask = false, allowMcp } = {}) {
   const allow = [...new Set([...(readOnly ? [] : ['shell', 'write']), ...(Array.isArray(allowMcp) ? allowMcp : [])])];
   const args = ['--output-format', 'json', ...allow.map((t) => `--allow-tool=${t}`), ...(readOnly ? [] : ['--allow-all-urls']),
     // Why: Without --disable-builtin-mcps its GitHub server would act with the person's GitHub sign-in.
@@ -201,6 +215,7 @@ export function buildCopilotArgs({ sessionId, resume = false, model, effort, age
   if (effort && COPILOT_EFFORTS.includes(effort)) args.push('--reasoning-effort', effort);
   if (agent) args.push('--agent', agent);
   for (const d of [...new Set((Array.isArray(addDirs) ? addDirs : []).filter((x) => typeof x === 'string' && x))]) args.push('--add-dir', d);
+  for (const d of Array.isArray(pluginDirs) ? pluginDirs : []) args.push('--plugin-dir', d);
   if (mcpConfigFile) args.push('--additional-mcp-config', `@${mcpConfigFile}`);
   for (const n of Array.isArray(disableMcp) ? disableMcp : []) args.push('--disable-mcp-server', n);
   if (Array.isArray(availableTools)) args.push(`--available-tools=${availableTools.length ? availableTools.join(',') : COPILOT_NO_TOOLS}`);
@@ -493,10 +508,19 @@ export async function runCopilotProcess({
       const agentsDir = join(scratch, '.github', 'agents');
       mkdirSync(agentsDir, { recursive: true });
       let mcpConfigFile = null;
+      let gateDir = null;
       try {
         writeFileSync(join(agentsDir, `${COPILOT_NODE_AGENT}.agent.md`), copilotAgentFile({ name: COPILOT_NODE_AGENT, description: 'The worca pipeline agent for this call.', prompt: sys }), { mode: 0o600 });
         const fanOut = !readOnly && Array.isArray(allowedTools) && allowedTools.some((t) => t === 'Agent' || t === 'Task');
-        if (fanOut) writeFileSync(join(agentsDir, `${COPILOT_INVESTIGATOR_AGENT}.agent.md`), copilotInvestigatorAgent({ agents, subagentSystemPrompt: appendSubagentSystemPrompt }), { mode: 0o600 });
+        if (fanOut) {
+          writeFileSync(join(agentsDir, `${COPILOT_INVESTIGATOR_AGENT}.agent.md`), copilotInvestigatorAgent({ agents, subagentSystemPrompt: appendSubagentSystemPrompt }), { mode: 0o600 });
+          gateDir = `${scratch}-gate`;
+          defer(() => rmSync(gateDir, { recursive: true, force: true }));
+          for (const [rel, body] of Object.entries(copilotTaskGatePlugin(remote ? { node: 'node' } : {}))) {
+            mkdirSync(dirname(join(gateDir, rel)), { recursive: true });
+            writeFileSync(join(gateDir, rel), body, { mode: 0o600 });
+          }
+        }
         if (mcpServers && Object.keys(mcpServers).length) {
           mcpConfigFile = join(scratch, 'mcp-config.json');
           writeFileSync(mcpConfigFile, `${JSON.stringify({ mcpServers }, null, 2)}\n`, { mode: 0o600 });
@@ -511,7 +535,7 @@ export async function runCopilotProcess({
       for (const p of storeProjectDirs(includeDirs)) if (!includeDirs.includes(p)) includeDirs.push(p);
       const args = buildCopilotArgs({
         sessionId: session, resume: !!stored, model, effort, agent: COPILOT_NODE_AGENT,
-        addDirs: [scratch, ...includeDirs],
+        addDirs: [scratch, ...includeDirs], pluginDirs: gateDir ? [gateDir] : [],
         mcpConfigFile, disableMcp: [...new Set([...(remote ? [] : userCopilotMcpNames(env)), ...projectCopilotMcpNames(cwd)])].filter((n) => !Object.hasOwn(mcpServers || {}, n)),
         availableTools: readOnly ? Object.keys(mcpServers || {}) : undefined,
         excludedTools: [...rules.excluded, ...tools.excluded], deny: [...rules.deny, ...tools.deny], usageFile: usageFileIn(scratch), readOnly, ask,
@@ -521,7 +545,7 @@ export async function runCopilotProcess({
 
       return {
         file: exe, cwd, env: childEnv, stdin: String(prompt ?? ''), cap: turnCapOf(maxTurns), execEnv: remote,
-        asAgent: remote ? false : asAgent, stagedDir: remote ? scratch : (asAgent ? { dir: scratch, writable: true } : null),
+        asAgent: remote ? false : asAgent, stagedDir: remote ? [scratch, gateDir].filter(Boolean) : (asAgent ? [{ dir: scratch, writable: true }, ...(gateDir ? [{ dir: gateDir }] : [])] : null),
         ...(route ? { wrapEvents: (on) => remote.meteredEvents(route.id, on) } : {}),
         attempt: () => {
           // Why: Emitted later, a step paused before copilot's first line could not resume its session.
