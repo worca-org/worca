@@ -3,7 +3,7 @@ import { readBaseFile } from '../../gate/criteria.mjs';
 export const DEFAULTS = { enabled: true, maxSteps: 80, maxMinutes: 16, maxCostUsd: 5 };
 const LIMITS = { maxSteps: [5, 200], maxMinutes: [2, 20], maxCostUsd: [0.1, 50] };
 
-const APP_KEYS = ['name', 'about', 'start', 'beside', 'readyPath'];
+const APP_KEYS = ['name', 'about', 'start', 'beside', 'readyPath', 'fresh'];
 export const APP_NAME = /^[a-z][a-z0-9 ]{0,29}$/;
 const PATH_RE = /^\/[A-Za-z0-9/#?=&._-]{0,200}$/;
 const ABOUT_MAX = 900;
@@ -21,6 +21,7 @@ function appError(a, i, all) {
   if (!isAbout(a.about)) return `${at}: "about" must say in at most ${ABOUT_MAX} characters what is there and how to use it`;
   if (typeof a.start !== 'string' || !a.start.trim()) return `${at}: "start" must be a command`;
   if (a.beside !== undefined && !isFile(a.beside)) return `${at}: "beside" must be an .mjs file inside the repository`;
+  if (a.fresh !== undefined && typeof a.fresh !== 'boolean') return `${at}: "fresh" must be true or false`;
   if (a.readyPath !== undefined && !PATH_RE.test(a.readyPath)) return `${at}: "readyPath" must be a path that starts with "/"`;
   return null;
 }
@@ -63,11 +64,14 @@ export function appsOf(config, app, { cwd, base, read = readBaseFile }) {
   for (const a of config.apps) {
     const beside = a.beside ? read({ cwd, base, path: a.beside }) : undefined;
     if (a.beside && !beside) continue;
-    const { prepare, ...same } = usual;
-    ways[a.name] = { ...(beside ? same : usual), name: a.name, about: a.about, start: a.start, readyPath: a.readyPath ?? app.readyPath, ...(beside ? { beside } : {}) };
+    const { prepare, ...same } = a.fresh ? app : usual;
+    ways[a.name] = { ...same, ...(prepare && !beside && !a.fresh ? { prepare } : {}), name: a.name, about: a.about, start: a.start, readyPath: a.readyPath ?? app.readyPath, ...(beside ? { beside } : {}) };
   }
   return ways;
 }
+
+// Why: starting the app does not count as looking at it. It has its own time, enough for two slow starts.
+export const START_MS = 400000;
 
 // Why: a change without a screen of its own needs one step confirmed, so it gets room for that and not for more.
 export const SHORT = { maxSteps: 25, maxMinutes: 6 };
