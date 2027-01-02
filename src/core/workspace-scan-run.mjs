@@ -184,3 +184,14 @@ export async function finalizeWorkspaceScan({ workspaceId, name, projectPaths, p
     return { outcome: 'failed', workspaceId, error: (err && err.message) || String(err), code: (err && err.code) || null };
   }
 }
+
+export function broadcastScanFinish(broadcast, entry, scanOutcome) {
+  if (scanOutcome === 'created' || scanOutcome === 'updated') {
+    broadcast({ type: 'workspaces-changed', action: `scan-${scanOutcome}`, workspaceId: entry.workspaceId || null });
+  }
+  if (entry.autoRescan && !entry.superseded) {
+    const how = entry.status === 'done' ? (scanOutcome === 'updated' ? 'description' : 'rescan-failed')
+      : entry.status === 'stopped' ? 'rescan-stopped' : entry.status === 'paused' ? 'rescan-paused' : 'rescan-failed';
+    broadcast({ type: 'workspaces-changed', action: how, workspaceId: entry.workspaceId, runId: entry.id });
+  }
+}

@@ -5,18 +5,25 @@ import { notify } from '../feedback.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
 import { ago } from '../branch-sync.mjs';
 import { createFlyout } from '../side-flyout.mjs';
-import { LEVEL_WORDS, readinessMenuModel, renderLevelLabel, renderReadinessChip } from '../readiness-chip.mjs';
+import {
+  LEVEL_WORDS, READINESS_CHECK_WORKFLOW_ID, READINESS_SETUP_WORKFLOW_ID, readinessAddedToast, readinessMenuModel, renderLevelLabel, renderReadinessChip,
+} from '../readiness-chip.mjs';
 import { failedTitle } from '../action-errors.mjs';
 import { jumpTo } from '../shell/jump-to.mjs';
+
+export const READINESS_RUN_TITLES = Object.freeze({ check: 'AI readiness check', setup: 'AI readiness setup' });
 
 const summaryOfClient = (r) => ({ level: r.level, failingCount: r.counts.mustFix + r.counts.shouldFix, ...r.counts });
 
 export function createReadinessMenu({ deps }) {
-  const { state, router, projectByKey } = deps;
+  const { state, router, projectByKey, workspaceById, beginRun, workspaceReadiness } = deps;
 
   const readinessReports = {};
+  const readinessRuns = {};
   const readinessHeadChips = new Map();
-  const readinessRecs = (key) => (key ? [readinessHeadChips.get(key)] : [...readinessHeadChips.values()]).filter(Boolean);
+  const readinessMemberChips = new Map();
+  const readinessRecs = (key) => (key ? [readinessHeadChips.get(key), readinessMemberChips.get(key)]
+    : [...readinessHeadChips.values(), ...readinessMemberChips.values()]).filter(Boolean);
   const readinessTried = new Set();
   let readinessOff = false;
 
@@ -25,6 +32,7 @@ export function createReadinessMenu({ deps }) {
     if (data && data.disabled) { readinessOff = true; return null; }
     const report = ok && data && data.readiness ? data.readiness : null;
     if (report) readinessReports[key] = report;
+    if (ok && data && data.run) readinessRuns[key] = data.run;
     return report;
   }
   function applyReadinessReport(key, report) {
@@ -41,9 +49,9 @@ export function createReadinessMenu({ deps }) {
     }
   }
 
-  async function warmReadiness() {
+  async function warmReadiness({ keys = null } = {}) {
     if (readinessOff) return;
-    const cold = state.projects.filter((p) => p && p.key && p.exists && !p.readiness && !readinessTried.has(p.key));
+    const cold = state.projects.filter((p) => p && p.key && p.exists && !p.readiness && !readinessTried.has(p.key) && (!keys || keys.includes(p.key)));
     if (!cold.length) return;
     for (const p of cold) readinessTried.add(p.key);
     for (const p of cold) {
@@ -52,6 +60,7 @@ export function createReadinessMenu({ deps }) {
     }
     if (!readinessOff) await syncReadinessSummaries();
     if (router.currentShownView === 'projects') paintReadinessChips();
+    workspaceReadiness.paint();
   }
 
   async function refreshReadiness(key, { refresh = false, cards = true } = {}) {
@@ -60,6 +69,7 @@ export function createReadinessMenu({ deps }) {
     applyReadinessReport(key, report);
     if (router.currentShownView === 'projects') paintReadinessChips();
     if (deps.projDetail && deps.projDetail.key === key) paintReadinessHeadChip(deps.projDetail.screen, key);
+    workspaceReadiness.paint();
     for (const rec of readinessRecs(key)) if (rec.fly.isOpen()) { paintReadinessMenu(key, rec); rec.fly.reposition(); }
     if (cards) for (const card of document.querySelectorAll('.readiness-settings-card')) if (card.dataset.key === key) void fillReadinessCard(card, key);
   }
@@ -106,6 +116,20 @@ export function createReadinessMenu({ deps }) {
     return rec;
   }
 
+  function placeChip(chips, key, fresh, opts) {
+    const rec = chips.get(key);
+    if (!rec) {
+      const made = newReadinessChip(key, fresh, opts);
+      chips.set(key, made);
+      return made;
+    }
+    rec.chip.className = fresh.className;
+    rec.chip.title = fresh.title;
+    rec.chip.setAttribute('aria-label', fresh.getAttribute('aria-label'));
+    rec.chip.replaceChildren(...fresh.childNodes);
+    return rec;
+  }
+
   function paintReadinessHeadChip(screen, key) {
     const slot = screen && screen.querySelector('.pd-rd-slot');
     if (!slot || !key) return;
@@ -115,17 +139,8 @@ export function createReadinessMenu({ deps }) {
       void refreshReadiness(key, { cards: false });
     }
     const fresh = readinessOff ? null : renderReadinessChip(p && p.readiness, { doc: document });
-    let rec = readinessHeadChips.get(key);
     if (!fresh) { slot.replaceChildren(); return; }
-    if (rec) {
-      rec.chip.className = fresh.className;
-      rec.chip.title = fresh.title;
-      rec.chip.setAttribute('aria-label', fresh.getAttribute('aria-label'));
-      rec.chip.replaceChildren(...fresh.childNodes);
-    } else {
-      rec = newReadinessChip(key, fresh, { closeOn: screen });
-      readinessHeadChips.set(key, rec);
-    }
+    const rec = placeChip(readinessHeadChips, key, fresh, { closeOn: screen });
     if (rec.chip.parentNode !== slot) slot.replaceChildren(rec.chip);
     if (readinessOpenOnPaint === key) {
       readinessOpenOnPaint = null;
@@ -138,6 +153,73 @@ export function createReadinessMenu({ deps }) {
     if (!rec || !rec.chip.isConnected) return;
     (rec.chip.closest('.pd-header') || rec.chip).scrollIntoView({ block: 'start' });
     requestAnimationFrame(() => requestAnimationFrame(() => { if (rec.chip.isConnected) rec.fly.open({ focus: true }); }));
+  }
+
+  function paintMemberChips(card) {
+    for (const slot of card.querySelectorAll('.wd-member-rd[data-key]')) {
+      const key = slot.dataset.key;
+      const p = projectByKey(key);
+      const fresh = readinessOff ? null : renderReadinessChip(p && p.readiness, { doc: document });
+      if (!fresh) { slot.replaceChildren(); continue; }
+      const rec = placeChip(readinessMemberChips, key, fresh);
+      if (rec.chip.parentNode !== slot) slot.replaceChildren(rec.chip);
+    }
+  }
+
+  function toastOpts(key) {
+    const ri = readinessRuns[key];
+    return {
+      run: () => openReadinessBreakdown(key),
+      setup: ri && { available: !!(ri.available && ri.available.setup && ri.hasCode), run: () => void startReadinessRun(key, 'setup') },
+      check: ri && { available: !!(ri.available && ri.available.check), run: () => void startReadinessRun(key, 'check') },
+    };
+  }
+
+  async function onReadinessAdded(msg) {
+    const key = msg.projectKey;
+    const toast = readinessAddedToast(msg, toastOpts(key));
+    if (!toast) return;
+    notify(toast);
+    if (readinessRuns[key]) return;
+    await fetchReadinessReport(key);
+    const showing = [...document.querySelectorAll('#toasts > .toast')].some((t) => t.dataset.key === toast.key);
+    const full = readinessAddedToast(msg, { ...toastOpts(key), storage: null });
+    if (showing && full && full.extraAction) notify(full);
+  }
+
+  function onReadinessChanged(key, { listShown = false } = {}) {
+    if (key && (listShown || workspaceReadiness.shows(key) || settingsCardOf(key))) void refreshReadiness(key);
+  }
+
+  async function startReadinessRun(key, kind) {
+    const p = projectByKey(key);
+    const title = READINESS_RUN_TITLES[kind];
+    const { ok, data } = await jsonResult('POST', `/api/projects/${encodeURIComponent(key)}/readiness-run`, { kind });
+    if (!ok || !data.runId) { notify({ tone: 'err', title: data.error || `${title} could not be started` }); return false; }
+    const live = { runId: data.runId, pipelineId: data.pipelineId || null, status: 'running', title,
+      workflowId: kind === 'check' ? READINESS_CHECK_WORKFLOW_ID : READINESS_SETUP_WORKFLOW_ID, workspaceId: null, score: null, at: null };
+    readinessRuns[key] = { ...(readinessRuns[key] || { available: { check: true, setup: true }, hasCode: true }), live, [kind === 'check' ? 'lastCheck' : 'lastSetup']: live };
+    beginRun(data.runId, (p && p.path) || '', title);
+    return true;
+  }
+
+  function refreshReadinessAfterRun(r) {
+    void workspaceReadiness.refreshShown();
+    const isRun = (last) => last && ((last.runId && last.runId === r.runId) || (last.pipelineId && last.pipelineId === r.pipelineId));
+    for (const [key, ri] of Object.entries(readinessRuns)) {
+      if (ri && [ri.live, ri.lastCheck, ri.lastSetup].some(isRun)) void refreshReadiness(key);
+    }
+  }
+
+  const modelOpts = (key) => ({ engineLabel, run: readinessRuns[key], projectKey: key, workspaceName: (id) => workspaceById(id)?.name || '' });
+
+  function runButtons(run, key, cls) {
+    return [['evaluate', 'check', 'Evaluate in depth'], ['setup', 'setup', 'Set up with AI']].filter(([offer]) => run[offer].show).map(([offer, kind, label]) => {
+      const b = h(document, 'button', `btn btn-sm ${cls}-${offer}`, label);
+      b.type = 'button';
+      b.addEventListener('click', async () => { b.disabled = true; if (!(await startReadinessRun(key, kind))) b.disabled = false; });
+      return b;
+    });
   }
 
   async function openReadinessMenu(key, rec) {
@@ -165,7 +247,7 @@ export function createReadinessMenu({ deps }) {
   }
 
   function buildReadinessMenu(key, report) {
-    const m = readinessMenuModel(report, { engineLabel });
+    const m = readinessMenuModel(report, modelOpts(key));
     const el = (tag, cls, text) => h(document, tag, cls, text);
     const frag = document.createDocumentFragment();
 
@@ -272,7 +354,16 @@ export function createReadinessMenu({ deps }) {
     const recheck = el('button', 'btn btn-sm', 'Recheck');
     recheck.type = 'button';
     recheck.addEventListener('click', async () => { recheck.disabled = true; await refreshReadiness(key, { refresh: true }); recheck.disabled = false; });
-    foot.append(when, el('span', 'rp-sp'), settings, recheck);
+    foot.append(when, el('span', 'rp-sp'));
+    for (const [line, cls] of [[m.run.live, 'rp-live-run'], [m.run.lastCheck, 'rp-check-run'], [m.run.lastSetup, 'rp-setup-run']]) {
+      if (!line) continue;
+      const a = el('a', `rp-run-line ${cls}`, line.text);
+      if (line.href) a.href = line.href;
+      foot.append(a);
+    }
+    const acts = el('div', 'rp-acts');
+    acts.append(...runButtons(m.run, key, 'rp'), recheck);
+    foot.append(settings, acts);
     frag.append(foot);
     return frag;
   }
@@ -339,7 +430,9 @@ export function createReadinessMenu({ deps }) {
     head.className = 'rs-set-head';
     const view = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm btn-quiet rs-view', textContent: 'View report' });
     view.addEventListener('click', () => openReadinessFromCard(key));
-    head.append(Object.assign(document.createElement('h3'), { textContent: 'Agent readiness' }), view);
+    const acts = Object.assign(document.createElement('div'), { className: 'rs-acts' });
+    acts.append(view);
+    head.append(Object.assign(document.createElement('h3'), { textContent: 'Agent readiness' }), acts);
     const hint = Object.assign(document.createElement('small'), { className: 'hint', textContent: 'Which tools this project uses. Detect lets Worca decide from runs and files.' });
     const msg = Object.assign(document.createElement('small'), { className: 'hint' });
     card.replaceChildren(head, hint);
@@ -348,6 +441,7 @@ export function createReadinessMenu({ deps }) {
       readinessReports[key] ? Promise.resolve(readinessReports[key]) : fetchReadinessReport(key),
     ]);
     if (mine !== card.rdSeq) return;
+    if (report && report.counts) acts.append(...runButtons(readinessMenuModel(report, modelOpts(key)).run, key, 'rs'));
     const CHOICES = [['detect', 'Detect'], ['used', 'Used'], ['unused', 'Not used']];
     for (const [name, e] of Object.entries((report && report.engines) || {})) {
       if (e.level === 'locked') continue;
@@ -431,7 +525,8 @@ export function createReadinessMenu({ deps }) {
 
   return {
     warmReadiness, refreshReadiness, openReadinessBreakdown, paintReadinessChips, paintReadinessHeadChip,
-    openReadinessSettings, buildReadinessSettingsCard, wire,
+    openReadinessSettings, buildReadinessSettingsCard, paintMemberChips, onReadinessAdded, onReadinessChanged, refreshReadinessAfterRun, wire,
+    get readinessOff() { return readinessOff; },
     destroy: () => window.removeEventListener('hashchange', closeReadinessPopovers),
   };
 }

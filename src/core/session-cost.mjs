@@ -79,3 +79,8 @@ export function reconcileEpoch({ epoch, openingUsd, lastCumulativeUsd, bookedHar
   const tolerance = toleranceFor(harnessTotalUsd);
   return { epoch, harnessTotalUsd, bookedUsd, tolerance, ok: Math.abs(harnessTotalUsd - bookedUsd) <= tolerance };
 }
+
+export const sumUsage = (a, b) => ({
+  input_tokens: (Number(a?.input_tokens) || 0) + (Number(b?.input_tokens) || 0),
+  output_tokens: (Number(a?.output_tokens) || 0) + (Number(b?.output_tokens) || 0),
+});

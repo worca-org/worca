@@ -94,7 +94,7 @@ test('what a person set for a run is in its saved point at each step, and still 
   });
   const { project_key, prompt, guardrails_id, pr_auto, run_setup, rerun_of, started_by, started_by_source } = getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(first.row.id);
   assert.deepEqual({ project_key, prompt, guardrails_id, pr_auto, run_setup, rerun_of, started_by, started_by_source }, {
-    project_key: projectKey(dir), prompt: 'demo', guardrails_id: 'normal', pr_auto: '{"open":"draft"}', run_setup: '{"tags":["t1"]}', rerun_of: 'aaaa0001', started_by: 'ada@example.com', started_by_source: 'header',
+    project_key: projectKey(dir), prompt: 'demo', guardrails_id: 'normal', pr_auto: '{"open":"draft"}', run_setup: '{"tags":["t1"],"workflowId":"wf_told"}', rerun_of: 'aaaa0001', started_by: 'ada@example.com', started_by_source: 'header',
   });
   assert.deepEqual(getDb().prepare('SELECT key FROM run_tags WHERE pipeline_id = ?').all(first.row.id).map((t) => t.key), ['t1']);
 

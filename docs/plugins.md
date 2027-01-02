@@ -79,6 +79,7 @@ it is installed until you pick it. It holds:
 - the GitHub Issues and Azure Boards task sources
 - the four chat channels below
 - MCP plugins for Atlassian, Cloudflare, Firebase, Notion and Railway
+- `ai-readiness`, which checks how ready a project is for AI agents and writes what is missing
 - `pr-review`, which reviews pull requests; see [PR review](pr-review.md)
 
 It works without git too, since it lives on GitHub. To use another marketplace in its place, set

@@ -13,6 +13,7 @@ import { designToolFamily, startDesignToolFamily } from './design-tools.mjs';
 import { modelToolFamily } from './model-tools.mjs';
 import { proxyToolFamily } from './proxy-tools.mjs';
 import { projectToolFamily } from './project-tools.mjs';
+import { profileToolFamily } from './profile-tools.mjs';
 import { actionsToolFamily } from './actions-tools.mjs';
 import { mcpToolFamily } from './mcp-tools.mjs';
 import { webToolFamily } from './web-tools.mjs';
@@ -24,7 +25,7 @@ import { panelTabToolFamily } from './panel-tab-tools.mjs';
 export const TOOL_FAMILIES = Object.freeze([
   'main', commentToolFamily, gitToolFamily,
   'runFiles', runInspectToolFamily, metricsToolFamily, policyToolFamily, awayToolFamily, memoryToolFamily, scheduleToolFamily, sourceToolFamily,
-  'presets', scriptToolFamily, composerToolFamily, designToolFamily, modelToolFamily, proxyToolFamily, projectToolFamily,
+  'presets', scriptToolFamily, composerToolFamily, designToolFamily, modelToolFamily, proxyToolFamily, projectToolFamily, profileToolFamily,
   actionsToolFamily, mcpToolFamily, webToolFamily, fileToolFamily, commandToolFamily,
   'showFiles', chatActionToolFamily, changesToolFamily,
   'question', panelTabToolFamily, startDesignToolFamily,

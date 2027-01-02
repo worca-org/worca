@@ -57,6 +57,7 @@ export function createScanStarter({ runs, startRun, listModels, mockMode }) {
           title: scanRunTitle(name, { partial }),
           workflowId,
           guardrailsId: 'normal',
+          noMemory: true,
           engine,
           ...(allowUnguardedEngine === true ? { allowUnguardedEngine: true } : {}),
           ...(mock ? { mock: true } : {}),
@@ -106,5 +107,5 @@ export function createScanStarter({ runs, startRun, listModels, mockMode }) {
     return { runId };
   }
 
-  return { start, autoRescan, ownsWorkspaceTarget, scanModelsFor };
+  return { start, autoRescan, ownsWorkspaceTarget, scanModelsFor, liveOverSet };
 }

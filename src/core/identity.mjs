@@ -1,3 +1,5 @@
+export const AUTO_ACTOR = 'auto';
+
 const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,64}$/;
 const VALUE_RE = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029<>]{1,200}$/;
 
@@ -32,7 +34,7 @@ export function actorOf(req, env = process.env) {
 
 export function actorLabel(actor) {
   const who = clean(actor);
-  return who && who !== 'local' ? who : '';
+  return who && who !== 'local' && who !== AUTO_ACTOR ? who : '';
 }
 
 export function byActor(actor) {

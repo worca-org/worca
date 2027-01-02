@@ -1,6 +1,7 @@
 import { JobModelRefusal } from '../../../src/core/model-roles.mjs';
 import { AGENT_KEY_RE, createAgent, deleteAgent, listAgents, readAgent, updateAgent } from '../../../src/core/agent-store.mjs';
 import { MOCK_WRITER_ROLES } from '../../../src/core/claude-runner.mjs';
+import { listProjects } from '../../../src/core/projects.mjs';
 import { badRequest, sendError, sendMapped } from '../http.mjs';
 
 export function register(app, ctx) {
@@ -26,11 +27,13 @@ app.post('/api/agents/generate', async (req, res) => {
     const allAgents = await listAgents();
     const byKey = Object.fromEntries(allAgents.map((m) => [m.key, m]));
     const pick = (keys) => (Array.isArray(keys) ? keys : []).map((k) => byKey[k]).filter(Boolean);
+    const projectKey = typeof body.projectKey === 'string' ? body.projectKey.trim() : '';
+    if (projectKey && !(await listProjects()).some((p) => p.key === projectKey)) return badRequest(res, 'unknown projectKey');
     if (await ctx.refuseSignedOutClaude(res)) return;
     const genId = await ctx.startAgentGen({
       name, purpose: String(body.purpose || ''), details: String(body.details || ''),
       expectedBefore: pick(body.expectedBefore), expectedAfter: pick(body.expectedAfter),
-      userMarkdown,
+      userMarkdown, projectKey,
     });
     res.json({ genId });
   } catch (err) {

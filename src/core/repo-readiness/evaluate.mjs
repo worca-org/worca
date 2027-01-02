@@ -19,9 +19,9 @@ function unknownReport() {
   return { catalogVersion: CATALOG_VERSION, checks: [], repository: { level: 'unknown', failing: [] }, engines, files: {} };
 }
 
-export async function evaluateReadiness({ dir, projectKey, ignore = [], timeoutMs = INTERACTIVE_TIMEOUT_MS, folder = false } = {}) {
+export async function evaluateReadiness({ dir, projectKey, ignore = [], timeoutMs = INTERACTIVE_TIMEOUT_MS, folder = false, committed = null } = {}) {
   try {
-    const facts = await collectFacts(dir, { timeoutMs, folder });
+    const facts = await collectFacts(dir, { timeoutMs, folder, committed });
     if (facts.error) logError(projectKey, 'facts', facts.error);
     const { checks, repository, engines } = evaluateEngines(facts, { ignore });
     return { catalogVersion: CATALOG_VERSION, checks, repository, engines, files: toolFiles(facts),

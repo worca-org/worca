@@ -279,8 +279,12 @@ async function stage(source, { fetchGit, update = null }) {
   }
 }
 
-export async function stageImport(source, { fetchGit = defaultFetchGit } = {}) {
-  return stage(source, { fetchGit });
+export async function stageImport(source, { fetchGit = defaultFetchGit, update = null } = {}) {
+  if (update !== null) {
+    const nameProblem = skillNameProblem(update);
+    if (nameProblem) fail(400, nameProblem);
+  }
+  return stage(source, { fetchGit, update });
 }
 
 export function discardStage(stage) {

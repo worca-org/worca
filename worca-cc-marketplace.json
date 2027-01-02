@@ -14,6 +14,7 @@
     "plugins/firebase-mcp",
     "plugins/railway-mcp",
     "plugins/notion-mcp",
+    "plugins/ai-readiness",
     "plugins/pr-review"
   ]
 }

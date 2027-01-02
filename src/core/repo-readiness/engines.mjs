@@ -48,6 +48,10 @@ function globRe(glob) {
 }
 
 const sourcesOf = (name) => SOURCES[name] ?? NO_SOURCES;
+export function engineSources(name) {
+  const { files, globs, firstNonEmpty } = sourcesOf(name);
+  return { files, globs, ...(firstNonEmpty ? { firstNonEmpty: true } : {}) };
+}
 const hasSources = (src) => src.files.length + src.globs.length > 0;
 
 function globMatches(src, facts) {
