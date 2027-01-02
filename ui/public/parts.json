@@ -178,6 +178,7 @@
     "chat/chat-widgets.css",
     "chat/chat-run-cards.css",
     "chat/chat-agents-line.css",
+    "shell/desktop-shell.css",
     "chat/card-nesting.css"
   ],
   "html": [

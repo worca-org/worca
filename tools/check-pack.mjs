@@ -12,6 +12,7 @@ export function checkPackFiles(paths, { requireExtension = false } = {}) {
     if (p.startsWith('extension/') && !BUILT.test(p)) problems.push(`not a packaged build: ${p}`);
     else if (p.startsWith('e2e/')) problems.push(`E2E suite in the package: ${p}`);
     else if (/\.zip$/i.test(p)) problems.push(`zip in the package: ${p}`);
+    else if (p.startsWith('desktop/') || p === 'tools/build.mjs') problems.push(`${p}: desktop build files never ship in the npm package`);
   }
   if (requireExtension) {
     for (const b of PACKED_BROWSERS) {

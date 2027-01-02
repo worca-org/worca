@@ -88,6 +88,8 @@
     "ext:try": "node tools/try-extension.mjs",
     "demo:extension-video": "node tools/demo/extension-video/record.mjs",
     "prepack": "node tools/build-extension.mjs --pack",
+    "build:web": "node tools/build.mjs --target web",
+    "build:desktop": "node tools/build.mjs --target desktop",
     "ext:lint:firefox": "node tools/build-extension.mjs --browser firefox && web-ext lint --source-dir extension/dist/firefox",
     "e2e:extension": "node tools/build-extension.mjs --test --browser chrome && playwright test -c e2e/extension/playwright.config.mjs",
     "e2e:firefox-smoke": "node tools/build-extension.mjs --browser firefox && node tools/firefox-smoke.mjs"

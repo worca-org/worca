@@ -37,7 +37,7 @@ afterEach(() => {
   T.setSourceBuild(null);
   T.resetUpdateRequest();
   T.uiControl.token = null; T.uiControl.onShutdown = null;
-  for (const k of ['WORCA_UI_SUPERVISOR', 'WORCA_IDENTITY_HEADER', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME']) delete process.env[k];
+  for (const k of ['WORCA_UI_SUPERVISOR', 'WORCA_IDENTITY_HEADER', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_DESKTOP']) delete process.env[k];
 });
 
 const post = (body, headers = {}) => fetch(`${base}/api/app/update`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
