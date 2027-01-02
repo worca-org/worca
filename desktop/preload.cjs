@@ -98,19 +98,22 @@
   if (SEND_CHROMES.includes(chrome)) {
     const strip = `${STRIP}, ${TOOL_STRIPS[chrome]}`;
     const noDrag = NO_DRAG.join(', ');
-    document.addEventListener('dblclick', (event) => {
-      if (!event || event.button !== 0) return;
+    const onStrip = (event) => {
+      if (!event || event.button !== 0) return false;
       const root = document.documentElement;
-      if (chrome === 'inset' && root && root.hasAttribute('data-shell-fullscreen')) return;
+      if (chrome === 'inset' && root && root.hasAttribute('data-shell-fullscreen')) return false;
       let el = event.target;
       if (el && el.nodeType === 3) el = el.parentElement;
-      if (!el || el.nodeType !== 1) return;
+      if (!el || el.nodeType !== 1) return false;
       const s = el.closest(strip) || (el.matches(WORKFLOWS_STRIP) ? el : null);
-      if (!s) return;
+      if (!s) return false;
       const nd = el.closest(noDrag);
-      if (nd && s.contains(nd)) return;
-      ipcRenderer.send('worca:title-dblclick');
-    }, true);
+      return !(nd && s.contains(nd));
+    };
+    document.addEventListener('dblclick', (event) => { if (onStrip(event)) ipcRenderer.send('worca:title-dblclick'); }, true);
+    if (ipcRenderer.dragByMouse) {
+      document.addEventListener('mousedown', (event) => { if (event.detail === 1 && onStrip(event)) ipcRenderer.send('worca:title-drag'); }, true);
+    }
   }
 
   ipcRenderer.on('worca:shell-fullscreen', (_event, on) => {

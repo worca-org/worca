@@ -1,0 +1,13 @@
+{
+  "name": "@worca/desktop-tauri",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Worca desktop app in a Tauri window. Shares the server tree, the Node runtime and the preload script with desktop/.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

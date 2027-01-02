@@ -88,6 +88,7 @@ Start with the [project README](../README.md) for what Worca is and a quick star
 - [Shared instance](shared-instance.md): the reference Compose profile for a team on one server: keys per person, the allow-list, a managed proxy login
 - [Deploy on Railway](deploy-railway.md): the container as a hosted service behind Cloudflare Access
 - [Desktop app](desktop.md): the optional Electron build, how it shares a running Worca, unsigned builds and signing
+- [Desktop app in Tauri (trial)](desktop-tauri.md): the same app in a Tauri window, with measurements against Electron.
 - [Remote access](remote-access.md): opt-in, behind Cloudflare Access, with Worca checking the token
 - [Credential broker](credential-broker.md): model keys stay out of Worca's container behind short-lived tokens
 - [Instance contract](instance-contract.md): the containers, variables, identity token and heartbeat a hosting platform relies on
