@@ -116,6 +116,7 @@ import {
 } from './guardrails-view.mjs';
 import { renderStatsBody, renderStatsView, statsQuery, groupsToCsv, statsRangeLabel, DEFAULT_FMT } from './stats-view.mjs';
 import { createCostReport } from './cost-report.mjs';
+import { setSavedName, setNameSource, setProfileName, shownName, greetingName, profileName, nameApplies, onShownName } from './display-name.mjs';
 import { personInitials, describeAccount, paintAccountCorner, paintIdentityCard, renderSpendCard, paintAwayRow, paintAppearanceIcon, paintAcctPages } from './account-menu.mjs';
 import { mountSideQuick } from './side-quick.mjs';
 import { mountSideLists } from './side-lists.mjs';
@@ -702,6 +703,8 @@ const el = {
   viewerClose: $('#viewer-close'),
 
   settingsRoot: $('#settingsRoot'),
+  displayNameRow: $('#displayNameRow'),
+  displayName: $('#displayName'),
   screensaverOn: $('#screensaverOn'),
   screensaverAfter: $('#screensaverAfter'),
   screensaverAfterRow: $('#screensaverAfterRow'),
@@ -1260,7 +1263,7 @@ const settingsPage = createSettingsView({
     paintExecEnvStatus: (...a) => paintExecEnvStatus(...a), setPreviewPortGate: (...a) => setPreviewPortGate(...a),
     setChatSummariesPref: (...a) => setChatSummariesPref(...a), setChatLinksPref: (...a) => setChatLinksPref(...a),
     confirmModal: (...a) => confirmModal(...a), refreshBudget: (...a) => refreshBudget(...a), repaintJobs: (...a) => repaintJobs(...a),
-    promptModal: (...a) => promptModal(...a), paintAwayMenuRow: (...a) => paintAwayMenuRow(...a), paintTheme: (...a) => paintTheme(...a),
+    promptModal: (...a) => promptModal(...a), paintAwayMenuRow: (...a) => paintAwayMenuRow(...a), paintTheme: (...a) => paintTheme(...a), paintDisplayName: (...a) => paintDisplayName(...a),
     paintScreensaver: (...a) => paintScreensaver(...a), syncRunEngine: (...a) => syncRunEngine(...a),
     refreshVersionStatus: (...a) => refreshVersionStatus(...a), paintKeepAwakeRow: (...a) => paintKeepAwakeRow(...a),
     paintExtensionInstall: (...a) => paintExtensionInstall(...a), paintExtensionPairings: (...a) => paintExtensionPairings(...a),
@@ -1283,7 +1286,7 @@ const infoTips = createInfoTips();
 const { hideInfoTip } = infoTips;
 
 const lookSettings = createLookSettings({ host: el });
-const { paintTheme, paintScreensaver } = lookSettings;
+const { paintTheme, paintScreensaver, paintDisplayName } = lookSettings;
 
 const modelsPage = createModelsView({
   host: el,
@@ -1731,7 +1734,7 @@ function connectWS() {
     state.wsReady = false;
     conn.lost();
     if (terminalTool) terminalTool.onConnection(false);
-    if (e?.code === 4001) { scheduleReconnect(50); return; }
+    if (e?.code === 4001) { whoamiOnHello = true; scheduleReconnect(50); return; }
     sessionGuard.check();
     scheduleReconnect();
   });
@@ -2167,18 +2170,36 @@ function personChip(name, verb = 'Started by') {
   return chip;
 }
 
+let whoamiOnHello = false;
+let appliedWhoami = null;
+
 async function loadWhoami() {
   try {
     const res = await fetch('/api/whoami');
     if (!res.ok) return;
     const who = await res.json();
+    const signature = JSON.stringify([who && who.name, who && who.source, who && who.shared, who && who.profileName]);
+    if (signature === appliedWhoami?.signature) return;
+    const previous = appliedWhoami;
+    appliedWhoami = { signature, name: who && who.name, source: who && who.source };
+    const otherPerson = previous && (previous.name !== appliedWhoami.name || previous.source !== appliedWhoami.source);
     const name = attributedName(who && who.name);
     viewer.shared = !!(who && who.shared === true && name);
     viewer.name = viewer.shared ? name : null;
-    acctState.account = describeAccount(who);
+    acctState.who = who;
+    if (otherPerson) {
+      setSavedName('');
+      lookSettings.forgetDisplayName();
+    }
+    setProfileName(who && who.profileName);
+    setNameSource(who && who.source);
+    acctState.account = describeAccount(who, shownName());
+    lookSettings.showNameRow(nameApplies());
+    lookSettings.paintNamePlaceholder(profileName());
     paintAccount();
     paintIdentityCard(document.getElementById('acct-id'), acctState.account);
     if (viewer.shared) repaintPeople();
+    if (otherPerson) reloadSettingsForPerson();
   } catch {}
 }
 
@@ -2189,7 +2210,18 @@ function repaintPeople() {
   try { schedulesView.repaint(); } catch {}
 }
 
-const acctState = { account: describeAccount(null), away: null };
+function reloadSettingsForPerson() {
+  if (currentView() === 'settings' || currentView() === 'models') void loadSettings();
+  else void loadSharedSettings();
+}
+
+const acctState = { account: describeAccount(null), who: null, away: null };
+onShownName(() => {
+  if (acctState.who) acctState.account = describeAccount(acctState.who, shownName());
+  lookSettings.showNameRow(nameApplies());
+  lookSettings.paintNamePlaceholder(profileName());
+  paintAccount();
+});
 const acctBtn = document.getElementById('side-acct');
 const acctMenu = document.getElementById('acct-menu');
 const acctFly = createFlyout({ trigger: acctBtn, menu: acctMenu, mode: 'up', focusChecked: false, onOpen: () => { void paintTeamNotice(); } });
@@ -2272,6 +2304,7 @@ const FRAMES = {
   hello(msg) {
     const asked = historyCache.historyLoadToken;
     conn.back();
+    if (whoamiOnHello) { whoamiOnHello = false; void loadWhoami(); }
     pokeMemoryPage();
     onHello(msg, { historyAsked: historyCache.historyLoadToken !== asked });
     refreshRunningActions();
@@ -2380,8 +2413,7 @@ const FRAMES = {
     if (currentView() === 'new') void loadRunDefaults(state.runTarget === 'workspace' ? '' : (state.projectDir || ''));
     if (currentView() === 'models') void loadModelsView();
     if (mvState.jobs.loaded) void loadJobs({ engines: false });
-    if (currentView() === 'settings' || currentView() === 'models') void loadSettings();
-    else void loadSharedSettings();
+    reloadSettingsForPerson();
   },
   'away-hours'(msg) { onAwayHoursEdge(msg); },
   'onboarding-changed'(msg) { scheduleOnboardingRefresh(); },
@@ -5569,6 +5601,7 @@ awayScreensaver = createAwayScreensaver({
     const asking = live.filter((r) => r.pendingQuestion != null);
     const lingered = [...runs.values()].filter(isLingering);
     return {
+      name: greetingName(),
       enabled: lookSettings.screensaverPref.enabled,
       idleMinutes: lookSettings.screensaverPref.idleMinutes,
       runs: {
@@ -5868,6 +5901,8 @@ Promise.resolve().then(() => fetch('/api/settings')).then((r) => safeJson(r)).th
   setPreviewPortGate(d);
   if (setWorcaBox(d && d.box)) paintRunExecEnv();
   paintScreensaver(d && d.screensaver);
+  setSavedName(d && d.displayName);
+  paintDisplayName(d && d.displayName);
 }).catch(() => { setChatLinksPref(true); });
 onFlagChange('commandSummaries', () => { chatPage.askPanel?.refreshCommandCards(); repaintJobs(); });
 document.addEventListener('click', (e) => {

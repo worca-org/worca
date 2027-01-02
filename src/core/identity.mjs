@@ -1,10 +1,12 @@
 const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,64}$/;
-const VALUE_RE = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029<>]{1,200}$/;
+const REFUSED_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029<>]/;
 
 const clean = (v) => {
   const s = typeof v === 'string' ? v.trim() : '';
-  return VALUE_RE.test(s) ? s : null;
+  return s.length >= 1 && s.length <= 200 && !REFUSED_RE.test(s) ? s : null;
 };
+
+export const hasRefusedCharacter = (text) => REFUSED_RE.test(text);
 
 export function resolveIdentity(req, env = process.env) {
   const verified = clean(req?.worcaUser?.email);
@@ -20,6 +22,13 @@ export function resolveIdentity(req, env = process.env) {
   const operator = clean(env.WORCA_IDENTITY_NAME);
   if (operator) return { name: operator, source: 'operator' };
   return { name: 'local', source: 'local' };
+}
+
+export function profileNameOf(req) {
+  const user = req?.worcaUser;
+  if (user?.provider !== 'issuer' || !clean(user.email)) return null;
+  const name = clean(user.name);
+  return name && !name.includes('@') ? name : null;
 }
 
 export function startedByOf(req, env = process.env) {

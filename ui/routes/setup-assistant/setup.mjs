@@ -2,7 +2,8 @@ import { listModels } from '../../../src/core/config.mjs';
 import { cachedPolicyHomes } from '../../../src/core/policy/cache.mjs';
 import { probeClaudeAuth } from '../../../src/core/preflight.mjs';
 import { upstreamEnv } from '../../../src/core/proxy-credentials.mjs';
-import { readSettings } from '../../../src/core/settings.mjs';
+import { cleanDisplayName, readSettings } from '../../../src/core/settings.mjs';
+import { gitGlobalUserName } from '../../../src/core/metrics/sync.mjs';
 import { defaultProbes, detectSetup } from '../../../src/core/setup/detect.mjs';
 import { SHARE_SETTING_KEYS, buildTeamSetup, teamSetupState } from '../../../src/core/setup/team-file.mjs';
 import { checkAskModelsPatch } from '../../../src/core/setup/slot-checks.mjs';
@@ -14,10 +15,21 @@ import { sendError } from '../http.mjs';
 import process from 'node:process';
 
 const SETUP_JOB_TTL_MS = 60 * 60_000;
+const WORCA_COMMIT_NAMES = ['orchestrator', 'worca', 'worca agent', 'your name'];
 const SETUP_AGENT_TEXT = 'Setup cannot run from inside the container while agent isolation is on. Open Worca through its published address.';
 
 export function register(app, ctx) {
 const publicSetupJob = (j) => ({ id: j.id, done: j.state !== 'running', ok: j.ok, retry: j.retry, results: j.results, startedAt: j.startedAt, endedAt: j.endedAt });
+
+app.get('/api/setup/git-name', async (req, res) => {
+  if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
+  try {
+    const full = await gitGlobalUserName();
+    if (!full || WORCA_COMMIT_NAMES.includes(full.toLowerCase())) return res.json({ name: null });
+    const first = cleanDisplayName(full.split(/\s+/)[0]);
+    res.json({ name: first || null });
+  } catch { res.json({ name: null }); }
+});
 
 app.get('/api/setup/detect', async (req, res) => {
   if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });

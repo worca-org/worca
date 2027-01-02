@@ -80,6 +80,7 @@ export const SETTINGS_FIELD_LABELS = Object.freeze({
   ...Object.fromEntries(Object.entries(AWAY_LABELS).map(([k, v]) => [`nightMode.${k}`, v.label])),
   nightModeToggle: 'Away mode',
   theme: 'Theme',
+  displayName: 'Your name',
   screensaver: 'Screensaver',
   'screensaver.enabled': 'Screensaver',
   'screensaver.idleMinutes': 'Start after',

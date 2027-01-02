@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { mkdir, mkdtemp, readdir, readFile, writeFile, rm, copyFile, stat } from 'node:fs/promises';
 import { join, dirname, basename, resolve, sep } from 'node:path';
 import { readGitPointer } from '../git-pointer.mjs';
@@ -111,6 +112,13 @@ export function folderProjectSlug(projectDir) {
 export async function gitUserName(dir) {
   const r = await runTeamGit(dir, ['config', 'user.name'], { timeoutMs: 10_000 });
   return r.ok ? r.stdout.trim() || null : null;
+}
+
+export async function gitGlobalUserName({ timeoutMs = 2500 } = {}) {
+  try {
+    const r = await runTeamGit(homedir(), ['config', '--global', 'user.name'], { timeoutMs });
+    return r.ok ? r.stdout.trim() || null : null;
+  } catch { return null; }
 }
 
 export async function gitUserEmail(dir) {

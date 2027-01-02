@@ -162,7 +162,7 @@ upgrades included) with a short-lived JWT in the `X-Worca-Identity` header. Stri
   is one of the accepted audiences (the instance host), `exp` is in the future and `nbf`, when
   present, in the past, each with 30 s of clock skew.
 - **Required claims**: `email` and `sub`. Runs, Ask threads and billing are keyed by the email.
-- **Optional claims** Worca reads: `name` (display name), `org`, `inst` and `teams` (array of ids).
+- **Optional claims** Worca reads: `name` (a display name shown only to that person; never used to key, store, attribute or bill; a value with `@`, `<`, `>` or control characters, or an empty one, is ignored), `org`, `inst` and `teams` (array of ids).
 - **Lifetime**: short. A WebSocket closes with code `4001` when the token it opened with expires,
   and the UI reconnects through the gate, so the gate checks the person's session again. Five
   minutes works well.

@@ -19,6 +19,8 @@ import { paintPreferences } from './step-preferences.mjs';
 import { paintReview } from './step-review.mjs';
 import { paintApplying, paintReady } from './screen-apply.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
+import { fieldError } from '../feedback.mjs';
+import { refusalText } from '../http.mjs';
 
 export { teamNotice, TEAM_SEEN_KEY } from './answers.mjs';
 
@@ -64,7 +66,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
       return { ok: false, status: 0, data: { error: changes ? UNANSWERED : UNREACHABLE } };
     }
   };
-  const S = { step: stepId(step), saved: null, detect: null, answers: null, opened: null, loadError: '', tested: null, testing: false, testResults: [],
+  const S = { yourName: { value: '', saved: '', touched: false, shown: false, seeded: false }, nameWriting: false, step: stepId(step), saved: null, detect: null, answers: null, opened: null, loadError: '', tested: null, testing: false, testResults: [],
     detecting: false, detectLine: '', expanded: false, more: false, posture: null, team: null, teamHomes: [], teamSets: null,
     applying: false, early: [], job: null, results: new Map(), body: null, done: null, error: '', errField: null, pollT: null, pollFails: 0, passT: null,
     hadLogin: false, retryLogin: null, note: '', sharing: false,
@@ -151,16 +153,20 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   const stepAfter = () => (S.step === 'welcome' && skipsNetwork() ? 'harness' : nextStep());
   const stepBefore = () => (S.step === 'harness' && skipsNetwork() ? 'welcome' : GUIDE_STEPS[Math.max(idx() - 1, 0)].id);
   function goTo(id, { row = null } = {}) { if (row || stepId(id) !== S.step) S.openProvider = row; S.step = stepId(id); if (S.step === 'network') S.networkSeen = true; clearError(); S.cpChecked = ''; paint(); }
-  const navLocked = () => S.applying || S.netJob || S.cpWriting || !!S.retryLogin || (S.step === 'apply' && (!S.done || S.readyWait));
+  function moveTo(id, opts) {
+    if (S.step === 'welcome' && S.yourName.shown && stepId(id) !== 'welcome') { void leaveWelcome(() => goTo(id, opts)); return; }
+    goTo(id, opts);
+  }
+  const navLocked = () => S.applying || S.netJob || S.cpWriting || S.nameWriting || !!S.retryLogin || (S.step === 'apply' && (!S.done || S.readyWait));
   function navTo(id) {
     if (closed || navLocked()) return;
     if (S.step === 'ready' || (S.step === 'apply' && S.done?.ok)) { void backToGuide(id); return; }
-    goTo(id);
+    moveTo(id);
   }
   function focusStep(id) {
     if (closed || onScreen() || navLocked()) return;
     if (stepId(id) === 'models' && S.answers) { S.answers.access.copilot = true; S.cpAsked = true; }
-    goTo(id, { row: stepId(id) === 'models' ? 'copilot' : null });
+    moveTo(id, { row: stepId(id) === 'models' ? 'copilot' : null });
   }
 
   function paint() { paintHead(); paintBody(); paintFoot(); keepFocus(); }
@@ -258,7 +264,9 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
       setStatus(S.error || RETRY_PASSWORD, !!S.error);
       return;
     }
-    foot.append(btn(entry === 'first' ? 'Skip all' : 'Cancel', 'btn sg-later', () => { void cancel(); }));
+    const later = btn(entry === 'first' ? 'Skip all' : 'Cancel', 'btn sg-later', () => { if (entry === 'first' && S.step === 'welcome') void leaveWelcome(cancel); else void cancel(); });
+    later.disabled = S.nameWriting;
+    foot.append(later);
     const gate = S.answers ? nextGate(S.step, S.answers, gateCtx()) : { ok: false, reason: '' };
     const second = S.answers ? secondFor(gate) : null;
     if (second) {
@@ -268,9 +276,9 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     }
     if (S.step !== 'welcome') end.append(btn('Back', 'btn sg-back', () => goTo(stepBefore())));
     const label = S.step === 'welcome' ? 'Start' : S.step === 'review' ? (gate.finish ? 'Finish' : 'Apply') : 'Continue';
-    const onPrimary = () => (S.step === 'network' ? nextFromNetwork() : S.step !== 'review' ? goTo(stepAfter()) : gate.finish ? finishNothing() : startApply(null));
+    const onPrimary = () => (S.step === 'welcome' ? leaveWelcome(() => goTo(stepAfter())) : S.step === 'network' ? nextFromNetwork() : S.step !== 'review' ? goTo(stepAfter()) : gate.finish ? finishNothing() : startApply(null));
     const primary = btn(label, 'btn btn-primary sg-primary', onPrimary);
-    primary.disabled = !S.answers || !gate.ok || S.testing;
+    primary.disabled = !S.answers || !gate.ok || S.testing || S.nameWriting;
     end.append(primary); foot.append(end);
     setStatus(S.error || gate.reason, !!S.error);
   }
@@ -338,10 +346,11 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   const savedAhead = () => ({ network: S.netSaved, models: cpSavedLine(), roles: S.picturesSaved ? 'Pictures saved.' : '' });
   const ctx = {
     doc, win, entry, S, fetchJson,
-    edit, set, goTo: (id) => { if (!closed && !navLocked()) goTo(id); }, repaint: () => paint(), savedAhead, tabOpts,
+    edit, set, goTo: (id) => { if (!closed && !navLocked()) moveTo(id); }, repaint: () => paint(), savedAhead, tabOpts,
     flows: {
       testProxy, autoDetect, recheck, findOpenaiModels, savePictures, testPictures,
       share: () => shareDraft(), retryRoleTest, back: (id) => (closed || navLocked() ? undefined : backToGuide(id)), openSettings: () => openSettings(), finish: () => finishGuide(),
+      start: () => foot.querySelector('.sg-primary')?.click(),
       get copilot() { return copilotFlow(); },
     },
   };
@@ -393,10 +402,54 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   }
   function refocusShare() { if (!closed) foot.querySelector('.sg-share')?.focus(); }
 
+  const nameInput = () => body.querySelector('[data-sa-field="yourName"]');
+  function seedYourName() {
+    const n = S.yourName;
+    if (n.seeded) return;
+    n.seeded = true;
+    const savedName = S.saved?.settings?.displayName;
+    if (typeof savedName === 'string' && savedName) { n.value = savedName; n.saved = savedName; return; }
+    if (!n.shown) return;
+    void call('/api/setup/git-name').then((r) => {
+      const first = r.ok && typeof r.data?.name === 'string' ? r.data.name : '';
+      if (closed || !first || n.touched || n.value) return;
+      n.value = first;
+      const input = nameInput();
+      if (input) input.value = first;
+    });
+  }
+  async function saveYourName() {
+    const n = S.yourName;
+    if (!n.shown) return { ok: true };
+    const value = n.value.trim();
+    if (value === n.saved) return { ok: true };
+    if (value === '' && !n.touched) return { ok: true };
+    const r = await call('/api/settings', { method: 'POST', body: { displayName: value } });
+    if (r.ok) {
+      n.saved = typeof r.data?.displayName === 'string' ? r.data.displayName : value;
+      return { ok: true };
+    }
+    return { ok: false, message: refusalText(r.status, r.data) };
+  }
+  async function leaveWelcome(proceed) {
+    if (S.cpWriting || S.nameWriting) return;
+    const lock = (on) => { S.nameWriting = on; paintHead(); paintFoot(); };
+    lock(true);
+    const saved = await saveYourName();
+    if (closed) return;
+    lock(false);
+    if (!saved.ok) {
+      const input = nameInput();
+      if (input) fieldError(input, saved.message);
+      return;
+    }
+    await proceed();
+  }
+
   async function load({ keepAnswers = false } = {}) {
     S.provSeq++;
     S.loadError = ''; if (!keepAnswers) S.error = ''; paint();
-    const [settings, proxy, providers, cfg, detect, teamRes, posture, flagsRes] = await Promise.all(['/api/settings', '/api/proxy/status', '/api/providers', '/api/config', '/api/setup/detect', '/api/setup/team', '/api/security/posture', '/api/flags'].map((u) => call(u)));
+    const [settings, proxy, providers, cfg, detect, teamRes, posture, flagsRes, who] = await Promise.all(['/api/settings', '/api/proxy/status', '/api/providers', '/api/config', '/api/setup/detect', '/api/setup/team', '/api/security/posture', '/api/flags', '/api/whoami'].map((u) => call(u)));
     if (closed) return;
     S.posture = posture.ok ? posture.data : null;
     const bad = [settings, proxy, providers].find((r) => !r.ok);
@@ -404,6 +457,8 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     S.saved = { settings: settings.data, proxy: proxy.data, providers: providers.data, catalog: Array.isArray(cfg.data?.models) ? cfg.data.models : [],
       flags: flagsRes.ok && Array.isArray(flagsRes.data?.flags) ? flagsRes.data.flags : [] };
     S.detect = detect.ok ? detect.data : null;
+    S.yourName.shown = entry === 'first' && who.ok && ['local', 'operator'].includes(who.data?.source);
+    seedYourName();
     const t = teamRes.ok ? teamRes.data : null;
     S.team = entry === 'team' ? (t?.homes || []).find((x) => x.home === teamHome) || null : (t?.file?.ok ? t.file : null);
     S.teamHomes = (t?.homes || []).filter((x) => x?.home && Array.isArray(x.keys) && x.keys.length);

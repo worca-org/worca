@@ -8,6 +8,7 @@ import { isPipelineRun } from '../runs/step-model.mjs';
 import { currentLevel } from '../ui-level.mjs';
 import { installDesignFormatAddon } from './design-format.mjs';
 import { createChatHome } from './home.mjs';
+import { greetingName, onShownName } from '../display-name.mjs';
 import { installIntentAddon } from './intent.mjs';
 
 export function createHomeApp({ deps, page, loadHomePins, setChatSummariesPref, scopeChatTo }) {
@@ -47,6 +48,7 @@ export function createHomeApp({ deps, page, loadHomePins, setChatSummariesPref, 
       timers: chatHomeTimers,
       storage: (() => { try { return window.localStorage; } catch { return null; } })(),
       deps: {
+        greetingName,
         runs: chatHomeRuns,
         workflows: chatHomeWorkflowList,
         flags: chatHomeFlags,
@@ -152,6 +154,7 @@ export function createHomeApp({ deps, page, loadHomePins, setChatSummariesPref, 
 
   function mount() {
     mountChatHome();
+    onShownName(() => chatHome?.setName(greetingName()));
     onFlagChange('design', () => { if (!flagOn('design')) chatDesignFormat.clear(); chatHome?.update({}); });
   }
 

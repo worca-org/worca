@@ -1,7 +1,7 @@
 import { nativeDialogAvailable, pickFolderNative } from '../../../src/core/folder-dialog.mjs';
 import { listFolders } from '../../../src/core/fs-browse.mjs';
 import { FS_OUTSIDE_ALLOWED } from '../../../src/core/fs-scope.mjs';
-import { isSharedIdentity, resolveIdentity } from '../../../src/core/identity.mjs';
+import { isSharedIdentity, profileNameOf, resolveIdentity } from '../../../src/core/identity.mjs';
 import { isInContainer } from '../../../src/core/remote-access.mjs';
 import { UI_HEALTH_NAME } from '../../../src/core/ui-instance.mjs';
 import process from 'node:process';
@@ -45,7 +45,9 @@ app.get('/api/health', (req, res) => {
 
 app.get('/api/whoami', (req, res) => {
   const who = resolveIdentity(req);
-  res.json(who.source === 'local' ? { name: null, source: 'local', shared: false } : { ...who, shared: isSharedIdentity(who.source) });
+  if (who.source === 'local') return res.json({ name: null, source: 'local', shared: false });
+  const profileName = who.source === 'access' ? profileNameOf(req) : null;
+  res.json({ ...who, shared: isSharedIdentity(who.source), ...(profileName ? { profileName } : {}) });
 });
 
 app.post('/api/shutdown', (req, res) => {

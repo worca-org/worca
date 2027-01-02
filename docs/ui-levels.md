@@ -436,7 +436,7 @@ missing (`data-needs-git`), at every level.
 
 | Element | Level |
 |---|---|
-| Setup assistant › Welcome: the Docker and E2B key found items, and the Docker needs-a-look cards | S |
+| Setup assistant › Welcome: Your name (without a sign-in, on the first setup), the Docker and E2B key found items, and the Docker needs-a-look cards | S |
 | Setup assistant › Harness: the harness cards with Start runs here and How to fix, and the Not on this machine list | S |
 | Setup assistant › Models: the model search, Add a provider, and one row per provider with its checklist | S |
 | Setup assistant › Roles: Worca’s picks, One model for everything, Choose for each job, with the effort track | S |
