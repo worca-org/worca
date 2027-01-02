@@ -68,7 +68,7 @@ export function createStepDrawer({ maxLines, buildSwitch, appendLogRec, trimLogD
     return d;
   }
 
-  function fill(sec, recs, filter) {
+  function fill(sec, recs, filter, waiting = '') {
     const body = sec.__drawer.body;
     body.innerHTML = '';
     delete body.dataset.empty;
@@ -77,7 +77,7 @@ export function createStepDrawer({ maxLines, buildSwitch, appendLogRec, trimLogD
     let cycleState = newCycleState();
     for (const rec of matches.slice(-maxLines)) cycleState = appendLogRec(frag, rec, cycleState);
     body.appendChild(frag);
-    if (!matches.length) { body.textContent = 'No log lines for this step yet.'; body.dataset.empty = '1'; }
+    if (!matches.length) { body.textContent = waiting || 'No log lines for this step yet.'; body.dataset.empty = '1'; }
     body.__pinned = true;
     body.scrollTop = body.scrollHeight;
     sec._drawerCycle = cycleState;

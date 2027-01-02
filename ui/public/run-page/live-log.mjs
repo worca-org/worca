@@ -9,6 +9,11 @@ export function clearLogPlaceholder(logEl) {
   if (logEl.dataset.empty) { logEl.textContent = ''; delete logEl.dataset.empty; }
 }
 
+export function logsWaitText(r) {
+  if (!r.logsLazy) return '';
+  return r.logsFailed ? 'Could not load logs' : 'Loading…';
+}
+
 function facetKeys(facets) {
   return new Set([
     ...facets.sources.map((s) => `s:${s}`),
@@ -55,8 +60,9 @@ export function createLiveLog({ buildBar, buildSwitch, appendLogRec, trimLogDom,
     }
     box.appendChild(frag);
     trimLogDom(box);
-    if (shown === 0 && r.logLines.length) {
-      box.textContent = '(no lines match the filter)';
+    const waiting = logsWaitText(r);
+    if (shown === 0 && (waiting || r.logLines.length)) {
+      box.textContent = waiting || '(no lines match the filter)';
       box.dataset.empty = '1';
     }
     if (r.autoscroll === false && savedTop) box.scrollTop = savedTop;

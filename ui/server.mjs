@@ -14,6 +14,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { preflightNode } from '../src/core/preflight-node.mjs';
 import { preflightDeps } from '../src/core/preflight-deps.mjs';
 import { runFolderHosting } from '../src/core/preflight-host.mjs';
+import { logBatchOf, replayFrames } from '../src/core/run-replay.mjs';
 import {
   createUpdateChecker, fetchNpmLatest, isSourceBuild, parseVersion, createVersionLister, fetchNpmVersions, fakeVersionList, canonicalVersion,
 } from '../src/core/update-check.mjs';
@@ -500,8 +501,9 @@ wss.on('connection', (ws, req) => {
     if (msg && typeof msg.type === 'string' && msg.type.startsWith('term-')) { handleTerminalMessage(ws, msg); return; }
     const subId = msg && msg.type === 'subscribe' ? (msg.runId || msg.genId || msg.benchId || msg.instanceId) : null;
     if (subId && runs.has(subId)) {
-      replayEntry(ws, runs.get(subId));
+      replayEntry(ws, runs.get(subId), { logs: msg.logs !== false });
     }
+    if (msg && msg.type === 'logs' && typeof msg.runId === 'string') send(ws, logBatchOf(msg.runId, runs.get(msg.runId)?.events));
     const askThreadId = msg && msg.type === 'subscribe' && typeof msg.threadId === 'string' ? msg.threadId : null;
     if (askThreadId && askJobs.has(askThreadId) && askSocketSees(ws, askThreadId)) {
       replayAskJob(ws, askJobs.get(askThreadId));
@@ -526,12 +528,10 @@ function sendStateSnapshot(ws, entry) {
   }
 }
 
-function replayEntry(ws, entry) {
+function replayEntry(ws, entry, { logs = true } = {}) {
   const pendingId = (entry.pendingQuestion && entry.pendingQuestion.id) || null;
-  for (const ev of entry.events) {
-    if (ev.type === 'question' && ev.id !== pendingId) continue;
-    send(ws, ev);
-  }
+  const snapshots = !!(entry.orch && entry.orch.state && typeof entry.orch.getState === 'function');
+  for (const ev of replayFrames(entry.events, { pendingId, snapshots, logs })) send(ws, ev);
   sendStateSnapshot(ws, entry);
 }
 

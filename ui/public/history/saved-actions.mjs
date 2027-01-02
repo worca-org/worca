@@ -293,7 +293,7 @@ export function createSavedActions({ host: el, deps }) {
         status: 'starting', pipelineId: p.id, local: true,
       });
       const prior = [...deps.runs.values()].find(
-        (x) => x.runId !== data.runId && x.pipelineId === p.id && Array.isArray(x.logLines) && x.logLines.length
+        (x) => x.runId !== data.runId && x.pipelineId === p.id && !x.logsLazy && Array.isArray(x.logLines) && x.logLines.length
       );
       await seedResumedLog(data.runId, prior ? prior.logLines : null, prior ? null : historyRunUrl(p.id, p, '/log'));
       const nr = deps.runs.get(data.runId);

@@ -2,6 +2,7 @@ import { getDb } from './db.mjs';
 import { countProjects } from './projects.mjs';
 import { countWorkspaces } from './workspaces.mjs';
 import { listScopes } from './metrics/read.mjs';
+import { metricsEvents } from './metrics/sync.mjs';
 import { listPolicyScopes } from './policy/sync.mjs';
 import { probeClaudeAuth } from './preflight.mjs';
 import { cliReady, configuredClaudeBin } from './cli-resolve.mjs';
@@ -36,8 +37,7 @@ export async function onboardingStatus({ recheck = false, detect = detectClaude,
     `SELECT COUNT(*) AS n FROM pipelines p WHERE ${REAL_RUN_SQL('p')} AND (? IS NULL OR p.project_key != ?)`, excludeKey, excludeKey);
   const claude = await detect({ recheck });
   const providerSignedIn = (await signedIn({ claudeConnected: claude.connected })).signedIn;
-  let teamMetrics = false;
-  try { teamMetrics = !!(await listScopes()).anyEnabled; } catch {}
+  const teamMetrics = await teamMetricsEnabled();
   let teamPolicy = false;
   try { teamPolicy = !!(await listPolicyScopes()).anyEnabled; } catch {}
   const steps = {
@@ -53,6 +53,21 @@ export async function onboardingStatus({ recheck = false, detect = detectClaude,
   };
   const done = ONBOARDING_STEPS.filter((id) => steps[id]).length;
   return { steps, done, total: ONBOARDING_STEPS.length, providerSignedIn, claude: { bin: CLI_COMMANDS.claude, hint: claude.hint, auth: claude.auth, configDirectory: claude.configDirectory }, ...onboardingPrefs() };
+}
+
+const TEAM_METRICS_TTL_MS = 60_000;
+let teamMetricsMemo = null;
+metricsEvents.on('changed', () => { teamMetricsMemo = null; });
+
+export function teamMetricsEnabled({ list = listScopes, now = Date.now } = {}) {
+  if (teamMetricsMemo && now() - teamMetricsMemo.at < TEAM_METRICS_TTL_MS) return teamMetricsMemo.promise;
+  const memo = { at: now(), promise: null };
+  memo.promise = Promise.resolve().then(() => list()).then((s) => !!s?.anyEnabled, () => {
+    if (teamMetricsMemo === memo) teamMetricsMemo = null;
+    return false;
+  });
+  teamMetricsMemo = memo;
+  return memo.promise;
 }
 
 export async function resetWorkspaceGuideIfNoWorkspaces() {

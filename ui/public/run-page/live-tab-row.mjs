@@ -241,6 +241,17 @@ export function createLiveTabRow({ deps }) {
     liveLog.append(sec, r);
   }
 
+  function rdRefillLog(r) {
+    const screen = deps.runDetailState && deps.runDetailState.screen;
+    if (!screen) return;
+    runPages.refillLiveDrawer(screen, r);
+    const sec = screen.querySelector('.rd-sec[data-sec="logs"]');
+    if (!sec) return;
+    if (sec.hidden) { delete sec.dataset.loaded; return; }
+    rdRepaintLog(sec, r);
+    liveLog.paintFilters(r, sec);
+  }
+
   const runPages = createRunPages({
     drawer: createStepDrawer({ maxLines: MAX_LOG_LINES, buildSwitch: cloneLogViewSeg, appendLogRec, trimLogDom, pinToBottom: schedulePinToBottom }),
     tabsOf: detailTabsOf, liveState: () => deps.runDetailState, liveCtx: rdCtx, isOver: (r) => RD_TERMINAL.includes(r.status),
@@ -253,7 +264,7 @@ export function createLiveTabRow({ deps }) {
   function openSessionLog(host, ctx, sid) { return runPages.openSessionLog(host, ctx, sid); }
 
   return {
-    rdCtx, ensureRdTabs, liveLog, rdRepaintLog, renderAgentsTab, sessionsTab, rdPaintTabBadges, rdUpdateSections, rdAppendLogFrame, runPages,
+    rdCtx, ensureRdTabs, liveLog, rdRepaintLog, renderAgentsTab, sessionsTab, rdPaintTabBadges, rdUpdateSections, rdAppendLogFrame, rdRefillLog, runPages,
     openStepLog, openSessionLog,
   };
 }
