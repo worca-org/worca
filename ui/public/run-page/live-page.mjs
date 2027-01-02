@@ -149,10 +149,18 @@ export function createLivePage({ host: el, deps }) {
     const { runId, mode, tab } = runDetailParts(param);
     if (!runId) { closeRunDetail({ instant }); return; }
     if (rdHandOffToSaved(runs.get(runId), mode, tab)) return;
+    retryFailedLogs(runs.get(runId));
     if (runDetailState.screen && runDetailState.runId === runId) { setRdMode(runDetailState.screen, mode, tab); return; }
     if (!runs.has(runId) && runStore.helloSeeded) { bounceUnknownRun(runId); return; }
     openRunDetail(runId, { instant });
     if (runDetailState.screen && runDetailState.runId === runId) setRdMode(runDetailState.screen, mode, tab, { focus: false });
+  }
+
+  function retryFailedLogs(r) {
+    if (!r?.logsFailed) return;
+    r.logsFailed = false;
+    r.logsAsked = false;
+    ensureRunLogs(r);
   }
 
   function setRdMode(screen, mode, tab = '', { focus = true } = {}) {

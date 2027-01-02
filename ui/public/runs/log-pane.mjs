@@ -269,13 +269,13 @@ export function createLogPane({ deps }) {
 
   async function loadSavedLines(r) {
     const url = savedLogUrlOf(r);
-    if (!url) return;
+    if (!url) { r.logsFailed = true; return; }
     let saved = [];
     try {
       const res = await fetch(logTailUrl(url, maxLogLines));
       if (res.ok) saved = parseLogRecs(await res.text());
-      else if (res.status >= 500) return;
-    } catch { return; }
+      else if (res.status >= 500) { r.logsFailed = true; return; }
+    } catch { r.logsFailed = true; return; }
     if (r.logsLazy) takeLines(r, saved, mergeSavedLog);
   }
 
