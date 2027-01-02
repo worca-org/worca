@@ -205,6 +205,7 @@ A page tells a time of day on its reader's own clock, 12 or 24 hours by their la
 | The start of a run that waits, also one that has passed | `clockTime` with `now` (`src/shared/format.mjs`) | `17:45` today, else the day leads: `Fri 03:00`, more than six days off its date: `Sep 12 14:05`, `Jan 2, 2027 03:00` in another year |
 | A reset or a deadline that is to come | `dueTime` (`src/shared/format.mjs`) | the same; a deadline that is over stands alone: a bare weekday reads as the day to come |
 | A time inside one run, beside the run's own date (its finish, a session's, an answer's) | `clockTime` | `17:45` |
+| The time of a message in a chat | `messageTime` (`src/shared/format.mjs`) | `just now`, `12 min ago`, `3 h ago`, `Yesterday · Dec 29, 09:58`, `2 days ago · Dec 28, 17:21`, the year in another year |
 
 The weekday is in English, as the page. A sentence that ends with a time takes its full stop from `stopAfter`
 (`src/shared/text.mjs`): `06:00 p.m.` brings one.
@@ -254,6 +255,12 @@ ink stays the primary's. The Needs you cards' buttons are plain
 pills (`.btn.btn-pill`, one `.btn-primary`): there is no tone for a button on an amber card.
 Add a variant, size, shape or tone to the library itself, never to a feature's CSS: the CSS in `design-system/`, the
 component's entry in `tools/kit/registry.mjs`, and this section, in one change (the `worca-ui` skill lists them).
+### Button dot, away state and raised tone
+`.btn > .btn-dot` is a 6px round dot on a button's top-right corner, `--ink`, or `--amber` with `data-tone="wait"`, ringed by
+`--panel`; the button's own position must place it (the chat's Jump to latest is absolutely placed). `.btn.is-away` fades a
+button out over .16s and then takes it out of the tab order and the accessibility tree (`visibility:hidden`); an element
+with `hidden` cannot fade. `.btn-raised` adds `--shadow-pop` to a button that floats over content.
+
 ### Copy button
 Every button that puts text on the clipboard is the one copy button, built by `copyButton(doc, { name, label?, title?,
 cls? })` in `ui/public/copy-button.mjs` (static markup: `.btn.btn-sm.btn-quiet.copy-btn` with `copyIconsHtml()`'s three
@@ -261,15 +268,18 @@ glyphs). The branch name in the run head is the model.
 1. Look. A quiet 28px button with a 14px `copy` glyph. When the copied text is shown and is the thing to copy (a
    branch name, a worktree path, the Copilot device code), it is the label, in mono beside the glyph, and the text
    itself is the button. Otherwise the button is an icon square (`.btn-icon`), never a typed "Copy"/"copy" label, and
-   it sits next to what it copies.
+   it sits next to what it copies. In a person's chat bubble and in the message line it is `.msg-copy`, 5px in from the
+   top right corner of the box, which gains room on the right so the button never covers a word.
 2. Name. `aria-label` says what it does, verb first, sentence case: `Copy branch name`, `Copy the visible log lines`,
    `Copy path`, `Copy command`. The title is the same, or the full text when the label is shortened.
-3. Feedback. Through `copyFromButton(btn, text)` only, the same on every copy button: for 1200 ms the glyph turns into
-   a `--green-ink` tick followed by a green `Copied` caption (12px sans, `.copy-btn-msg`, inside the button), and the
-   title says `Copied` (`.copied`). A failed write or empty text shows a `--red-ink-strong` × and the reason as the
-   caption and title (`Copy failed`, `Nothing to copy`; `.copy-miss`). An icon square widens to hold its caption for
-   that window. The outcome is also said to screen readers through one polite `#copy-live` status region (the
-   caption is not read: the aria-label names the button). The label never changes and no toast is raised for success.
+3. Feedback. Through `copyFromButton(btn, text)` only, for 1200 ms the glyph turns into a `--green-ink` tick followed
+   by a green `Copied` caption (12px sans, `.copy-btn-msg`, inside the button), and the title says `Copied` (`.copied`).
+   A failed write or empty text shows a `--red-ink-strong` × and the reason as the caption and title (`Copy failed`,
+   `Nothing to copy`; `.copy-miss`). An icon square widens to hold its caption for that window, except `.msg-copy` (a
+   person's bubble and the message line), which stays the icon square: the tick or × shows with no caption, and the word
+   is only in the title and the status region. The outcome is also said to screen readers through one polite
+   `#copy-live` status region (the caption is not read: the aria-label names the button). The label never changes and no
+   toast is raised for success.
 4. A failure the person must act on (the text is needed elsewhere: a command to run, a path, a sign-in code) also goes
    to the surface's status line, which outlasts the 1200 ms flash, and says what to do instead ("Type ABCD-1234 on
    GitHub instead", "select it and copy it by hand"). A failure with nothing to do (the Logs bar) needs only the flash.
@@ -687,6 +697,24 @@ host's strip is a button (click, Enter or Space selects; drag moves every member
 static hosts and the chat proposal well keep the strip so routes match, but show only the dot and no chip. Trays are
 placed in model px from `sessionRects` (`src/shared/graph/sessions.mjs`), never measured, and the strip is an
 obstacle the lanes router clears.
+### Pointer tip
+`.pointer-tip` is a dark label (`--ink`, `--on-ink`, 11px, `--r-sm`, `5px 8px`) that a script places under the pointer
+with `position:fixed`. It is `pointer-events:none`, `user-select:none` and `[hidden]` at rest. The chat uses one of them
+to tell when a message was sent, after the pointer rests on it for 2 s.
+
+### Message line
+`.msg-line` is the sticky line on top of a chat: the person's message that the text at the top of the view answers. It
+takes the bubble's tokens (`--field`, `10px 14px`, 13px/1.6, at most 78% wide) in `--ink-2`, one line that fades at its
+end (`.is-cut`); on hover or focus it shows up to 6 lines in `--ink`, and the open box keeps the closed box's width, so
+it never gets narrower than closed (a hidden one-line copy of the text, `data-line`, sizes it). `.msg-line-band` carries
+a `--panel` ground with a 24px fade beneath it, so no answer text reads behind the line. The ground also covers the
+scroller's top padding above the band (`--msg-line-reach`), and its fade begins at the line's bottom
+(`--msg-line-ground`); both are set by the line's script. While open it takes the floating surface's edge,
+`box-shadow:0 0 0 1px var(--line-2),var(--shadow-pop)`, so it reads as its own box over the message below; closed it has
+none and keeps its size. `.is-away` fades it out. A copy button, `.msg-copy`, sits in its corner. The button is
+named `Go to your message: ` plus the start of the message on one line (at most 80 characters, cut with `…`; the file name
+for a message with only files).
+
 ### Menu
 One menu skin. The box is `.menu`: 4px padding, `--menu`, 1px `--line`, `--r-md` (8px), `--shadow-menu`, 13px. A row is
 `.menu-item`: at least 30px, `--r-sm` (6px), `--hover` on hover and keyboard focus; `.menu-sep` and `.menu-h` (12px /
@@ -749,7 +777,7 @@ scrollbar gutter (`--chat-scrollbar-w`), so the scrollbar stays visible and drag
 draws its own scrollbar: a 14px gutter and a thumb never shorter than 48px (`--chat-thumb-min`), 6px wide at rest and
 10px on hover while the gutter stays put (Firefox keeps its own bar in the token colours); every other scroller stays
 native. The transcript never scrolls sideways: long words wrap, and a wide table or code block scrolls in its own box.
-Jump to latest sits in that band, right above the dock, and the transcript's bottom clearance includes it, so nothing reads under
+Jump to latest is a 32px square `.btn.btn-icon.btn-raised` with a down arrow and a 6px dot (none, `--ink` when a reply ended or a new card arrived below, `--amber` when a card below waits for the person); its name and tooltip say which (`Jump to latest`, `New answer below`, `Waiting for you below`), and it fades in and out. It sits in that band, right above the dock, and the transcript's bottom clearance includes it, so nothing reads under
 the composer. A row rises in (`data-ask-enter`) only the first time the page shows it, in any chat; the card inside it
 never rises on its own. No part of a chat card is a pill; inner corners stay at or under the card's 8px (a raised
 card's 12px corner is its own; its parts stay at 4–6px or round).

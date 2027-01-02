@@ -15,4 +15,6 @@
   border-radius:var(--r-sm);padding:1px 4px;}
 .info-bubble .tip-desc{display:block;}
 .info-bubble .tip-line{display:block;margin-top:6px;font-family:var(--mono);font-size:11px;letter-spacing:.02em;opacity:.75;}
-
+.pointer-tip{position:fixed;z-index:var(--z-tip);padding:5px 8px;border-radius:var(--r-sm);background:var(--ink);color:var(--on-ink);
+  font:500 11px/1.3 var(--sans);white-space:nowrap;pointer-events:none;user-select:none;}
+.pointer-tip[hidden]{display:none;}

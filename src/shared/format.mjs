@@ -86,18 +86,39 @@ function dateFormat(locale, parts, timeZone) {
   return dateFormats.get(key);
 }
 
+function say(ms, parts, lang, timeZone) {
+  return timeZone ? dateFormat(lang, parts, timeZone).format(ms)
+    : dateFormat(lang, parts, 'UTC').format(ms - new Date(ms).getTimezoneOffset() * 60_000);
+}
+
 export function clockTime(t, { now, locale, timeZone } = {}) {
   const at = new Date(t ?? NaN).getTime();
   if (!Number.isFinite(at)) return '';
-  const say = (ms, parts, lang) => (timeZone ? dateFormat(lang, parts, timeZone).format(ms)
-    : dateFormat(lang, parts, 'UTC').format(ms - new Date(ms).getTimezoneOffset() * 60_000));
-  const time = say(at, TIME, locale);
+  const time = say(at, TIME, locale, timeZone);
   if (!Number.isFinite(now)) return time;
-  const [day, today] = [at, now].map((ms) => say(ms, DAY, 'en-CA'));
+  const [day, today] = [at, now].map((ms) => say(ms, DAY, 'en-CA', timeZone));
   if (day === today) return time;
   const near = Math.abs(Date.parse(day) - Date.parse(today)) < 6.5 * 86_400_000;
-  const date = say(at, YEAR, 'en') === say(now, YEAR, 'en') ? MONTH_DAY : { ...MONTH_DAY, ...YEAR };
-  return `${say(at, near ? WEEKDAY : date, 'en')} ${time}`;
+  const date = say(at, YEAR, 'en', timeZone) === say(now, YEAR, 'en', timeZone) ? MONTH_DAY : { ...MONTH_DAY, ...YEAR };
+  return `${say(at, near ? WEEKDAY : date, 'en', timeZone)} ${time}`;
+}
+
+export function messageTime(t, { now = Date.now(), locale, timeZone } = {}) {
+  const at = typeof t === 'number' ? t : Date.parse(t ?? '');
+  if (!Number.isFinite(at) || !Number.isFinite(now)) return '';
+  const ms = now - at;
+  if (ms < 60_000) return 'just now';
+  const ago = () => {
+    const m = Math.floor(ms / 60_000);
+    return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`;
+  };
+  if (ms < 6 * 3_600_000) return ago();
+  const [then, today] = [at, now].map((x) => say(x, DAY, 'en-CA', timeZone).split('-').map(Number));
+  const days = Math.round((Date.UTC(...today.map((v, i) => (i === 1 ? v - 1 : v))) - Date.UTC(...then.map((v, i) => (i === 1 ? v - 1 : v)))) / 86_400_000);
+  if (days <= 0) return ago();
+  const date = say(at, YEAR, 'en', timeZone) === say(now, YEAR, 'en', timeZone) ? MONTH_DAY : { ...MONTH_DAY, ...YEAR };
+  const when = `${say(at, date, 'en', timeZone)}, ${say(at, TIME, locale, timeZone)}`;
+  return days === 1 ? `Yesterday · ${when}` : `${days} days ago · ${when}`;
 }
 
 export const dueTime = (t, now = Date.now()) => clockTime(t, new Date(t ?? NaN).getTime() > now ? { now } : {});

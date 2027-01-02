@@ -47,12 +47,23 @@
 .copy-btn.mono{font-family:var(--mono);}
 .copy-btn-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .copy-btn-msg{display:none;flex:none;font:500 var(--fs-meta) var(--sans);}
-.copy-btn.copied .copy-btn-msg{display:inline;color:var(--green-ink);}
-.copy-btn.copy-miss .copy-btn-msg{display:inline;color:var(--red-ink-strong);}
-.copy-btn.btn-icon:is(.copied,.copy-miss){width:auto;padding:0 8px;}
+.copy-btn.copied:not(.msg-copy) .copy-btn-msg{display:inline;color:var(--green-ink);}
+.copy-btn.copy-miss:not(.msg-copy) .copy-btn-msg{display:inline;color:var(--red-ink-strong);}
+.copy-btn.btn-icon:not(.msg-copy):is(.copied,.copy-miss){width:auto;padding:0 8px;}
 .copy-btn-action:is(.copied,.copy-miss) .copy-btn-words{display:none;}
 .md-code{position:relative;}
-.md-code > .md-code-copy{position:absolute;top:5px;right:5px;background:var(--field);box-shadow:0 0 0 4px var(--field);}
+.md-code > .md-code-copy,:is(.ask-user-bubble,.msg-line) > .msg-copy{position:absolute;top:5px;right:5px;background:var(--field);box-shadow:0 0 0 4px var(--field);}
+.msg-copy{user-select:none;}
+:is(.ask-user-bubble,.msg-line):has(> .msg-copy){position:relative;padding-right:47px;}
+@media (pointer:coarse){:is(.ask-user-bubble,.msg-line):has(> .msg-copy){padding-right:59px;min-height:50px;}}
+.btn-raised{box-shadow:var(--shadow-pop);}
+.btn > .btn-dot{position:absolute;top:-3px;right:-3px;width:6px;height:6px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--panel);}
+.btn > .btn-dot[data-tone="wait"]{background:var(--amber);}
+.btn > .btn-dot[hidden]{display:none;}
+.btn:has(> .btn-dot){transition:background-color .12s,border-color .12s,opacity .16s,visibility 0s;}
+.btn.is-away{opacity:0;visibility:hidden;}
+.btn.is-away:has(> .btn-dot){transition:background-color .12s,border-color .12s,opacity .16s,visibility 0s .16s;}
+@media (prefers-reduced-motion:reduce){.btn:has(> .btn-dot),.btn.is-away:has(> .btn-dot){transition:none;}}
 .ic{display:inline-flex;flex:none;align-items:center;justify-content:center;}
 .ic svg{display:block;}
 

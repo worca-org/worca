@@ -32,3 +32,5 @@
   .chat-moment::before{transition:none;}
   .chat-moment-card,.chat-convo .ask-msg .chat-moment-hit,.chat-convo .ask-msg.chat-moment-hit{animation:none;}
 }
+.chat-top-line{position:sticky;top:0;height:0;z-index:3;width:100%;max-width:var(--ask-col-max);margin-inline:auto;display:flex;align-items:flex-start;justify-content:flex-end;}
+.chat-top-line > .msg-line{margin-top:8px;}

@@ -45,7 +45,9 @@ import { RUN_QUESTION_TYPE } from '../../src/shared/run-question.mjs';
 import { CARD_TYPES } from '../../src/shared/chat-card-types.mjs';
 import { postRunStart } from './chat/run-start.mjs';
 import { RUN_PROPOSAL_BUILDER, createCardHolds, buildRunProposalCard } from './chat/run-proposal-card.mjs';
-import { mountMomentTrack, momentKeyAction } from './chat/moments.mjs';
+import { mountMomentTrack, momentKeyAction, turnsOf } from './chat/moments.mjs';
+import { mountTopLine } from './chat/top-line.mjs';
+import { mountMessageTime } from './chat/message-time.mjs';
 import { createScrollPin } from './chat/scroll-pin.mjs';
 import { createMcpPicker } from './chat/mcp-picker.mjs';
 import { createScopeMenu } from './chat/scope-menu.mjs';
@@ -373,12 +375,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.live.setAttribute('aria-live', 'polite');
     convo.appendChild(el.live);
 
-    el.jump = make('button', 'ask-jump');
+    el.jump = make('button', 'btn btn-icon btn-raised ask-jump is-away');
     el.jump.type = 'button';
-    el.jump.appendChild(lineIcon(ICONS.down, 12, 2.2));
-    el.jump.appendChild(make('span', null, 'Jump to latest'));
-    el.jump.hidden = true;
-    el.jump.addEventListener('click', jumpToLatest);
+    el.jump.setAttribute('aria-label', 'Jump to latest');
+    el.jump.title = 'Jump to latest';
+    el.jump.appendChild(lineIcon(ICONS.down, 14, 2.2));
+    const jumpDot = make('span', 'btn-dot');
+    jumpDot.setAttribute('aria-hidden', 'true');
+    jumpDot.hidden = true;
+    el.jump.appendChild(jumpDot);
+    el.jump.addEventListener('click', () => scrollPin.onJumpClick());
     el.chatDock.appendChild(el.jump);
     convo.appendChild(buildDropTarget(convo));
     page.appendChild(convo);
@@ -1627,8 +1633,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const back = st.leftAt;
       st.leftAt = null;
       const samePlace = back && back.host === 'page' && st.host === 'page';
-      if (samePlace && back.threadId === shownId && !back.pinned) { st.pinned = false; st.restoreTop = back.top; }
+      const samePlaceBack = !!(samePlace && back.threadId === shownId && !back.pinned);
+      if (samePlaceBack) { st.pinned = false; st.restoreTop = back.top; }
       else { st.pinned = true; st.restoreTop = null; }
+      scrollPin.resetPlace({ keep: samePlaceBack });
+      st.topLine?.reset();
+      st.topLine?.refresh({ instant: true });
+      st.messageTime?.reset();
       ensureFirstOpen({ restore: !routed });
       composerCards().stale();
       scheduleFlush();
@@ -1707,6 +1718,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
     paintHistoryCurrent();
     st.moments?.refresh();
+    st.topLine?.refresh();
     st.widgets?.relayout();
   }
 
@@ -1963,6 +1975,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     relayoutCards();
     applyPin();
     st.moments?.refresh();
+    st.topLine?.refresh();
     if (st.popover && st.popover.trigger === el.ctxBtn) anchorCtxPopover(st.popover.panel, el.ctxBtn);
   }
 
@@ -2989,7 +3002,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     st.pinWrite = null;
     st.restoreTop = null;
     noteScrollIntent();
-    if (el.jump) el.jump.hidden = st.pinned;
+    scrollPin.paintJump();
     if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'center', behavior: motionOk() ? 'smooth' : 'auto' });
     return true;
   }
@@ -3129,7 +3142,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     st.pinWrite = null;
     st.restoreTop = null;
     noteScrollIntent();
-    if (el.jump) el.jump.hidden = st.pinned;
+    scrollPin.paintJump();
     const target = row.querySelector(':scope > .ask-user-bubble') || row;
     if (!target.hasAttribute('tabindex') && target.tabIndex < 0) target.setAttribute('tabindex', '-1');
     target.focus({ preventScroll: true });
@@ -3251,9 +3264,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     relayoutCards: () => relayoutCards(), describedGraphShowing: () => describedGraphShowing(), applyCommandFrame: (view) => applyCommandFrame(view),
     repaintProgressCards: (how) => repaintProgressCards(how), refreshRow: (row) => refreshRow(row), updateThinking: () => updateThinking(),
     renderTranscript: () => renderTranscript(), rowOf: (id) => rowOf(id), hasSelectionInside: (entry) => hasSelectionInside(entry),
-    renderAnswerFor: (id) => renderAnswerFor(id) };
+    renderAnswerFor: (id) => renderAnswerFor(id),
+    revealNode: (node) => revealNode(node), switching: () => switching(), watch: (fn) => watch(fn),
+    noteReplyEnded: () => scrollPin.noteReplyEnded() };
   const scrollPin = createScrollPin(ctx);
-  const { noteScrollIntent, onScrollPress, updatePinFromScroll, applyPin, keepInPlace, jumpToLatest } = scrollPin;
+  const { noteScrollIntent, onScrollPress, updatePinFromScroll, applyPin, keepInPlace } = scrollPin;
   const { mcpOffOf, scheduleMcpRefresh, patchMcpOff, openMcpPopover } = createMcpPicker(ctx);
   const { scopedContext, applyPickedScope, setScope, setScopeFromApi, applyThreadScope, applyServerScope, resolveScopeLabel, openScopePopover } = createScopeMenu(ctx);
   const { catalogEntry, activeEngine, pickerEngine, restoreBrowserPick, applyThreadPick, ensureFirstOpen, pickAddedModel, applyEnginePick, openModelPopover } = createModelMenu(ctx);
@@ -3304,6 +3319,36 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   st.moments = mountMomentTrack({ doc, win, host: el.convo, scroller: el.transcript, column: el.transcriptCol, dock: el.chatDock,
     rows: momentRows, rowEl: (id) => onPage(st.rowEls?.get(id)?.el), cardEl: (id) => onPage(st.cardEls?.get(id)?.el),
     live: () => st.model?.live() || null, busy: () => !!st.model?.inFlight(), reveal: revealMoment, now, raf });
+  st.topLine = mountTopLine({ doc, win, scroller: el.transcript, column: el.transcriptCol, page: el.page,
+    turns: () => turnsOf(st.model?.messages() || []), rowEl: (id) => onPage(st.rowEls?.get(id)?.el), reveal: revealMoment, raf, motionOk,
+    measureCards: scrollPin.measureCards, paintJump: scrollPin.paintJump, switching });
+  function messageSurface(target) {
+    if (!target || typeof target.closest !== 'function' || !el.transcript.contains(target)) return null;
+    const go = target.closest('.msg-line-go');
+    if (go) {
+      const row = rowOf(st.topLine?.shownId());
+      return row ? { row, surface: go } : null;
+    }
+    const surface = target.closest('.ask-user-bubble, .ask-msg-assistant');
+    const wrap = surface && surface.closest('.ask-msg-user, .ask-msg-assistant');
+    if (!wrap || !st.rowEls) return null;
+    for (const [id, entry] of st.rowEls) {
+      if (entry.el !== wrap) continue;
+      const row = rowOf(id);
+      return row ? { row, surface } : null;
+    }
+    return null;
+  }
+  st.messageTime = mountMessageTime({ doc, win, scroller: el.transcript, column: el.transcriptCol, page: el.page, now,
+    rowFor: messageSurface, isLive: (row) => st.model?.live()?.messageId === row.id,
+    blocked: () => dialogUp() || modalUp() || !!st.popover || historyOverlayOpen() || !!st.moments?.cardOpen() || !!st.widgets?.sheetOpen?.()
+      || !!doc.querySelector('.wfv-menu, .group-picker') });
+  watch((kind) => {
+    if (kind !== 'thread') return;
+    st.topLine.reset();
+    st.messageTime.reset();
+    st.topLine.refresh({ instant: true });
+  });
   st.moments.el.addEventListener('wheel', (e) => {
     if (e.ctrlKey) return;
     noteScrollIntent();
@@ -3354,6 +3399,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     win.removeEventListener('hashchange', onHashChange);
     win.removeEventListener('pagehide', saveDraft);
     if (st.moments) st.moments.destroy();
+    st.topLine?.destroy();
+    st.messageTime?.destroy();
     clearMomentHit();
     st.widgets?.destroy();
     st.widgets = null;

@@ -3,6 +3,13 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Chat: never lose your place
+
+In a long chat, the message that the text at the top of the view answers now stays on a line at the top, so you always know
+which question you are reading the answer to. Jump to latest became a small arrow with a dot: dark when a reply ended or a
+new card arrived below, amber when a card below waits for you. Rest the pointer on a message for two seconds to see when it was
+sent, and copy your own messages from the button in their bubble.
+
 ## Opus 5.6 and Sonnet 5.6 are the new defaults
 
 Worca's own defaults move up one version. **Deep thinking** now runs Opus 5.6 and **Everyday tasks** Sonnet 5.6. The

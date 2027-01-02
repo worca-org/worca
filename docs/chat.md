@@ -374,6 +374,20 @@ chat as a card with **Stop** and **Output**. Chat changes files only through com
 Shells get a cleaned environment and a command check. That isn't a sandbox. A hosted Worca allows no commands
 unless `WORCA_TERMINAL_REMOTE=1`. See [Terminal](terminal.md).
 
+## Finding your place in a long chat
+
+Four small helpers keep you oriented in a long chat. They work on the Chat page, in the dock beside another page and in a
+design's chat, at every interface level.
+
+- **The line on top.** While some of the answer to one of your messages is still in view below the line, and the message
+  itself has scrolled out above it, a line shows that message; otherwise there is no line. Hover it to see up to six
+  lines of the message, click it to go to the message.
+- **The arrow.** Jump to latest is an icon button. A dark dot means a reply ended or a new card arrived below; an amber dot
+  means a card below waits for you, and a click centres it.
+- **The time of a message.** Rest the pointer on a message for two seconds and a label tells when it was sent. A tap on
+  your phone shows it, and so does keyboard focus on the line on top.
+- **Copy your message.** Your own bubbles and the line on top have a copy button.
+
 ## Pinpoint
 
 Select text in a chat answer, a markdown artifact or the Diff tab. You can then **Explain** it, ask for

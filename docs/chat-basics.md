@@ -50,6 +50,8 @@ A copy button sits where text is meant to be taken:
 
 - **Copy code**, in the corner of every code block in an answer.
 - **Copy command** and **Copy output** on a command card.
+- **Copy message** on your own messages and on the line on top. These are icons without a word, so the tick shows there
+  without the word "Copied".
 
 Click one and the icon turns into a tick with "Copied" for a moment. It copies the plain text, never the
 highlighting.
@@ -73,7 +75,8 @@ asks for something or stands for work, one line with its state. An amber tick ha
 tick has a failure. Click a tick to bring its message to the top of the view, or press **[** and **]** outside a text
 field to step to the previous or the next moment. The ticks do not show in a chat with fewer than two messages from
 you, in a window 760px wide or less, or where there is no room left of the text; the Ask worca dock, a design's chat
-and the Workflows chat never have them.
+and the Workflows chat never have them. The arrow, the line on top and more are in
+[Finding your place in a long chat](chat.md#finding-your-place-in-a-long-chat).
 
 ## Related
 

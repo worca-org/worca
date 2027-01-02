@@ -342,14 +342,14 @@ export function createThreadModel({ threadId }) {
       }
       return null;
     },
-    noteLocalUserMessage({ id, text, attachments: atts }) {
+    noteLocalUserMessage({ id, text, attachments: atts, createdAt }) {
       clearSuggestion();
       if (rowById(id)) { dirty.messages.add(id); return; }
       const blocks = (Array.isArray(atts) ? atts : []).map((a) => ({ kind: 'attachment', id: a.id ?? null, name: a.name, bytes: a.bytes, attKind: a.attKind ?? 'text', mime: a.mime ?? null }));
       upsertRow({
         id, threadId, seq: undefined, role: 'user', text: String(text ?? ''),
         blocks,
-        status: null, reason: null, model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: null,
+        status: null, reason: null, model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: createdAt ?? new Date().toISOString(),
       });
       noteAttachmentBlocks(blocks);
       dirty.messages.add(id);
