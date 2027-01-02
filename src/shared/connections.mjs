@@ -83,6 +83,11 @@ export function effortOn(effort, engine) {
   return nearestIn(effort, list);
 }
 
+export function nearestEffort(effort, list) {
+  if (!Array.isArray(list) || !effort) return null;
+  return nearestIn(effort, list);
+}
+
 export function effortWithin(effort, list) {
   if (!effort || !Array.isArray(list) || !list.length || !(effort in EFFORT_RANK)) return null;
   if (list.includes(effort)) return effort;

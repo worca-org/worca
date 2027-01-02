@@ -326,7 +326,7 @@ export function agyUserMessage(sys, prompt) {
 const str = (v) => (typeof v === 'string' ? v : '');
 const num = (v) => (Number.isFinite(v) ? v : undefined);
 
-const AGY_TOOL_NAMES = Object.freeze({
+export const AGY_TOOL_NAMES = Object.freeze({
   run_command: 'Bash',
   read_file: 'Read',
   view_file: 'Read',

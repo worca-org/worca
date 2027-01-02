@@ -1,4 +1,5 @@
 import { CLAUDE_SIGNED_OUT_CODE } from '../preflight.mjs';
+import { REFUSAL_TEXT } from '../engines/claude-events.mjs';
 import { chatLine } from '../../shared/cli-finding.mjs';
 import { cliChecksApply, checkAddress, checkCli, withCommandNames } from '../cli-check.mjs';
 import { remoteModeOf } from '../remote-access.mjs';
@@ -16,6 +17,7 @@ export function humanErrorText(errorClass) {
     case 'quota': return 'A quota/billing problem was reported; check the account behind this model.';
     case 'network': return 'The endpoint was unreachable; check your connection and retry.';
     case 'cli': return "The CLI can't run.";
+    case 'refusal': return REFUSAL_TEXT;
     default: return null;
   }
 }

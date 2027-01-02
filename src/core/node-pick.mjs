@@ -17,7 +17,7 @@ function wantedOf(layers) {
 
 export async function resolveNodePick({
   nodeId, authored, name = '', sel = {}, over, legacy = {}, slot, cfg = {}, roleReview = null,
-  pair = null, runModel = null, auto = false, engine, factorySource, owned, roleFor, signedOutFor,
+  pair = null, runModel = null, auto = false, engine, factorySource, owned, roleFor, signedOutFor, intentEffort = null,
 }) {
   const selO = owned(sel);
   const legacyO = owned(legacy);
@@ -64,6 +64,7 @@ export async function resolveNodePick({
   const nodeEngine = pair || roleP.model ? engine : (won?.engine || engine);
   const pinned = !pair && !roleP.model && !!won?.engine;
   if (nodeEngine !== engine) effort = effortOn(effort, nodeEngine) || undefined;
+  if (effort === undefined && !pair && intentEffort) effort = (await intentEffort({ model: model ?? runModel, engine: nodeEngine })) ?? undefined;
   return {
     model, effort, engine: nodeEngine, pinned, wanted,
     source: pair ? 'pair' : roleP.model ? (roleO.kind === 'worca-default' ? 'worca-default' : 'role')

@@ -78,7 +78,7 @@ const TOOL_NAMES = Object.freeze({
   google_web_search: 'WebSearch', web_search: 'WebSearch', write_todos: 'TodoWrite', todo_write: 'TodoWrite',
 });
 
-function claudeToolName(name, mcpNames = []) {
+export function claudeToolName(name, mcpNames = []) {
   const n = str(name);
   if (n.startsWith('mcp__')) return n;
   if (n.startsWith('mcp_')) {
