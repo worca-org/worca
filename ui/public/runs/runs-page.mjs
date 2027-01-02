@@ -22,7 +22,7 @@ import { openMenu, toggleMenu } from '../workflows/menu.mjs';
 import { closeLabelPickerFor, fetchLabels, labelChip, openLabelPicker } from '../label-picker.mjs';
 import { applyLabelChange, labelStates } from '../../../src/shared/run-labels.mjs';
 import { RUNS_VIEWS } from '../router.mjs';
-import { createRunsBulk, runsBulkGroupBtn } from './runs-bulk.mjs';
+import { bulkBusyText, createRunsBulk, runsBulkGroupBtn } from './runs-bulk.mjs';
 import { createRunItems } from './run-items.mjs';
 import { cssEscape, holdAnim } from '../page-util.mjs';
 import { jumpTo } from '../shell/jump-to.mjs';
@@ -96,6 +96,7 @@ export function createRunsView({ host: el, deps }) {
     groupsToggled: new Map(), roundsAll: new Set(), recentShown: RECENT_PAGE, selecting: false, anchorKey: null,
     sel: createRunsSelection(), rowsByKey: new Map(), memos: new Map(), lastModel: null, listCounts: null,
     pendingSelect: null, focusKey: null,
+    bulkBusy: null,   // the bulk request in flight, { action, n } (#2047): the bar reads "Archiving 3 runs…" until it answers
     archivedTotal: null };
 
   const roundsSig = (r) => (r.rounds && r.rounds.length ? [r.roundsLine || '', r.roundsOwnLine ? 1 : 0, r.rounds.length,
@@ -379,13 +380,15 @@ export function createRunsView({ host: el, deps }) {
     const prUrl = (r.model.pr && r.model.pr.url) || (r.kind === 'chain' && r.model.current && r.model.current.pr && r.model.current.pr.url) || '';
     const back = r.archived ? planBulk('restore', [t]) : null;
     const prs = rowMenuPrs(r);
+    // #2047: while a bulk request is in flight these wait for it (runBulkAction takes one at a time); the title says why.
+    const busy = runsUi.bulkBusy ? bulkBusyText(runsUi.bulkBusy) : '';
     return [
       { label: 'Select', key: 'toggle', hint: k('Space'), onSelect: () => { runsUi.selecting = true; runsUi.anchorKey = r.key; toggleRunsKey(r.key); } },
-      { label: 'Stop', key: 'stop', hint: k('S'), disabled: !m.stop.count, title: m.stop.title, onSelect: () => runBulkAction('stop', [t]) },
+      { label: 'Stop', key: 'stop', hint: k('S'), disabled: !!busy || !m.stop.count, title: busy || m.stop.title, onSelect: () => runBulkAction('stop', [t]) },
       back
-        ? { label: 'Restore', key: 'archive', hint: k('E'), disabled: !back.apply.length, title: skipText(back), onSelect: () => runBulkAction('restore', [t]) }
-        : { label: 'Archive', key: 'archive', hint: k('E'), disabled: !m.archive.count, title: m.archive.title, onSelect: () => runBulkAction('archive', [t]) },
-      ...(adv ? [{ label: 'Delete', key: 'delete', hint: k('Backspace'), disabled: !m.delete.count, title: m.delete.title, onSelect: () => runBulkAction('delete', [t]) }] : []),
+        ? { label: 'Restore', key: 'archive', hint: k('E'), disabled: !!busy || !back.apply.length, title: busy || skipText(back), onSelect: () => runBulkAction('restore', [t]) }
+        : { label: 'Archive', key: 'archive', hint: k('E'), disabled: !!busy || !m.archive.count, title: busy || m.archive.title, onSelect: () => runBulkAction('archive', [t]) },
+      ...(adv ? [{ label: 'Delete', key: 'delete', hint: k('Backspace'), disabled: !!busy || !m.delete.count, title: busy || m.delete.title, onSelect: () => runBulkAction('delete', [t]) }] : []),
       ...(adv && r.kind !== 'chain' && r.pipelineId && !(g && !adhoc) ? [{ sep: true }, { label: 'Add to group…', key: 'add-to-group', hint: k('G'),
         onSelect: () => openAddToGroup(more, runsUi.sel.has(r.key) ? pipelineTargets(selectedTargets()) : [{ pipelineId: r.pipelineId, title: r.title }], r.key) }] : []),
       ...(adv && adhoc ? [{ sep: true }, { label: 'Remove from group', key: 'leave-group', hint: k('shift', 'G'), onSelect: () => removeRunFromGroup(r) }] : []),

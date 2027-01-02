@@ -34,6 +34,8 @@ async function postBulk(body) {
 const runsWord = (n) => `${n} run${n === 1 ? '' : 's'}`;
 const REMOVES = new Set(['archive', 'delete']);
 const BULK_DONE = Object.freeze({ stop: 'Stopped', archive: 'Archived', delete: 'Deleted', restore: 'Restored' });
+const BULK_BUSY_VERB = Object.freeze({ stop: 'Stopping', archive: 'Archiving', delete: 'Deleting', restore: 'Restoring' });
+export const bulkBusyText = (b) => `${BULK_BUSY_VERB[b.action]} ${runsWord(b.n)}…`;   // #2047: "Archiving 3 runs…"
 const runsGroupApi = async (method, url, body, signal) => {
   const { ok, status, data, aborted } = await jsonResult(method, url, body, { signal, aborted: true });
   if (aborted) return { aborted };
@@ -74,6 +76,23 @@ export function createRunsBulk({ host: el, deps }) {
       labelBtn.disabled = !labelTargets(selectedTargets()).length;
       if (labelBtn.disabled) labelBtn.title = 'None of the selected runs can be tagged yet'; else labelBtn.removeAttribute('title');
     }
+    // #2047: a request in flight owns the bar until it answers: its words in place of the count, every button waiting.
+    // Cancel is the one button nothing above repaints, so it comes back on here once the request has answered.
+    const cancel = bar.querySelector('[data-bulk="cancel"]');
+    if (cancel) cancel.disabled = false;
+    if (deps.runsUi.bulkBusy) {
+      const words = bar.querySelector('.runs-bulk-n');
+      if (words) words.textContent = bulkBusyText(deps.runsUi.bulkBusy);
+      for (const b of bar.querySelectorAll('[data-bulk]')) b.disabled = true;
+    }
+  }
+  // #2047: the server archives (or deletes) a request's runs one after another, each removing a worktree and a branch, so
+  // several runs take seconds. Meanwhile the bar names the action and every bulk action waits: a second click would send
+  // the same runs again.
+  async function busyPost(action, n, body) {
+    deps.runsUi.bulkBusy = { action, n };
+    paintRunsBar();
+    try { return await postBulk(body); } finally { deps.runsUi.bulkBusy = null; paintRunsBar(); }
   }
   function withUnapplied(t) {
     if (t.members) return { ...t, members: t.members.map(withUnapplied) };
@@ -84,16 +103,20 @@ export function createRunsBulk({ host: el, deps }) {
     return hasUnappliedCopy(row, run) ? { ...t, unapplied: true, ...(isNoProjectRun(row || run) ? { noProject: true } : {}) } : t;
   }
   async function runBulkAction(action, targets = selectedTargets()) {
+    if (deps.runsUi.bulkBusy) {   // one bulk request at a time (#2047); Archive or Stop from a run's or group's page says why it waits
+      notify({ tone: 'info', title: bulkBusyText(deps.runsUi.bulkBusy), detail: 'Try again when it finishes.', key: 'runs-bulk-busy' });
+      return;
+    }
     const plan = planBulk(action, targets.map(withUnapplied));
     const ask = bulkConfirm(action, plan);
     if (ask && !(await confirmModal(ask))) return;
     const removes = REMOVES.has(action);
     const body = removes ? planBody(plan) : bulkBody(action, targets);
-    const out = await postBulk(body);
+    const out = await busyPost(action, plan.apply.length + plan.cancel.length, body);   // the count the bar's button showed
     afterBulk(removes, out);
     const held = removes && !out.failed ? out.skipped.filter((t) => t.lost?.length) : [];
     if (held.length && !dialogOpen() && await confirmModal(heldConfirm(action, held, out.done.length + out.cancelled.length))) {
-      const more = await postBulk(heldBody(body, held));
+      const more = await busyPost(action, held.length, heldBody(body, held));
       afterBulk(removes, more);
       out.skipped = out.skipped.filter((t) => !held.includes(t));
       for (const k of ANSWERS) out[k].push(...more[k]);
