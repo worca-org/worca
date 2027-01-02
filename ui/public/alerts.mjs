@@ -177,7 +177,8 @@ export function createAlerts({ Notification: N = null, doc, nav = {}, storage = 
     }
     if (n !== appBadge) {
       appBadge = n;
-      const fn = n > 0 ? nav && nav.setAppBadge : nav && nav.clearAppBadge;
+      const desktop = doc.documentElement?.getAttribute('data-shell') === 'desktop';
+      const fn = desktop ? null : n > 0 ? nav && nav.setAppBadge : nav && nav.clearAppBadge;
       if (typeof fn === 'function') {
         try { const p = n > 0 ? fn.call(nav, n) : fn.call(nav); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch {}
       }

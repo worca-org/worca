@@ -1,6 +1,6 @@
 import { clockTime } from '../../src/shared/format.mjs';
 
-const SHARED_REASONS = new Set(['shared', 'agent', 'mock']);
+const SHARED_REASONS = new Set(['shared', 'agent', 'mock', 'desktop']);
 export const manualCommand = (v) => `npm install -g @worca/app@${v} && worca ui restart`;
 
 export function pickerRows({ versions = [], distTags = {}, channel = 'stable', showOlder = false }) {

@@ -18,7 +18,7 @@ import {
   createUpdateChecker, fetchNpmLatest, isSourceBuild, parseVersion, createVersionLister, fetchNpmVersions, fakeVersionList, canonicalVersion,
 } from '../src/core/update-check.mjs';
 import { UPDATE_EXIT_CODE, supervisorMatches, readUpdateRecord, writeUpdateRecord } from '../src/core/ui-update.mjs';
-import { isSharedInstall, updateEligibility, probeNpmGlobal, UPDATE_MESSAGES } from '../src/core/update-eligibility.mjs';
+import { isSharedInstall, updateEligibility, probeNpmGlobal, UPDATE_MESSAGES, ignoreClosedDesktopOutput } from '../src/core/update-eligibility.mjs';
 import { countPipelines } from '../src/core/runs/run-history.mjs';
 import { readPipelineStateById } from '../src/core/runs/run-lookup.mjs';
 import { getProjectByFolder, listProjects, normalizeProjectPath, countProjects, worcaHome } from '../src/core/projects.mjs';
@@ -1239,6 +1239,7 @@ async function settleShutdownSteps(steps, { timeoutMs = SHUTDOWN_STEPS_MS, log =
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
+  ignoreClosedDesktopOutput();
   let home;
   try { home = worcaHome(); } catch (err) {
     if (err?.code !== 'REAL_DATA_REFUSED') throw err;

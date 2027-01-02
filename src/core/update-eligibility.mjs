@@ -17,7 +17,21 @@ export const UPDATE_MESSAGES = Object.freeze({
   'not-writable': "npm's global folder is not writable without sudo, so Worca cannot update itself. Update from a terminal:",
   'npm-missing': 'npm was not found, so Worca cannot update itself. Update from a terminal:',
   mock: 'Updates are off in mock mode.',
+  desktop: 'This is the Worca desktop app, so it cannot update itself. Download and install a newer build of the app to update.',
 });
+
+export const DESKTOP_ENV = 'WORCA_DESKTOP';
+export function isDesktopBuild(env = process.env) {
+  return envOptIn(DESKTOP_ENV, env);
+}
+
+const CLOSED_OUTPUT = new Set(['EPIPE', 'ERR_STREAM_DESTROYED']);
+
+export function ignoreClosedDesktopOutput({ env = process.env, streams = [process.stdout, process.stderr] } = {}) {
+  if (!isDesktopBuild(env)) return false;
+  for (const s of streams) s.on('error', (err) => { if (!CLOSED_OUTPUT.has(err && err.code)) throw err; });
+  return true;
+}
 
 export function isSharedInstall({ deployment, env = process.env }) {
   return deployment !== 'local' || !!String(env.WORCA_IDENTITY_HEADER || '').trim();
@@ -28,6 +42,7 @@ const refuse = (reason, extra = '') => ({ canUpdate: false, reason, message: ext
 export function updateEligibility({ deployment, env = process.env, sourceBuild, supervised, npm, mock }) {
   if (isSharedInstall({ deployment, env })) return refuse('shared');
   if (sourceBuild) return refuse('source');
+  if (isDesktopBuild(env)) return refuse('desktop');
   if (!supervised) return refuse('not-supervised');
   if (envOptIn(DRY_RUN_ENV, env)) return { canUpdate: true, reason: null, message: '', dryRun: true };
   if (mock) return refuse('mock');
