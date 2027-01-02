@@ -1,7 +1,7 @@
 import { SERVER_ID_RE, SET_ID_RE, validateMcpDefinition } from '../../../src/core/mcp/definitions.mjs';
 import { McpStoreError, addManualServer, createSet, deleteMember, deleteSet, deleteSkillMember, duplicateSet, editManualServer, putMember, putSkillMember, removeServerEverywhere, renameSet, setProjectAssignment } from '../../../src/core/mcp/store.mjs';
 import { isTeamSkillId, teamAction, teamForget, teamSkillAction, teamSkillConsent } from '../../../src/core/mcp/team.mjs';
-import { retestAfterSave, retestServers, testMembership } from '../../../src/core/mcp/test.mjs';
+import { callMembershipTool, retestAfterSave, retestServers, testMembership } from '../../../src/core/mcp/test.mjs';
 import { getSetView, listCatalogView, listSetsView, manualNameTaken, projectAssignmentView, teamDuplicateSource, teamMemberRefusal, teamSkillMemberRefusal, viewContext } from '../../../src/core/mcp/views.mjs';
 import { approveCommittedMcp, committedMcpStatus } from '../../../src/core/mcpjson-approval.mjs';
 import { listProjects } from '../../../src/core/projects.mjs';
@@ -12,6 +12,10 @@ import { scrub } from '../../../src/core/ask/mcp-proposal.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
 import { badRequest, sendError, sendMapped } from '../http.mjs';
+import { requireFlag } from '../../../src/core/flags.mjs';
+import { importSpec } from '../../../src/core/mcp/api-import.mjs';
+import { importCurl } from '../../../src/core/mcp/api-curl.mjs';
+import { fetchSpec } from '../../../src/core/mcp/api-spec-fetch.mjs';
 
 export function register(app, ctx) {
 
@@ -157,6 +161,17 @@ app.post('/api/mcp/sets/:id/members/:serverId/test', async (req, res) => {
   const serverId = id && mcpServerId(req, res);
   if (!serverId) return;
   try { res.json(await testMembership(id, serverId)); } catch (err) { sendMcpError(res, err); }
+});
+
+app.post('/api/mcp/sets/:id/members/:serverId/call', requireFlag('apiServers'), async (req, res) => {
+  const id = mcpSetId(req, res);
+  const serverId = id && mcpServerId(req, res);
+  if (!serverId) return;
+  const b = isObj(req.body) ? req.body : {};
+  if (typeof b.tool !== 'string' || !b.tool) return badRequest(res, 'tool is required');
+  if (b.arguments !== undefined && !isObj(b.arguments)) return badRequest(res, 'arguments must be an object');
+  if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: 'Agents cannot try API tools here', code: 'MCP_API_CALL_AGENT_BLOCKED' });
+  try { res.json(await callMembershipTool(id, serverId, b.tool, b.arguments ?? {})); } catch (err) { sendMcpError(res, err); }
 });
 
 const SET_SKILL_PATHS = ['/api/sets/:id/skills/:skillId', '/api/mcp/sets/:id/skills/:skillId'];
@@ -332,5 +347,29 @@ app.post('/api/mcp/import', async (req, res) => {
     if (err instanceof McpStoreError) return importError(res, err.status, err.message, 'STORE');
     importError(res, 500, errText(err), err?.code || 'ERROR');
   }
+});
+
+const API_IMPORT_KINDS = new Set(['file', 'url', 'curl']);
+app.post('/api/mcp/api/import', requireFlag('apiServers'), async (req, res) => {
+  const b = isObj(req.body) ? req.body : {};
+  if (!API_IMPORT_KINDS.has(b.kind)) return badRequest(res, 'kind must be file, url or curl');
+  const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 64) : 'api';
+  if (b.picked !== undefined && !(Array.isArray(b.picked) && b.picked.length <= 2000 && b.picked.every((id) => typeof id === 'string'))) {
+    return badRequest(res, 'picked must be a list of operation ids');
+  }
+  const opts = { name, picked: b.picked };
+  try {
+    if (b.kind === 'curl' || b.kind === 'file') {
+      if (typeof b.text !== 'string' || !b.text.trim()) return badRequest(res, b.kind === 'curl' ? 'paste at least one curl call' : 'the file is empty');
+      const r = b.kind === 'curl' ? importCurl(b.text, opts) : importSpec(b.text, opts);
+      return r.ok ? res.json(r) : res.status(422).json({ error: scrub(r.errors[0]), errors: r.errors.map(scrub) });
+    }
+    if (typeof b.url !== 'string' || !b.url.trim()) return badRequest(res, 'url is required');
+    if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: 'Agents cannot make worca fetch a URL; a person imports the spec on Connectors › MCP servers', code: 'MCP_API_IMPORT_AGENT_BLOCKED' });
+    const got = await fetchSpec(b.url.trim());
+    if (!got.ok) return res.status(422).json({ error: got.error, errors: [got.error] });
+    const r = importSpec(got.text, opts);
+    return r.ok ? res.json({ ...r, fetchedFrom: got.url, spec: got.text }) : res.status(422).json({ error: scrub(r.errors[0]), errors: r.errors.map(scrub) });
+  } catch (err) { sendMcpError(res, err); }
 });
 }

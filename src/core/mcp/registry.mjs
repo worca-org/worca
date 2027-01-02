@@ -1,6 +1,7 @@
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MCP_ENV_VAR_RE, URL_SAFE_SECRET_RE } from './definitions.mjs';
+import { MCP_ENV_VAR_RE, URL_SAFE_SECRET_RE, defDigest } from './definitions.mjs';
+import { apiDefDir, apiDefPath, ensureApiDefs } from './api-defs.mjs';
 import { QUERY_SECRET_RE, hasTokenShape } from '../mcp-secrets.mjs';
 import { copyName, secretEnvName } from './identity.mjs';
 import { collectSets } from './sets.mjs';
@@ -40,7 +41,7 @@ function plainSecret(parts) {
   });
 }
 
-export function materializeCopy({ entry, values = {}, secrets = {}, copy, name }, { env = {}, platform, execPath, worcaRoot, resolveCommand }) {
+export function materializeCopy({ entry, values = {}, secrets = {}, copy, name }, { env = {}, platform, execPath, worcaRoot, resolveCommand, apiDefs = null }) {
   const { def } = entry;
   const stored = (key) => (Object.hasOwn(secrets, key) ? secrets[key] : null);
   for (const f of def.fields) {
@@ -109,7 +110,11 @@ export function materializeCopy({ entry, values = {}, secrets = {}, copy, name }
     const url = typeof def.url === 'string' ? [def.url]
       : Array.isArray(def.url) ? def.url.flatMap((u, i) => build(u, { url: i > 0 }) ?? []) : build(def.url) ?? [];
     const headers = pairs(def.headers);
-    if ([url, ...headers.map(([, p]) => p)].some(unsafe)) return { reason: 'unsafe-text' };
+    const basic = def.basic ? [build(def.basic.user), build(def.basic.password)] : null;
+    const basicParts = basic && basic.every(Boolean) ? [...basic[0], ':', ...basic[1]] : null;
+    const oauth = def.oauth ? [build(def.oauth.clientId), build(def.oauth.clientSecret)] : null;
+    const oauthEnv = oauth && oauth.every(Boolean) ? [['WORCA_API_OAUTH_ID', oauth[0]], ['WORCA_API_OAUTH_SECRET', oauth[1]]] : [];
+    if ([url, ...headers.map(([, p]) => p), ...(basicParts ? [basicParts] : []), ...oauthEnv.map(([, p]) => p)].some(unsafe)) return { reason: 'unsafe-text' };
     if (tokenIn(url) || headers.some(([, p]) => plainSecret(p))) return { reason: 'unsafe-text' };
     let u = null;
     try { u = new URL(url.map((p) => (typeof p === 'string' ? p : URL_PLACEHOLDER)).join('')); } catch {}
@@ -120,7 +125,22 @@ export function materializeCopy({ entry, values = {}, secrets = {}, copy, name }
     const queryPlain = !!u && [...u.searchParams].some(([k, v]) => QUERY_SECRET_RE.test(k) && v !== '' && !(holdsRef && v.includes(URL_PLACEHOLDER)));
     const passwordPlain = !!u && u.password !== '';
     if (!schemeOk || refOutside || refUnsafe || queryPlain || passwordPlain) return { reason: 'invalid-url' };
-    server = { type: def.type, url: text(url), ...(headers.length ? { headers: Object.fromEntries(headers.map(([k, p]) => [k, text(p)])) } : {}) };
+    if (def.type === 'api') {
+      if (!apiDefs) return { reason: 'api-def-missing' };
+      const digest = defDigest(def);
+      const file = apiDefPath(apiDefs, digest);
+      if ([[file], [name]].some(unsafe)) return { reason: 'unsafe-text' };
+      const bridgeEnv = [['WORCA_API_URL', url], ...headers.map(([k, p], i) => [`WORCA_API_H${i}`, [`${k}: `, ...p]]),
+        ...(basicParts ? [['WORCA_API_BASIC', basicParts]] : []), ...oauthEnv];
+      server = {
+        type: 'stdio', command: execPath,
+        args: [join(worcaRoot, 'src', 'core', 'mcp', 'launch.mjs'), '--copy', name, '--env', bridgeEnv.map(([k]) => k).join(','),
+          '--', execPath, join(worcaRoot, 'src', 'core', 'mcp', 'api-bridge.mjs'), '--def', file, '--digest', digest],
+        env: Object.fromEntries(bridgeEnv.map(([k, p]) => [`MCPCHILD_${k}`, text(p)])),
+      };
+    } else {
+      server = { type: def.type, url: text(url), ...(headers.length ? { headers: Object.fromEntries(headers.map(([k, p]) => [k, text(p)])) } : {}) };
+    }
   }
 
   const fpValues = {};
@@ -157,6 +177,7 @@ const WHY = {
   'engine-remote': "a remote server, and this chat's engine attaches local (stdio) servers only",
   'engine-name': "a name this chat's engine cannot use (only letters, digits, _ and -, at most 64 characters)",
   'engine-incomplete': 'no command and no url',
+  'api-def-missing': 'an API server, and this surface has no folder for its definition file',
 };
 
 export function skipReasonText(skip, catalog) {
@@ -177,12 +198,12 @@ export { teamMembers } from './sets.mjs';
 export function resolveMcpServers({
   surface, targets = [], teams = {}, store, optOut = [], off = { sets: [], members: [] }, env = {},
   platform, execPath, worcaRoot, toolNameLimit = 128, copyCap = surface === 'ask' ? 12 : 24, taken = [],
-  mcpTimeoutMs = null, resolveCommand,
+  mcpTimeoutMs = null, resolveCommand, apiDefs = null,
 }) {
   const ask = surface === 'ask';
   const catalog = new Map(store.catalog.map((e) => [e.id, e]));
   const sets = collectSets({ ask, targets, teams, store });
-  const ctx = { env, platform, execPath, worcaRoot, resolveCommand };
+  const ctx = { env, platform, execPath, worcaRoot, resolveCommand, apiDefs };
   const opted = new Set(ask ? [] : optOut);
   const offSets = new Set(ask ? off?.sets ?? [] : []);
   const offMembers = new Set(ask ? off?.members ?? [] : []);
@@ -314,7 +335,7 @@ export function toolNameLimitFor(models) {
 }
 
 export function hostContext() {
-  return { env: process.env, platform: process.platform, execPath: process.execPath, worcaRoot: WORCA_ROOT,
+  return { env: process.env, platform: process.platform, execPath: process.execPath, worcaRoot: WORCA_ROOT, apiDefs: apiDefDir(),
     resolveCommand: (bin) => resolveWindowsCommand(bin, { pathEnv: process.env.PATH ?? '', pathext: process.env.PATHEXT }) };
 }
 
@@ -325,6 +346,7 @@ export async function resolveRegistry(opts) {
     return { servers: {}, env: {}, secretValues: [], grants: [], disallowedTools: [], copies: [], skipped: [], skippedTools: [], sets: [], newer: true };
   }
   const catalog = await loadCatalog(snap);
+  ensureApiDefs(catalog);
   return resolveMcpServers({
     ...opts,
     store: { catalog, bases: snap.bases, sets: snap.sets, teams: snap.teams, projects: snap.projects, secrets: snap.secrets, tests: snap.tests },

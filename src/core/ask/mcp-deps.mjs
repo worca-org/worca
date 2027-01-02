@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 
 export function enginesFor(name, def, io = {}) {
   const engineOf = io.getEngine ?? getEngine;
-  const probe = { [name]: def.type === 'stdio' ? { command: 'x' } : { url: 'https://x.invalid/' } };
+  const probe = { [name]: def.type === 'stdio' || def.type === 'api' ? { command: 'x' } : { url: 'https://x.invalid/' } };
   const on = []; const off = [];
   for (const e of ENGINE_NAMES) {
     const fn = engineOf(e)?.unattachableMcp;

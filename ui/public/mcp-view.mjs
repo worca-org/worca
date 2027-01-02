@@ -8,6 +8,7 @@ import { typedSince } from './modal-guard.mjs';
 import { holdStill, pendingSaves } from './pending-saves.mjs';
 import { openSkillImport, inspectionSummary, consentNode } from './skill-import.mjs';
 import { openMcpImport } from './mcp-server-import.mjs';
+import { openApiConnect, openApiTools } from './mcp-api-connect.mjs';
 import { chip } from './marketplace/kinds.mjs';
 import { openMenu } from './workflows/menu.mjs';
 import { renderTabs, renderHead, renderToolbar, renderLoadError, renderEmpty, emptyLine, moveInList, sourceOptions,
@@ -137,8 +138,8 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
 
   function headActions() {
     if (st.view === 'sets') return [button(doc, 'New set', { variant: 'primary', data: { act: 'new-set' } })];
-    if (st.view === 'servers') return [button(doc, 'Import from other tools', { cls: 'btn',
-      data: { act: 'import-servers' } }), button(doc, 'Add MCP server', { variant: 'primary', data: { act: 'add-server' } })];
+    if (st.view === 'servers') return [button(doc, 'Connect an API', { cls: 'btn', data: { act: 'connect-api', flag: 'apiServers' } }), button(doc,
+      'Import from other tools', { cls: 'btn', data: { act: 'import-servers' } }), button(doc, 'Add MCP server', { variant: 'primary', data: { act: 'add-server' } })];
     return [button(doc, 'Import skill', { variant: 'primary', data: { act: 'import-skill' } })];
   }
 
@@ -423,6 +424,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     if (d.act === 'add-server') return openDefinition(null);
     if (d.act === 'import-skill') return importSkill();
     if (d.act === 'import-servers') return importServers();
+    if (d.act === 'connect-api') return connectApi();
     if (d.act === 'rename') {
       const since = saves.has(setPath(cur.id)) ? await savedSince(setPath(cur.id)) : null;
       const v = since !== false && await promptName('Rename set', (since ? since.set : cur).name);
@@ -590,6 +592,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   }
 
   function openDefinition(server) {
+    if (server?.type === 'api') return openApiTools({ api, modal, doc, server, onDone: async ({ name }) => { say(`Saved ${name} · re-testing its sets`, 'ok'); st.servers = null; await load(); } });
     const edit = !!server;
     const form = edit ? formFromDefinition(server.base, server.def) : blankDefinitionForm();
     const body = createDefinitionForm(doc, api, form, { edit });
@@ -622,9 +625,15 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     } });
   }
 
+  const ownSets = () => ({ sets: (st.sets || []).filter((x) => x.group !== 'team').map((x) => ({ id: x.id, name: x.name })), initialSet: st.view === 'sets' ? st.setId : 'general' });
+  function connectApi() {
+    const reload = async () => { st.servers = null; await load(); };
+    openApiConnect({ api, modal, doc, ...ownSets(), onDone: async ({ name }) => { say(`Connected ${name}`, 'ok'); await reload(); }, onChanged: reload });
+  }
+
   function importServers() {
-    const into = (st.sets || []).filter((x) => x.group !== 'team');
-    openMcpImport({ api, modal, doc, sets: into.map((x) => ({ id: x.id, name: x.name })), initialSet: st.view === 'sets' ? st.setId : 'general',
+    const { sets: into, initialSet } = ownSets();
+    openMcpImport({ api, modal, doc, sets: into, initialSet,
       onDone: async ({ detail, names = [], set = null }) => {
         const put = set ? await Promise.all(names.map((n) => api('PUT', memberPath(set, `manual:${n}`), { enabled: true, values: {}, secrets: {} }))) : [];
         const setName = (into.find((x) => x.id === set) || {}).name;

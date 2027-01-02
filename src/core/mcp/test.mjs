@@ -101,7 +101,7 @@ export function killProbe(child, { platform = process.platform, agent = null, ki
 }
 
 export async function probe(entry, { platform = process.platform, env = process.env, agent = null, spawnImpl = spawn,
-  timeoutMs = TEST_TIMEOUT_MS, kill = killProbe, redact = (s) => s } = {}) {
+  timeoutMs = TEST_TIMEOUT_MS, kill = killProbe, redact = (s) => s, call = null } = {}) {
   const [{ Client }, { StreamableHTTPClientTransport }, { SSEClientTransport }, stdio] = await loadSdk();
   const client = new Client({ name: 'worca-test', version: '1.0.0' });
   const stderr = streamTail(20_000, redact);
@@ -138,7 +138,10 @@ export async function probe(entry, { platform = process.platform, env = process.
         if (tools.length > MAX_TOOLS) throw new Error(`tools/list returned more than ${MAX_TOOLS} tools`);
         cursor = page.nextCursor;
       } while (cursor);
-      return tools;
+      if (!call) return tools;
+      const t0 = Date.now();
+      const result = await client.callTool({ name: call.name, arguments: call.arguments ?? {} }, undefined, request);
+      return { tools, result, ms: Date.now() - t0 };
     })();
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`no answer within ${timeoutMs / 1000} s`)), timeoutMs);
@@ -203,4 +206,35 @@ export function retestAfterSave(ctx, setId, serverId, patch) {
 export async function retestServers(match) {
   try { retestInBackground(membershipKeys(await viewContext(), match)); }
   catch (err) { console.warn(`[worca] mcp: background re-test skipped: ${err.message}`); }
+}
+
+export const CALL_TEXT_MAX = 4000;
+function callText(result, redact) {
+  const parts = Array.isArray(result?.content) ? result.content : [];
+  const text = parts.map((c) => (c && c.type === 'text' && typeof c.text === 'string' ? c.text : c ? `[${c.type || 'content'}]` : '')).join('\n');
+  const clean = redact(text);
+  return clean.length > CALL_TEXT_MAX ? `${clean.slice(0, CALL_TEXT_MAX - 1)}…` : clean;
+}
+
+export async function callMembershipTool(setId, serverId, tool, args = {}, { probeImpl = probe } = {}) {
+  const ctx = await viewContext();
+  const entry = ctx.catalog.find((x) => x.id === serverId);
+  if (!entry || entry.def?.type !== 'api') throw new McpStoreError(409, 'only an API server\'s tools can be tried here');
+  const t = (entry.def.tools || []).find((x) => x.name === tool);
+  if (!t) throw new McpStoreError(404, `${serverId} has no tool ${tool}`);
+  if (t.off) throw new McpStoreError(409, `${tool} is off`);
+  if (t.changesData) throw new McpStoreError(409, `${tool} changes data, so it is not tried here`);
+  const m = materializeForTest(ctx, setId, serverId);
+  const redactor = createRedactor(m.secretValues);
+  const agent = process.platform !== 'win32' ? agentIdentityFor(currentOwner()) : null;
+  try {
+    const r = await probeImpl(expand(m.entry, m.env), { agent, redact: redactor.text, timeoutMs: mcpStartupMs('test'),
+      call: { name: tool, arguments: args } });
+    const text = callText(r.result, redactor.text);
+    const ok = r.result?.isError !== true;
+    const refused = /^HTTP 40[13]\b|^sign-in failed: the token endpoint answered HTTP 40[013]\b/.test(text);
+    return { ok, tool, ms: r.ms, text, ...(!ok && refused ? { rejected: true } : {}) };
+  } catch (err) {
+    return { ok: false, tool, error: err.rejected ? 'token rejected' : redactor.text(err.message) };
+  }
 }
