@@ -3,7 +3,7 @@ import { getDb, tx } from './db.mjs';
 import { createTicket } from './scheduler.mjs';
 import { membersFromIndex, openPlansOf, readPlanIndex as readIndex } from './plan-index.mjs';
 import {
-  SEQUENCE_LIMITS, parseGrow, removeSequenceFiles, sequenceFacts, sequenceFilesDir, sequenceOwner, sequenceViewOf,
+  SEQUENCE_LIMITS, emitSequenceEvent, parseGrow, removeSequenceFiles, sequenceFacts, sequenceFilesDir, sequenceOwner, sequenceViewOf,
 } from './run-sequences.mjs';
 import { leavesNoPlansRefusal, memberRequest, sequenceTemplate } from './run-sequence-prepare.mjs';
 import { SEQUENCE_REFUSALS, requestOf } from './run-sequence-verbs.mjs';
@@ -80,6 +80,7 @@ async function growLocked(id, { force, now, isLive, d }) {
     ? { outcome: state } : { outcome: 'lost', error: BUSY });
 
   let staged = [];
+  let assumed = [];
   try {
     const index = await d.readPlanIndex(first.run);
     if (!index || !index.ok) return fail('failed', 'no-plans', { text: (index && index.error) || `Run ${first.run} left no plan index (plans.json).` });
@@ -88,6 +89,7 @@ async function growLocked(id, { force, now, isLive, d }) {
       return fail('failed', 'too-many', { text: `It wrote ${n} plans; a run sequence builds at most ${GROW_MAX} after its planning run.` });
     }
     const open = openPlansOf(index);
+    assumed = (index.sweep?.assumed || []).map((a) => a.what);
     if (open.length && !force) return fail('held', 'open-plans', { plans: n, open });
 
     const refused = await buildWorkflowRefusal(g.workflowId, d);
@@ -144,6 +146,8 @@ async function growLocked(id, { force, now, isLive, d }) {
     if (staged.length) removeSequenceFiles(id, staged);
     return fail('failed', 'refused', { text: err && err.message ? err.message : String(err) });
   }
+
+  if (assumed.length && !force) emitSequenceEvent({ type: 'grown', id, threadId: f.seq.ask_thread_id || null, assumed });
 
   try {
     d.changed('run-groups-changed', 'grown');

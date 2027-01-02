@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, copyFileSync, appendFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, copyFileSync, appendFileSync, chmodSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -291,6 +291,28 @@ export function ensureEgressSecret(dir, { random = () => randomBytes(32).toStrin
   return true;
 }
 
+export const PER_HOST_TOKEN_KEY = /^WORCA_GITEA_(?:READ_|WRITE_)?TOKEN_[A-Z0-9_]+$/;
+const FORGES_MARK = '# Written by worca container from the per-host tokens in .env and the shell. Edit those, not this file.';
+
+function envKeys(dir) {
+  try { return [...readFileSync(join(dir, '.env'), 'utf8').matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)].map((m) => m[1]); } catch { return []; }
+}
+
+export function syncForgesEnv(dir, { env = process.env } = {}) {
+  const file = join(dir, 'forges.env');
+  const names = [...new Set([...Object.keys(env || {}), ...envKeys(dir)])].filter((k) => PER_HOST_TOKEN_KEY.test(k)).sort();
+  const all = names.map((k) => [k, composeValue(k, { env, envFile: (key) => readEnvValue(dir, key) })]).filter(([, v]) => v);
+  // Why: Single quotes keep Compose from reading # or ${ in a token, so a value with one is left out.
+  const pairs = all.filter(([, v]) => !/[\r\n']/.test(v));
+  const skipped = all.filter(([, v]) => /[\r\n']/.test(v)).map(([k]) => k);
+  const body = existsSync(file) ? readFileSync(file, 'utf8') : null;
+  if (body !== null && !body.startsWith(FORGES_MARK)) return { state: all.length ? 'kept' : 'none', count: all.length, skipped: [] };
+  if (!pairs.length) { if (body !== null) rmSync(file); return { state: body !== null ? 'removed' : 'none', count: 0, skipped }; }
+  writeFileSync(file, `${FORGES_MARK}\n${pairs.map(([k, v]) => `${k}='${v}'`).join('\n')}\n`, { mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch {}
+  return { state: 'written', count: pairs.length, skipped };
+}
+
 export function checkSidecarImage({ exec, bin, cwd, env, files }) {
   let image = `ghcr.io/worca-org/worca:${composeValue('WORCA_TAG', { env, envFile: (k) => readEnvValue(cwd, k) }) || 'latest'}`;
   const cfg = exec(bin, ['compose', ...files, 'config', '--format', 'json'], { cwd, env, capture: true });
@@ -333,6 +355,11 @@ export async function cmdContainer(argv, { out, c, fail, exec = defaultExec, dir
   let imageRefusal = null;
   const prepare = () => {
     const envFile = (k) => readEnvValue(dir, k);
+    const forges = syncForgesEnv(dir, { env: hostEnv });
+    if (forges.state === 'written') out(`${c('green', 'forges')}  wrote ${forges.count} per-host Gitea/Forgejo token${forges.count === 1 ? '' : 's'} into ${join(dir, 'forges.env')}`);
+    else if (forges.state === 'removed') out(`${c('green', 'forges')}  removed ${join(dir, 'forges.env')}: no per-host token is set any more`);
+    else if (forges.state === 'kept') out(`${c('yellow', 'forges')}  ${join(dir, 'forges.env')} is your own file, so the per-host tokens in .env were not copied into it`);
+    if (forges.skipped.length) out(`${c('yellow', 'forges')}  left out ${forges.skipped.join(', ')}: a value with a quote or a line break cannot go into forges.env`);
     const proxy = boxProxyEnv({ env: hostEnv, envFile, settings, login });
     sidecar = sidecarReason({ state: readState(dir), envFile, loginUpstream: proxy.loginUpstream });
     if (sidecar) {

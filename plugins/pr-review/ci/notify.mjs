@@ -146,7 +146,7 @@ async function reviewMode({ values, env, fetch, warn, say, keep }) {
   const ready = labels?.config?.ready ?? {};
   const reviews = await read('the reviews', api.reviews({ repo, number }));
   const own = ownReviews(reviews ?? [], env.PR_REVIEW_LOGIN);
-  const state = readState(values.result);
+  const { state } = readState(values.result);
   const open = result.points.length ? result.points.filter((p) => ['new', 'open', 'partly'].includes(p.status)) : result.verdict.issues ?? [];
   const severe = open.filter((p) => SEVERE.includes(p?.severity)).length || (state === 'held' ? 1 : 0);
   const failedBrowser = state === 'failed' || (result.checked.failedNew ?? 0) > 0;

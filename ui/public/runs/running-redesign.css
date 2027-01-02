@@ -5,6 +5,7 @@
 .view[data-view="runs"]{flex:1 1 auto;min-height:0;padding:0;position:relative;}
 body.view-runs .main{display:flex;flex-direction:column;overflow:hidden;padding:0;}
 .runs-shell{position:relative;height:100%;display:grid;grid-template-columns:var(--runs-list-w,clamp(280px,340px,min(50%,640px))) minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;}
+.runs-shell[data-list="side"]{grid-template-columns:minmax(0,1fr);}
 .runs-list-pane{position:relative;display:flex;flex-direction:column;min-height:0;background:var(--panel);border-right:1px solid var(--line);}
 .runs-resize{position:absolute;top:0;bottom:0;right:-4px;width:7px;z-index:3;cursor:col-resize;touch-action:none;}
 .runs-resize:hover::before,.runs-shell.is-resizing .runs-resize::before{content:"";position:absolute;top:0;bottom:0;left:2px;width:2px;background:var(--line-2);}
@@ -24,6 +25,14 @@ body.view-runs .main{display:flex;flex-direction:column;overflow:hidden;padding:
 .runs-item:has(> a.runs-row.member-open):not(:has(> .runs-members)){background:var(--row-open);border-radius:var(--r-sm);border-bottom-color:transparent;}
 .runs-pick{display:grid;place-items:center;height:36px;}
 .runs-pick .runs-check{display:none;margin:0;}
+.runs-item.is-bare > .runs-pick{display:none;}
+.runs-item.is-bare > a.runs-row{grid-column:1 / 3;}
+.runs-item.is-bare > a.runs-row .runs-row-title,.runs-sec-rows > .runs-item.is-bare > a.runs-row .runs-row-sub{padding-left:9px;}
+.runs-list.is-selecting .runs-item.is-bare > .runs-pick{display:grid;}
+.runs-list.is-selecting .runs-item.is-bare > a.runs-row{grid-column:auto;}
+.runs-list.is-selecting .runs-item.is-bare > a.runs-row :is(.runs-row-title,.runs-row-sub){padding-left:0;}
+.runs-members > .runs-item.is-bare > a.runs-row .runs-row-title{padding-left:44px;}
+.runs-list.is-selecting .runs-members > .runs-item.is-bare > a.runs-row .runs-row-title{padding-left:16px;}
 .runs-pick .status-dot.has-sym{width:16px;height:16px;}
 .runs-pick .status-dot.has-sym > svg{width:16px;height:16px;}
 .runs-list.is-selecting .runs-pick:has(.runs-check) :is(.status-dot,.status-ring){display:none;}

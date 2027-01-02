@@ -1,4 +1,5 @@
 // Usage: node labels.mjs event | review --result DIR --number N --head SHA --base-ref REF --author LOGIN --event EVENT
+import { smallCount } from '../assemble/voice.mjs';
 import { appendFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -183,9 +184,10 @@ export async function quietOf({ config, set, author, labelSetter, people, roleOf
 const TITLES = { ready: 'Ready', waiting: 'Reviewed, not ready to merge yet', changes: 'Changes requested' };
 const CONFLICT_TITLE = 'Reviewed, conflict to fix';
 
-export function checkText({ state, head, nowIso, missing, skipped }) {
+export function checkText({ state, head, nowIso, missing, skipped, small = 0 }) {
   const at = `${String(nowIso).slice(0, 10)} ${String(nowIso).slice(11, 16)} UTC`;
   const lines = [`Commit ${head}, checked ${at}.`];
+  if (small) lines.push('', `The review found ${smallCount(small, 0)} to fix. ${small === 1 ? 'It does' : 'They do'} not block the merge.`);
   if (missing.length > 0) lines.push('', 'What is missing:', ...missing.map((m) => `- ${m.text}`));
   if (skipped.length > 0) lines.push('', ...skipped.map((n) => `The label «${one(n)}» does not exist in this repository, so it was not set.`));
   return { conclusion: state === 'ready' ? 'success' : 'neutral', title: state === 'changes' && missing.some((m) => m.key === 'conflict') ? CONFLICT_TITLE : TITLES[state] ?? TITLES.waiting, summary: lines.join('\n') };
@@ -226,7 +228,7 @@ export function readResultFiles(dir) {
   const cf = readResult(dir, 'checked.json', { optional: true });
   const c = cf.value;
   if (!cf.bad && !cf.missing && isObj(c) && typeof c.notFullyChecked === 'boolean' && (c.failedNew === null || Number.isInteger(c.failedNew) && c.failedNew >= 0)) {
-    checked = { notFullyChecked: c.notFullyChecked, reasons: Array.isArray(c.reasons) ? c.reasons.map(String) : [], failedNew: c.failedNew ?? null, ...(c.state === 'unreviewed' ? { state: 'unreviewed' } : {}) };
+    checked = { notFullyChecked: c.notFullyChecked, reasons: Array.isArray(c.reasons) ? c.reasons.map(String) : [], failedNew: c.failedNew ?? null, ...(['unreviewed', 'small'].includes(c.state) ? { state: c.state } : {}), ...(c.state === 'small' && Number.isInteger(c.small) && c.small > 0 ? { small: c.small } : {}) };
   }
   return { verdict: verdict.value, points, checked };
 }
@@ -545,7 +547,7 @@ export async function setState({ tools, env, now, sleep, say, number, head, base
   await writeLabels({ api, repo, number, change, dropped: [] });
   const after = await api.pullRequest({ repo, number });
   if (state === 'ready' && change.add && (isMoved(after) || gone(after) || await isOld(after))) await api.removeLabel({ repo, number, name: change.add });
-  const text = checkText({ state, head: head, nowIso: new Date(now()).toISOString(), missing, skipped: change.missing });
+  const text = checkText({ state, head: head, nowIso: new Date(now()).toISOString(), missing, skipped: change.missing, small: result.checked?.small ?? 0 });
   await api.createCheckRun({ repo, head: head, name: CHECK_NAME, conclusion: text.conclusion, title: text.title, summary: text.summary });
   write(`PR review labels: ${text.title}\n${text.summary}`);
   return 0;

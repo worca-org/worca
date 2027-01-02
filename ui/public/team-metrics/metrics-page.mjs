@@ -60,6 +60,7 @@ export function mergePrStatus(a, b) {
     azureTruncated: [...new Set([...(a.azureTruncated || []), ...(b.azureTruncated || [])])],
     bitbucket: b.bitbucket && b.bitbucket !== 'unused' ? b.bitbucket : (a.bitbucket ?? b.bitbucket),
     bitbucketError: b.bitbucketError ?? a.bitbucketError ?? null,
+    hosts: { ...(a.hosts || {}), ...(b.hosts || {}) },
     bitbucketTruncated: [...new Set([...(a.bitbucketTruncated || []), ...(b.bitbucketTruncated || [])])],
     worcaError: b.worcaError ?? a.worcaError ?? null,
     actionRepos: [...new Set([...(a.actionRepos || []), ...(b.actionRepos || [])])],

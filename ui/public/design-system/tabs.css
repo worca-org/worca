@@ -11,6 +11,8 @@
   color:var(--ink-2);font:500 13px/1 var(--sans);cursor:pointer;transition:.15s;}
 .seg button.on,.seg button[aria-pressed="true"],.seg button[aria-checked="true"]{background:var(--surface);color:var(--ink);}
 .seg button:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
+.seg-icons button{display:inline-flex;align-items:center;gap:5px;padding:0 7px;font-size:var(--fs-meta);white-space:nowrap;}
+.seg-icons svg{flex:none;width:14px;height:14px;stroke-width:2;}
 
 .tabs > .tab[data-overflow]:not(.active){display:none;}
 .tabs > .tab-more{gap:4px;}

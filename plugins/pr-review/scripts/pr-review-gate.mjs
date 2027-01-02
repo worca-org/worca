@@ -5,8 +5,9 @@ import { scanCheckout, conflictOf, linksOut, linkIssues, requireConfined, requir
 import { numberDiff, parseNameStatus } from '../gate/diff.mjs';
 import { EARLIER_LINE, readEarlierFile, applyRecheck, renderEarlierMd, parseLoc, unreadFrom } from '../gate/earlier.mjs';
 import { codeNow } from './pr-review-reply-gate.mjs';
-import { changesChecks, forkEvidence, FORK_LINE, notFullyCheckedOf, readEvidence, triedOf } from '../gate/evidence.mjs';
+import { changesChecks, forkEvidence, FORK_LINE, notFullyCheckedOf, readEvidence, readTryout, renderTryoutMd, triedOf } from '../gate/evidence.mjs';
 import { decideJoin } from '../gate/join.mjs';
+import { pointsWithoutTests } from '../assemble/tests-off.mjs';
 import { isCovered, renderEvidenceMd } from '../ci/evidence/format.mjs';
 
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?:[~^]\d{0,3})*$/;
@@ -76,7 +77,7 @@ function readTask(inputs) {
   try { return readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
-const MEDIA = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'tif', 'tiff', 'avif', 'heic', 'heif',
+const MEDIA = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'tif', 'tiff', 'icns', 'avif', 'heic', 'heif',
   'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp3', 'wav', 'ogg', 'oga', 'flac', 'm4a', 'aac', 'opus',
   'mp4', 'm4v', 'webm', 'mov', 'avi', 'mkv', 'mpeg', 'mpg', 'pdf']);
 
@@ -155,8 +156,8 @@ function skipFiles(outputs, reason, base, head) {
   writeFileSync(outputs.skipped.path, `# Review skipped\n\n${reason}\n\nBase: ${base || '(none)'}\nHead: ${head || '(none)'}\n`, 'utf8');
 }
 
-function writeEvidence(outputs, evidence, summary) {
-  if (outputs.evidence) writeFileSync(outputs.evidence.path, renderEvidenceMd(evidence, summary), 'utf8');
+function writeEvidence(outputs, evidence, summary, tryout = null) {
+  if (outputs.evidence) writeFileSync(outputs.evidence.path, `${renderEvidenceMd(evidence, summary)}${renderTryoutMd(tryout)}`, 'utf8');
 }
 
 function skipped(reason) {
@@ -231,7 +232,8 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     u3 = parts.filter((_, i) => keep[i]).join('');
     sections = sections.filter((_, i) => keep[i]);
     renames = renames.filter((r) => recheck.only.has(r.to) || recheck.only.has(r.from));
-    applyRecheck(scan, { from: recheck.earlier.head, files: recheck.files, points: recheck.earlier.points, reviewers: scanned.wholeReviewers, whole: recheck.earlier.whole });
+    if (scan.reviewsTests === false) recheck.earlier = { ...recheck.earlier, points: pointsWithoutTests(recheck.earlier.points) };
+    applyRecheck(scan, { from: recheck.earlier.head, files: recheck.files, points: recheck.earlier.points, settled: recheck.earlier.settled, reviewers: scanned.wholeReviewers, whole: recheck.earlier.whole });
   }
 
   const maxBytes = Number.isFinite(params.maxDiffBytes) && params.maxDiffBytes > 0 ? params.maxDiffBytes : 512000;
@@ -290,7 +292,8 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const { evidence, summary: ev } = isForkTask(taskText) ? forkEvidence() : readEvidence({
     dir: evidenceDir, head, required: scan.liveCheck.required, criteriaDir: params.criteriaDir, log,
   });
-  writeEvidence(outputs, evidence, ev);
+  const tryout = isForkTask(taskText) ? null : readTryout({ dir: evidenceDir, head, log });
+  writeEvidence(outputs, evidence, ev, tryout);
   if (outputs.earlier) {
     writeFileSync(outputs.earlier.path, recheck
       ? renderEarlierMd(recheck.earlier, { files: recheck.files, codeAt: (loc) => codeNow(ctx.cwd, parseLoc(loc)) })
@@ -304,7 +307,8 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     ...triedOf(evidence, scanned.map), checksChanged: changesChecks(paths, params.criteriaDir, [...(scanned.map ?? []), { script: scanned.prepare }], scanned.command), ownCommand: Boolean(scanned.command),
     coveredChecks: (evidence?.checks ?? []).filter(isCovered).map((c) => c.name),
     ...(untried.length && !scanned.command ? { untried: { count: untried.length, paths: untried.slice(0, 20) } } : {}),
-    screenshots: Boolean(evidence?.screenshots?.length || evidence?.checks?.some((c) => c.screenshot)),
+    ...(tryout ? { tryout } : {}),
+    screenshots: Boolean(tryout?.pictures || evidence?.screenshots?.length || evidence?.checks?.some((c) => c.screenshot)),
   };
   writeFileSync(outputs.scan.path, `${JSON.stringify({ version: 1, base, head, criteria: { sources, warnings }, ...scan, evidence: evidenceScan, ...checked }, null, 2)}\n`, 'utf8');
 

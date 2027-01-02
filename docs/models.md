@@ -7,7 +7,7 @@ gets into the catalog, how it reaches its endpoint, and what Worca's built-in
 first, then any OpenAI-compatible endpoint, with no LiteLLM and no second
 daemon.
 
-One page holds all of it: **Models**, in the sidebar's Add-ons group, at the
+One page holds all of it: **Models**, in the Profile menu's Add-ons group, at the
 **Expert** level (see [ui-levels.md](ui-levels.md)). It has three tabs:
 **Catalogue** (every model), **Jobs** (which model does which job) and
 **Providers** (the sign-ins, keys and services the models share).
@@ -315,6 +315,16 @@ An entry that routes to a custom endpoint also gets Claude Code's internal tier 
 wherever its env leaves them unset, so the CLI's own calls (session titles, a Task's
 `model: haiku`) never fall back to the Anthropic API.
 
+Every other Claude Code spawn pins the `opus`, `sonnet` and `haiku` aliases to Worca's
+own defaults for Deep, Everyday and Quick (today Opus 5.5, Sonnet 5.5 and Haiku 5.5), so a
+sub-agent that asks for `model: sonnet` runs the same Sonnet as Worca's steps, whatever
+the installed CLI maps the alias to. A tier key that is already set (in your shell, in
+`~/.claude/settings.json`, or by a model entry) wins. Nothing is pinned when Bedrock,
+Vertex or Foundry is on, whether in the spawn's env or in the `env` block of a Claude Code
+settings file the spawn loads: the managed settings, and the user, project or local ones
+its setting sources name. A sub-agent's model pill shows the full id the CLI reports once
+the sub-agent starts, not the alias it asked for.
+
 **Duplicate and Edit a copy.** **Duplicate** (your own models) opens the form as
 *Add a copy*, with the ID `<id>-copy` (`-copy-2`, `-copy-3` when taken) and, when
 the source has a name of its own, the name `<name> copy`. The copy keeps the harness, the connection, the efforts, the
@@ -458,8 +468,8 @@ resolves, at run time, to Worca's default:
 
 | Role | Claude Code | Codex (derived from the catalog by price tier) |
 |---|---|---|
-| Deep thinking | Opus 5.5 | the cheapest top-tier model (`gpt-5.6-sol` today) |
-| Everyday tasks | Sonnet 5.5 | the cheapest strong-tier model, Codex's own default on a tie (`gpt-6.2-sol`) |
+| Deep thinking | Opus 5.6 | the cheapest top-tier model (`gpt-5.6-sol` today) |
+| Everyday tasks | Sonnet 5.6 | the cheapest strong-tier model, Codex's own default on a tie (`gpt-6.2-sol`) |
 | Quick jobs | Haiku 5.5 | the cheapest model that is not free and takes tool calls (`gpt-6-luna`) |
 
 A Worca default carries no effort and is never a premium model. It applies on
@@ -509,8 +519,8 @@ its factory default applies to role reviews only:
 
 | Where you set it | Used by | Factory default |
 |---|---|---|
-| Models › Jobs › Steps › Plan Review | role reviews of a plan (a Plan Review step that declares roles) | Sonnet 5.5 · medium |
-| Models › Jobs › Helper jobs › Second-opinion reviewer | the one role a role review names as its second opinion | Opus 5.5 · medium |
+| Models › Jobs › Steps › Plan Review | role reviews of a plan (a Plan Review step that declares roles) | Sonnet 5.6 · medium |
+| Models › Jobs › Helper jobs › Second-opinion reviewer | the one role a role review names as its second opinion | Opus 5.6 · medium |
 | Settings › Runs › Workspaces | the workspace scan | on Claude Code: your Everyday tasks role (else Sonnet 5 · medium), project agents `sonnet` · medium; on another engine: the engine's Workspace scan helper slot, then its Everyday tasks role, then its Worca default, else the scan asks for a model, and the project agents run on the scan model |
 
 **Which engine a workspace scan runs on.** The wizard, the pick-a-model window and Settings › Runs › Workspaces
@@ -540,7 +550,7 @@ in to Claude Code (for example one that runs GitHub Copilot models), a factory
 default that needs the sign-in is dropped. The step uses what it would use with
 nothing set: your role for that step, else the run's model, else Claude's own
 default. The run log says so once per setting, for example
-`Second-opinion reviewer: Opus 5.5 needs Claude Code sign-in; using Copilot Claude Sonnet 4.6 · high`.
+`Second-opinion reviewer: Opus 5.6 needs Claude Code sign-in; using Copilot Claude Sonnet 4.6 · high`.
 When the second opinion has no other model, it runs on its step's model at the
 next effort the model offers (`(same model and effort as the step)` when there
 is none). A model routed through a provider, or one whose own `env` signs the
@@ -551,7 +561,7 @@ factory default stays.
 **A model you set is never replaced.** If a model you, your team, the project
 or the run set needs the sign-in while Claude Code is signed out, the start is
 refused before anything runs, naming the setting and the model, for example
-``Claude Code isn't signed in, and Models › Jobs › Steps › Plan Review names Opus 5.5, which needs it; pick a model routed through a provider on the Models page, or sign in (run `claude`, then /login)``.
+``Claude Code isn't signed in, and Models › Jobs › Steps › Plan Review names Opus 5.6, which needs it; pick a model routed through a provider on the Models page, or sign in (run `claude`, then /login)``.
 A workspace scan on Claude Code is refused the same way, naming the workspace scan model (Settings › Runs › Workspaces).
 The sign-in refusal is Claude-only: a scan on another engine that is not ready is refused before the run starts, and
 one with no usable model answers "No scan model is set for <Engine>; choose one to scan."

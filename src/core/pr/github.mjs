@@ -30,9 +30,53 @@ const CHECK_FAILED = new Set(['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUI
 const workflowOf = (c) => c?.workflowName || c?.checkSuite?.workflowRun?.workflow?.name || '';
 const cancelled = (c) => String(c?.conclusion || '').toUpperCase() === 'CANCELLED';
 const checkStamp = (c) => Date.parse(c.startedAt || c.completedAt || c.createdAt || '');
+const stampMs = (t) => { const ms = typeof t === 'string' && t ? Date.parse(t) : NaN; return Number.isFinite(ms) && ms > 0 ? ms : null; };
+function lastRanMs(c, p) {
+  const started = stampMs(c.startedAt);
+  if (started != null) return Math.max(started, p.createdAtMs);
+  if (String(c.status || '').toUpperCase() !== 'COMPLETED') return null;
+  return Math.max(stampMs(c.completedAt) ?? 0, p.createdAtMs);
+}
+
+const provId = (x) => (typeof x === 'string' ? x : typeof x === 'number' && Number.isFinite(x) ? String(x) : '');
+
+export function checkProvenance(c) {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+  if (c.__typename === 'StatusContext' || !(c.__typename === 'CheckRun' || c.type === 'check')) return null;
+  const run = c.checkSuite && typeof c.checkSuite === 'object' ? c.checkSuite.workflowRun : null;
+  const nested = run && typeof run === 'object' ? run : {};
+  const workflowId = provId(c.workflowId ?? nested.workflow?.databaseId);
+  const event = typeof (c.runEvent ?? nested.event) === 'string' ? (c.runEvent ?? nested.event) : '';
+  const suiteId = provId(c.suiteId ?? c.checkSuite?.databaseId);
+  const at = c.runCreatedAt ?? nested.createdAt;
+  const createdAtMs = typeof at === 'string' && at ? Date.parse(at) : NaN;
+  if (!workflowId || !event || !suiteId || !Number.isFinite(createdAtMs) || createdAtMs <= 0) return null;
+  return { workflowId, event, suiteId, createdAtMs };
+}
 
 export function latestChecks(items) {
-  const list = Array.isArray(items) ? items : [];
+  const all = Array.isArray(items) ? items : [];
+  const byIdentity = new Map();
+  const prov = new Map();
+  for (const c of all) {
+    const p = checkProvenance(c);
+    if (!p || !c.name) continue;
+    prov.set(c, p);
+    const key = `${p.workflowId}\u0000${p.event}\u0000${c.name}`;
+    if (!byIdentity.has(key)) byIdentity.set(key, []);
+    byIdentity.get(key).push(c);
+  }
+  const replaced = new Set();
+  for (const g of byIdentity.values()) {
+    if (g.length < 2) continue;
+    for (const e of g) {
+      const pe = prov.get(e);
+      const ran = lastRanMs(e, pe);
+      if (ran == null) continue;
+      if (g.some((o) => { const po = prov.get(o); return po.suiteId !== pe.suiteId && po.createdAtMs > ran && checkClass(o) !== 'skipped' && !cancelled(o); })) replaced.add(e);
+    }
+  }
+  const list = replaced.size ? all.filter((c) => !replaced.has(c)) : all;
   const groups = new Map();
   for (const c of list) {
     const status = c?.__typename === 'StatusContext' || c?.type === 'status';
@@ -55,22 +99,78 @@ export function latestChecks(items) {
   return list.filter((c) => !drop.has(c));
 }
 
+function checkClass(c) {
+  const status = c?.__typename === 'StatusContext'
+    ? String(c.state || '').toUpperCase()
+    : String(c?.status || '').toUpperCase() === 'COMPLETED' ? String(c.conclusion || '').toUpperCase() : 'PENDING';
+  if (status === 'SKIPPED') return 'skipped';
+  if (CHECK_FAILED.has(status)) return 'failed';
+  if (status === 'PENDING' || status === 'EXPECTED') return 'pending';
+  return 'passed';
+}
+
 export function rollupChecks(items, { baseFailing = [] } = {}) {
   const out = { state: 'none', total: 0, failed: 0, pending: 0, skipped: 0, inherited: 0 };
   const inherited = new Set(baseFailing);
   for (const c of latestChecks(items)) {
-    const status = c?.__typename === 'StatusContext'
-      ? String(c.state || '').toUpperCase()
-      : String(c?.status || '').toUpperCase() === 'COMPLETED' ? String(c.conclusion || '').toUpperCase() : 'PENDING';
-    if (status === 'SKIPPED') { out.skipped += 1; continue; }
+    const k = checkClass(c);
+    if (k === 'skipped') { out.skipped += 1; continue; }
     out.total += 1;
-    if (CHECK_FAILED.has(status)) out[inherited.has(c.name || c.context) ? 'inherited' : 'failed'] += 1;
-    else if (status === 'PENDING' || status === 'EXPECTED') out.pending += 1;
+    if (k === 'failed') out[inherited.has(c.name || c.context) ? 'inherited' : 'failed'] += 1;
+    else if (k === 'pending') out.pending += 1;
   }
   if (out.failed) out.state = 'failing';
   else if (out.pending) out.state = 'pending';
   else if (out.total) out.state = 'passing';
   return out;
+}
+
+const ACTIONS_JOB_RE = /\/actions\/runs\/\d+\/job\/(\d+)(?:[/?#]|$)/;
+const isCheckRun = (c) => !!c && typeof c === 'object' && c.__typename !== 'StatusContext' && (c.__typename === 'CheckRun' || c.type === 'check');
+const actionsJobId = (c) => (isCheckRun(c) && typeof c.detailsUrl === 'string' ? ACTIONS_JOB_RE.exec(c.detailsUrl)?.[1] || null : null);
+
+export function needsCheckProvenance(items) {
+  return provenanceCandidates(items).size > 0;
+}
+
+function provenanceCandidates(items) {
+  const out = new Set();
+  if (!Array.isArray(items)) return out;
+  const groups = new Map();
+  for (const c of items) {
+    const id = actionsJobId(c);
+    if (!id || typeof c.workflowName !== 'string' || !c.workflowName || typeof c.name !== 'string' || !c.name) continue;
+    const key = `${c.workflowName}\u0000${c.name}`;
+    if (!groups.has(key)) groups.set(key, { ids: [], classes: new Set() });
+    const g = groups.get(key);
+    g.ids.push(id);
+    g.classes.add(checkClass(c));
+  }
+  for (const g of groups.values()) if (g.classes.size > 1) for (const id of g.ids) out.add(id);
+  return out;
+}
+
+const PROVENANCE_CACHE_MAX = 2000;
+const provenanceCache = new Map();
+export const clearProvenanceCache = () => provenanceCache.clear();
+const completeProvenance = (n) => {
+  const run = n?.checkSuite?.workflowRun;
+  return !!run && provId(n.checkSuite.databaseId) !== '' && provId(run.workflow?.databaseId) !== ''
+    && typeof run.event === 'string' && !!run.event && stampMs(run.createdAt) != null;
+};
+
+export function withCheckProvenance(items, byJobId) {
+  const list = Array.isArray(items) ? items : [];
+  if (!(byJobId instanceof Map) || !byJobId.size) return list.slice();
+  return list.map((c) => {
+    const id = actionsJobId(c);
+    const node = id ? byJobId.get(id) : null;
+    if (!node) return c;
+    const run = node.checkSuite?.workflowRun;
+    return { ...c, suiteId: node.checkSuite?.databaseId ?? null, workflowId: run?.workflow?.databaseId ?? null,
+      runEvent: run?.event ?? null, runCreatedAt: run?.createdAt ?? null,
+      ...(c.workflowName ? {} : { workflowName: run?.workflow?.name ?? c.workflowName ?? null }) };
+  });
 }
 
 const checksLabel = (c, base) => {
@@ -164,9 +264,11 @@ const ghWatchFailure = (r) => {
 const pageOk = (p) => p && typeof p.hasNextPage === 'boolean'
   && (!p.hasNextPage || (typeof p.endCursor === 'string' && p.endCursor));
 
-const BASE_TARGET = 'target{oid ... on Commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state createdAt}}}}}}';
-const WATCH_QUERY = `query PrWatch($owner:String!,$repo:String!,$number:Int!,$headRef:String!,$contextsCursor:String,$threadsCursor:String,$commentsCursor:String,$reviewsCursor:String,$withContexts:Boolean!,$withThreads:Boolean!,$withComments:Boolean!,$withReviews:Boolean!,$withBase:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){url state headRefName headRefOid baseRefName baseRefOid mergeable author{login} statusCheckRollup{contexts(first:100,after:$contextsCursor) @include(if:$withContexts){nodes{__typename ... on CheckRun{databaseId name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number) checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state createdAt targetUrl isRequired(pullRequestNumber:$number)}} pageInfo{hasNextPage endCursor}}} reviewThreads(first:100,after:$threadsCursor) @include(if:$withThreads){nodes{id isResolved comments(first:100){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}} issueComments:comments(first:100,after:$commentsCursor) @include(if:$withComments){nodes{databaseId body createdAt lastEditedAt updatedAt isMinimized author{login} authorAssociation} pageInfo{hasNextPage endCursor}} reviews(first:100,after:$reviewsCursor) @include(if:$withReviews){nodes{databaseId body state author{login} authorAssociation} pageInfo{hasNextPage endCursor}} baseRef @include(if:$withBase){compare(headRef:$headRef){behindBy} ${BASE_TARGET}}}}}`;
+const CHECK_SUITE_FIELDS = 'checkSuite{databaseId workflowRun{event createdAt workflow{databaseId name}}}';
+const BASE_TARGET = `target{oid ... on Commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt ${CHECK_SUITE_FIELDS}} ... on StatusContext{context state createdAt}}}}}}`;
+const WATCH_QUERY = `query PrWatch($owner:String!,$repo:String!,$number:Int!,$headRef:String!,$contextsCursor:String,$threadsCursor:String,$commentsCursor:String,$reviewsCursor:String,$withContexts:Boolean!,$withThreads:Boolean!,$withComments:Boolean!,$withReviews:Boolean!,$withBase:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){url state headRefName headRefOid baseRefName baseRefOid mergeable author{login} statusCheckRollup{contexts(first:100,after:$contextsCursor) @include(if:$withContexts){nodes{__typename ... on CheckRun{databaseId name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number) ${CHECK_SUITE_FIELDS}} ... on StatusContext{context state createdAt targetUrl isRequired(pullRequestNumber:$number)}} pageInfo{hasNextPage endCursor}}} reviewThreads(first:100,after:$threadsCursor) @include(if:$withThreads){nodes{id isResolved comments(first:100){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}} issueComments:comments(first:100,after:$commentsCursor) @include(if:$withComments){nodes{databaseId body createdAt lastEditedAt updatedAt isMinimized author{login} authorAssociation} pageInfo{hasNextPage endCursor}} reviews(first:100,after:$reviewsCursor) @include(if:$withReviews){nodes{databaseId body state author{login} authorAssociation} pageInfo{hasNextPage endCursor}} baseRef @include(if:$withBase){compare(headRef:$headRef){behindBy} ${BASE_TARGET}}}}}`;
 const BASE_CHECKS_QUERY = `query PrBaseChecks($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){baseRefName baseRef{${BASE_TARGET}}}}}`;
+const PROVENANCE_QUERY = `query PrCheckProvenance($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$cursor){nodes{... on CheckRun{databaseId ${CHECK_SUITE_FIELDS}}} pageInfo{hasNextPage endCursor}}}}}}}}}`;
 const COMMENTS_QUERY = `query PrWatchComments($threadId:ID!,$commentsCursor:String){node(id:$threadId){... on PullRequestReviewThread{comments(first:100,after:$commentsCursor){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}}}}`;
 
 export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
@@ -209,6 +311,46 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     return { base: pr?.baseRefName || null, failing: pr ? baseChecks(pr.baseRef).failing : [] };
   }
 
+  async function checkProvenanceRead({ projectDir, prUrl }) {
+    try {
+      const p = parseGithubPrUrl(prUrl, { lenient: true });
+      if (!p) return null;
+      const out = new Map();
+      let cursor = null;
+      for (let page = 0; page < 5; page++) {
+        const q = await watchGraphql(PROVENANCE_QUERY, { owner: p.owner, repo: p.repo, number: p.number, cursor }, { projectDir, repo: `${p.owner}/${p.repo}` });
+        const commits = q.ok ? q.data?.repository?.pullRequest?.commits?.nodes : null;
+        const conn = Array.isArray(commits) ? commits[commits.length - 1]?.commit?.statusCheckRollup?.contexts : null;
+        if (!conn || !Array.isArray(conn.nodes) || !pageOk(conn.pageInfo)) return page === 0 ? null : out;
+        for (const n of conn.nodes) if (n && (typeof n.databaseId === 'number' || typeof n.databaseId === 'string') && n.checkSuite) out.set(String(n.databaseId), n);
+        if (!conn.pageInfo.hasNextPage) break;
+        cursor = conn.pageInfo.endCursor;
+      }
+      return out;
+    } catch { return null; }
+  }
+
+  async function withProvenanceIfNeeded(items, { projectDir, prUrl }) {
+    const ids = provenanceCandidates(items);
+    if (!ids.size) return items;
+    const repo = ownerRepoOfPrUrl(prUrl) || '';
+    const known = new Map();
+    for (const id of ids) {
+      const k = `${repo}#${id}`;
+      const n = provenanceCache.get(k);
+      if (n) { provenanceCache.delete(k); provenanceCache.set(k, n); known.set(id, n); }
+    }
+    if (known.size < ids.size) {
+      for (const [id, n] of (await checkProvenanceRead({ projectDir, prUrl })) || []) {
+        if (!completeProvenance(n)) continue;
+        known.set(id, n);
+        provenanceCache.set(`${repo}#${id}`, n);
+        if (provenanceCache.size > PROVENANCE_CACHE_MAX) provenanceCache.delete(provenanceCache.keys().next().value);
+      }
+    }
+    return withCheckProvenance(items, known);
+  }
+
   async function prChecks({ projectDir, prUrl }) {
     const repo = ownerRepoOfPrUrl(prUrl);
     if (!repo || !(await ghUsable())) return null;
@@ -220,7 +362,7 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
       ]);
       if (!r.ok) return null;
       const v = JSON.parse(r.stdout);
-      const checks = rollupChecks(v.statusCheckRollup, { baseFailing: base.failing });
+      const checks = rollupChecks(await withProvenanceIfNeeded(v.statusCheckRollup || [], { projectDir, prUrl }), { baseFailing: base.failing });
       const mergeable = normalizeMergeable(v.mergeable);
       return { checks, mergeable, base: base.base,
         status: prMergeStatus({ checks, mergeable, mergeState: v.mergeStateStatus, reviewDecision: v.reviewDecision, draft: v.isDraft === true, base: base.base }) };
@@ -230,7 +372,10 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
   async function openPrVerdict(projectDir, url) {
     const v = await ghRead('graphql', ['pr', 'view', url, '--json', VERDICT_FIELDS], { cwd: projectDir, env: (await githubEnv('read', { repo: ownerRepoOfPrUrl(url) })).env });
     if (!v.ok) return null;
-    try { return prVerdictOf(JSON.parse(v.stdout || 'null')); } catch { return null; }
+    let obj;
+    try { obj = JSON.parse(v.stdout || 'null'); } catch { return null; }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return prVerdictOf(obj);
+    return prVerdictOf({ ...obj, statusCheckRollup: await withProvenanceIfNeeded(obj.statusCheckRollup || [], { projectDir, prUrl: url }) });
   }
 
   async function lookup({ projectDir, searchTarget, prUrl = null, withVerdict = false, includeClosed = false }) {
@@ -250,7 +395,10 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
       if (v.ok) { try { obj = JSON.parse(v.stdout || 'null'); } catch { obj = null; } }
       if (obj && typeof obj === 'object' && !Array.isArray(obj) && obj.url) {
         const pr = normalizePr(obj);
-        if (pr.state === 'OPEN' && withVerdict) return { ok: true, pr: { ...pr, verdict: withChecks ? prVerdictOf(obj) : null } };
+        if (pr.state === 'OPEN' && withVerdict) {
+          const verdict = withChecks ? prVerdictOf({ ...obj, statusCheckRollup: await withProvenanceIfNeeded(obj.statusCheckRollup || [], { projectDir, prUrl }) }) : null;
+          return { ok: true, pr: { ...pr, verdict } };
+        }
         if (pr.state === 'OPEN' || pr.state === 'MERGED') return { ok: true, pr };
         if (pr.state === 'CLOSED') closedAtUrl = pr;
       } else viewFailed = true;
@@ -343,7 +491,9 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
         if (typeof c.isRequired !== 'boolean') return { ok: false, class: 'failed', error: 'GitHub omitted isRequired' };
         if (c.__typename === 'StatusContext') { contexts.push({ ...c, type: 'status', headSha: facts.headSha }); continue; }
         const { checkSuite, ...checkRun } = c;
-        contexts.push({ ...checkRun, type: 'check', runEvent: checkSuite?.workflowRun?.event || null, workflowName: checkSuite?.workflowRun?.workflow?.name || null });
+        contexts.push({ ...checkRun, type: 'check', runEvent: checkSuite?.workflowRun?.event || null, workflowName: checkSuite?.workflowRun?.workflow?.name || null,
+          suiteId: checkSuite?.databaseId ?? null, workflowId: checkSuite?.workflowRun?.workflow?.databaseId ?? null,
+          runCreatedAt: checkSuite?.workflowRun?.createdAt ?? null });
       }
       for (const t of tt.nodes) {
         if (!t?.id || !t.comments || !Array.isArray(t.comments.nodes) || !pageOk(t.comments.pageInfo)) return { ok: false, class: 'failed', error: 'malformed review thread' };

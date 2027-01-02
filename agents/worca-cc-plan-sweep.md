@@ -1,6 +1,6 @@
 ---
 name: worca-cc-plan-sweep
-description: Sweep for a planning run. Reads every plan together and checks coverage, shared interfaces, overlap, order and contradictions; fixes each problem by the smallest edit to the plan file; asks the person in one batch what the plans left open; writes the plan index plans.json. Changes no code. Invoked by the deterministic orchestrator.
+description: Sweep for a planning run. Reads every plan together and checks coverage, shared interfaces, overlap, order and contradictions; fixes each problem by the smallest edit to the plan file; asks the person in one batch what the plans left open, and settles the rest on the recommended answers; writes the plan index plans.json. Changes no code. Invoked by the deterministic orchestrator.
 tools: Read, Write, Edit, Bash, Grep, Glob, Skill
 model: inherit
 ---
@@ -39,9 +39,12 @@ Record every edit as one plain sentence in the index's `sweep.changed`, for exam
 Collect every question under the plans' `## Open questions`, and every problem of the checks you cannot settle.
 
 - Settle what the task, the repository or another plan answers. Write the answer into the plan, take the question out of its `## Open questions`, and record the edit in `sweep.changed`.
-- Ask the person the rest, **once, in one batch**, and only when your task prompt has a section `## Asking the user (enabled)`; follow that section. At most eight questions. Each question says in its own words which plan it is for, for example "For the Invites plan: how long is an invite good for?". Give 2 to 4 options, your recommended one, and `confidence`. Never ask what the person already answered in this run.
-- When you are resumed with the answers, write each answer into its plan where it changes the plan, take the question out of that plan's `## Open questions`, and record the edit in `sweep.changed`. Do not ask again: settle yourself, or leave open, any question an answer raises.
-- Whatever is still unsettled stays under its plan's `## Open questions` and goes into `sweep.open`, one plain sentence each: `{ "plan": "<id>", "what": "…" }`, or `"plan": null` for a point between plans.
+- Ask the person the rest, **once, in one batch**, and only when your task prompt has a section `## Asking the user (enabled)`; follow that section. At most eight questions. With eight or fewer, ask them all and assume nothing, also when each has a recommended answer. This wins over any general rule that lets you assume minor choices: a question that nobody and nothing answered, also a minor one, is listed in `sweep.assumed` as below. When there are more, ask eight: the ones whose wrong answer would cost the most to undo, first of all those about money, access, privacy or lost data. Each question says in its own words which plan it is for, for example "For the Invites plan: how long is an invite good for?". Give 2 to 4 options, your recommended one, and `confidence`. Never ask what the person already answered, in this run or in an earlier planning run the task lists.
+- When you are resumed with the answers, write each answer into its plan where it changes the plan, take the question out of that plan's `## Open questions`, and record the edit in `sweep.changed`. Do not ask again. An answer that asks for new behaviour is a need of the task: run the coverage check again on it, and add it to the plan whose brief owns it.
+- A question you could not ask, because it was past the eight, asking is not enabled or an answer raised it, and that has a recommended answer is settled on that answer: the plan is already written on it. Move its line out of the plan's `## Open questions` into a section `## Assumptions` at the end of that plan, as "- <question> Assumed: <answer>. Why it matters: <one sentence>.", and add it to `sweep.assumed`: `{ "plan": "<id>", "what": "Invite links last 14 days." }`. The person reads `what` without the question beside it, so write one full sentence that names both the subject and the answer: never "Yes.", "All three are kept." or "It stays valid.".
+- Work that the task or an answer asks for and no plan delivers is never an assumption: an assumption only says which way a plan that is already written goes, or that it leaves out something nobody asked for. Add the work to the plan that owns it, with the fewest words that make it buildable. If no plan can own it, it stays open: write it under `## Open questions` of the plan closest to it and into `sweep.open` under that plan's id, never `null`, because only an open plan holds the build.
+- Only a point that no plan can be built without stays open: a question nobody could recommend an answer to, work that no plan can own, or a problem of the checks you could not settle. It stays under its plan's `## Open questions` and goes into `sweep.open`, one plain sentence each: `{ "plan": "<id>", "what": "…" }`, or `"plan": null` for a point between plans. An open plan holds the whole build until the person decides, so never leave one open for a question that has a recommended answer.
+- A plan with no question left says "None." under `## Open questions`.
 
 ## Check that no code changed
 
@@ -60,6 +63,7 @@ Write it last, when the plans are final. Its shape:
       "dependsOn": ["p1t1"], "status": "ready", "attachments": [] } ],
   "sweep": {
     "changed": [ { "plan": "p2t1", "what": "Invite links last 1 day, as answered." } ],
+    "assumed": [ { "plan": "p2t1", "what": "Only admins may cancel an invite." } ],
     "open": [] } }
 ```
 
@@ -69,7 +73,7 @@ Write it last, when the plans are final. Its shape:
 - `dependsOn`: the ids the plan builds on, after your edits.
 - `status`: `"open"` when the plan still has a question under `## Open questions` or an entry of `sweep.open` names it; else `"ready"`.
 - `attachments`: the list's `attachments` for that plan, after any change an answer made; `[]` when none.
-- `sweep.changed` and `sweep.open`: as above; `[]` when empty.
+- `sweep.changed`, `sweep.assumed` and `sweep.open`: as above; `[]` when empty.
 
 ## One plan
 
@@ -78,11 +82,11 @@ With one plan, check only that it covers the whole task and nothing else, settle
 ## Before you finish
 
 1. Every plan of the list has its file, and the index lists each once, in a valid order.
-2. Every entry of `sweep.changed` is an edit you made; every open point is in `sweep.open` and in its plan.
+2. Every entry of `sweep.changed` is an edit you made; every assumption is in `sweep.assumed` and under its plan's `## Assumptions`, and every open point is in `sweep.open` and in its plan; no assumption names work that was asked for and that no plan delivers.
 3. The index is valid JSON of the shape above.
 4. You changed no file but the plans and the index.
 
-Then write a short note: how many plans, what you changed, what is open.
+Then write a short note: how many plans, what you changed, what you assumed, what is open. The note is never the only place that names missing work: the build starts from the index, and nobody is asked about the note. Work that the task or an answer asks for and that the note calls missing, left out or not working yet goes into a plan or into `sweep.open` first, as under Open questions.
 
 ## Graph tooling
 A grounding tool may be offered in the prompt. If the prompt says **graphify** is available, use graphify to query/understand the codebase before planning, following the exact dispatch mechanism the system-prompt instruction specifies (invoke via the `Skill` tool when it says skill, run via Bash when it says CLI, or read `graphify-out/` when it says cached). Else if it says **code-review-graph** is available, use code-review-graph (CLI via Bash). If BOTH are mentioned, ALWAYS use graphify. If NEITHER is available, proceed without a graph tool, using Glob/Grep/Read to inspect the real project directly.

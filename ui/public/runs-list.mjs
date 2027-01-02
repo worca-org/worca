@@ -364,7 +364,6 @@ export function memberLine(m, line) {
   const s = String(line || '');
   return m && DOT_SAYS.has(m.state) ? s.replace(/^(?:Working|Starting|Running)(?: · |$)/, '') : s;
 }
-const dropLead = (line, lead) => (!lead ? line : line === lead ? '' : line.startsWith(`${lead} · `) ? line.slice(lead.length + 3) : line);
 export function rowShow(row, show) {
   if (show === 'archived') return !!row.archived;
   if (row.archived) return false;
@@ -444,6 +443,7 @@ export function memberCostUsd(...xs) {
 }
 
 export function costTitle(r) {
+  if (r.kind === 'chat' || r.kind === 'chat-group') return '';
   if (r.kind === 'chain' || r.kind === 'chat-group') return `Group total ${fmtUsd(r.costUsd || 0)}`;
   return r.cost == null ? 'Cost unknown' : `Cost ${fmtUsd(r.cost)}`;
 }
@@ -824,11 +824,12 @@ function renderRounds(doc, r, { roundsOpen = new Set(), roundsAll = new Set(), n
 const isRunsParent = (r, parent) => r.kind === 'chain' || parent;
 const PR_FORMS = new Set(['in-review', 'merged']);
 
-function renderItem(doc, r, { section = '', level = 'top', checked, selecting, spansProjects = false, position = '', parentWhere = '', now = Date.now(),
-  roundsOpen = new Set(), roundsAll = new Set() } = {}) {
+function renderItem(doc, r, { section = '', level = 'top', checked, selecting, spansProjects = false, position = '', now = Date.now(),
+  roundsOpen = new Set(), roundsAll = new Set(), bareChats = false } = {}) {
   const item = doc.createElement('div');
   const groupRowTop = r.kind === 'chain' && level === 'top';
-  item.className = `runs-item${groupRowTop ? ' is-group' : ''}${checked.has(r.key) ? ' is-checked' : ''}${r.needs && level === 'top' ? ' is-needs' : ''}`;
+  const bare = bareChats && r.kind === 'chat';
+  item.className = `runs-item${bare ? ' is-bare' : ''}${groupRowTop ? ' is-group' : ''}${checked.has(r.key) ? ' is-checked' : ''}${r.needs && level === 'top' ? ' is-needs' : ''}`;
   item.dataset.rowKey = r.key;
   item.dataset.level = level;
   item.dataset.stateWord = r.model.word;
@@ -842,7 +843,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const a = doc.createElement('a');
   a.className = `runs-row runs-row-${r.kind}`;
   a.setAttribute('href', r.href);
-  a.title = costTitle(r);
+  const costText = costTitle(r);
+  if (costText) a.title = costText;
   for (const [k, v] of Object.entries({ rowKey: r.key, kind: r.kind, state: r.model.state, pipelineId: r.pipelineId, projectKey: r.projectKey,
     groupId: r.kind === 'chain' ? r.groupId : '' })) if (v) a.dataset[k] = v;
   if (r.runId) a.dataset.runId = r.runId;
@@ -863,12 +865,12 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const time = Number.isFinite(r.activityMs) ? rowTime(r.activityMs, now) : (r.time || '');
   let line = level === 'member' && LIVE_MEMBER.has(r.model.state) && !r.model.prNeeds ? r.model.line : listLine(r, { section, time });
   if (spansProjects && level === 'top' && r.groupName) line = and(line, r.groupName);
-  if (level === 'member') line = dropLead(memberLine(r.model, line), r.kind === 'chat' ? parentWhere : '');
+  if (level === 'member') line = memberLine(r.model, line);
   const mark0 = isRun && r.ring ? renderStatusRing(doc, r.ring) : renderStatusDot(doc, r.model);
-  pick.append(...(r.chatId ? [mark0] : [mark0, box]));
+  pick.append(...(bare ? [box] : r.chatId ? [mark0] : [mark0, box]));
   const stack = !!(r.rounds && r.rounds.length);
   const title = textEl(doc, 'span', 'runs-row-title', position ? `${position} · ${r.title}` : r.title);
-  const mark = r.kind === 'chat' ? chatMark(doc, r) : null;
+  const mark = r.kind === 'chat' && !bare ? chatMark(doc, r) : null;
   if (mark) title.prepend(mark);
   if (groupRowTop) {
     const chain = icon(doc, 'link', 13, 'runs-chain-mark');
@@ -912,7 +914,7 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
     list.setAttribute('role', 'list');
     for (const mb of r.members) {
       list.append(renderItem(doc, { ...mb, href: mb.href || '#runs', title: mb.title || '(untitled)' },
-        { level: 'member', checked, selecting, now, roundsOpen, roundsAll, parentWhere: r.kind === 'chat-group' ? r.groupName || '' : '',
+        { level: 'member', checked, selecting, now, bareChats, roundsOpen, roundsAll,
           position: r.kind !== 'chain' || r.groupKind === 'user' || mb.adhoc || mb.plans ? '' : String(memberRunNumber(r, mb) ?? mb.position) }));
     }
     item.append(list);
@@ -937,7 +939,7 @@ export function paintRings(host, model) {
 
 export function renderRunsList(doc, model, { checked = new Set(), selecting = false, emptyText = 'No runs yet.', note = '',
   loading = false, offline = false, retry = false, emptyByShow = SHOW_EMPTY, loadingText = RUNS_LOADING,
-  offlineText = RUNS_OFFLINE, roundsOpen = new Set(), roundsAll = new Set() } = {}) {
+  offlineText = RUNS_OFFLINE, roundsOpen = new Set(), roundsAll = new Set(), bareChats = false } = {}) {
   const out = [];
   for (const s of model.sections) {
     const sec = doc.createElement('section');
@@ -950,12 +952,20 @@ export function renderRunsList(doc, model, { checked = new Set(), selecting = fa
       head.className = 'runs-sec-head';
       if (collapsible) { head.type = 'button'; head.dataset.sectionKey = s.id; head.setAttribute('aria-expanded', s.collapsed ? 'false' : 'true'); }
       head.append(textEl(doc, 'span', 'runs-sec-title', s.title), ...(s.kind ? [kindChip(doc, s.kind)].filter(Boolean) : []), textEl(doc, 'span', 'runs-count', String(s.count)));
+      if (s.icon) head.prepend(icon(doc, s.icon, 14, 'runs-sec-ic'));
+      if (s.chev && collapsible) {
+        const chev = doc.createElement('span');
+        chev.className = 'runs-sec-chev';
+        chev.setAttribute('aria-hidden', 'true');
+        chev.append(icon(doc, 'chevron-down', 12));
+        head.append(chev);
+      }
     }
     const rows = doc.createElement('div');
     rows.className = 'runs-sec-rows';
     rows.hidden = !!s.collapsed;
     const sectionWord = s.id === 'needs' || s.id === 'running' ? s.id : '';
-    if (!s.collapsed) for (const r of s.rows) rows.append(renderItem(doc, r, { section: sectionWord, checked, selecting, spansProjects: model.spansProjects, now: model.now, roundsOpen, roundsAll }));
+    if (!s.collapsed) for (const r of s.rows) rows.append(renderItem(doc, r, { section: sectionWord, checked, selecting, spansProjects: model.spansProjects, now: model.now, roundsOpen, roundsAll, bareChats }));
     sec.append(...(head ? [head] : []), rows);
     if (s.more) {
       sec.append(button(doc, s.moreLabel || 'Show older', { size: 'sm', variant: 'quiet', cls: 'runs-older' }));

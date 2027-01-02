@@ -16,7 +16,7 @@ import {
 import { canonicalMetricsSlug, sameMetricsSlug } from '../../shared/team-metrics/slug.mjs';
 import { normalizePolicyDoc, emptyPolicyDoc, serializePolicyDoc, POLICY_SCHEMA, fieldMeta } from './registry.mjs';
 import { capSummary, fieldCount, effectiveRows } from './effective.mjs';
-import { GIT_MISSING, BITBUCKET_NEEDS_GIT, gitMissingMessage, onGitChange } from '../git-available.mjs';
+import { GIT_MISSING, isNeedsGitMessage, gitMissingMessage, onGitChange } from '../git-available.mjs';
 import { teamOverHttps } from '../git-free/team-repo.mjs';
 import { gitReasonLine, moreStderr } from '../../shared/error-text.mjs';
 import { repoOfSlug, lsRemoteHttps, readBranchFile, createOrphanBranch, commitFiles } from '../git-free/team-branch.mjs';
@@ -104,7 +104,7 @@ const { discoverAll: discoverAllPolicies, prefsFor } = createDiscovery({ readPre
 export { discoverAllPolicies };
 
 export const carriesPolicy = (prefs) => !!prefs?.present && !!prefs.docKnown && !prefs.delegateTo && !prefs.unknownSchema;
-const unreadOverHttps = (prefs, dir) => !prefs?.present && !!prefs?.lastDiscoveryError && ![GIT_MISSING.message, BITBUCKET_NEEDS_GIT].includes(prefs.lastDiscoveryError)
+const unreadOverHttps = (prefs, dir) => !prefs?.present && !!prefs?.lastDiscoveryError && !isNeedsGitMessage(prefs.lastDiscoveryError)
   && !prefs.checkedAt && !!repoOfSlug(prefs.slug) && teamOverHttps(dir);
 
 function invalid(code, detail) { return { ok: false, reason: 'delegate-invalid', code, detail }; }

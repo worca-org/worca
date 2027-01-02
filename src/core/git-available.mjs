@@ -2,12 +2,20 @@ import { execFile } from 'node:child_process';
 import { realpathSync, statSync } from 'node:fs';
 import { posix } from 'node:path';
 import { findOnPath as defaultFindOnPath } from './actions/builtins.mjs';
+import { parseRemoteUrl, familyForgeOfHost, FORGE_LABEL } from './forge.mjs';
 import { GIT_MISSING } from '../shared/git-missing.mjs';
 
 export { GIT_MISSING };
 export const BITBUCKET_NEEDS_GIT = 'git is required for Bitbucket repositories here: install git where worca runs (without git, team branches and plugin sources work on GitHub only)';
 const BITBUCKET_REF_RE = /^\s*(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]*@)?(?:[a-z0-9-]+\.)*bitbucket\.org(?::|\/|$)/i;
-export function gitMissingMessage(ref) { return BITBUCKET_REF_RE.test(String(ref ?? '')) ? BITBUCKET_NEEDS_GIT : GIT_MISSING.message; }
+export const needsGitMessage = (label) => `git is required for ${label} repositories here: install git where worca runs (without git, team branches and plugin sources work on GitHub only)`;
+export const isNeedsGitMessage = (m) => m === GIT_MISSING.message || /^git is required for .+ repositories here: /.test(String(m ?? ''));
+const hostOfRef = (ref) => parseRemoteUrl(ref)?.host || String(ref ?? '').trim().split('/')[0].toLowerCase();
+export function gitMissingMessage(ref) {
+  if (BITBUCKET_REF_RE.test(String(ref ?? ''))) return BITBUCKET_NEEDS_GIT;
+  const f = familyForgeOfHost(hostOfRef(ref));
+  return f ? needsGitMessage(FORGE_LABEL[f]) : GIT_MISSING.message;
+}
 export const GIT_PROBE_TIMEOUT_MS = 5_000;
 export const SYNC_GIT_LIMIT = Object.freeze({ timeout: 10_000, killSignal: 'SIGKILL' });
 export const gitAnswered = (err) => typeof err?.status === 'number' || (typeof err?.code === 'number' && !err.killed && !err.signal);

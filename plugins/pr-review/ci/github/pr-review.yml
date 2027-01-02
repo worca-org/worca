@@ -7,9 +7,9 @@
 # The Browser checks job is the only job that builds and runs the PR's code. It holds no secret and only a read
 # token, does not persist it, writes no cache, and runs the PR's code as a separate system user that cannot
 # write the result. Its result is untrusted data for the review.
-# A pull request from a fork gets a neutral check. With PR_REVIEW_FORKS=true it is reviewed when a person with write access asks:
+# A pull request from a fork is reviewed when a person with write access asks (with PR_REVIEW_FORKS=false it gets a neutral check):
 # only the commit they asked for, read and never run, so the Browser checks job stays off for it. Its other events start nothing.
-# The workflow does nothing until the repository variables PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF are set.
+# The workflow does nothing until the repository variable PR_REVIEW_IMAGE is set.
 # A review starts when the trigger label is added (or as PR_REVIEW_START says: label, or all). New commits, a new base
 # branch and a successful conflict fix start a recheck or a full review; the "Is a review needed?" job alone reads the event and decides which.
 # The Budget job runs only when PR_REVIEW_MONTHLY_BUDGET_USD is set. It reads only this workflow's run and artifact list,
@@ -28,7 +28,7 @@ permissions: {}
 
 # Why: a workflow_run event carries the pull request number only in the fix run's title, so both events share that title as the key.
 concurrency:
-  group: "pr-review-${{ (vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && (vars.PR_REVIEW_FORKS != 'true' || github.event.action == 'labeled' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base.ref.from != '')) && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0'))) && (github.event_name == 'workflow_run' && github.event.workflow_run.display_title || format('Fix conflicts of PR #{0}', github.event.pull_request.number)) || github.run_id }}"
+  group: "pr-review-${{ (vars.PR_REVIEW_IMAGE != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((vars.PR_REVIEW_FORKS || 'true') != 'true' || github.event.action == 'labeled' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base.ref.from != '')) && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0'))) && (github.event_name == 'workflow_run' && github.event.workflow_run.display_title || format('Fix conflicts of PR #{0}', github.event.pull_request.number)) || github.run_id }}"
   # Why: a fix run's success waits behind a running review and never cancels it; only a push, a label or a new base branch cancels.
   cancel-in-progress: ${{ github.event_name != 'workflow_run' }}
 
@@ -37,7 +37,7 @@ jobs:
     name: Is a review needed?
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && (vars.PR_REVIEW_FORKS != 'true' || github.event.action == 'labeled' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base.ref.from != '')) && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) }}
+    if: ${{ vars.PR_REVIEW_IMAGE != '' && ((github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && ((vars.PR_REVIEW_FORKS || 'true') != 'true' || github.event.action == 'labeled' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || ((github.event.action == 'ready_for_review' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base.ref.from != '')) && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-review-fix.yml' && github.event.workflow_run.event == 'issue_comment' && github.event.workflow_run.head_repository.full_name == github.repository && (vars.PR_REVIEW_RECHECK_LIMIT || '') != '0' && (vars.PR_REVIEW_RECHECK_TOTAL || '') != '0')) }}
     permissions:
       actions: read
       contents: read
@@ -63,20 +63,12 @@ jobs:
       total: ${{ steps.decide.outputs.total }}
       asked: ${{ steps.decide.outputs.asked }}
       facts-id: ${{ steps.facts.outputs.artifact-id }}
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
     steps:
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -93,7 +85,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
           PR_REVIEW_START: ${{ vars.PR_REVIEW_START }}
-          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
           PR_REVIEW_RECHECK_LIMIT: ${{ vars.PR_REVIEW_RECHECK_LIMIT }}
           PR_REVIEW_RECHECK_TOTAL: ${{ vars.PR_REVIEW_RECHECK_TOTAL }}
           PR_REVIEW_WORKFLOW: ${{ vars.PR_REVIEW_WORKFLOW }}
@@ -127,14 +119,10 @@ jobs:
     env:
       PR_REVIEW_MONTHLY_BUDGET_USD: ${{ vars.PR_REVIEW_MONTHLY_BUDGET_USD }}
       PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD || '5' }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
     steps:
-      - name: Check the pin and settings
+      - name: Check the settings
         run: |
           bad=0
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
-          fi
           if ! printf '%s' "$PR_REVIEW_COST_LIMIT_USD" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
             echo "::error::PR review: PR_REVIEW_COST_LIMIT_USD must be a number"; bad=1
           fi
@@ -144,7 +132,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -183,21 +171,12 @@ jobs:
     env:
       BASE_REF: ${{ needs.decide.outputs.base-ref }}
       HEAD_SHA: ${{ needs.decide.outputs.head }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
     steps:
-      - name: Check the pin and settings
-        run: |
-          bad=0
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
-          fi
-          exit $bad
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: dev
           sparse-checkout: |
             plugins/pr-review
           sparse-checkout-cone-mode: false
@@ -239,7 +218,10 @@ jobs:
 
       - name: Browser checks
         run: |
-          node plugins/pr-review/ci/evidence/run-evidence.mjs --checkout pr --base-ref "$BASE_REF" --head "$HEAD_SHA" --app-user pr-review-app --checks-user pr-review-checks --out "$RUNNER_TEMP/pr-review-evidence"
+          # Why: an older plugin cannot hand the built app over; the change is then not tried by hand.
+          bundle=""
+          if [ -f plugins/pr-review/ci/tryout/serve.mjs ]; then bundle="--bundle $RUNNER_TEMP/pr-review-app"; fi
+          node plugins/pr-review/ci/evidence/run-evidence.mjs --checkout pr --base-ref "$BASE_REF" --head "$HEAD_SHA" --app-user pr-review-app --checks-user pr-review-checks --out "$RUNNER_TEMP/pr-review-evidence" $bundle
         env:
           CHROME_BIN: ${{ env.CHROME_BIN }}
 
@@ -252,10 +234,22 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      # Why: installing and building need the internet, and running the change beside the model must not have it. So it is built here and only run in the next job.
+      - name: Hand over the built app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: pr-review-app
+          path: ${{ runner.temp }}/pr-review-app/
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: ignore
+
   review:
     name: Review
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     needs: [decide, evidence, budget]
     if: ${{ !cancelled() && needs.decide.outputs.go == 'true' && (needs.decide.outputs.fork != 'true' || needs.decide.outputs.fork-review == 'true') && (vars.PR_REVIEW_MONTHLY_BUDGET_USD == '' || needs.budget.outputs.allowed == 'true') }}
     environment:
@@ -267,6 +261,7 @@ jobs:
     outputs:
       result-id: ${{ steps.result.outputs.artifact-id }}
       stop: ${{ steps.fresh.outputs.stop || steps.after.outputs.stop }}
+      pictures-id: ${{ steps.pictures.outputs.artifact-id }}
     env:
       PR_URL: ${{ needs.decide.outputs.url }}
       HEAD_SHA: ${{ needs.decide.outputs.head }}
@@ -274,19 +269,15 @@ jobs:
       MODE: ${{ needs.decide.outputs.mode }}
       JUDGE: ${{ needs.decide.outputs.judge }}
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
       PR_REVIEW_PLUGIN_REPO: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
       PR_REVIEW_COST_LIMIT_USD: ${{ vars.PR_REVIEW_COST_LIMIT_USD || '5' }}
       PR_REVIEW_WORKFLOW: ${{ (needs.decide.outputs.mode == 'recheck' || needs.decide.outputs.judge == 'true') && (vars.PR_REVIEW_RECHECK_WORKFLOW || 'wfp_pr-review_recheck') || vars.PR_REVIEW_WORKFLOW || 'wfp_pr-review_default' }}
     steps:
-      - name: Check the pins and settings
+      - name: Check the settings
         run: |
           bad=0
           if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
             echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
-          fi
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
           fi
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REPO must be owner/name"; bad=1
@@ -326,25 +317,28 @@ jobs:
           find pr -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 
       - name: Check out the plugin CI scripts
+        id: plugin
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: dev
           path: pr-review-plugin
           sparse-checkout: plugins/pr-review
           persist-credentials: false
 
       - name: Install the plugin
+        env:
+          PLUGIN_COMMIT: ${{ steps.plugin.outputs.commit }}
         run: |
           mkdir -p "$RUNNER_TEMP/worca"
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/worca:/work" \
             -e HOME=/work/home -e WORCA_HOME=/work/home \
-            -e PR_REVIEW_PLUGIN_REF -e PR_REVIEW_PLUGIN_REPO -e PR_REVIEW_COST_LIMIT_USD \
+            -e PLUGIN_COMMIT -e PR_REVIEW_PLUGIN_REPO -e PR_REVIEW_COST_LIMIT_USD \
             "$PR_REVIEW_IMAGE" sh -c '
               set -e
               mkdir -p /work/home
-              worca plugin install pr-review --repo "https://github.com/$PR_REVIEW_PLUGIN_REPO" --ref "$PR_REVIEW_PLUGIN_REF" --yes
+              worca plugin install pr-review --repo "https://github.com/$PR_REVIEW_PLUGIN_REPO" --ref "$PLUGIN_COMMIT" --yes
               worca config set pipeline-cost-limit "$PR_REVIEW_COST_LIMIT_USD"
             '
 
@@ -375,6 +369,59 @@ jobs:
           name: browser-checks
           path: ${{ runner.temp }}/pr-review-evidence
 
+      - name: Set up Node.js
+        if: needs.decide.outputs.fork != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Download the built app
+        if: needs.decide.outputs.fork != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: pr-review-app
+          path: ${{ runner.temp }}/pr-review-app
+
+      # The app and its browser run in containers without a network, without rights on this machine and without its folders.
+      # Why: this step has no key. The program that passes the browser actions on is started here, so it never holds one either.
+      - name: Start the sealed app
+        id: sealed
+        if: needs.decide.outputs.fork != 'true'
+        continue-on-error: true
+        run: |
+          # Why: only the step below may write a report; one that came with the browser checks is not ours.
+          rm -rf "$RUNNER_TEMP/pr-review-evidence/tryout.json"
+          start="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/start.sh"
+          if [ -f "$start" ] && [ -f "$RUNNER_TEMP/pr-review-app/head.tar" ]; then . "$start" tryout; else echo "PR review: nothing to try in the browser"; fi
+
+      # Why: the model has no tool of its own here, only the browser actions and the reading of this repository that come through the socket.
+      - name: Try the change in the browser
+        if: steps.sealed.outputs.pid != ''
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY_2: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_2 }}
+          ANTHROPIC_API_KEY_3: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_3 }}
+          ANTHROPIC_API_KEY_4: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_4 }}
+          ANTHROPIC_API_KEY_5: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_5 }}
+          USD: ${{ steps.sealed.outputs.usd }}
+          SECONDS_LEFT: ${{ steps.sealed.outputs.seconds }}
+        run: |
+          . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/model.sh" tryout prompt.md
+
+      - name: Stop the sealed app and count its cost
+        if: always() && steps.sealed.outputs.pid != ''
+        env:
+          PID: ${{ steps.sealed.outputs.pid }}
+          USD: ${{ steps.sealed.outputs.usd }}
+          RESERVE: ${{ steps.sealed.outputs.reserve }}
+        run: |
+          . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/stop.sh" tryout
+          mkdir -p "$RUNNER_TEMP/pr-review-evidence"
+          cp "$out/tryout.json" "$RUNNER_TEMP/pr-review-evidence/tryout.json" || true
+          docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -e HOME=/work/home -e WORCA_HOME=/work/home "$PR_REVIEW_IMAGE" worca config set pipeline-cost-limit "$left"
+
       # Why: the steps above take minutes, and the model key is used only for the commit that was asked for.
       - name: Is this still the newest commit?
         id: fresh
@@ -401,7 +448,7 @@ jobs:
           WORCA_EGRESS_MODE: allow
           WORCA_EGRESS_ALLOW: ${{ vars.PR_REVIEW_EGRESS_ALLOW || 'api.anthropic.com' }}
         run: |
-          # Why: an older pinned plugin has no pick-key.sh; the first key is used then.
+          # Why: an older plugin has no pick-key.sh; the first key is used then.
           pick="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/pick-key.sh"
           if [ -f "$pick" ]; then . "$pick"; fi
           # The browser checks folder (named to the gate by the task text); empty when the Browser checks job produced nothing.
@@ -433,6 +480,108 @@ jobs:
               node /plugin/ci/export-verdict.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --exit "$(cat /work/run.exit)" --out /work/result
             '
 
+      # The reviewers read the code after the change was tried. A point of theirs that a screen can settle is now looked at too.
+      - name: Start the sealed app for the points from the code
+        id: points
+        if: steps.sealed.outputs.pid != ''
+        continue-on-error: true
+        run: |
+          # Why: a finished review must not be lost to the job's time limit, so a late second look is left out.
+          if [ $(( $(date +%s) - $(cat "$RUNNER_TEMP/pr-review-tryout-began") )) -gt 4200 ]; then echo "PR review: no time left to look at the points"; exit 0; fi
+          rm -rf "$RUNNER_TEMP/worca/points.json"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            "$PR_REVIEW_IMAGE" node /plugin/ci/tryout/confirm.mjs collect --log /work/run.log --out /work/points.json
+          if [ -f "$RUNNER_TEMP/worca/points.json" ]; then . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/start.sh" points "$RUNNER_TEMP/worca/points.json"; fi
+
+      - name: Look at the points in the browser
+        if: steps.points.outputs.pid != ''
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY_2: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_2 }}
+          ANTHROPIC_API_KEY_3: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_3 }}
+          ANTHROPIC_API_KEY_4: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_4 }}
+          ANTHROPIC_API_KEY_5: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_5 }}
+          USD: ${{ steps.points.outputs.usd }}
+          SECONDS_LEFT: ${{ steps.points.outputs.seconds }}
+        run: |
+          . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/model.sh" points points.md
+
+      # Why: when this fails, the review stays as it was exported above.
+      - name: Put what the screen showed into the review
+        if: always() && steps.points.outputs.pid != ''
+        continue-on-error: true
+        env:
+          PID: ${{ steps.points.outputs.pid }}
+          USD: ${{ steps.points.outputs.usd }}
+          RESERVE: ${{ steps.points.outputs.reserve }}
+        run: |
+          . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/stop.sh" points
+          rm -rf "$RUNNER_TEMP/worca/answers.json"
+          cp "$out/answers.json" "$RUNNER_TEMP/worca/answers.json"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -v "$GITHUB_WORKSPACE/pr:/work/pr" -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp "$PR_REVIEW_IMAGE" node /plugin/ci/tryout/confirm.mjs apply --log /work/run.log --answers /work/answers.json --checkout /work/pr --head "$HEAD_SHA" --result /work/result
+
+      # The result is final here. The model only words it; code checks every sentence against the result and keeps its own text where one does not fit.
+      - name: Collect the result to word
+        id: words
+        if: steps.fresh.outputs.stop == ''
+        continue-on-error: true
+        run: |
+          out="$RUNNER_TEMP/pr-review-words"
+          rm -rf "$out"
+          mkdir -p "$out" "$RUNNER_TEMP/pr-review-decide"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -v "$out:/out" -v "$RUNNER_TEMP/pr-review-decide:/facts:ro" -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/work/home -e WORCA_HOME=/work/home "$PR_REVIEW_IMAGE" sh -c '
+              node /plugin/ci/words/words.mjs collect --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --facts /facts --limit "$1" --out /out --extra /work/tryout-cost.json --extra /work/points-cost.json
+            ' sh "$PR_REVIEW_COST_LIMIT_USD"
+          if [ -f "$out/usd" ]; then echo "usd=$(cat "$out/usd")" >> "$GITHUB_OUTPUT"; fi
+
+      # Why: the model gets the result as text and has no tool, so nothing written in a pull request can make it do more than word it.
+      - name: Word the review
+        if: steps.words.outputs.usd != ''
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY_2: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_2 }}
+          ANTHROPIC_API_KEY_3: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_3 }}
+          ANTHROPIC_API_KEY_4: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_4 }}
+          ANTHROPIC_API_KEY_5: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY_5 }}
+          USD: ${{ steps.words.outputs.usd }}
+        run: |
+          . "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/pick-key.sh"
+          docker run --rm -i --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+            -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp/home -e ANTHROPIC_API_KEY -e USD -e DISABLE_AUTOUPDATER=1 --workdir /tmp "$PR_REVIEW_IMAGE" sh -c '
+              mkdir -p /tmp/home
+              exec timeout -k 10 300 node /plugin/ci/words/words.mjs ask /plugin/ci/words/prompt.md
+            ' < "$RUNNER_TEMP/pr-review-words/task.json" > "$RUNNER_TEMP/pr-review-words/claude.json"
+
+      # Why: when this fails, the review stays as it was exported above.
+      - name: Put the words into the review
+        if: always() && steps.words.outputs.usd != ''
+        continue-on-error: true
+        env:
+          USD: ${{ steps.words.outputs.usd }}
+        run: |
+          out="$RUNNER_TEMP/pr-review-words"
+          rm -rf "$RUNNER_TEMP/worca/words-cost.json"
+          node "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/tryout/spent.mjs" --result "$out/claude.json" --cap "$USD" --out "$RUNNER_TEMP/worca/words-cost.json"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/worca:/work" -v "$out:/out:ro" -v "$GITHUB_WORKSPACE/pr:/work/pr" -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -e HOME=/tmp "$PR_REVIEW_IMAGE" node /plugin/ci/words/words.mjs apply --log /work/run.log --answer /out/claude.json --checkout /work/pr --result /work/result
+
+      - name: Upload the pictures
+        id: pictures
+        if: always() && steps.sealed.outputs.pid != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/pr-review-pictures/browser-pictures.html
+          archive: false
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Did the pull request stay the same?
         id: after
         if: needs.decide.outputs.fork == 'true' && steps.fresh.outputs.stop == ''
@@ -453,7 +602,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      # Why: an older pinned plugin has no export-cost.mjs, and a missing cost only counts at the cost limit; neither may fail the review.
+      # Why: an older plugin has no export-cost.mjs, and a missing cost only counts at the cost limit; neither may fail the review.
       - name: Record the cost
         if: always() && steps.fresh.outputs.stop == ''
         continue-on-error: true
@@ -463,7 +612,7 @@ jobs:
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
             -e HOME=/work/home -e WORCA_HOME=/work/home \
             "$PR_REVIEW_IMAGE" sh -c '
-              node /plugin/ci/export-cost.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --out /work/cost
+              node /plugin/ci/export-cost.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --out /work/cost --extra /work/tryout-cost.json --extra /work/points-cost.json --extra /work/words-cost.json
             '
 
       - name: Upload the cost
@@ -510,18 +659,14 @@ jobs:
       PR_REVIEW_NEXT: ${{ needs.decide.outputs.next }}
       PR_REVIEW_HELD: ${{ needs.decide.outputs.held }}
       PR_REVIEW_IMAGE: ${{ vars.PR_REVIEW_IMAGE }}
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
       PR_REVIEW_COMMENT_ONLY: ${{ vars.PR_REVIEW_COMMENT_ONLY }}
       PR_REVIEW_FIX_CONFLICTS: ${{ needs.decide.outputs.fork != 'true' && vars.PR_REVIEW_FIX_CONFLICTS || '' }}
     steps:
-      - name: Check the pins
+      - name: Check the settings
         run: |
           bad=0
           if ! printf '%s' "$PR_REVIEW_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'; then
             echo "PR review: PR_REVIEW_IMAGE must be pinned by digest (…@sha256:<64 hex>)"; bad=1
-          fi
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
           fi
           exit $bad
 
@@ -544,12 +689,12 @@ jobs:
             exit 1
           fi
 
-      # Trusted plugin scripts from the pinned ref, never PR code (no install path is printed by `worca plugin`).
+      # Trusted plugin scripts from dev, never PR code (no install path is printed by `worca plugin`).
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: dev
           path: pr-review-plugin
           sparse-checkout: plugins/pr-review
           persist-credentials: false
@@ -583,7 +728,7 @@ jobs:
         run: |
           node "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/post-check.mjs" --neutral true --repo "$REPO" --head "$HEAD_SHA" --login "$PR_REVIEW_LOGIN" --title "$PR_REVIEW_HELD_TITLE" --summary "$PR_REVIEW_HELD"
 
-      # Why: an older pinned plugin has no notify.mjs; nobody is tagged then.
+      # Why: an older plugin has no notify.mjs; nobody is tagged then.
       - name: Tell who can go on after a pause
         if: needs.decide.outputs.held-title == 'Review paused'
         env:
@@ -610,7 +755,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ASKED: ${{ needs.decide.outputs.asked }}
-          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
           PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/pr-review-who"
@@ -623,6 +768,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
           PR_REVIEW_BUDGET: ${{ needs.budget.outputs.held }}
+          PR_REVIEW_PICTURES: ${{ needs.review.outputs.pictures-id }}
           PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/result" "$RUNNER_TEMP/pr-review-who"
@@ -635,7 +781,7 @@ jobs:
             -v "$GITHUB_OUTPUT:/work/output" \
             -e GITHUB_STEP_SUMMARY=/work/summary.md \
             -e GH_TOKEN -e HOME=/tmp/home -e WORCA_HOME=/tmp/home \
-            -e PR_URL -e HEAD_SHA -e REPO -e FORK -e PR_REVIEW_COMMENT_ONLY -e PR_REVIEW_FIX_CONFLICTS -e PR_REVIEW_BUDGET -e PR_REVIEW_NOTE -e PR_REVIEW_NEXT -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID -e GITHUB_SERVER_URL -e GITHUB_REPOSITORY \
+            -e PR_URL -e HEAD_SHA -e REPO -e FORK -e PR_REVIEW_COMMENT_ONLY -e PR_REVIEW_FIX_CONFLICTS -e PR_REVIEW_BUDGET -e PR_REVIEW_NOTE -e PR_REVIEW_NEXT -e PR_REVIEW_LOGIN -e PR_REVIEW_PICTURES -e GITHUB_RUN_ID -e GITHUB_SERVER_URL -e GITHUB_REPOSITORY \
             "$PR_REVIEW_IMAGE" sh -c '
               node /plugin/ci/post-check.mjs --result /work/result --pr "$PR_URL" --head "$HEAD_SHA" --repo "$REPO" --fork "$FORK" --comment-only "$PR_REVIEW_COMMENT_ONLY" --budget "$PR_REVIEW_BUDGET" --key "$GITHUB_RUN_ID" --login "$PR_REVIEW_LOGIN" --note "$PR_REVIEW_NOTE" --next "$PR_REVIEW_NEXT" --who /work/who/who.json --outputs /work/output
             ' || code=$?
@@ -742,20 +888,12 @@ jobs:
       checks: write
       statuses: read
       actions: read
-    env:
-      PR_REVIEW_PLUGIN_REF: ${{ vars.PR_REVIEW_PLUGIN_REF }}
     steps:
-      - name: Check the pin
-        run: |
-          if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; exit 1
-          fi
-
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}
-          ref: ${{ vars.PR_REVIEW_PLUGIN_REF }}
+          ref: dev
           path: pr-review-plugin
           sparse-checkout: |
             plugins/pr-review
@@ -787,7 +925,7 @@ jobs:
           EVENT: ${{ needs.post.outputs.event }}
           PR_REVIEW_LOGIN: ${{ needs.post.outputs.login }}
           PR_REVIEW_LABEL: ${{ vars.PR_REVIEW_LABEL }}
-          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS }}
+          PR_REVIEW_FORKS: ${{ vars.PR_REVIEW_FORKS || 'true' }}
           RESULT_DIR: ${{ runner.temp }}/result
         run: |
           node "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/labels.mjs" review --result "$RESULT_DIR" --number "$NUMBER" --head "$HEAD_SHA" --base-ref "$BASE_REF" --author "$AUTHOR" --event "$EVENT"

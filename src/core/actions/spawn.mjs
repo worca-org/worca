@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { killTree } from '../graph/script-runner.mjs';
 import { stripHostCredentials } from '../host-credentials.mjs';
 import { withNoGitPath } from '../nogit-stub.mjs';
+import { onExit } from '../on-exit.mjs';
 
 const STRIPPED = ['WORCA_HOME', 'WORCA_RUN_ROOT', 'WORCA_HOST_PID'];
 const MAX_LINE = 8000;
@@ -18,7 +19,7 @@ export function shellArgv(command, platform = process.platform, env = process.en
 }
 
 const live = new Map();
-process.on('exit', () => { for (const [child, platform] of live) killTree(child, platform); });
+onExit(() => { for (const [child, platform] of live) killTree(child, platform); });
 
 export function spawnActionProcess({ command, cwd, env, platform = process.platform, onLine = () => {}, spawnImpl = spawn }) {
   const { file, args, verbatim } = shellArgv(command, platform, env);

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### A finished run no longer leaves its test servers running
+
+- Before Worca removes a run's folder, it stops the processes that the run's agents started and left behind, such as the function workers of a Firebase emulator whose launcher was killed. They used to stay until a restart of the computer and could fill memory and swap. Each gets SIGTERM, and SIGKILL after 5 seconds. The server log says which, and the run's log how many when its folder is removed at the end of the run.
+- Only a process that has the run's own scratch folder as `TMPDIR` and works inside the run's folder is stopped. A browser an agent opened, a terminal or editor of yours, and the Worca server itself keep running.
+- On macOS and Linux, and not when agents run as another user (`WORCA_AGENT_USER`). A run folder that is kept, for example after a failed commit, keeps its processes until it is removed.
+
+### The Merged mark follows a run started from another run's branch
+
+- A finished run without a pull request shows **Merged · in main** once its work is in the branch the first run of its chain started from, also when it started from another run's branch or was a later round merged back into one. Before, such a run kept a plain green check. The run page then offers no Push and no pull request, and the run card in a chat says the same.
+- Work that only reached a feature branch of the chain no longer reads as merged: the run keeps its green check until that branch is in the main line. A squash merge or a rebase still cannot be seen without a pull request.
+- The commit the run recorded must be in the main line too. A run whose branch was deleted no longer reads as merged when a later run uses the same branch name, and a branch amended or rebased by hand after the run shows no mark without a merged pull request.
+
 ### Hosted instances stay up for automation work that is about to start
 
 - The heartbeat no longer says `suspendable: true` while an automation has work due soon: an issue in its quiet time, a queued event that can start, a finished run whose result is not posted yet, or a comment to post again. Before, a platform that stops idle instances could stop one in that gap, and the issue waited until something else started the instance.

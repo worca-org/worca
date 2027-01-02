@@ -1,6 +1,7 @@
 import { findPipelineRowById } from '../../../src/core/runs/run-rows.mjs';
 import { folderFacts, readRunResultsForRow, sourceShipFacts } from '../../../src/core/runs/run-state.mjs';
 import { listArtifacts, listRunArtifacts } from '../../../src/core/runs/artifact-index.mjs';
+import { runInBase } from '../../../src/core/runs/run-history.mjs';
 import { readPipelineStateById } from '../../../src/core/runs/run-lookup.mjs';
 import { readPrState } from '../../../src/core/runs/run-record.mjs';
 import { askMcpPreview, validateMcpOff } from '../../../src/core/ask/mcp.mjs';
@@ -132,11 +133,14 @@ async function askRunCardExtras(row) {
   try { rounds = roundsOf([row.id]).get(row.id) || []; } catch { rounds = []; }
   let watch = null;
   try { watch = pr && pr.url ? stoppedWatchFact(getWatch(pr.url)) : null; } catch { watch = null; }
+  const projectDir = (readPipelineStateById(row.id) || {}).projectDir || null;
   let source = null;
-  try { source = await sourceShipFacts(row, (readPipelineStateById(row.id) || {}).projectDir || null); } catch { source = null; }
+  try { source = await sourceShipFacts(row, projectDir); } catch { source = null; }
+  let inBase = null;
+  try { inBase = await runInBase(row, projectDir); } catch { inBase = null; }
   const { changes } = folderFacts(row);
   return { results, artifacts, moreArtifacts, ...(artifactsTotal != null ? { artifactsTotal } : {}), pr,
-    ...(!pr && runPrUnknown(row.id) ? { prUnknown: true } : {}), rounds, watch, ...(source ? { source } : {}), ...(changes ? { changes } : {}) };
+    ...(!pr && runPrUnknown(row.id) ? { prUnknown: true } : {}), rounds, watch, ...(source ? { source } : {}), ...(inBase ? { inBase } : {}), ...(changes ? { changes } : {}) };
 }
 
 function askRunLive(entry, state) {

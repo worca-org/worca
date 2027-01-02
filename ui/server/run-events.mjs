@@ -76,7 +76,7 @@ const slots = [];
 const starts = new Map();
 let draining = false;
 
-const ownerKey = (event) => (event.kind === 'sequence-stopped' || event.kind === 'sequence-ended' ? `seq:${event.sequenceId}` : `run:${event.pipelineId}`);
+const ownerKey = (event) => (event.sequenceId ? `seq:${event.sequenceId}` : `run:${event.pipelineId}`);
 const recent = (k) => {
   const r = (starts.get(k) || []).filter((t) => _testing.now() - t < HOUR_MS);
   if (!r.length) starts.delete(k);
@@ -107,6 +107,8 @@ function gateOf(threadId, event, origin) {
     if (event.status === 'stopped' && event.by === 'person') return 'person';
   } else if (event.kind === 'sequence-stopped') {
     if (event.reason === 'stopped' && event.by === 'person') return 'person';
+  } else if (event.kind === 'sequence-planned') {
+    if ((readRunSequence(event.sequenceId)?.state ?? 'canceled') === 'canceled') return 'canceled';
   } else if (event.kind === 'sequence-ended') {
     if (readRunSequence(event.sequenceId)?.state !== 'done') return 'canceled';
   }
@@ -222,19 +224,21 @@ function onReplyEnd(threadId, r) {
   });
 }
 
+async function planFacts(pipelineId) {
+  try {
+    const index = await readPlanIndex(pipelineId);
+    if (index.ok) return { openPlans: openPlansOf(index).map((p) => p.title), assumed: index.sweep.assumed.map((n) => n.what) };
+  } catch {}
+  return { openPlans: [], assumed: [] };
+}
+
 async function endFacts(pipelineId) {
   let rows = [];
   try { rows = await listRunArtifacts(pipelineId, { browsableOnly: true }); } catch { rows = []; }
   const newest = [...(Array.isArray(rows) ? rows : [])].reverse();
   const result = newest.find((a) => a && a.kind === 'result');
   const resultFile = result ? result.relPath : null;
-  let openPlans = [];
-  if (resultFile === PLAN_INDEX_FILE) {
-    try {
-      const index = await readPlanIndex(pipelineId);
-      if (index.ok) openPlans = openPlansOf(index).map((p) => p.title);
-    } catch { openPlans = []; }
-  }
+  const { openPlans, assumed } = resultFile === PLAN_INDEX_FILE ? await planFacts(pipelineId) : { openPlans: [], assumed: [] };
   let pr = null;
   try {
     const stored = readPrState(pipelineId);
@@ -246,7 +250,7 @@ async function endFacts(pipelineId) {
     const summary = results && results.summary && typeof results.summary === 'object' ? results.summary : null;
     if (summary) change = { added: summary.linesAdded, removed: summary.linesRemoved, files: changedFileCount(summary) };
   } catch { change = null; }
-  return { resultFile, planIndex: resultFile === PLAN_INDEX_FILE, openPlans, widgets: true,
+  return { resultFile, planIndex: resultFile === PLAN_INDEX_FILE, openPlans, assumed, widgets: true,
     files: newest.map((a) => ({ relPath: a.relPath, kind: a.kind })), more: 0, pr, change };
 }
 
@@ -278,6 +282,7 @@ function startRunEventListeners() {
   const off = onSequenceEvent((evt) => {
     if (!evt) return;
     if (evt.type === 'stopped') wakeSequenceStop(evt).catch(() => {});
+    else if (evt.type === 'grown') wakeSequencePlanned(evt).catch(() => {});
     else if (evt.type === 'ended') wakeSequenceEnd(evt).catch(() => {});
   });
   const dispose = () => { off(); if (listening === dispose) listening = null; };
@@ -308,11 +313,20 @@ async function wakeSequenceStop(evt) {
     const by = evt.reason === 'stopped' ? memberStopper(member && member.run) : 'worca';
     const grown = isGrowStop({ reason: evt.reason });
     const planning = !!(member && member.plans);
+    const assumed = evt.reason === 'open-plans' && member?.run ? (await planFacts(member.run)).assumed : [];
     const position = view.grow ? Math.max(evt.position - 1, 0) : evt.position;
     return await startRunEventTurn(evt.threadId, { kind: 'sequence-stopped', sequenceId: view.id, title: view.title, position,
       total: view.total, memberTitle, reason: evt.reason, waiting, by,
       ...(own && own.reviewReason ? { reviewReason: own.reviewReason } : {}),
-      ...(planning ? { planning: true } : {}), ...(grown ? { grow: true, text: growStopText(view) } : {}) }, { origin: 'sequence' });
+      ...(planning ? { planning: true } : {}), ...(grown ? { grow: true, text: growStopText(view), assumed } : {}) }, { origin: 'sequence' });
+  } catch { return { skipped: true }; }
+}
+
+async function wakeSequencePlanned(evt) {
+  try {
+    const view = evt.threadId ? readRunSequence(evt.id) : null;
+    if (!view) return null;
+    return await startRunEventTurn(evt.threadId, { kind: 'sequence-planned', sequenceId: view.id, title: view.title, assumed: evt.assumed }, { origin: 'sequence' });
   } catch { return { skipped: true }; }
 }
 
@@ -383,7 +397,8 @@ function runQuestionResolved(entry, pq, { reason, by = null, payload = null } = 
 }
 
 return {
-  carded, runFollowerEvent, startRunEventTurn, runEventsSlotFreed, startRunEventListeners, wakeSequenceStop, wakeSequenceEnd, postOpenQuestion,
+  carded, runFollowerEvent, startRunEventTurn, runEventsSlotFreed, startRunEventListeners, wakeSequenceStop, wakeSequencePlanned, wakeSequenceEnd,
+  postOpenQuestion,
   runQuestionResolved,
 };
 }

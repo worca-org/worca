@@ -284,11 +284,12 @@ export function prRef(pr) {
   const url = String((pr && pr.url) || '');
   const gh = parseGithubPrUrl(url, { lenient: true });
   if (gh) return `${gh.owner}/${gh.repo}#${gh.number}`;
-  const n = (pr && pr.number) || (/\/pull(?:request|-requests)\/(\d+)(?:[/?#]|$)/.exec(url) || [])[1];
+  const n = (pr && pr.number) || (/\/pull(?:request|-requests|s)\/(\d+)(?:[/?#]|$)/.exec(url) || [])[1];
   return `#${n || ''}`;
 }
 
 export function landingOf(f) {
+  if (f && f.mergedIn) return f.mergedIn;
   const g = f && f.group;
   if (g && (g.buildsOn || g.buildsOn === null)) return g.root || '';
   if (!g && f && f.groupPending) return '';
@@ -370,7 +371,7 @@ export function routeEnds(f) {
   const live = isLive(m);
   const ended = !live && (m.state === 'failed' || m.state === 'stopped' || !!f.kept);
   const pr = !live && f.pr && f.pr.url ? f.pr : null;
-  const merged = upper(pr) === 'MERGED' || (!pr && m.state === 'merged' && !(g && g.buildsOn !== false) && !(!g && f.groupPending));
+  const merged = upper(pr) === 'MERGED' || (!live && !!(f && f.mergedIn)) || (!pr && m.state === 'merged' && !(g && g.buildsOn !== false) && !(!g && f.groupPending));
   return { live, ended, merged };
 }
 

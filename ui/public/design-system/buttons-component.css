@@ -28,6 +28,7 @@
 .btn-quiet.is-danger:hover:not(:disabled){color:var(--red-ink-strong);}
 .btn.is-picked{background:var(--field);border-color:var(--ink);color:var(--ink);font-weight:600;}
 .btn.is-picked:hover:not(:disabled){background-color:var(--field);border-color:var(--ink);}
+.btn-quiet[aria-current="page"]{background-color:var(--side-sel-bg);color:var(--side-sel-ink);}
 .btn-soft,.btn-accent{border:0;font-weight:600;}
 .btn-soft{background:var(--cwg-fill);color:var(--ink);}
 .btn-soft:hover:not(:disabled){background-color:var(--line-2);}

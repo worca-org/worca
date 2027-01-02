@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { findOnPath } from './actions/builtins.mjs';
 import { scrubbedEnv } from './plugin-shim.mjs';
 import { killTree } from './graph/script-runner.mjs';
+import { onExit } from './on-exit.mjs';
 import { worcaHome } from './projects.mjs';
 import { isOfficePath, OFFICE_MAX_BYTES } from '../shared/artifact-kinds.mjs';
 
@@ -94,7 +95,7 @@ async function convert(buf, ext, { bin, out, cacheDir, timeoutMs }) {
 }
 
 const running = new Set();
-process.on('exit', () => { for (const c of running) killTree(c); });
+onExit(() => { for (const c of running) killTree(c); });
 
 function runSoffice(bin, args, { cwd, timeoutMs }) {
   return new Promise((resolve, reject) => {

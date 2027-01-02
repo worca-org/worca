@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { withGitConfig } from './git-guard.mjs';
 import { gitPlace } from './git-pointer.mjs';
 import { runGit } from './git-run.mjs';
+import { onExit } from './on-exit.mjs';
 import { copyRegularFile } from './regular-file.mjs';
 
 // Why: A live git can hold index.lock for minutes (a slow pre-commit hook): taking it breaks its commit.
@@ -40,7 +41,7 @@ export async function clearStaleGitLocks(cwd, { maxAgeMs = STALE_INDEX_LOCK_MS }
 
 const held = new Set();
 const letGo = (files) => { held.delete(files); for (const file of files) try { rmSync(file, { force: true }); } catch {} };
-process.on('exit', () => { for (const files of held) letGo(files); });
+onExit(() => { for (const files of held) letGo(files); });
 
 export async function onIndexCopy(dir, copy, work) {
   let index;

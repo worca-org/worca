@@ -3,13 +3,12 @@ The starters (gate.json and voice.json) are written only when the project does n
 
 Set these in the repository settings under Secrets and variables, Actions:
   PR_REVIEW_IMAGE (variable, required): the Worca image, pinned by digest.
-  PR_REVIEW_PLUGIN_REF (variable, required): the full commit SHA of the plugin.
   PR_REVIEW_ANTHROPIC_API_KEY (secret, required): a model key with a spend limit.
 Every other setting is optional and has a default.
 Recommended: keep the two keys in a GitHub environment, as README.md says under "Keep the keys in an environment".
 
-Pull requests from forks are reviewed only with the variable PR_REVIEW_FORKS set to true, and only when a
-person with write access asks.
+Pull requests from forks are reviewed by default, and only when a person with write access asks. Set the variable
+PR_REVIEW_FORKS to false to turn that off.
 
 Create the trigger label that starts a review: gh label create worca-review
 GitHub never gets a label from the plugin.

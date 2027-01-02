@@ -6,6 +6,7 @@ import { gitOn } from '../git-gate.mjs';
 import { setCtaContent } from '../run-page/pr-button.mjs';
 
 export const prStateOf = (pr) => (pr && typeof pr === 'object' && pr.url ? String(pr.state || '').toUpperCase() : '');
+const landed = (p) => !!p.inBase && !prStateOf(p.pr);
 export const prLive = (pr) => { const s = prStateOf(pr); return s === 'OPEN' || s === 'MERGED'; };
 export function histWsMembers(p) {
   return p && p.target === 'workspace' && Array.isArray(p.members) ? p.members.filter((m) => m && m.memberKey) : [];
@@ -53,7 +54,7 @@ export function createPrEligible({ deps }) {
     return !!chip && !chip.remote;
   }
   function histPrEligible(p) {
-    if (!(prHostAvailable() && p)) return false;
+    if (!(prHostAvailable() && p) || landed(p)) return false;
     if (p.sameAsSource && p.mergeBack?.merged !== false) return false;
     if (p.target === 'workspace') return histWsShippable(p).length > 0;
     return !!(p.survived && p.branch && p.sourceBranch);
@@ -70,7 +71,7 @@ export function createPrEligible({ deps }) {
     if (btn) btn.hidden = true;
     if (!record || !record.sameAsSource) return false;
     if (record.mergeBack?.merged === false) return false;
-    if (record.nothingChanged === true) return true;
+    if (record.nothingChanged === true || landed(record)) return true;
     if (!btn || record.target === 'workspace' || !record.sourceBranch || !record.mergeBack || record.mergeBack.merged !== true) return true;
     btn.hidden = false;
     paintPushBtn(btn, record, record.push || null);

@@ -3,7 +3,6 @@ import { renderRunsList } from './runs-list.mjs';
 import { createRunsSelection, rangeKeys } from './runs-selection.mjs';
 import { listKeyAction, LIST_FIELD, isMac } from './list-keys.mjs';
 import { createListRove, paintBulkBar, navKey, bindPointerSelect, landOn, paintLanded, collapsedSectionOf } from './list-dom.mjs';
-import { mountRunsResize } from './runs-resize.mjs';
 import { openMenu } from './workflows/menu.mjs';
 import { notify } from './feedback.mjs';
 import { icon } from './icons.mjs';
@@ -13,46 +12,74 @@ import { openChatGroupDialog } from './chat-group-dialog.mjs';
 import { readRecentGroups, noteRecentGroup, addedNotice } from './group-add.mjs';
 import { CHAT_BUSY, chatGroupBusyText } from '../../src/shared/chat-busy.mjs';
 import { buildChatsModel, chatArchivePlan, chatRowMenuItems, chatGroupMenuItems, CHAT_STATES, chatsViewChip, chatsViewMenuItems, loadChatsView,
-  saveChatsView, DEFAULT_CHATS_VIEW, CHATS_PAGE, CHATS_EMPTY, DESIGN_CHATS_EMPTY, CHATS_LOADING, CHATS_OFFLINE, CHATS_LIST_W_KEY } from './chats-list.mjs';
+  saveChatsView, DEFAULT_CHATS_VIEW, CHATS_PAGE, CHATS_EMPTY, DESIGN_CHATS_EMPTY, CHATS_LOADING, CHATS_OFFLINE } from './chats-list.mjs';
 
 const MAX_PAGE = 200;
 
 export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = () => Date.now(), level = () => 'simple',
   scopeName = () => '', currentId = () => null, onOpen, onRename, onDelete, onHelp = () => {},
   flagOn = () => false, confirm = async () => false, onChatsGone = () => {}, onChatsArchived = () => {}, requestRefresh = null, onThreads = () => {}, onDesignsView = () => {}, newButton = null, howtoButton = null,
-  runRows = null, onOpenRun = () => {} }) {
+  runRows = null, onOpenRun = () => {}, idPrefix = 'chats', variant = 'column', search = false, actionsHost = null,
+  unreadId = () => null, onViewChange = () => {} }) {
+  const p = idPrefix;
+  const side = variant === 'side';
   const doc = host.ownerDocument;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const st = { view: loadChatsView(storage, { designOn: flagOn('design') }), threads: [], cursor: null, total: null, counts: {}, gen: 0, olderOpen: false,
     collapsed: new Set(), sel: createRunsSelection(), selecting: false, anchorKey: null, focusKey: null, near: [], byKey: new Map(),
     model: null, timer: null, cmd: new Map(), destroyed: false, loaded: false, failed: false,
     groups: [], toggled: new Map(),
-    designs: false };
+    designs: false,
+    q: '', qTimer: null };
 
   const head = el('div', 'runs-head');
-  const viewBtn = el('button', 'btn btn-sm btn-quiet runs-view-btn', 'View ');
+  const viewBtn = el('button', 'btn btn-sm btn-quiet btn-icon runs-view-btn');
   viewBtn.type = 'button';
-  viewBtn.id = 'chats-view-btn';
+  viewBtn.id = `${p}-view-btn`;
   viewBtn.setAttribute('aria-haspopup', 'menu');
   viewBtn.setAttribute('aria-expanded', 'false');
-  viewBtn.append(icon(doc, 'chevron-down', 14));
+  viewBtn.setAttribute('aria-label', 'View');
+  viewBtn.title = 'View';
+  viewBtn.append(icon(doc, 'sliders', 14));
   const title = el('h2', 'runs-head-title', 'Chats');
-  head.append(title, viewBtn, ...(newButton ? [newButton] : []), ...(howtoButton ? [howtoButton] : []));
+  let searchBtn = null;
+  let qrow = null;
+  let qInput = null;
+  if (search) {
+    searchBtn = el('button', 'btn btn-sm btn-quiet btn-icon side-chats-search-btn');
+    searchBtn.type = 'button';
+    searchBtn.setAttribute('aria-expanded', 'false');
+    searchBtn.setAttribute('aria-controls', `${p}-q`);
+    searchBtn.setAttribute('aria-label', 'Search chats');
+    searchBtn.title = 'Search chats';
+    searchBtn.append(icon(doc, 'search', 14));
+    qrow = el('div', 'side-chats-qrow');
+    qrow.hidden = true;
+    qInput = el('input', 'input input-sm side-chats-q');
+    qInput.type = 'search';
+    qInput.id = `${p}-q`;
+    qInput.setAttribute('aria-label', 'Search chats');
+    qInput.placeholder = 'Search chats';
+    qInput.autocomplete = 'off';
+    qInput.spellcheck = false;
+    qrow.append(qInput);
+  }
+  (actionsHost || head).append(...(actionsHost ? [] : [title]), ...(searchBtn ? [searchBtn] : []), viewBtn, ...(newButton ? [newButton] : []), ...(howtoButton && !side ? [howtoButton] : []));
   const chip = el('div', 'runs-view-chip');
-  chip.id = 'chats-view-chip';
+  chip.id = `${p}-view-chip`;
   chip.hidden = true;
   const chipT = el('span', 'runs-view-chip-t');
   const reset = el('button', 'btn btn-sm btn-quiet btn-icon runs-view-reset');
   reset.type = 'button';
-  reset.setAttribute('aria-label', 'Reset view');
-  reset.title = 'Reset view';
+  reset.setAttribute('aria-label', 'Show all chats');
+  reset.title = 'Show all chats';
   reset.append(icon(doc, 'x', 12));
   chip.append(chipT, reset);
   const list = el('div', 'runs-list chats-list');
-  list.id = 'chats-list';
+  list.id = `${p}-list`;
   list.setAttribute('aria-label', 'Chats');
   const bar = el('div', 'runs-bulk');
-  bar.id = 'chats-bulk';
+  bar.id = `${p}-bulk`;
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', 'Selected chats');
   bar.hidden = true;
@@ -70,19 +97,17 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   groupBtn.append(el('span', 'runs-bulk-w', 'Group'), ' ', el('span', 'runs-bulk-c', '0'));
   bar.append(el('span', 'runs-bulk-n', '0 selected'), archBtn, groupBtn, cancelBtn);
   host.classList.add('chats-col');
-  host.replaceChildren(head, chip, list, bar);
+  if (side) { host.classList.add('side-chats-col'); if (!host.hasAttribute('tabindex')) host.tabIndex = -1; }
+  host.replaceChildren(...(actionsHost ? [] : [head]), ...(qrow ? [qrow] : []), chip, list, bar);
   const rove = createListRove({ host: list, state: st });
   const unbindSelect = bindPointerSelect({ list, win, visibleKeys: () => rove.items().map((n) => n.dataset.rowKey).filter(Boolean),
     getAnchor: () => st.anchorKey, setAnchor: (k) => { st.anchorKey = k; },
     toggle: (k) => { if (isRun(st.byKey.get(k))) return; st.selecting = true; toggleSel(k); },
     selectRange: (keys) => { st.selecting = true; st.sel.selectAll(keys); paint(); } });
-  const page = host.closest('[data-chat-page]') || host.parentElement;
-  const resize = mountRunsResize(page, { storage, win, key: CHATS_LIST_W_KEY, cssVar: '--chats-list-w', paneSel: '.chat-history',
-    label: 'Resize the chats list' });
 
   const sortOf = () => (st.view.groupBy === 'date' && st.view.show === 'all' ? 'activity' : st.view.sort);
   const query = (extra = {}) => new URLSearchParams({ show: st.view.show, sort: sortOf(),
-    limit: String(extra.limit || CHATS_PAGE), ...(extra.cursor ? { cursor: extra.cursor } : {}), }).toString();
+    limit: String(extra.limit || CHATS_PAGE), ...(extra.cursor ? { cursor: extra.cursor } : {}), ...(st.q ? { q: st.q } : {}) }).toString();
   async function load({ cursor = null } = {}) {
     const gen = ++st.gen;
     const limit = cursor ? CHATS_PAGE : Math.min(MAX_PAGE, Math.max(CHATS_PAGE, st.threads.length));
@@ -128,17 +153,19 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     const flat = (r) => [r, ...(r.members || []).flatMap(flat)];
     st.byKey = new Map(st.model.sections.flatMap((s) => s.rows).flatMap(flat).map((r) => [r.key, r]));
     st.runsSig = runsSig();
+    st.scopeSig = scopeSig();
     for (const r of st.byKey.values()) if (r.kind === 'chat-group' && r.open && !st.toggled.has(r.key)) st.toggled.set(r.key, true);
     st.sel.prune(new Set(st.byKey.keys()));
     const checked = new Set([...st.sel.keys()]);
-    list.replaceChildren(...renderRunsList(doc, st.model, { checked, selecting: st.selecting || st.sel.size > 0,
-      emptyText: st.designs ? 'No design chats yet.' : 'No chats yet.', emptyByShow: st.designs ? DESIGN_CHATS_EMPTY : CHATS_EMPTY,
+    list.replaceChildren(...renderRunsList(doc, st.model, { checked, selecting: st.selecting || st.sel.size > 0, bareChats: true,
+      emptyText: st.q ? `No chats match “${st.q}”.` : st.designs ? 'No design chats yet.' : 'No chats yet.',
+      emptyByShow: st.q ? {} : st.designs ? DESIGN_CHATS_EMPTY : CHATS_EMPTY,
       loading: !st.loaded && !st.failed, offline: st.failed,
       retry: st.failed, loadingText: CHATS_LOADING, offlineText: CHATS_OFFLINE }));
     paintCurrent();
     paintChip();
     paintBar();
-    onThreads(st.threads, st.view, { loaded: st.loaded, newest: !st.designs && st.view.show === 'all' && (!st.cursor || sortOf() === 'activity') });
+    if (!st.q) onThreads(st.threads, st.view, { loaded: st.loaded, newest: !st.designs && st.view.show === 'all' && (!st.cursor || sortOf() === 'activity') });
     if (st.near.length && !rove.find([st.focusKey])) { const n = rove.find(st.near); if (n) st.focusKey = navKey(n); }
     st.near = [];
     const target = rove.rove();
@@ -146,6 +173,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     paintLanded(list, st);
   }
   function paintCurrent() {
+    paintUnread();
     const id = currentId();
     for (const a of list.querySelectorAll('a.runs-row')) {
       const chat = !!id && a.dataset.rowKey === `chat:${id}`;
@@ -155,6 +183,21 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     for (const a of list.querySelectorAll('a.runs-row-chat-group')) {
       const g = st.byKey.get(a.dataset.rowKey);
       a.classList.toggle('member-open', !!id && !!g && g.members.some((m) => m.id === id));
+    }
+  }
+  function paintUnread() {
+    const un = unreadId();
+    for (const a of list.querySelectorAll('a.runs-row')) {
+      const on = !!un && a.dataset.rowKey === `chat:${un}`;
+      a.classList.toggle('is-unread', on);
+      const right = a.querySelector('.runs-row-right');
+      const dot = right ? right.querySelector(':scope > .chat-unread-dot') : null;
+      if (on && right && !dot) {
+        const d = el('span', 'chat-unread-dot');
+        d.setAttribute('role', 'img');
+        d.setAttribute('aria-label', 'New reply');
+        right.append(d);
+      } else if (!on && dot) dot.remove();
     }
   }
   function paintChip() {
@@ -447,20 +490,67 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       setView(p);
     }, designOn: flagOn('design') }) });
   });
-  reset.addEventListener('click', () => setView({ ...DEFAULT_CHATS_VIEW }));
+  reset.addEventListener('click', () => setView({ show: DEFAULT_CHATS_VIEW.show }));
   function syncDesigns() {
     const on = st.view.show === 'designs';
     if (on === st.designs) return;
     st.designs = on;
     onDesignsView(on);
   }
-  function setView(p) {
-    st.view = { ...st.view, ...p };
+  function setView(pick) {
+    st.view = { ...st.view, ...pick };
     saveChatsView(storage, st.view);
+    onViewChange({ ...st.view });
     syncDesigns();
-    if (Object.keys(p).every((k) => k === 'runs')) { paint(); return; }
+    if (Object.keys(pick).every((k) => k === 'runs')) { paint(); return; }
     restart();
     void refresh();
+  }
+  function syncView(view) {
+    if (st.destroyed || !view) return;
+    const keys = Object.keys(DEFAULT_CHATS_VIEW).filter((k) => view[k] !== undefined && view[k] !== st.view[k]);
+    if (!keys.length) return;
+    st.view = { ...st.view, ...Object.fromEntries(keys.map((k) => [k, view[k]])) };
+    syncDesigns();
+    if (keys.every((k) => k === 'runs')) { paint(); return; }
+    restart();
+    void refresh();
+  }
+
+  function openSearch() {
+    qrow.hidden = false;
+    searchBtn.setAttribute('aria-expanded', 'true');
+    try { qInput.focus({ preventScroll: true }); } catch {}
+  }
+  function closeSearch() {
+    if (st.qTimer) { win.clearTimeout(st.qTimer); st.qTimer = null; }
+    qInput.value = '';
+    qrow.hidden = true;
+    searchBtn.setAttribute('aria-expanded', 'false');
+    try { searchBtn.focus({ preventScroll: true }); } catch {}
+    if (!st.q) return;
+    st.q = '';
+    restart();
+    void refresh();
+  }
+  if (search) {
+    searchBtn.addEventListener('click', () => { if (qrow.hidden) openSearch(); else closeSearch(); });
+    qInput.addEventListener('input', () => {
+      if (st.qTimer) win.clearTimeout(st.qTimer);
+      st.qTimer = win.setTimeout(() => {
+        st.qTimer = null;
+        const q = qInput.value.trim();
+        if (st.destroyed || q === st.q) return;
+        st.q = q;
+        restart();
+        void refresh();
+      }, 250);
+    });
+    qInput.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      closeSearch();
+    });
   }
   function restart() {
     st.threads = [];
@@ -480,6 +570,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     void archive(selectedRows(), { unarchive: st.view.show === 'archived' });
   });
 
+  const scopeSig = () => JSON.stringify([...new Set(st.threads.map((t) => (t.scope ? scopeName(t.scope) : '')))]);
   function runsSig() {
     if (!runRows || st.view.runs !== 'nested') return '';
     const out = [];
@@ -500,6 +591,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     refresh,
     paintCurrent,
     runsChanged() { if (!st.destroyed && st.loaded && runsSig() !== st.runsSig) paint(); },
+    scopesChanged() { if (!st.destroyed && st.loaded && scopeSig() !== st.scopeSig) paint(); },
     onFrame(f) {
       if (f && f.type === 'ask-history-cleared') {
         const gone = Array.isArray(f.threadIds) ? new Set(f.threadIds) : null;
@@ -524,6 +616,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       return k ? k.slice('chat:'.length) : null;
     },
     focusTarget: () => rove.rove() || viewBtn,
+    syncView,
     refreshFlags() {
       const view = loadChatsView(storage, { designOn: flagOn('design') });
       const changed = view.show !== st.view.show;
@@ -536,9 +629,10 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       unbindSelect();
       st.destroyed = true;
       if (st.timer) win.clearTimeout(st.timer);
-      resize.destroy();
-      host.classList.remove('chats-col');
+      if (st.qTimer) win.clearTimeout(st.qTimer);
+      host.classList.remove('chats-col', 'side-chats-col');
       host.replaceChildren();
+      actionsHost?.replaceChildren();
     },
   };
 }

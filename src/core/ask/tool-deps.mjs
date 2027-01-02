@@ -7,6 +7,8 @@ import { readRunProgress } from '../runs/run-lookup.mjs';
 import { listRunArtifacts, resolveIndexedArtifactForRow } from '../runs/artifact-index.mjs';
 import { listRunPrIndex, readPrState, readMemberPrStates } from '../runs/run-record.mjs';
 import { parsePrRef, prRefMatches } from '../forge.mjs';
+import { giteaHosts } from '../gitea-credentials.mjs';
+import { forgejoHosts } from '../forgejo-credentials.mjs';
 import { watchFixRuns, watchFixRunOf } from '../pr-watch.mjs';
 import { DIFF_PATCH_FILE } from '../results.mjs';
 import { readDirections, directionStates } from '../directions.mjs';
@@ -105,6 +107,7 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     listPeople,
     parsePrRef,
     prRefMatches,
+    prHosts: [...giteaHosts(), ...forgejoHosts()],
     runPrIndex: () => ({ prs: listRunPrIndex(), fixes: watchFixRuns() }),
     readRunPrs: (row) => {
       const p = readPrState(row.id);

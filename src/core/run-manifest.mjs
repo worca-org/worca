@@ -11,6 +11,7 @@ import { copyRegularFile, PASSES, readRegularBytes, readRegularText } from './re
 import { copyTreeEntry, inRealFolder, mayBeThere, notThere, removeFolderTree, removeTreeEntry } from './real-folder.mjs';
 import { mountFolder } from './mount-folder.mjs';
 import { firstLine } from '../shared/error-text.mjs';
+import { stopRunLeftovers } from './run-leftovers.mjs';
 
 export const RUN_MANIFEST_FILE = 'run.json';
 const RUN_MANIFEST_MAX_BYTES = 8 * 1024 * 1024;
@@ -124,11 +125,13 @@ export async function rmGuarded(runRoot, { worcaHome, pipelineId } = {}) {
   if (basename(target) !== pipelineId) {
     return { ok: false, removed: false, reason: `refusing to remove ${target}: basename !== pipelineId ${pipelineId}` };
   }
+  const stopped = await stopRunLeftovers(target, runScratchDir(target));
+  if (stopped.length) console.warn(`[worca] stopped ${stopped.length} process(es) that run ${pipelineId} had left behind (pid ${stopped.join(', ')})`);
   try {
     await removeFolderTree(dirname(target), target);
-    return { ok: true, removed: true };
+    return { ok: true, removed: true, stopped };
   } catch (err) {
-    return { ok: false, removed: false, reason: err?.message || String(err) };
+    return { ok: false, removed: false, stopped, reason: err?.message || String(err) };
   }
 }
 

@@ -8,7 +8,7 @@ import { checkMark, coerceEffort } from '../ask/composer-parts.mjs';
 import { HARNESS_MARKS, markTile } from '../models/brand-marks.mjs';
 import { splitModels } from '../models/model-family.mjs';
 
-const FALLBACK_PICK = Object.freeze({ model: 'claude-opus-5-5', effort: 'high' });
+const FALLBACK_PICK = Object.freeze({ model: 'claude-opus-5-6', effort: 'high' });
 
 export function createModelMenu(ctx) {
   const { doc, win, fetch, confirm, storage, st, el, openEngineSetup, openAddModel, readStoredThread, make, setTip, turnBusy,

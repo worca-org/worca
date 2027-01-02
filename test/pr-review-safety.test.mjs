@@ -35,9 +35,9 @@ const prOf = (over = {}) => ({ number: 7, state: 'open', merged: false, mergeabl
   head: { sha: 'a'.repeat(40), ref: 'feat', repo: { full_name: REPO } }, base: { ref: 'main', repo: { full_name: REPO } }, ...over });
 const json = (body) => ({ status: 200, headers: new Headers(), json: async () => body });
 
-test('a pull request from a fork gets no review, no answer and no conflict fix', async () => {
+test('a pull request from a fork gets no review when that is turned off, and never an answer or a conflict fix', async () => {
   const fork = prOf({ labels: [{ name: 'worca-review' }], head: { sha: 'a'.repeat(40), ref: 'feat', repo: { full_name: 'x/r' } } });
-  const pre = precheck({ start: { kind: 'full', action: 'labeled' }, pr: fork, settings: settingsOf({}), repo: REPO });
+  const pre = precheck({ start: { kind: 'full', action: 'labeled' }, pr: fork, settings: settingsOf({ PR_REVIEW_FORKS: 'false' }), repo: REPO });
   assert.equal(pre.fork, true);
   assert.equal(pre.go, true);
 

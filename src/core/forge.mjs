@@ -1,11 +1,41 @@
 import { isAzureHost, parseAzurePath, parseAzurePrUrl, parseAzureWorkItemUrl } from '../shared/azure-remote.mjs';
 import { parseBitbucketIssueUrl, parseBitbucketPrUrl } from '../shared/bitbucket-remote.mjs';
+import { isGiteaHost, parseGiteaHosts, parseGiteaIssueUrl, parseGiteaPrUrl } from '../shared/gitea-remote.mjs';
+import { isCodebergHost, parseCodebergIssueUrl, parseCodebergPrUrl } from '../shared/codeberg-remote.mjs';
+import { flavourOf } from './gitea-flavour.mjs';
 import { parseBitbucketServerPrUrl } from '../shared/bitbucket-server-remote.mjs';
 import { parseGithubPrUrl } from '../shared/github-remote.mjs';
 import { isBitbucketServerHost } from './bitbucket-server-credentials.mjs';
 export { parseGithubPrUrl };
 
-export const FORGE_LABEL = Object.freeze({ github: 'GitHub', azure: 'Azure DevOps', bitbucket: 'Bitbucket', 'bitbucket-server': 'Bitbucket Server' });
+export const FORGE_LABEL = Object.freeze({ github: 'GitHub', azure: 'Azure DevOps', bitbucket: 'Bitbucket', 'bitbucket-server': 'Bitbucket Server', gitea: 'Gitea', forgejo: 'Forgejo', codeberg: 'Codeberg' });
+export const FAMILY_FORGES = Object.freeze(['gitea', 'forgejo', 'codeberg']);
+export const isFamilyForge = (f) => FAMILY_FORGES.includes(f);
+const listed = () => parseGiteaHosts(process.env.WORCA_GITEA_HOSTS);
+const forgejoHosts = () => listed().filter((h) => flavourOf(h) === 'forgejo');
+const giteaHosts = () => listed().filter((h) => flavourOf(h) !== 'forgejo');
+function familyPr(url) {
+  const cb = parseCodebergPrUrl(url);
+  if (cb) return { forge: 'codeberg', ...cb };
+  const fj = parseGiteaPrUrl(url, forgejoHosts());
+  if (fj) return { forge: 'forgejo', ...fj };
+  const gt = parseGiteaPrUrl(url, giteaHosts());
+  return gt ? { forge: 'gitea', ...gt } : null;
+}
+function familyIssue(url) {
+  const cb = parseCodebergIssueUrl(url);
+  if (cb) return { forge: 'codeberg', ...cb };
+  const fj = parseGiteaIssueUrl(url, forgejoHosts());
+  if (fj) return { forge: 'forgejo', ...fj };
+  const gt = parseGiteaIssueUrl(url, giteaHosts());
+  return gt ? { forge: 'gitea', ...gt } : null;
+}
+export function familyForgeOfHost(host) {
+  const h = String(host || '').toLowerCase();
+  if (isCodebergHost(h)) return 'codeberg';
+  if (isGiteaHost(h, forgejoHosts())) return 'forgejo';
+  return isGiteaHost(h, giteaHosts()) ? 'gitea' : null;
+}
 
 export function parseGithubIssueUrl(value) {
   if (typeof value !== 'string') return null;
@@ -32,6 +62,8 @@ export function linkTargetOf(url) {
     if (wi) return { kind: 'azure-project', host: wi.host, org: wi.org, project: wi.project };
     const bb = parseBitbucketPrUrl(text) || parseBitbucketIssueUrl(text);
     if (bb) return { kind: 'repo', host: bb.host, owner: bb.owner, repo: bb.repo };
+    const fam = familyPr(text) || familyIssue(text);
+    if (fam) return { kind: 'repo', host: fam.host, owner: fam.owner, repo: fam.repo };
     return null;
   } catch { return null; }
 }
@@ -93,17 +125,21 @@ export function forgeOf(parsed) {
   if (parsed.host === 'dev.azure.com' && parsed.org) return 'azure';
   if (parsed.host === 'bitbucket.org') return 'bitbucket';
   if (isBitbucketServerHost(parsed.host)) return 'bitbucket-server';
+  if (isCodebergHost(parsed.host)) return 'codeberg';
+  if (isGiteaHost(parsed.host, forgejoHosts())) return 'forgejo';
+  if (isGiteaHost(parsed.host, giteaHosts())) return 'gitea';
   return null;
 }
 
-export const REST_PR_FORGES = new Set(['azure', 'bitbucket', 'bitbucket-server']);
+export const REST_PR_FORGES = new Set(['azure', 'bitbucket', 'bitbucket-server', ...FAMILY_FORGES]);
 
 export function forgeOfPrUrl(url) {
   if (parseGithubPrUrl(url, { lenient: true })) return 'github';
   if (parseAzurePrUrl(url)) return 'azure';
   if (parseBitbucketPrUrl(url)) return 'bitbucket';
   const server = parseBitbucketServerPrUrl(url);
-  return server && isBitbucketServerHost(server.host) ? 'bitbucket-server' : null;
+  if (server && isBitbucketServerHost(server.host)) return 'bitbucket-server';
+  return familyPr(url)?.forge || null;
 }
 
 export function prNumberFromUrl(url) {
@@ -135,6 +171,11 @@ export function prIdentity(url) {
     const number = posInt(server.number);
     return number ? { forge: 'bitbucket-server', host: server.host, owner: server.key, repo: server.slug, number,
       key: `${server.host}/${server.key}/${server.slug}/pull-requests/${number}`.toLowerCase() } : null;
+  }
+  const gt = familyPr(text);
+  if (gt) {
+    const number = posInt(gt.number);
+    return number ? { forge: gt.forge, host: gt.host, owner: gt.owner, repo: gt.repo, number, key: `${gt.host}/${gt.owner}/${gt.repo}/pulls/${number}`.toLowerCase() } : null;
   }
   return null;
 }

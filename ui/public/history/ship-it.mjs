@@ -47,6 +47,7 @@ export function fillShipItBaseSelect(select, chain, remoteName, remoteBranches, 
   select.value = offered(keep) ? keep : (offered(fallback) ? fallback : (select.options[0]?.value || ''));
 }
 
+const FAMILY_LABEL = { gitea: 'Gitea', forgejo: 'Forgejo', codeberg: 'Codeberg' };
 export function crossRepoHint(remotes, pushName, baseName, branch, baseBranch) {
   const push = remotes.find((r) => r.name === pushName);
   const base = remotes.find((r) => r.name === baseName);
@@ -54,6 +55,7 @@ export function crossRepoHint(remotes, pushName, baseName, branch, baseBranch) {
   if (base && base.prSupported === false) return base.prReason || `${base.prHost || 'This host'} pull requests are not available`;
   if (cross && base.forge === 'azure') return `Azure DevOps pull requests between repositories (forks) are not supported yet. Push to ${base.name}.`;
   if (cross && base.forge === 'bitbucket') return `Bitbucket pull requests between repositories (forks) are not supported yet. Push to ${base.name}.`;
+  if (cross && FAMILY_LABEL[base.forge]) return `${FAMILY_LABEL[base.forge]} pull requests between repositories (forks) are not supported yet. Push to ${base.name}.`;
   if (cross && base.forge === 'bitbucket-server') return `Bitbucket Server pull requests between repositories (forks) are not supported yet. Push to ${base.name}.`;
   return cross ? `Cross-repo: ${push.owner}:${branch || ''} → ${base.slug} ${baseBranch}` : '';
 }
@@ -362,7 +364,7 @@ export function createShipIt({ deps }) {
       if (!q('.shipit-remotes').hidden) {
         const baseRemote = (modal._remotes || []).find((r) => r.name === q('.shipit-base-remote').value);
         if (baseRemote) payload.baseRemote = baseRemote.name;
-        if (baseRemote && (baseRemote.forge === 'azure' || baseRemote.forge === 'bitbucket' || baseRemote.forge === 'bitbucket-server')) payload.forge = baseRemote.forge;
+        if (baseRemote && baseRemote.forge && baseRemote.forge !== 'github') payload.forge = baseRemote.forge;
       }
       const target = shipTarget();
       genTarget = target;

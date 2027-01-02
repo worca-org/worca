@@ -66,6 +66,10 @@ export function createRouter({ win, doc, views, navLinks, movedRoutes, table, de
       if (on) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
+    for (const b of doc.querySelectorAll('#acct-menu .mi-page[data-nav]')) {
+      if (b.dataset.nav === navSection) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    }
     deps.paintTopnavTitle(name);
   }
   const syncGuide = (name, param) => deps.syncHowItWorks(deps.isDesignRoute(name, param) ? 'design' : name);

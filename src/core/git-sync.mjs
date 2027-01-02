@@ -5,7 +5,7 @@ import { samePath } from './project-kind.mjs';
 import { gitEnvFor, stripHostCredentials } from './host-credentials.mjs';
 import { worcaHome } from './projects.mjs';
 import { parseRemoteUrl, prBaseBranch, listRemotes, resolveRemoteUrl } from './git-info.mjs';
-import { forgeOf, linkTargetOf, sameRepo } from './forge.mjs';
+import { forgeOf, isFamilyForge, linkTargetOf, sameRepo } from './forge.mjs';
 import { mapWithCap } from './fanout.mjs';
 import { isSafeBranchName } from '../shared/branch-name.mjs';
 import { gitAvailable, gitMissingResult } from './git-available.mjs';
@@ -176,7 +176,7 @@ export async function remoteInfo(dir, remote = 'origin') {
   const info = { ok: true, name: remote, label: p ? `${p.host}/${p.owner}/${p.repo}` : scrubGitText(url, 200),
     githubRepo: p && p.host === 'github.com' ? `${p.owner}/${p.repo}` : null,
     azure: forgeOf(p) === 'azure', bitbucket: forgeOf(p) === 'bitbucket', bitbucketServer: forgeOf(p) === 'bitbucket-server',
-    host: p?.host || null, fetchUrls: fetchHeadUrls(url) };
+    family: isFamilyForge(forgeOf(p)), host: p?.host || null, fetchUrls: fetchHeadUrls(url) };
   return Object.defineProperty(info, 'url', { value: url });
 }
 
@@ -337,7 +337,7 @@ export const fastForward = answering(async (dir, { base, remote = 'origin', sign
   if (s.checkedOutHere) {
     if (s.dirty) return { ok: false, kind: 'dirty', dirtyCount: s.dirtyCount, status: s };
     const info = await remoteInfo(dir, remote);
-    const cred = info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? await readCred(info) : null;
+    const cred = info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer || info.family) ? await readCred(info) : null;
     if (await headRef(dir) !== `refs/heads/${base}`) return { ok: false, kind: 'in-use', paths: [], status: s };
     r = await runWrite(['merge', '--ff-only', '--no-stat', '-q', s.remoteSha], signal, { cwd: dir, timeoutMs: FF_TIMEOUT_MS, env: cred ? cred.env : null });
   } else {
@@ -469,7 +469,7 @@ const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 async function readEnvFor(dir, remote) {
   const info = isSafeRemoteName(remote) ? await remoteInfo(dir, remote) : { ok: false };
-  return info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? (await readCred(info)).env : null;
+  return info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer || info.family) ? (await readCred(info)).env : null;
 }
 
 export const BLOB_READ_MAX_BYTES = 1_000_000;

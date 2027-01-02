@@ -45,7 +45,7 @@ export function createRestClient({
     if (text && res.ok) return { status, text: String(await res.text()) };
     let json = null;
     if (status !== 204) { try { json = await res.json(); } catch { json = null; } }
-    if (ok(res)) return { status, json };
+    if (ok(res)) return { status, json, headers: res.headers };
     const message = errorText(status, json);
     if (isLimit(status, json)) throw limited(res, limitKey(at), message);
     throw fail(status === 403 ? 'auth' : 'failed', message, { status, body: json });

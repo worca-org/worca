@@ -19,7 +19,6 @@ const MORE_KEYS = Object.freeze([2, 3, 4, 5].map((n) => `PR_REVIEW_ANTHROPIC_API
 
 export const SETTINGS = Object.freeze([
   v('PR_REVIEW_IMAGE', true, null, 'The Worca image, pinned by digest.', 'ghcr.io/worca-org/worca:VERSION, then its digest'),
-  v('PR_REVIEW_PLUGIN_REF', true, null, 'The commit of the plugin, a full SHA.', '40 hex characters'),
   v('PR_REVIEW_PLUGIN_REPO', false, 'worca-org/worca', 'The repository that holds the plugin, as owner/name.', 'worca-org/worca'),
   v('PR_REVIEW_WORKFLOW', false, 'wfp_pr-review_default', 'The workflow a review runs.', 'wfp_pr-review_default'),
   v('PR_REVIEW_LABEL', false, 'worca-review', 'The trigger label.', 'worca-review'),
@@ -33,7 +32,7 @@ export const SETTINGS = Object.freeze([
   v('PR_REVIEW_EGRESS_ALLOW', false, 'api.anthropic.com', 'The hosts the run may reach.', 'api.anthropic.com'),
   v('PR_REVIEW_REPLIES', false, null, 'false turns off the answers to replies in review threads.', 'false'),
   v('PR_REVIEW_FIX_CONFLICTS', false, null, 'true turns on the conflict fix.', 'true'),
-  v('PR_REVIEW_FORKS', false, null, 'true reviews a pull request from a fork when a person with write access asks.', 'true'),
+  v('PR_REVIEW_FORKS', false, 'true', 'Whether pull requests from forks are reviewed, when a person with write access asks. false turns it off.', 'false'),
   v('PR_REVIEW_APP_ID', false, null, "The reviewer app's Client ID or App ID. Set it together with PR_REVIEW_APP_PRIVATE_KEY.", 'Iv1.0123456789abcdef'),
   v('PR_REVIEW_ENVIRONMENT', false, null, 'The GitHub environment that holds the keys. Recommended.', 'pr-review'),
   s('PR_REVIEW_ANTHROPIC_API_KEY', true, null, 'The model key, with a spend limit of its own.', 'a key from the Anthropic console'),
@@ -57,7 +56,9 @@ const KEY_NOT_IN_ENV = (n) => `${n} is not in the environment, so a workflow on 
 const KEY_ALSO_REPO = (n) => `${n} is still in the repository's own secrets too, where a workflow on any branch can read it. Delete it there.`;
 const VAR_NOT_IN_ENV = (n) => `${n} is not an environment variable, so the jobs that hold the keys take the repository's value, which anyone with write access can change.`;
 const ENV_KEYS = ['PR_REVIEW_ANTHROPIC_API_KEY', ...MORE_KEYS, 'PR_REVIEW_APP_PRIVATE_KEY'];
-const ENV_VARIABLES = ['PR_REVIEW_IMAGE', 'PR_REVIEW_PLUGIN_REF', 'PR_REVIEW_PLUGIN_REPO'];
+const ENV_VARIABLES = ['PR_REVIEW_IMAGE', 'PR_REVIEW_PLUGIN_REPO'];
+const FORKS_VALUE = 'PR_REVIEW_FORKS is neither true nor false, so pull requests from forks are not reviewed. Set it to true or false, or delete it for the default, true.';
+const FORKS_UNREAD = 'The value of PR_REVIEW_FORKS could not be read. Any value but true turns the reviews of forks off.';
 const VERDICTS = Object.freeze({
   ok: 'A review can start.',
   missing: 'Something required is missing or wrong.',
@@ -83,7 +84,7 @@ function readList(gh, path, jq, { orgMissingIsEmpty = false } = {}) {
 
 function readValue(gh, args) {
   const r = gh(['api', ...args]);
-  return failed(r) ? null : String(r.stdout || '').trim();
+  return failed(r) ? null : String(r.stdout || '').replace(/\r?\n$/, '');
 }
 
 function readVariableValue({ gh, base, found, setting }) {
@@ -185,6 +186,11 @@ export function checkSetup({ repo, gh }) {
   if (!unreadableApp('PR_REVIEW_APP_ID') && !unreadableApp('PR_REVIEW_APP_PRIVATE_KEY')) {
     if (have.PR_REVIEW_APP_ID && !have.PR_REVIEW_APP_PRIVATE_KEY) items.push({ kind: 'variable', name: 'PR_REVIEW_APP_ID', state: 'error', required: false, message: APP_ID_ONLY });
     if (have.PR_REVIEW_APP_PRIVATE_KEY && !have.PR_REVIEW_APP_ID) items.push({ kind: 'secret', name: 'PR_REVIEW_APP_PRIVATE_KEY', state: 'error', required: false, message: APP_KEY_ONLY });
+  }
+
+  if (have.PR_REVIEW_FORKS) {
+    const { value, failed: unread } = readVariableValue({ gh, base, found: have.PR_REVIEW_FORKS, setting: 'PR_REVIEW_FORKS' });
+    if (unread || !['true', 'false'].includes(value.toLowerCase())) items.push({ kind: 'variable', name: 'PR_REVIEW_FORKS', state: 'note', required: false, message: unread ? FORKS_UNREAD : FORKS_VALUE });
   }
 
   items.push(...env.items);

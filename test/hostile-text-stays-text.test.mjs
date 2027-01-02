@@ -79,7 +79,7 @@ test('a text of an agent, a repository or a plugin stays text on every page arou
   app.recv({ type: 'log', runId: 'live-1', source: hostile('log'), level: 'error', text: hostile('log'), ts: 0, stepIndex: 0, cycle: 1 });
   await checkRows(PAGES.map(({ hash, texts, tabs = [], files = [] }) => ({ name: hash, run: async () => {
     app.go(`#${hash}`);
-    const page = () => app.document.querySelector(view).textContent;
+    const page = () => all(hash === 'runs' ? `${view}, #side-runs` : view).map((n) => n.textContent).join();
     const unread = () => [...texts, ...tabs].filter((t) => !page().includes(hostile(t))).concat(files.filter((f) => !page().includes(hostileFile(f))));
     await waitFor(() => texts.every((t) => page().includes(hostile(t))), { timeout: 3000 }).catch(() => {});
     for (const tab of tabs.length ? all(`${view} [role=tab]`) : []) { tab.click(); await app.settle(8); }

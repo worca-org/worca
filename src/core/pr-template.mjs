@@ -10,11 +10,15 @@ const NAMES = {
 const DIRS = {
   github: ['.github', '', 'docs'],
   azure: ['.azuredevops', '.vsts', 'docs', ''],
+  gitea: ['', '.gitea', '.github', 'docs'],
+  forgejo: ['', '.forgejo', '.gitea', '.github', 'docs'],
 };
 
 export function templateDirs(forge = 'github') {
   if (forge === 'azure') return DIRS.azure;
   if (forge === 'bitbucket' || forge === 'bitbucket-server') return [];
+  if (forge === 'gitea') return DIRS.gitea;
+  if (forge === 'forgejo' || forge === 'codeberg') return DIRS.forgejo;
   return DIRS.github;
 }
 

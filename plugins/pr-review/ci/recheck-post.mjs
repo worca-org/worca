@@ -8,9 +8,11 @@ import { githubClient, GithubError } from './threads.mjs';
 import { parsePoints, readEarlierFile, isUnread, unreadFrom } from '../gate/earlier.mjs';
 import { pointOf } from '../reply/thread.mjs';
 import { oneLine } from '../assemble/voice.mjs';
+import { threadText } from '../assemble/words.mjs';
 
 export const FIXED_MARK = (id) => `<!-- pr-review:fixed ${id} -->`;
 export const WITHDRAWN_MARK = (id) => `<!-- pr-review:withdrawn ${id} -->`;
+export const NOW_MARK = (id, head) => `<!-- pr-review:now ${id} ${head.slice(0, 7)} -->`;
 export const DISMISS_MESSAGE = 'The points that asked for changes are fixed.';
 export const DISMISS_FULL_MESSAGE = 'A new full review asks for no change.';
 
@@ -41,9 +43,17 @@ export function readPointsFile(dir, head) {
   } catch { return { ok: false, error: 'points.json could not be read' }; }
 }
 
+export function readThreadTexts(dir) {
+  try {
+    const file = join(dir, 'threads.json');
+    const { threads } = statSync(file).size > MAX_POINTS_BYTES ? {} : JSON.parse(readFileSync(file, 'utf8'));
+    return new Map(Object.entries(threads));
+  } catch { return new Map(); }
+}
+
 export function stateOf({ number, head, base, mode, inRow, total, points, unread, held, reasons = [], earlier = [], login, label, asked }) {
   const known = new Set((points?.points ?? []).map((p) => p.id));
-  const carried = earlier.filter((p) => held || !known.has(p.id)).map(({ answers, ...p }) => ({ ...p, why: '' }));
+  const carried = earlier.filter((p) => held || !known.has(p.id)).map(({ answers, said, ...p }) => ({ ...p, why: '' }));
   const own = held ? [] : points?.points ?? [];
   const list = points || carried.length ? { version: 1, from: points?.from ?? null, head, points: [...carried, ...own].slice(0, 100) } : null;
   return {
@@ -71,7 +81,8 @@ export function checkedOf(dir) {
   } catch { return { reasons: [], unread: null }; }
 }
 
-export function planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker, verdict, reasons = [], earlier = [], already = false }) {
+export function planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker, verdict, reasons = [], earlier = [], already = false, texts = new Map() }) {
+  const worded = (p) => { const t = threadText(texts.get(p.id), p.status); return t && oneLine(t, 600); };
   const plan = { replies: [], collapses: [], dismissals: [] };
   const ownRoots = threads.filter((t) => isOwn(t.comments?.[0], login));
   if (points && (mode === 'recheck' || points.from !== null)) {
@@ -82,10 +93,18 @@ export function planActions({ threads, reviews, points, mode, head, login, key, 
         const root = t.comments[0];
         if (!t.comments.slice(1).some((c) => isOwn(c, login) && c.body.includes(mark))) {
           const why = oneLine(p.why, 600);
-          const text = fixed ? `**Fixed in \`${head.slice(0, 7)}\`.** Thanks!` : `**You're right, I take this back.**${why ? ` ${why}` : ''}`;
+          const text = worded(p) || (fixed ? `**Fixed in \`${head.slice(0, 7)}\`.** Thanks!` : `**You're right, I take this back.**${why ? ` ${why}` : ''}`);
           plan.replies.push({ rootId: root.id, body: `${marker}\n${mark}\n${text}` });
         }
         if (!root.isMinimized) plan.collapses.push({ nodeId: root.nodeId, classifier: fixed ? 'RESOLVED' : 'OUTDATED', rootId: root.id });
+      }
+    }
+    const before = new Map(earlier.map((p) => [p.id, p.consequence]));
+    for (const p of points.points.filter((x) => ['open', 'partly'].includes(x.status) && before.has(x.id) && before.get(x.id) !== x.consequence)) {
+      const mark = NOW_MARK(p.id, head);
+      for (const t of ownRoots.filter((x) => pointOf(x.comments[0].body) === p.id && !x.comments.slice(1).some((c) => isOwn(c, login) && c.body.includes(mark)))) {
+        const done = p.status === 'partly' && p.why ? ` Fixed already: ${oneLine(p.why, 600)}` : '';
+        plan.replies.push({ rootId: t.comments[0].id, body: `${marker}\n${mark}\n${worded(p) || `**${p.status === 'partly' ? 'Partly fixed' : 'Still open'} in \`${head.slice(0, 7)}\`.** ${oneLine(p.consequence, 600)}${done}`}` });
       }
     }
   }
@@ -182,7 +201,7 @@ export async function main(argv, { fetch = globalThis.fetch, env = process.env }
   if (!(await attempt('reading the review threads', async () => { threads = await client.reviewThreads({ repo, number, withReviewIds: true }); }))) return 1;
   if (!(await attempt('reading the reviews', async () => { reviews = await client.reviews({ repo, number }); }))) return 1;
 
-  const plan = planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker: AUTOMATION_MARKER, verdict: verdictOf(result), reasons, earlier, already });
+  const plan = planActions({ threads, reviews, points, mode, head, login, key, readStamp, marker: AUTOMATION_MARKER, verdict: verdictOf(result), reasons, earlier, already, texts: readThreadTexts(result) });
   const notReplied = new Set();
   for (const r of plan.replies) {
     if (!(await attempt(`posting the reply in thread ${r.rootId}`, () => client.reply({ repo, number, rootId: r.rootId, body: r.body })))) notReplied.add(r.rootId);

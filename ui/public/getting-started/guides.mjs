@@ -3,6 +3,7 @@ import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../../src/shared/workflo
 import { paintSetupDocsLink, renderEngineSetup, setupDialogModel, withSignInAnswer } from '../engine-setup.mjs';
 import { clearCliNotice, clearSideNotice } from '../cli-notice.mjs';
 import { engineSetup } from '../../../src/shared/engine-setup.mjs';
+import { CLAUDE_BUILTINS } from '../../../src/shared/builtin-models.mjs';
 import { notify } from '../feedback.mjs';
 import { guardModal } from '../modal-guard.mjs';
 import {
@@ -18,15 +19,22 @@ import { reportStatus } from '../page-util.mjs';
 
 function gsShelfHost() { return document.getElementById('getting-started-host'); }
 
-const ROLE_DEFAULTS_NOTICE = "Steps with no model now run on Worca's defaults (Opus 5.5 / Sonnet 5.5 / Haiku 5.5) instead of Claude Code's own default. Pick your own on the Models page, or choose 'Let Claude Code decide'.";
+function roleDefaultsNotice(claudeDefaults) {
+  const labels = ['deep', 'everyday', 'quick'].map((r) => CLAUDE_BUILTINS.find((m) => m.id === claudeDefaults?.[r]?.model)?.label).filter(Boolean);
+  const named = labels.length ? ` (${labels.join(' / ')})` : '';
+  return `Steps with no model now run on Worca's defaults${named} instead of Claude Code's own default. Pick your own on the Models page, or choose 'Let Claude Code decide'.`;
+}
 
 function setGsSettingsMsg(text, cls) {
   reportStatus(document.getElementById('gsSettingsMsg'), 'hint', text, cls);
 }
 function closeEngineSetup() { document.getElementById('engine-setup-modal')?.classList.add('hidden'); }
+const navTarget = (view) => {
+  if (view === 'new') return [gsShowing('#side-runs-new') ? '#side-runs-new' : '#runs-new'];
+  return [`.nav button[data-nav="${view}"]`, ...(['chat', 'runs'].includes(view) ? [`#side-tab-${view === 'chat' ? 'chats' : 'runs'}`] : [])];
+};
 const NAV = (view, text, also = []) => ({
-  id: `nav:${view}`, nav: view, views: [view, ...also], text,
-  target: [view === 'new' ? '#runs-new' : `.nav button[data-nav="${view}"]`],
+  id: `nav:${view}`, nav: view, views: [view, ...also], text, target: navTarget(view),
 });
 const NEW_RUN = (text) => [NAV('runs', 'Runs live here.', ['new']), NAV('new', text)];
 const noProjectPicked = () => {
@@ -157,7 +165,7 @@ export function createGuides({ host: el, deps }) {
     if (!empty) return;
     gs.roleNoticeShown = true;
     void setOnboardingPrefs({ roleDefaultsNoticeSeen: true });
-    notify({ tone: 'warn', title: 'Steps now run on Worca’s defaults', detail: ROLE_DEFAULTS_NOTICE, key: 'role-defaults',
+    notify({ tone: 'warn', title: 'Steps now run on Worca’s defaults', detail: roleDefaultsNotice(defaults.claude), key: 'role-defaults',
       action: { label: 'Open Models', run: () => { location.hash = 'models/jobs'; } } });
   }
   function scheduleOnboardingRefresh() {
@@ -301,6 +309,7 @@ export function createGuides({ host: el, deps }) {
   const engineSetupGuard = engineSetupEl ? guardModal(engineSetupEl, { kind: 'viewer', close: () => closeEngineSetup() }) : null;
 
   const onView = (v) => router.currentShownView === v;
+  const navDone = (h) => h.views.some(onView) || (h.nav === 'runs' && gsShowing('#side-runs-new'));
 
   function gsWalk(hops, g) {
     let lastNav = null;
@@ -309,13 +318,13 @@ export function createGuides({ host: el, deps }) {
       if (h.nav) {
         lastNav = h;
         if (g.passed.has(h.id)) continue;
-        if (h.views.some(onView)) { g.passed.add(h.id); continue; }
+        if (navDone(h)) { g.passed.add(h.id); continue; }
         return h;
       }
       if (g.passed.has(h.id)) continue;
       const met = !h.info && typeof h.met === 'function' ? h.met() : null;
       if (met && (h.skipWhenMet || !gsShowing(h.target))) continue;
-      if (lastNav && !lastNav.views.some(onView)) return lastNav;
+      if (lastNav && !navDone(lastNav)) return lastNav;
       if (h.info) return { ...h, next: true };
       if (!h.met || !met) return h;
       return { ...h, next: true, pre: true, text: h.already || h.text };

@@ -3,6 +3,8 @@ import { resolveSetting, assertProjectSettingsPatch, settingIds, settingEntry } 
 import { agentSteps, listModels, assertSlotModels } from '../config.mjs';
 import { listProjects } from '../projects.mjs';
 import { readPrState } from '../runs/run-record.mjs';
+import { runInBase } from '../runs/run-history.mjs';
+import { projectDirOfRow } from '../runs/run-rows.mjs';
 import { budgetStatus, readCostCapOverride } from '../cost-budget.mjs';
 import { DIRECTION_MAX_CHARS } from '../directions.mjs';
 import { WORKSPACE_SCAN_DEFAULT_MODELS } from '../graph/builtin-workflows.mjs';
@@ -36,6 +38,7 @@ export function defaultChatActionDeps() {
   return { chatActions: {
     settings: createSettingsRegistry(defaultSettingsRegistryDeps()),
     prState: (id) => readPrState(id),
+    inBase: (row) => runInBase(row, projectDirOfRow(row)),
     resumeBlocker: (row) => resumeBlocker(row),
     directionMaxChars: DIRECTION_MAX_CHARS,
   } };

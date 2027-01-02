@@ -1,7 +1,11 @@
-import { parseRemoteUrl, forgeOf } from './forge.mjs';
+import { parseRemoteUrl, forgeOf, isFamilyForge } from './forge.mjs';
 import { githubEnv, stripGithubCredentials, readGithubCredentials, asPersonMode } from './github-credentials.mjs';
 import { azureEnv, stripAzureCredentials, readAzureCredentials } from './azure-credentials.mjs';
 import { bitbucketEnv, stripBitbucketCredentials, readBitbucketCredentials } from './bitbucket-credentials.mjs';
+import { stripFamilyCredentials, familyConfigured } from './gitea-family-credentials.mjs';
+import { giteaEnv } from './gitea-credentials.mjs';
+import { forgejoEnv } from './forgejo-credentials.mjs';
+import { codebergEnv } from './codeberg-credentials.mjs';
 import { bitbucketServerEnv, stripBitbucketServerCredentials, readBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
 
 export const TRACKER_STRIP_ONLY_KEYS = Object.freeze(['WORCA_JIRA_TOKEN']);
@@ -18,11 +22,12 @@ export function registerHostSecretEnv(re) {
 }
 export const isBackendSecret = (k) => BACKEND_SECRET_ENV.some((re) => re.test(k));
 
-const FORGE_STRIPS = { github: stripGithubCredentials, azure: stripAzureCredentials, bitbucket: stripBitbucketCredentials, 'bitbucket-server': stripBitbucketServerCredentials };
+const FORGE_STRIPS = { github: stripGithubCredentials, azure: stripAzureCredentials, bitbucket: stripBitbucketCredentials, 'bitbucket-server': stripBitbucketServerCredentials, family: stripFamilyCredentials };
 
 export function stripAllForgesExcept(forge, env) {
   let out = { ...env };
-  for (const [id, strip] of Object.entries(FORGE_STRIPS)) if (id !== forge) out = strip(out);
+  const kept = isFamilyForge(forge) ? 'family' : forge;
+  for (const [id, strip] of Object.entries(FORGE_STRIPS)) if (id !== kept) out = strip(out);
   for (const k of Object.keys(out)) if (isTrackerTokenKey(k) || isBackendSecret(k)) delete out[k];
   return out;
 }
@@ -39,6 +44,7 @@ export function hostLookupNeeded({ push = false, env = process.env } = {}) {
   return readGithubCredentials(env).mode === 'app'
     || readAzureCredentials(env).mode !== 'none'
     || readBitbucketCredentials(env).mode !== 'none'
+    || familyConfigured(env)
     || readBitbucketServerCredentials(env).mode !== 'none'
     || (push && asPersonMode(env) !== null);
 }
@@ -56,6 +62,9 @@ export async function gitEnvFor(role, remoteUrl, { base, githubEnvImpl = githubE
     case 'azure': return { env: only(azureEnv(role, env0)), error: null };
     case 'bitbucket': return { env: only(bitbucketEnv(role, env0)), error: null };
     case 'bitbucket-server': return { env: only(bitbucketServerEnv(role, p.host, env0)), error: null };
+    case 'gitea': return { env: only(giteaEnv(role, p.host, env0)), error: null };
+    case 'forgejo': return { env: only(forgejoEnv(role, p.host, env0)), error: null };
+    case 'codeberg': return { env: only(codebergEnv(role, env0)), error: null };
     default: return { env: stripHostCredentials(env0), error: null };
   }
 }

@@ -309,6 +309,7 @@ async function teardownDetached(host) {
       const removal = await rmGuarded(host.runRoot, {
         worcaHome: worcaHome(), pipelineId: host.pipeline?.id,
       });
+      if (removal.stopped?.length) host._log('worktree', 'warn', `Stopped ${removal.stopped.length} process(es) the run had left behind.`);
       if (removal.removed) {
         host._log('worktree', 'info', `Run root removed at ${host.runRoot}.`);
       } else {

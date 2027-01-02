@@ -9,7 +9,7 @@ import { copyRegularFile, readRegularText, readRegularTextSync } from './regular
 import { githubEnv, credentialEnv } from './github-credentials.mjs';
 import { gitEnvFor, githubOnlyEnv, hostLookupNeeded, stripAllForgesExcept, stripHostCredentials } from './host-credentials.mjs';
 import { parseRemoteUrl, parseGithubPrUrl, remoteRepoSlug, sshUrlHost, forgeOf, forgeOfPrUrl, FORGE_LABEL } from './forge.mjs';
-import { createGithubPr, ownerRepo, ownerRepoOfPrUrl, ciLogTail, rollupChecks, prMergeStatus } from './pr/github.mjs';
+import { createGithubPr, ownerRepo, ownerRepoOfPrUrl, ciLogTail, rollupChecks, prMergeStatus, clearProvenanceCache } from './pr/github.mjs';
 import { createBranchUpstream } from './branch-upstream.mjs';
 import * as azurePr from './pr/azure.mjs';
 import { readAzureCredentials } from './azure-credentials.mjs';
@@ -17,6 +17,14 @@ import { parseAzurePrUrl } from '../shared/azure-remote.mjs';
 import * as bitbucketPr from './pr/bitbucket.mjs';
 import { readBitbucketCredentials } from './bitbucket-credentials.mjs';
 import { parseBitbucketPrUrl } from '../shared/bitbucket-remote.mjs';
+import * as giteaPr from './pr/gitea.mjs';
+import * as forgejoPr from './pr/forgejo.mjs';
+import * as codebergPr from './pr/codeberg.mjs';
+import { giteaHosts, giteaConfigured } from './gitea-credentials.mjs';
+import { forgejoHosts, forgejoConfigured } from './forgejo-credentials.mjs';
+import { codebergConfigured } from './codeberg-credentials.mjs';
+import { parseGiteaPrUrl } from '../shared/gitea-remote.mjs';
+import { parseCodebergPrUrl } from '../shared/codeberg-remote.mjs';
 import * as bbServerPr from './pr/bitbucket-server.mjs';
 import { parseBitbucketServerPrUrl } from '../shared/bitbucket-server-remote.mjs';
 import { readBitbucketServerCredentials, bitbucketServerHosts } from './bitbucket-server-credentials.mjs';
@@ -745,7 +753,7 @@ async function restLookup(pr, { searchTarget, prUrl, baseRepo, includeClosed }) 
 
 const restForge = (forge, pr, { parse, configured }) => ({
   forge, label: FORGE_LABEL[forge], rest: true, configured,
-  available: () => pr.available(), forkRefusal: pr.forkRefusal,
+  available: (remote) => pr.available({ host: remote?.host }), forkRefusal: pr.forkRefusal,
   createPr: (opts) => pr.createPr(opts),
   async lookup({ searchTarget, prUrl, baseRepo, includeClosed }) {
     try { return { ok: true, pr: await restLookup(pr, { searchTarget, prUrl, baseRepo: prUrl ? parse(prUrl) : baseRepo, includeClosed }) }; }
@@ -784,13 +792,19 @@ const FORGES = {
   bitbucket: restForge('bitbucket', bitbucketPr, { parse: parseBitbucketPrUrl, configured: () => readBitbucketCredentials().mode !== 'none' }),
   'bitbucket-server': restForge('bitbucket-server', bbServerPr, { parse: parseBitbucketServerPrUrl,
     configured: () => readBitbucketServerCredentials().mode !== 'none' && bitbucketServerHosts(process.env).size > 0 }),
+  gitea: restForge('gitea', giteaPr, { parse: (url) => parseGiteaPrUrl(url, giteaHosts()), configured: () => giteaConfigured() }),
+  forgejo: restForge('forgejo', forgejoPr, { parse: (url) => parseGiteaPrUrl(url, forgejoHosts()), configured: () => forgejoConfigured() }),
+  codeberg: restForge('codeberg', codebergPr, { parse: parseCodebergPrUrl, configured: () => codebergConfigured() }),
 };
 
 const adapterFor = (remoteOrUrl) => FORGES[typeof remoteOrUrl === 'string' ? forgeOfPrUrl(remoteOrUrl) : forgeOf(remoteOrUrl)] || FORGES.github;
 
 const restCredential = () => Object.values(FORGES).some((f) => f.rest && f.configured());
 
-export const prProviderFor = (remote) => adapterFor(remote);
+export const prProviderFor = (remote) => {
+  const forge = adapterFor(remote);
+  return { ...forge, available: () => forge.available(remote) };
+};
 
 export async function prHostsAvailable() {
   return Object.fromEntries(await Promise.all(Object.entries(FORGES).map(async ([forge, f]) => [forge, await f.configured()])));
@@ -1047,12 +1061,12 @@ export async function ghApi({ role = 'read', repo = null, method = 'GET', path, 
 export const _testing = {
   defaultRun,
   setRunner(fn) {
-    _runner = typeof fn === 'function' ? fn : defaultRun; _ghCache = null; sshAliasCache.clear(); hostCache.clear();
+    _runner = typeof fn === 'function' ? fn : defaultRun; _ghCache = null; sshAliasCache.clear(); hostCache.clear(); clearProvenanceCache();
     if (_runner !== defaultRun) { limitsTesting.suspendUnlessDir(); prStatusTesting.suspendUnlessDir(); }
   },
   reset() {
     _runner = defaultRun; _ghCache = null; sshAliasCache.clear(); hostCache.clear(); relationCache.clear(); shortstatCache.clear(); aheadCache.clear();
-    refTipsCache.clear(); refTipsInflight.clear();
+    refTipsCache.clear(); refTipsInflight.clear(); clearProvenanceCache();
     limitsTesting.reset(); prStatusTesting.reset();
   },
   refReads: () => refReads,
