@@ -13,7 +13,7 @@ import { readLabelsFor } from '../run-labels-store.mjs';
 import { LIVE } from '../../shared/run-status.mjs';
 import { j, projectDirOfRow, readStoreMeta, runDirIndex, findPipelineRowById } from './run-rows.mjs';
 import {
-  isMockSetup, totalsFor, rowElapsedMs, mergeBackFor, settleLandedMergeBack, retainedWorkFor, folderFacts, unappliedCopyFact, BASE_RANK, baseCheckSummary,
+  isMockSetup, totalsFor, rowElapsedMs, mergeBackFor, landedTip, settleLandedMergeBack, retainedWorkFor, folderFacts, unappliedCopyFact, BASE_RANK, baseCheckSummary,
   checkoutRecordsFor, readResultsJson, memberChangeEvidence, frozenSummary, frozenDiffCounts, resultsChecksCount, resultsFilesCount, RUN_ENGINE_SQL,
   OUTCOME_NOTE_SQL, RUN_ENGINES_SQL, runEnginesOfJson,
 } from './run-state.mjs';
@@ -102,7 +102,7 @@ async function rowToHistoryEntry(row, repoDir = null, opts = {}, branches = runB
     }
   }
   const { cost, active } = totalsFor(row);
-  const mergeBack = await settleLandedMergeBack(mergeBackFor(row), repoDir, feature, source);
+  const mergeBack = await settleLandedMergeBack(mergeBackFor(row), repoDir, feature, source, landedTip(branchObj));
   const entry = {
     id: row.id,
     dir: row.dir,

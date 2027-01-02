@@ -528,11 +528,12 @@ const parseJson = (t) => (typeof t === 'object' ? t : parseJsonOr(t, null));
 
 async function finishMergeBack({ row, projectDir, br, branch }) {
   const at = new Date().toISOString();
-  const notMerged = (kind, reason, paths = null, holder = null) => ({ merged: false, kind, reason, at,
+  let to = null;
+  const notMerged = (kind, reason, paths = null, holder = null) => ({ merged: false, kind, reason, at, ...(to ? { sha: to } : {}),
     ...(Array.isArray(paths) && paths.length ? { paths } : {}), ...(holder ? { holder } : {}) });
   if (row.status !== 'done') return notMerged('not-done', `the run ended ${row.status || 'early'}`);
   try {
-    const to = await commitOf(projectDir, `refs/heads/${branch}`);
+    to = await commitOf(projectDir, `refs/heads/${branch}`);
     if (!to) return notMerged('failed', `could not read ${branch}`);
     const r = await fastForwardSource({ projectDir, base: br.source, to, message: `worca: fast-forward ${br.source} to run ${row.id}` });
     if (!r.ok) return notMerged(r.kind, r.error, r.paths, r.holder);

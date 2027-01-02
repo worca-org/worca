@@ -6,7 +6,7 @@ import { workModeOfRow } from '../project-kind.mjs';
 import { rollupChanges } from '../folder-members.mjs';
 import { readRegularText, readRegularTextSync } from '../regular-file.mjs';
 import { RETAIN_REASONS, RUN_MANIFEST_FILE } from '../run-manifest.mjs';
-import { branchExists, diffShortstat, commitsAhead } from '../git-info.mjs';
+import { branchExists, diffShortstat, commitsAhead, gitOutput } from '../git-info.mjs';
 import { mayBeThere, notThere } from '../real-folder.mjs';
 import { getDb } from '../db.mjs';
 import { changedFileCount } from '../workspace-prs.mjs';
@@ -133,11 +133,23 @@ export function mergeBackFor(row) {
   return members.length ? { merged: members.every((m) => m.merged === true), members } : null;
 }
 
-export async function settleLandedMergeBack(mb, repoDir, feature, source) {
+export const landedTip = (br) => br?.mergeBack?.sha || br?.commit || null;
+
+export async function landedOnSource(projectDir, { feature, source, sha = null } = {}) {
+  if (!projectDir || !feature || !source) return false;
+  const there = await branchExists(projectDir, feature);
+  if (there === null) return false;
+  if (there) return (await commitsAhead(projectDir, source, feature)) === 0;
+  if (!sha) return true;
+  if (!/^[0-9a-f]{7,64}$/i.test(sha)) return false;
+  return (await gitOutput(projectDir, ['merge-base', '--is-ancestor', sha, `refs/heads/${source}`])) !== null;
+}
+
+export async function settleLandedMergeBack(mb, repoDir, feature, source, tip) {
   if (!mb || mb.merged || !repoDir || !feature || !source) return mb;
   const members = await Promise.all(mb.members.map(async (m) => {
     if (m.merged !== false || m.branch !== feature) return m;
-    const landed = (await branchExists(repoDir, feature)) === false || (await commitsAhead(repoDir, source, feature)) === 0;
+    const landed = await landedOnSource(repoDir, { feature, source, sha: tip });
     return landed ? { ...m, merged: true, kind: null, reason: null, landed: true } : m;
   }));
   return { merged: members.every((m) => m.merged === true), members };
@@ -148,7 +160,7 @@ export async function sourceShipFacts(row, repoDir) {
   const branchObj = j(row.branch, null);
   const feature = branchObj?.feature ?? null;
   const source = branchObj?.source ?? null;
-  const mergeBack = await settleLandedMergeBack(mergeBackFor(row), repoDir, feature, source);
+  const mergeBack = await settleLandedMergeBack(mergeBackFor(row), repoDir, feature, source, landedTip(branchObj));
   if (!mergeBack) return null;
   const out = { sameAsSource: true, sourceBranch: source, mergeBack: { merged: mergeBack.merged } };
   if (mergeBack.merged === true && repoDir && source) {

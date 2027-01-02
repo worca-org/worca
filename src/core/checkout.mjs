@@ -10,7 +10,7 @@ import { gitBusyError, onIndexCopy, staleGitLockNote } from './git-lock.mjs';
 import { createKeyedQueue } from './keyed-queue.mjs';
 import { readRunManifest, writeRunManifest, updateRunManifest, releaseRunRoot, RETAIN_REASONS, liveRetainMembers } from './run-manifest.mjs';
 import { findPipelineRowById, runDirForRow, projectDirOfRow as projectDirOfSavedRow } from './runs/run-rows.mjs';
-import { branchRecordsOf, retainedWorkFor, checkoutRecordsFor, folderApplyRetainFor } from './runs/run-state.mjs';
+import { branchRecordsOf, retainedWorkFor, checkoutRecordsFor, folderApplyRetainFor, landedOnSource, landedTip } from './runs/run-state.mjs';
 import { isPersons } from './runs/freed-branches.mjs';
 import { retainedWorkPatchName } from './results.mjs';
 import { copyRegularFile } from './regular-file.mjs';
@@ -111,7 +111,9 @@ export async function checkoutRunUnderLock({ id, members = null, by = null, poli
       const restored = !there;
       if (restored) {
         const pushed = await branchPushedTo(m.projectDir, feature);
-        if (!pushed && m.br.sameAsSource === true) { out.push({ projectKey: m.projectKey, state: 'no-branch' }); continue; }
+        if (!pushed && m.br.sameAsSource === true && (await landedOnSource(m.projectDir, { feature, source: m.br.source, sha: landedTip(m.br) }))) {
+          out.push({ projectKey: m.projectKey, state: 'no-branch' }); continue;
+        }
         if (!pushed || !(await restoreBranchFromRemote(m.projectDir, feature, pushed.remote))) {
           throw cerr(`The branch ${feature} no longer exists locally or on a remote.`, 'BRANCH_MISSING');
         }
