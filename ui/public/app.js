@@ -2477,6 +2477,7 @@ function ensureRunLogs(r) {
   const ws = state.ws;
   if (!ws || ws.readyState !== 1) return;
   r.logsAsked = true;
+  if (r.logsFailed) { r.logsFailed = false; if (rdOpenRun() === r) rdRefillLog(r); }
   try { ws.send(JSON.stringify({ type: 'logs', runId: r.runId })); } catch { r.logsAsked = false; }
 }
 

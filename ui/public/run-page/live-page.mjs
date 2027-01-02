@@ -158,7 +158,6 @@ export function createLivePage({ host: el, deps }) {
 
   function retryFailedLogs(r) {
     if (!r?.logsFailed) return;
-    r.logsFailed = false;
     r.logsAsked = false;
     ensureRunLogs(r);
   }

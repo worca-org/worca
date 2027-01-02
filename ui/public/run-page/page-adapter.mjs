@@ -1,6 +1,7 @@
 import { levelAtLeast } from '../ui-level.mjs';
 import { SESSION_DEFAULT_LABEL } from '../../../src/shared/graph/sessions.mjs';
 import { nodeLabelLookup } from './agent-groups.mjs';
+import { logsWaitText } from './live-log.mjs';
 import { fullLogRecs } from './saved-log.mjs';
 import { logTargetOpener, logsTabShown, markLogTarget, paintDrawerSessionLine, revealLogDrawer } from './step-drawer.mjs';
 
@@ -89,7 +90,7 @@ export function createRunPages({ drawer, tabsOf, liveState, liveCtx, isOver, set
     const d = sec.__drawer;
     const t = r.logDrawer;
     if (!d || !t) return;
-    drawer.fill(sec, live.recs(null, r), t);
+    drawer.fill(sec, live.recs(null, r), t, logsWaitText(r));
     d.open({ label: targetLabel(r, t), isLive: !isOver(r), opener });
     paintDrawerSessionLine(d, r.steps, r.sessionHosts, t);
     markLogTarget(sec, t);
