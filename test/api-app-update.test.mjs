@@ -33,7 +33,7 @@ function eligibleRig() {
   process.env.WORCA_UI_SUPERVISOR = String(process.ppid);
 }
 afterEach(() => {
-  T.setUpdateDeployment(null); T.setVersionsFetcher(null); T.setNpmProbe(null); T.setUpdateMockOverride(null);
+  T.setUpdateDeployment(null); T.setVersionsFetcher(null); T.setChangelogFetcher(null); T.setNpmProbe(null); T.setUpdateMockOverride(null);
   T.setSourceBuild(null);
   T.resetUpdateRequest();
   T.uiControl.token = null; T.uiControl.onShutdown = null;

@@ -43,7 +43,8 @@ export function pageSummary(html) {
   const re = /<section class="sec" id="(s\d+)">([\s\S]*?)<\/section>/g;
   for (const m of html.matchAll(re)) {
     const h2 = /<h2[^>]*>([\s\S]*?)<\/h2>/.exec(m[2]);
-    if (h2) sections.push({ id: m[1], title: inlineText(h2[1]) });
+    const kicker = /<span class="kicker">(?:\s*<span[^>]*><\/span>)?([^<]*)<\/span>/.exec(m[2]);
+    if (h2) sections.push({ id: m[1], kicker: kicker ? inlineText(kicker[1]) : '', title: inlineText(h2[1]) });
   }
   return { title: inlineText(title), sub: inlineText(sub), sections };
 }
@@ -159,7 +160,22 @@ export async function buildChangelog({ repoRoot, dist, template, vars = {} }) {
     await writeFile(path.join(out, 'index.html'), page);
   }
   await writeFile(path.join(dist, 'changelog', 'index.html'), renderIndex(template, pages, vars));
+  await writeFile(path.join(dist, 'changelog', 'index.json'), `${JSON.stringify(changelogFeed(pages))}\n`);
   return entries;
+}
+
+const SITE_URL = 'https://docs.worca.dev';
+
+export function changelogFeed(pages, siteUrl = SITE_URL) {
+  return {
+    releases: pages.map(({ entry, summary }) => ({
+      version: entry.version,
+      date: entry.date,
+      sub: listSub(summary.sub),
+      url: `${siteUrl}/changelog/${entry.version}/`,
+      sections: summary.sections.map(({ kicker, title }) => ({ kicker, title })),
+    })),
+  };
 }
 
 export function fill(template, vars, raw = new Set()) {

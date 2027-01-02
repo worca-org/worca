@@ -114,6 +114,11 @@ app.post('/api/app/update', async (req, res) => {
   res.status(202).json({ ok: true, target, autoRestart, startCommand: startCommand(port) });
   setImmediate(() => ctx.uiControl.onShutdown('update'));
 });
+app.get('/api/app/update/changes', async (req, res) => {
+  const target = canonicalVersion(req.query.version);
+  if (!target) return res.status(400).json({ error: 'Pick a version from the list.', code: 'UPDATE_BAD_VERSION' });
+  res.set('Cache-Control', 'no-store').json(await ctx.changelogChanges(target));
+});
 app.post('/api/app/update/dismiss', (req, res) => {
   if (!ctx.terminalSameOrigin(req) || ctx.agentMayBeCaller(req)) return res.status(403).json({ error: 'Not from here.', code: 'UPDATE_CROSS_ORIGIN' });
   const rec = readUpdateRecord();
