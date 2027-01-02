@@ -523,7 +523,7 @@ export function createAskTools(deps) {
   const POLICY_PAUSES = {
     cost_pipeline_policy: 'paused at the team policy\'s per-pipeline cap; the user can resume with "Continue past team cap" (with a reason when the policy asks for one) and the override is recorded to team metrics',
     cost_total_policy: 'paused at the team policy\'s total cap for this period; continuing is acknowledged once per period for this policy home, and the override is recorded to team metrics',
-    night_guardrail: 'paused at an Away mode limit (answers per run, or the spend cap while away); check the flagged answers, then resume',
+    night_guardrail: 'paused at an Away mode limit (answers per run, the spend cap while away, or critical issues left in a --yes run); check the flagged answers, then resume',
   };
   function runPolicy(row) {
     const st = parseJson(row.policy_state, null);

@@ -17,7 +17,7 @@ import { proseHead } from '../ask/redact.mjs';
 import { effectiveNightConfig } from './effective.mjs';
 import { runAllowed, nightState, decideDelayMs, nightAnchorMs } from './activation.mjs';
 import { decideAsk } from './decider.mjs';
-import { planRule } from './strategies.mjs';
+import { gateRule, planRule } from './strategies.mjs';
 import { PLAN_ASK_KIND } from '../../shared/ask-kinds.mjs';
 import { runNightAnalysis, readMemoryText } from './analysis.mjs';
 import { resolveDeciderPair } from './decider-model.mjs';
@@ -57,9 +57,22 @@ export function createNightDesk(host) {
     } catch { return false; }
   }
 
-  function nightLeavesToPerson(q) {
+  function nightLeavesToPerson(q, config) {
     if (host.auto) return false;
-    return q.kind === PLAN_ASK_KIND && planRule(q) === null;
+    return (q.kind === PLAN_ASK_KIND && planRule(q) === null) || criticalIssuesLeft(q, config) !== null;
+  }
+
+  function criticalIssuesLeft(q, config) {
+    if (q.kind !== 'gate') return null;
+    const g = gateRule({ issues: q.issues || [], extraUsed: gateCyclesUsed(q.wireId) }, config);
+    return g.decision === 'wait' ? g.reason : null;
+  }
+
+  function gateCyclesUsed(wireId) { return host.pipeline?.id ? nightGateCycles(host.pipeline.id, wireId) : 0; }
+
+  function unattendedGateGuard(q, config) {
+    const left = host.auto ? criticalIssuesLeft(q, config) : null;
+    return left && { code: 'criticalIssues', detail: `Paused: ${left} at a review loop that used up its rounds. Look at them, then resume. Resuming with --yes accepts them as they are.` };
   }
 
   function nightArm(q) {
@@ -70,7 +83,7 @@ export function createNightDesk(host) {
     if (!q || host.pendingQuestion?.id !== q.id) return;
     try {
       const { config } = effectiveNightConfig(host.projectDir);
-      host._night.decidable = !nightNeverDecides(config, q) && !host._nightLeavesToPerson(q);
+      host._night.decidable = !nightNeverDecides(config, q) && !host._nightLeavesToPerson(q, config);
       if (!host._night.decidable) {
         if (host.auto) host._nightAutoFallback(q, `${q.kind} is on the never-decide list`);
         return;
@@ -143,7 +156,7 @@ export function createNightDesk(host) {
 
   async function nightDecide(q, config) {
     host._night.since ??= host._night.openedAt;
-    const guard = host._nightGuardrail(config);
+    const guard = host._nightGuardrail(config) || unattendedGateGuard(q, config);
     if (guard) {
       host._night.override = 'off';
       host.state.night = host._nightSnapshot();
@@ -160,7 +173,7 @@ export function createNightDesk(host) {
     const result = await decideAsk(q, {
       config,
       analyze: (qs) => host._nightAnalyze(qs, q, analysis),
-      gateCyclesUsed: (wireId) => (host.pipeline?.id ? nightGateCycles(host.pipeline.id, wireId) : 0),
+      gateCyclesUsed,
       budget: config.spendCapUsd != null ? { spent: host._nightSpentUsd(config), cap: config.spendCapUsd } : null,
       sleep: (ms) => sleepAbortable(ms, host._nightSignal()),
     });

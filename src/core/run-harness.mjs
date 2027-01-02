@@ -2961,7 +2961,7 @@ export class RunHarness extends EventEmitter {
   _nightStateNow(config) { return nightDeskOf(this).nightStateNow(config); }
   _nightActiveNow() { return nightDeskOf(this).nightActiveNow(); }
   nightMayDecideNow(q) { return nightDeskOf(this).nightMayDecideNow(q); }
-  _nightLeavesToPerson(q) { return nightDeskOf(this).nightLeavesToPerson(q); }
+  _nightLeavesToPerson(q, config) { return nightDeskOf(this).nightLeavesToPerson(q, config); }
   _nightArm(q) { return nightDeskOf(this).nightArm(q); }
   _nightPublish() { return nightDeskOf(this).nightPublish(); }
   _nightFailed(q, why) { return nightDeskOf(this).nightFailed(q, why); }

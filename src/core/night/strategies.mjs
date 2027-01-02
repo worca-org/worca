@@ -83,6 +83,7 @@ export function gateRule({ issues = [], extraUsed = 0 }, cfg) {
   const counts = SEVERITIES.filter((s) => BLOCKING.has(s)).map((s) => [sev.filter((x) => x === s).length, s]).filter(([c]) => c);
   const left = `${counts.map(([c, s]) => `${c} ${s}`).join(' and ')} issue${n === 1 ? '' : 's'} left`;
   if (extraUsed < cfg.maxExtraCycles) return { decision: 'another', flagged: false, reason: `${left}, one more fix round` };
+  if (sev.includes('critical')) return { decision: 'wait', flagged: false, reason: left };
   if (!cfg.maxExtraCycles) return { decision: 'continue', flagged: true, reason: `${left}; Away mode adds no extra fix rounds, continuing` };
   return { decision: 'continue', flagged: true, reason: `${left} but the extra fix rounds are used up; continuing` };
 }
