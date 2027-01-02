@@ -9,7 +9,7 @@ import { copyRegularFile, readRegularText, readRegularTextSync } from './regular
 import { githubEnv, credentialEnv } from './github-credentials.mjs';
 import { gitEnvFor, githubOnlyEnv, hostLookupNeeded, stripAllForgesExcept, stripHostCredentials } from './host-credentials.mjs';
 import { parseRemoteUrl, parseGithubPrUrl, remoteRepoSlug, sshUrlHost, forgeOf, forgeOfPrUrl, FORGE_LABEL } from './forge.mjs';
-import { createGithubPr, ownerRepo, ownerRepoOfPrUrl, ciLogTail, rollupChecks, prMergeStatus } from './pr/github.mjs';
+import { createGithubPr, ownerRepo, ownerRepoOfPrUrl, ciLogTail, rollupChecks, prMergeStatus, clearProvenanceCache } from './pr/github.mjs';
 import { createBranchUpstream } from './branch-upstream.mjs';
 import * as azurePr from './pr/azure.mjs';
 import { readAzureCredentials } from './azure-credentials.mjs';
@@ -1061,12 +1061,12 @@ export async function ghApi({ role = 'read', repo = null, method = 'GET', path, 
 export const _testing = {
   defaultRun,
   setRunner(fn) {
-    _runner = typeof fn === 'function' ? fn : defaultRun; _ghCache = null; sshAliasCache.clear(); hostCache.clear();
+    _runner = typeof fn === 'function' ? fn : defaultRun; _ghCache = null; sshAliasCache.clear(); hostCache.clear(); clearProvenanceCache();
     if (_runner !== defaultRun) { limitsTesting.suspendUnlessDir(); prStatusTesting.suspendUnlessDir(); }
   },
   reset() {
     _runner = defaultRun; _ghCache = null; sshAliasCache.clear(); hostCache.clear(); relationCache.clear(); shortstatCache.clear(); aheadCache.clear();
-    refTipsCache.clear(); refTipsInflight.clear();
+    refTipsCache.clear(); refTipsInflight.clear(); clearProvenanceCache();
     limitsTesting.reset(); prStatusTesting.reset();
   },
   refReads: () => refReads,

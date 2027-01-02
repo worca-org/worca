@@ -15,6 +15,7 @@ import { agentGroupsDir, createGroupTracker } from '../agent-groups.mjs';
 import { noteSpawned } from '../agent-tree.mjs';
 import { isWithin, realOnDisk, realOrNullSync } from '../fs-scope.mjs';
 import { withNoGitPath } from '../nogit-stub.mjs';
+import { onExit } from '../on-exit.mjs';
 import { withTryGuardEnv } from '../workflow-tests/try-guard-env.mjs';
 import { withoutProxyLogin } from '../env-proxy.mjs';
 import { testWorkerCap } from '../settings.mjs';
@@ -70,7 +71,7 @@ export function agentHome() {
   if (!agentHomeDir) {
     try { agentHomeDir = mkdtempSync(join(tmpdir(), 'worca-cc-agent-home-')); } catch { agentHomeDir = join(tmpdir(), `worca-cc-agent-home-${process.pid}`); }
     const dir = agentHomeDir;
-    process.once('exit', () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} });
+    onExit(() => { try { rmSync(dir, { recursive: true, force: true }); } catch {} });
   }
   return agentHomeDir;
 }
@@ -104,7 +105,7 @@ const liveGroups = new Set();
 const groupRecord = createGroupTracker({ dir: () => agentGroupsDir(worcaHome()) });
 const trackGroup = (pid, bin) => { liveGroups.add(pid); groupRecord.add(pid, { bin }); };
 const untrackGroup = (pid) => { liveGroups.delete(pid); groupRecord.delete(pid); };
-process.on('exit', () => {
+onExit(() => {
   for (const pid of liveGroups) { try { process.kill(-pid, 'SIGKILL'); } catch {} }
   groupRecord.clear();
 });

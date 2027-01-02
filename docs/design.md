@@ -144,7 +144,7 @@ marked interrupted and nothing starts again by itself.
 
 A build has two kinds of agent: the **lead**, which plans the sections and puts them together, and the **builders**,
 one per section. Two model pickers pick their models (the gear in the composer and in the chat opens them), and they work as the Chat
-model picker: **Lead** `Opus 5.5` `high` and **Builders** `Sonnet 5.5` `medium`. Each opens a menu with **Default**,
+model picker: **Lead** `Opus 5.6` `high` and **Builders** `Sonnet 5.6` `medium`. Each opens a menu with **Default**,
 the models the design's engine runs (**More models** for the rest), and **Effort**.
 
 **Default** is, in this order:

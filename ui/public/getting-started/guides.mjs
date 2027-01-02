@@ -3,6 +3,7 @@ import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../../src/shared/workflo
 import { paintSetupDocsLink, renderEngineSetup, setupDialogModel, withSignInAnswer } from '../engine-setup.mjs';
 import { clearCliNotice, clearSideNotice } from '../cli-notice.mjs';
 import { engineSetup } from '../../../src/shared/engine-setup.mjs';
+import { CLAUDE_BUILTINS } from '../../../src/shared/builtin-models.mjs';
 import { notify } from '../feedback.mjs';
 import { guardModal } from '../modal-guard.mjs';
 import {
@@ -18,7 +19,11 @@ import { reportStatus } from '../page-util.mjs';
 
 function gsShelfHost() { return document.getElementById('getting-started-host'); }
 
-const ROLE_DEFAULTS_NOTICE = "Steps with no model now run on Worca's defaults (Opus 5.5 / Sonnet 5.5 / Haiku 5.5) instead of Claude Code's own default. Pick your own on the Models page, or choose 'Let Claude Code decide'.";
+function roleDefaultsNotice(claudeDefaults) {
+  const labels = ['deep', 'everyday', 'quick'].map((r) => CLAUDE_BUILTINS.find((m) => m.id === claudeDefaults?.[r]?.model)?.label).filter(Boolean);
+  const named = labels.length ? ` (${labels.join(' / ')})` : '';
+  return `Steps with no model now run on Worca's defaults${named} instead of Claude Code's own default. Pick your own on the Models page, or choose 'Let Claude Code decide'.`;
+}
 
 function setGsSettingsMsg(text, cls) {
   reportStatus(document.getElementById('gsSettingsMsg'), 'hint', text, cls);
@@ -160,7 +165,7 @@ export function createGuides({ host: el, deps }) {
     if (!empty) return;
     gs.roleNoticeShown = true;
     void setOnboardingPrefs({ roleDefaultsNoticeSeen: true });
-    notify({ tone: 'warn', title: 'Steps now run on Worca’s defaults', detail: ROLE_DEFAULTS_NOTICE, key: 'role-defaults',
+    notify({ tone: 'warn', title: 'Steps now run on Worca’s defaults', detail: roleDefaultsNotice(defaults.claude), key: 'role-defaults',
       action: { label: 'Open Models', run: () => { location.hash = 'models/jobs'; } } });
   }
   function scheduleOnboardingRefresh() {

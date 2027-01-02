@@ -199,7 +199,8 @@ planning run". A planning run that failed is told with its head alone: "“<titl
 sentence:
 
 - **Open points:** "“<title>” has 4 plans. 1 still have open points: Billing. Build anyway, or plan again." Some plans
-  still list open points, so nothing is queued until you choose.
+  cannot be built until a point is decided, so nothing is queued until you choose. A question nobody answered that has a
+  recommended answer does not hold the build: the plan uses that answer and lists it under "Assumptions".
 - **No plans:** "“<title>” wrote no plans: <why>" (no index, an index that cannot be read, or one that lists no plan).
 - **Too many:** "“<title>”: It wrote 22 plans; a run sequence builds at most 19 after its planning run."
 - **Refused:** "The plans of “<title>” could not be queued: <why>" (the build workflow is gone or takes no plan, or a
@@ -215,7 +216,9 @@ POST /api/run-sequences/<id>/cancel
 
 - **Build anyway** queues every plan as it is, open points and all. On any other stop it answers 409 "This run
   sequence is not waiting on open plans."
-- **Plan again** (Retry) starts the planning run again; the sequence grows from the new run's plans. While the build
+- **Plan again** (Retry) starts the planning run again; the sequence grows from the new run's plans. The new
+  run is given every answer the earlier planning runs got, so it does not ask those again, and the points the last one
+  left open or assumed, to ask about first. While the build
   workflow cannot take the plans (it is gone, takes no plan, or cannot run: its plugin is disabled, its graph is
   invalid), or while the planning run's own workflow can no longer leave plans (it is gone, cannot run, or no step of it
   writes `plans.json` any more), Plan again answers 409 with that reason and starts no paid run, since a new planning run

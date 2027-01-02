@@ -3,6 +3,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { windowsBashCandidates, isWslLauncher } from './shell.mjs';
+import { onExit } from '../on-exit.mjs';
 
 const require = createRequire(import.meta.url);
 const OFF = /^(0|false|no|off)$/i;
@@ -56,7 +57,7 @@ export function loadPty(env = process.env) {
 export function _resetPtyForTests() { cached = null; }
 
 const live = new Set();
-process.on('exit', () => {
+onExit(() => {
   for (const h of live) {
     try { if (h.platform === 'win32') endWinTerminal(h.pid, h.file, h.winShellPid || h.pid); else killDescendants(h.pid); } catch {}
     h.signal('SIGKILL');

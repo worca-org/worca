@@ -39,6 +39,7 @@ import { agentIdentity } from './agent-user.mjs';
 import { gitAvailable } from './git-available.mjs';
 import { withNoGitPath } from './nogit-stub.mjs';
 import { runNpm } from './npm-command.mjs';
+import { onExit } from './on-exit.mjs';
 import { killTree, trackChild } from './graph/script-runner.mjs';
 
 export const PLUGIN_EXEC_LIMITS = Object.freeze({ stepMs: 120_000, setupMs: 600_000 });
@@ -76,7 +77,7 @@ const GIT_TERM_GRACE_MS = 1_000;
 
 const liveGitChildren = new Set();
 const stillRunning = (child) => child.exitCode === null && child.signalCode === null;
-process.on('exit', () => {
+onExit(() => {
   for (const child of liveGitChildren) if (stillRunning(child)) child.kill('SIGTERM');
 });
 

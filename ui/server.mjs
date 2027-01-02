@@ -83,6 +83,7 @@ import { sendStream } from '../src/core/stream-handle.mjs';
 import {
   DEFAULT_UI_PORT, UI_TOKEN_HEADER, newUiToken, writeUiInstance, removeUiInstance, uiUrl, keepIdleConnections,
 } from '../src/core/ui-instance.mjs';
+import { onExit } from '../src/core/on-exit.mjs';
 import { listActiveConversations } from '../src/core/chat/conversations.mjs';
 import {
   registerRequirementsRoutes, requirementsChangeNotifier, REQUIREMENTS_UPLOAD_ROUTES, REQUIREMENTS_UPLOAD_JSON_LIMIT, requirementsUploadSlots,
@@ -1367,7 +1368,7 @@ if (isMain) {
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('exit', () => { if (wroteInstanceFile) removeUiInstance({ ifPid: process.pid }); });
+  onExit(() => { if (wroteInstanceFile) removeUiInstance({ ifPid: process.pid }); });
 
   server.listen(PORT, HOST, () => {
     const port = server.address().port;

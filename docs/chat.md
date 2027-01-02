@@ -271,6 +271,8 @@ It is not woken:
 - once the total cost limit is reached.
 
 A run sequence started from a card in this chat wakes it once when the line of runs stops, and once when it is done.
+When the plans of a [planning run](run-sequences.md#plans-first) rest on answers nobody gave, it also wakes once as the
+builds are queued, and the reply names those assumptions so you can still object; a stop on open points names them too.
 A member's own question wakes it as any run's does, but a member that finishes, fails or is stopped wakes nothing by
 itself: the stop says it ("stopped at run 2 of 4, "Invites": it failed.", with how many runs after it wait, and the
 note that its card offers Retry, Skip and Cancel the rest, which only the person decides), and so does the end ("is

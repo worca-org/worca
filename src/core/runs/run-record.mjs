@@ -348,9 +348,16 @@ export function persistPrState(pipelineId, pr) {
     tx(() => {
       const was = getDb().prepare('SELECT pr_url, pr_state, pr_verdict FROM pipelines WHERE id = ?').get(pipelineId);
       let wasDraft = false;
-      try { wasDraft = !!(was?.pr_verdict && JSON.parse(was.pr_verdict).draft); } catch {}
+      let wasChecks = null;
+      try {
+        const v = was?.pr_verdict ? JSON.parse(was.pr_verdict) : null;
+        wasDraft = !!v?.draft;
+        wasChecks = v?.checks || null;
+      } catch {}
+      const sig = (c) => (c ? [c.state, c.total, c.failed, c.pending].join('|') : '');
       changed = !was || was.pr_url !== pr.url || (was.pr_state ?? 'OPEN') !== (pr.state ?? 'OPEN')
-        || (!!pr.verdict && !!pr.verdict.draft !== wasDraft);
+        || (!!pr.verdict && !!pr.verdict.draft !== wasDraft)
+        || (!!pr.verdict?.checks && sig(pr.verdict.checks) !== sig(wasChecks));
       getDb().prepare(
         `UPDATE pipelines SET pr_base = CASE WHEN pr_url = ? THEN pr_base ELSE NULL END,
            pr_url = ?, pr_number = ?, pr_state = ?, pr_checked_at = ?,

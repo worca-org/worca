@@ -11,10 +11,10 @@ export const WORKSPACE_SCAN_DEFAULT_MODELS = deepFreeze({
 
 export const FACTORY_MODELS = deepFreeze({
   steps: {
-    planReviewer: { model: 'claude-sonnet-5-5', effort: 'medium' },
+    planReviewer: { model: 'claude-sonnet-5-6', effort: 'medium' },
   },
   helpers: {
-    secondOpinion: { model: 'claude-opus-5-5', effort: 'medium' },
+    secondOpinion: { model: 'claude-opus-5-6', effort: 'medium' },
     workspaceScan: WORKSPACE_SCAN_DEFAULT_MODELS,
   },
 });

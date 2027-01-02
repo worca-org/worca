@@ -22,6 +22,7 @@ import { agentIdentityFor } from '../agent-pool.mjs';
 import { currentOwner } from '../billing.mjs';
 import { gitAvailable } from '../git-available.mjs';
 import { withNoGitPath } from '../nogit-stub.mjs';
+import { onExit } from '../on-exit.mjs';
 import { withTryGuardEnv } from '../workflow-tests/try-guard-env.mjs';
 import { redactHead, redactLastLines } from '../ask/redact.mjs';
 
@@ -266,7 +267,7 @@ const agentOf = new WeakMap();
 const KILL_GRACE_MS = 2000;
 
 const live = new Map();
-process.on('exit', () => { for (const [child, platform] of live) killTree(child, platform); });
+onExit(() => { for (const [child, platform] of live) killTree(child, platform); });
 
 export function trackChild(child, platform = process.platform) {
   live.set(child, platform);

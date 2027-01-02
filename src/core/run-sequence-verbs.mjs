@@ -3,6 +3,8 @@ import { cancelTicket, createTicket, updateTicket } from './scheduler.mjs';
 import { emitSequenceEvent, removeSequenceFiles, sequenceFacts, sequenceViewOf } from './run-sequences.mjs';
 import { sequenceSettled, skipClosure, stopOf } from './run-sequence-state.mjs';
 import { isGrowStop, memberRunNumber } from '../shared/run-sequence-words.mjs';
+import { earlierPlanningBlock } from './plan-again.mjs';
+import { readPlanIndex } from './plan-index.mjs';
 import { growSequence, growWorkflowRefusal, planningWorkflowRefusal } from './run-sequence-grow.mjs';
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -87,9 +89,10 @@ const runBefore = (members, k) => [...members].filter((m) => m.position < k && m
   .sort((a, b) => b.position - a.position)[0] || null;
 const cancelOpen = (m, { now, actor }) => { if (m.ticket && OPEN_TICKET.has(m.ticket.status)) cancelTicket(m.ticket.id, { now, by: actor }); };
 
-function reticket(f, m, { now, actor }) {
+function reticket(f, m, { now, actor, brief = '' }) {
   cancelOpen(m, { now, actor });
   const request = requestOf(f.seq.id, m.position);
+  if (brief) request.prompt = `${request.prompt || ''}${brief}`;
   const before = runBefore(f.members, m.position);
   if (before) delete request.sourceBranch; else request.sourceBranch = f.seq.source_branch;
   const t = createTicket({ title: m.title, projectDir: f.seq.project_dir, request, createdBy: actor, now,
@@ -101,6 +104,17 @@ function reticket(f, m, { now, actor }) {
 }
 
 const plansAgain = (f, stop) => Boolean(f.grow) && f.members.some((m) => m.position === stop.position && m.plans);
+
+async function earlierPlanning(member, deps) {
+  const runs = [...new Set([...member.attempts, member.run].filter(Boolean))];
+  const read = deps?.readPlanIndex || readPlanIndex;
+  let last = null;
+  for (const run of [...runs].reverse()) {
+    last = await read(run).catch(() => null);
+    if (last?.ok) break;
+  }
+  return earlierPlanningBlock(runs, last);
+}
 
 export async function planAgainRefusal(id, grow, deps) {
   return (await growWorkflowRefusal(grow && grow.workflowId, deps)) || planningWorkflowRefusal(requestOf(id, 1).workflowId, deps);
@@ -128,9 +142,11 @@ export async function retryMember(id, { actor = null, now = Date.now(), resume, 
   }
   let stop = stopOf(f.members, { grow: f.grow });
   if (!stop) return { ok: false, error: SEQUENCE_REFUSALS.notStopped };
+  let brief = '';
   if (plansAgain(f, stop)) {
     const why = await planAgainRefusal(id, f.grow, deps);
     if (why) return { ok: false, error: why };
+    brief = await earlierPlanning(f.members.find((m) => m.position === stop.position), deps);
     ({ f, error } = verbFacts(id, { now, isLive }));
     if (error) return { ok: false, error };
     stop = stopOf(f.members, { grow: f.grow });
@@ -142,7 +158,7 @@ export async function retryMember(id, { actor = null, now = Date.now(), resume, 
     const m = f.members.find((x) => x.position === stop.position);
     const ticketOf = new Map(f.members.filter((x) => x.position > m.position && !['skipped', 'canceled'].includes(x.state))
       .map((x) => [x.position, x.ticketId]));
-    ticketOf.set(m.position, reticket(f, m, { now, actor }));
+    ticketOf.set(m.position, reticket(f, m, { now, actor, brief }));
     relink(f.members, m.position, ticketOf, { now, actor });
     if (isGrowStop(stop)) {
       const pending = { ...f.grow, state: 'pending' };

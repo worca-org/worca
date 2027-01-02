@@ -363,8 +363,9 @@ New run, or with `worca --workflow wf_plans --prompt "…"`.
 tasks, two to five for a large one. Plans are big: each is one whole result made of several tasks, and the run that
 builds it works through them. Split never asks you to confirm how it split the task; it asks only what only you can
 know. **Plan** writes each plan with its own agent, up to four at once; a plan that builds on another waits
-for it. **Sweep** reads the plans together, fixes what does not agree, and asks you in one batch what the
-planners left open.
+for it. **Sweep** reads the plans together, fixes what does not agree, and asks you in one batch, at most eight
+questions, what the planners left open. Any other question is settled on its recommended answer, listed under
+"Assumptions" in the plan; only a point no plan can be built without stays open and holds the build.
 
 The plans and their index, `plans.json`, are files of the run. Open them from the run's files. Build one plan
 with "Build a plan", or all of them in a row from the chat. Its three agents do not write the project, so the

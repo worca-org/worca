@@ -97,7 +97,7 @@ export async function readPlanIndex(runId) {
     runTitle: typeof got.row.title === 'string' ? got.row.title : '',
     task: typeof doc.task === 'string' ? doc.task : '',
     plans,
-    sweep: { changed: notesOf(sweep.changed), open: notesOf(sweep.open) },
+    sweep: { changed: notesOf(sweep.changed), open: notesOf(sweep.open), assumed: notesOf(sweep.assumed) },
   };
 }
 

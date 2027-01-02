@@ -6,8 +6,8 @@ import { engineLabel } from '../shared/engine-switch.mjs';
 export const ROLE_DEFAULT_HARNESSES = Object.freeze(['claude', 'codex']);
 
 export const CLAUDE_ROLE_DEFAULTS = Object.freeze({
-  deep: Object.freeze({ model: 'claude-opus-5-5' }),
-  everyday: Object.freeze({ model: 'claude-sonnet-5-5' }),
+  deep: Object.freeze({ model: 'claude-opus-5-6' }),
+  everyday: Object.freeze({ model: 'claude-sonnet-5-6' }),
   quick: Object.freeze({ model: 'claude-haiku-5-5' }),
 });
 
